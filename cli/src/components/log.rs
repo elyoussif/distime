@@ -174,28 +174,28 @@ impl LogBuffer {
     }
 
     pub(super) fn push_line(&self, line: String) {
-        let entry = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.next_sequence = state.next_sequence.saturating_add(1);
-            let entry = LogEntry {
-                sequence: state.next_sequence,
-                line,
-            };
-            state.bytes = state.bytes.saturating_add(entry.line.len());
-            state.entries.push_back(entry.clone());
-
-            while state.entries.len() > LOG_CAPACITY || state.bytes > LOG_BYTES {
-                if let Some(removed) = state.entries.pop_front() {
-                    state.bytes = state.bytes.saturating_sub(removed.line.len());
-                } else {
-                    break;
-                }
-            }
-            entry
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.next_sequence = state.next_sequence.saturating_add(1);
+        let entry = LogEntry {
+            sequence: state.next_sequence,
+            line,
         };
+        state.bytes = state.bytes.saturating_add(entry.line.len());
+        state.entries.push_back(entry.clone());
+
+        while state.entries.len() > LOG_CAPACITY || state.bytes > LOG_BYTES {
+            if let Some(removed) = state.entries.pop_front() {
+                state.bytes = state.bytes.saturating_sub(removed.line.len());
+            } else {
+                break;
+            }
+        }
+
+        // Publish while holding the same lock that assigned the sequence.
+        // Concurrent writers therefore cannot send sequence N+1 before N.
         let _ = self.sender.send(entry);
     }
 }
@@ -277,8 +277,8 @@ impl LogBufferWriter {
 
 impl Write for LogBufferWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.stderr.write_all(bytes)?;
         self.capture(bytes);
+        self.stderr.write_all(bytes)?;
         Ok(bytes.len())
     }
 
@@ -317,6 +317,31 @@ mod buffer_tests {
         assert_eq!(entries[0].line, "entry 507");
         assert_eq!(entries[2].line, "entry 509");
         assert_eq!(entries[2].sequence, 510);
+    }
+
+    #[test]
+    fn concurrent_writers_publish_entries_in_sequence_order() {
+        let buffer = LogBuffer::new();
+        let mut receiver = buffer.subscribe();
+        let mut writers = Vec::new();
+
+        for writer in 0..4 {
+            let buffer = buffer.clone();
+            writers.push(std::thread::spawn(move || {
+                for line in 0..25 {
+                    buffer.push_line(format!("{writer}:{line}"));
+                }
+            }));
+        }
+        for writer in writers {
+            writer.join().expect("log writer thread should finish");
+        }
+
+        let mut sequences = Vec::new();
+        while let Ok(entry) = receiver.try_recv() {
+            sequences.push(entry.sequence);
+        }
+        assert_eq!(sequences, (1..=100).collect::<Vec<_>>());
     }
 
     #[test]
