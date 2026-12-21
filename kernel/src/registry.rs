@@ -78,7 +78,6 @@ impl Lane {
 pub struct SystemState {
     pub routes: Routes,
     pub api_routes: manifest::resolve::RouteTable,
-    pub functions: HashMap<String, database::functions::FunctionRef>,
     pub commands: Vec<Value>,
     pub assets: HashMap<String, Asset>,
 }
