@@ -320,6 +320,25 @@ mod buffer_tests {
     }
 
     #[test]
+    fn tracing_subscriber_writes_formatted_events_into_the_log_buffer() {
+        let buffer = LogBuffer::new();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buffer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(system = "test", "captured runtime event");
+        });
+
+        let entries = buffer.snapshot(1);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].line.contains("captured runtime event"));
+        assert!(entries[0].line.contains("system=test"));
+    }
+
+    #[test]
     fn concurrent_writers_publish_entries_in_sequence_order() {
         let buffer = LogBuffer::new();
         let mut receiver = buffer.subscribe();
