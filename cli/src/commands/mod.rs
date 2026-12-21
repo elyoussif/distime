@@ -15,5 +15,6 @@ pub mod search;
 pub mod set;
 pub mod spec;
 pub mod status;
+pub mod tail;
 pub mod test;
 pub mod trace;
