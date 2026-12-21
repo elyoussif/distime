@@ -1,11 +1,20 @@
 //! tracing wears the same palette as ui, so `run` reads like the CLI instead
 //! of a log file. `--verbose` swaps this out for the stock formatter.
 
-use std::fmt;
+use std::{
+    collections::VecDeque,
+    fmt,
+    io::{self, Write},
+    sync::{Arc, Mutex, OnceLock},
+};
 
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 use tracing::{Event, Subscriber};
-use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, format::Writer};
-use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{
+    fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter, format::Writer},
+    registry::LookupSpan,
+};
 
 use super::theme::Theme;
 
@@ -101,14 +110,6 @@ where
 }
 
 
-use std::{
-    collections::VecDeque,
-    io::{self, Write},
-    sync::{Arc, Mutex, OnceLock},
-};
-
-use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
 
 const LOG_CAPACITY: usize = 500;
 const LOG_BYTES: usize = 256 * 1024;
@@ -181,7 +182,7 @@ impl LogBuffer {
             .next_sequence
     }
 
-    fn push_line(&self, line: String) {
+    pub(super) fn push_line(&self, line: String) {
         let entry = {
             let mut state = self
                 .state
@@ -243,10 +244,18 @@ impl Write for LogBufferWriter {
         self.pending.extend_from_slice(bytes);
 
         while let Some(newline) = self.pending.iter().position(|byte| *byte == b'\n') {
-            let mut line: Vec<u8> = self.pending.drain(..=newline).collect();
-            line.pop();
+            let truncated = newline > MAX_LOG_LINE_BYTES;
+            let line: Vec<u8> = self
+                .pending
+                .drain(..=newline)
+                .take(MAX_LOG_LINE_BYTES)
+                .collect();
             let text = String::from_utf8_lossy(&line);
-            self.buffer.push_line(text.trim_end_matches('\r').to_owned());
+            let mut text = text.trim_end_matches('\r').to_owned();
+            if truncated {
+                text.push_str(" … [log line truncated]");
+            }
+            self.buffer.push_line(text);
         }
 
         if self.pending.len() > MAX_LOG_LINE_BYTES {
@@ -267,7 +276,7 @@ impl Drop for LogBufferWriter {
     }
 }
 
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+impl<'a> MakeWriter<'a> for LogBuffer {
     type Writer = LogBufferWriter;
 
     fn make_writer(&'a self) -> Self::Writer {
