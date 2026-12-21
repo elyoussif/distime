@@ -473,7 +473,6 @@ pub async fn open_tail(
 #[cfg(not(unix))]
 pub struct UnsupportedTailStream;
 
-
 /// Ask the runtime for one authoritative status snapshot. No database handle
 /// is opened by the CLI.
 #[cfg(unix)]
