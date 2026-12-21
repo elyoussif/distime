@@ -99,3 +99,197 @@ where
         writeln!(writer)
     }
 }
+
+
+use std::{
+    collections::VecDeque,
+    io::{self, Write},
+    sync::{Arc, Mutex, OnceLock},
+};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+const LOG_CAPACITY: usize = 500;
+const LOG_BYTES: usize = 256 * 1024;
+const LOG_BROADCAST_CAPACITY: usize = 256;
+const MAX_LOG_LINE_BYTES: usize = 32 * 1024;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LogEntry {
+    pub sequence: u64,
+    pub line: String,
+}
+
+#[derive(Default)]
+struct LogState {
+    next_sequence: u64,
+    bytes: usize,
+    entries: VecDeque<LogEntry>,
+}
+
+/// A bounded in-memory log history with a bounded live broadcast channel.
+/// Entries are retained only for the lifetime of the runtime process.
+#[derive(Clone)]
+pub struct LogBuffer {
+    state: Arc<Mutex<LogState>>,
+    sender: broadcast::Sender<LogEntry>,
+}
+
+impl Default for LogBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LogBuffer {
+    pub fn new() -> Self {
+        let (sender, _) = broadcast::channel(LOG_BROADCAST_CAPACITY);
+        Self {
+            state: Arc::new(Mutex::new(LogState::default())),
+            sender,
+        }
+    }
+
+    pub fn global() -> Self {
+        static GLOBAL: OnceLock<LogBuffer> = OnceLock::new();
+        GLOBAL.get_or_init(Self::new).clone()
+    }
+
+    pub fn snapshot(&self, limit: usize) -> Vec<LogEntry> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = limit.min(state.entries.len());
+        state
+            .entries
+            .iter()
+            .skip(state.entries.len().saturating_sub(count))
+            .cloned()
+            .collect()
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<LogEntry> {
+        self.sender.subscribe()
+    }
+
+    pub fn latest_sequence(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_sequence
+    }
+
+    fn push_line(&self, line: String) {
+        let entry = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.next_sequence = state.next_sequence.saturating_add(1);
+            let entry = LogEntry {
+                sequence: state.next_sequence,
+                line,
+            };
+            state.bytes = state.bytes.saturating_add(entry.line.len());
+            state.entries.push_back(entry.clone());
+
+            while state.entries.len() > LOG_CAPACITY || state.bytes > LOG_BYTES {
+                if let Some(removed) = state.entries.pop_front() {
+                    state.bytes = state.bytes.saturating_sub(removed.line.len());
+                } else {
+                    break;
+                }
+            }
+            entry
+        };
+        let _ = self.sender.send(entry);
+    }
+}
+
+/// Writes each formatted log line to stderr and into the bounded runtime ring.
+pub struct LogBufferWriter {
+    buffer: LogBuffer,
+    stderr: io::Stderr,
+    pending: Vec<u8>,
+}
+
+impl LogBufferWriter {
+    fn new(buffer: LogBuffer) -> Self {
+        Self {
+            buffer,
+            stderr: io::stderr(),
+            pending: Vec::with_capacity(256),
+        }
+    }
+
+    fn commit_pending(&mut self, truncated: bool) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut line = String::from_utf8_lossy(&self.pending).into_owned();
+        if truncated {
+            line.push_str(" … [log line truncated]");
+        }
+        self.buffer.push_line(line.trim_end_matches('\r').to_owned());
+        self.pending.clear();
+    }
+}
+
+impl Write for LogBufferWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stderr.write_all(bytes)?;
+        self.pending.extend_from_slice(bytes);
+
+        while let Some(newline) = self.pending.iter().position(|byte| *byte == b'\n') {
+            let mut line: Vec<u8> = self.pending.drain(..=newline).collect();
+            line.pop();
+            let text = String::from_utf8_lossy(&line);
+            self.buffer.push_line(text.trim_end_matches('\r').to_owned());
+        }
+
+        if self.pending.len() > MAX_LOG_LINE_BYTES {
+            self.pending.truncate(MAX_LOG_LINE_BYTES);
+            self.commit_pending(true);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stderr.flush()
+    }
+}
+
+impl Drop for LogBufferWriter {
+    fn drop(&mut self) {
+        self.commit_pending(false);
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = LogBufferWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LogBufferWriter::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::LogBuffer;
+
+    #[test]
+    fn log_history_is_bounded_and_returns_the_newest_entries() {
+        let buffer = LogBuffer::new();
+        for index in 0..510 {
+            buffer.push_line(format!("entry {index}"));
+        }
+
+        let entries = buffer.snapshot(3);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].line, "entry 507");
+        assert_eq!(entries[2].line, "entry 509");
+        assert_eq!(entries[2].sequence, 510);
+    }
+}
