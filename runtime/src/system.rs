@@ -284,21 +284,12 @@ pub async fn build_system(
     env: &BuildEnv<'_>,
     unit: &SystemUnit,
 ) -> Result<(System, [mpsc::Receiver<Work>; 4])> {
-    let system_db = database::scoped(&env.services.database, &unit.name)
-        .await
-        .map_err(|e| {
-            Error::internal(format!("failed to open database for '{}': {e}", unit.name))
-        })?;
-    database::apply_schema(&system_db, &unit.dir, &unit.name)
-        .await
-        .map_err(|e| {
-            Error::internal(format!("schema/migrations failed for '{}': {e}", unit.name))
-        })?;
+    // All systems execute against the same selected project database.
+    let system_db = env.services.database.clone();
 
     let state = Arc::new(SystemState {
         routes: unit.routes.clone(),
         api_routes: unit.api_routes.clone(),
-        functions: unit.functions.clone(),
         commands: unit.commands.clone(),
         assets: unit.assets.clone(),
     });
