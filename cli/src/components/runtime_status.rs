@@ -1324,6 +1324,52 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn tail_stream_recovers_broadcast_lag_from_the_bounded_history_ring() {
+        use super::super::log::LogBuffer;
+
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+        let logs = LogBuffer::new();
+        let control = super::RuntimeControl::begin_boot_at_with_logs(&root, logs.clone())
+            .expect("runtime control should start with an isolated log buffer");
+        let (_history, mut tail) = super::open_tail_at(&socket, 10)
+            .await
+            .expect("tail connection should open");
+
+        // Deliberately exceed the 256-entry broadcast channel without reading
+        // from the client. The server must replay from its larger history ring.
+        for index in 0..300 {
+            logs.push_line(format!("burst {index}"));
+        }
+
+        let mut sequences = Vec::with_capacity(300);
+        for _ in 0..300 {
+            let event = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tail.next(),
+            )
+            .await
+            .expect("buffered log event should arrive")
+            .expect("tail event should be valid");
+            match event {
+                Some(super::TailEvent::Entry(entry)) => sequences.push(entry.sequence),
+                Some(super::TailEvent::Gap { dropped }) => {
+                    panic!("bounded history should recover this burst; lost {dropped} entries");
+                }
+                None => panic!("tail stream closed before the burst was replayed"),
+            }
+        }
+
+        assert_eq!(sequences.len(), 300);
+        assert_eq!(sequences.first(), Some(&1));
+        assert_eq!(sequences.last(), Some(&300));
+        drop(tail);
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn runtime_shutdown_closes_tail_subscribers_before_releasing_the_lock() {
         let root = temp_project();
         let socket = root.join(".distime/control.sock");
