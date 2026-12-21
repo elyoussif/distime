@@ -3,7 +3,9 @@
 
 use crate::Connection;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+use surrealdb::{engine::local::Db, method::Transaction};
 
 #[derive(Clone, Debug, Default)]
 pub struct ApiRef {
@@ -20,6 +22,52 @@ impl ApiRef {
             .iter()
             .any(|m| m.eq_ignore_ascii_case("post") || m == "any")
     }
+}
+
+/// The complete response returned by a DEFINE API endpoint.
+#[derive(Clone, Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: surrealdb::types::Value,
+}
+
+impl Reply {
+    /// Distime uses this optional header to correlate an API invocation with
+    /// runtime diagnostics. Header names are matched case-insensitively.
+    pub fn request_id(&self) -> Option<String> {
+        self.headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("x-request-id"))
+            .map(|(_, value)| value.clone())
+    }
+}
+
+/// Invoke one DEFINE API endpoint within the caller's transaction.
+///
+/// This deliberately returns non-2xx responses as ordinary replies. The
+/// endpoint's typed $distime response body decides commit vs rollback;
+/// HTTP status alone never makes that decision.
+pub async fn invoke(
+    transaction: &Transaction<Db>,
+    path: &str,
+    request: Value,
+) -> Result<Reply, String> {
+    if !path.starts_with('/') || path.starts_with("//") {
+        return Err(format!("API path must be an absolute database-local path, got '{path}'"));
+    }
+
+    let response = transaction
+        .api()
+        .post(path, request)
+        .await
+        .map_err(|error| format!("could not invoke API '{path}': {error}"))?;
+
+    Ok(Reply {
+        status: response.status,
+        headers: response.headers,
+        body: response.body,
+    })
 }
 
 pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, String> {
@@ -41,6 +89,102 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
         _ => {}
     }
     Ok(out)
+}
+
+
+#[cfg(test)]
+mod invoke_tests {
+    use super::invoke;
+    use serde_json::json;
+    use surrealdb::Surreal;
+
+    #[tokio::test]
+    async fn invokes_defined_api_inside_the_callers_transaction() {
+        let db = Surreal::new::<surrealdb::engine::local::Mem>(
+            surrealdb::opt::Config::default(),
+        )
+        .await
+        .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        db.query(
+            r#"
+            DEFINE API "/test/echo"
+                FOR post
+                PERMISSIONS NONE
+                THEN {
+                    {
+                        status: 201,
+                        headers: { "x-request-id": "req-123" },
+                        body: {
+                            "$distime": "reply",
+                            "tx": "commit",
+                            payload: $request.body,
+                        }
+                    }
+                };
+            "#,
+        )
+        .await
+        .expect("test API should be defined")
+        .check()
+        .expect("test API definition should succeed");
+
+        let transaction = db
+            .begin()
+            .await
+            .expect("transaction should begin");
+        let reply = invoke(
+            &transaction,
+            "/test/echo",
+            json!({"message": "hello"}),
+        )
+        .await
+        .expect("defined API should be invoked");
+
+        assert_eq!(reply.status, 201);
+        assert_eq!(reply.request_id().as_deref(), Some("req-123"));
+        assert_eq!(
+            reply.body.into_json_value(),
+            json!({
+                "$distime": "reply",
+                "tx": "commit",
+                "payload": {"message": "hello"}
+            })
+        );
+
+        transaction
+            .commit()
+            .await
+            .expect("transaction should commit");
+    }
+
+    #[tokio::test]
+    async fn rejects_non_absolute_and_network_paths_before_invocation() {
+        let db = Surreal::new::<surrealdb::engine::local::Mem>(
+            surrealdb::opt::Config::default(),
+        )
+        .await
+        .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        let transaction = db
+            .begin()
+            .await
+            .expect("transaction should begin");
+
+        assert!(invoke(&transaction, "test/echo", json!({})).await.is_err());
+        assert!(invoke(&transaction, "//other/path", json!({})).await.is_err());
+
+        transaction
+            .cancel()
+            .await
+            .expect("transaction should cancel");
+    }
 }
 
 fn from_value(path: &str, def: &Value) -> ApiRef {
