@@ -483,12 +483,13 @@ async fn serve_connection(
         },
     };
 
+    let response_request_id = response.request_id;
     let mut body = serde_json::to_vec(&response)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if body.len() > CONTROL_MAX_RESPONSE {
         let oversized = Response {
             protocol: CONTROL_PROTOCOL,
-            request_id: 0,
+            request_id: response_request_id,
             ok: false,
             data: None,
             error: Some("runtime status snapshot exceeds the response frame limit".into()),
@@ -684,6 +685,114 @@ mod tests {
             .await
             .expect("first runtime socket should remain available");
         assert_eq!(snapshot["phase"], "booting");
+
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn startup_reclaims_a_stale_socket_after_locking_the_project() {
+        use tokio::net::UnixListener;
+
+        let root = temp_project();
+        let directory = root.join(".distime");
+        fs::create_dir(&directory).expect("control directory should be created");
+        let socket = directory.join("control.sock");
+
+        let stale_listener =
+            UnixListener::bind(&socket).expect("stale socket should be created");
+        drop(stale_listener);
+        assert!(socket.exists());
+
+        let control = super::RuntimeControl::begin_boot_at(&root)
+            .expect("startup should reclaim a stale socket");
+        let snapshot = super::request_status_at(&socket)
+            .await
+            .expect("new control socket should respond");
+        assert_eq!(snapshot["phase"], "booting");
+
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_directory_symlinks_are_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_project();
+        let target = temp_project();
+        symlink(&target, root.join(".distime")).expect("control directory symlink should be created");
+
+        let result = super::RuntimeControl::begin_boot_at(&root);
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+        assert!(
+            !target.join("runtime.lock").exists(),
+            "a symlink target must not receive the project lock"
+        );
+
+        fs::remove_file(root.join(".distime")).expect("symlink should be removed");
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+        fs::remove_dir_all(target).expect("temporary target should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn control_server_rejects_malformed_and_oversized_requests() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::UnixStream,
+        };
+
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+        let control = super::RuntimeControl::begin_boot_at(&root)
+            .expect("runtime control should start");
+
+        let mut malformed = UnixStream::connect(&socket)
+            .await
+            .expect("client should connect");
+        malformed
+            .write_all(b"{invalid json}\\n")
+            .await
+            .expect("malformed request should be sent");
+        let mut response = Vec::new();
+        malformed
+            .read_to_end(&mut response)
+            .await
+            .expect("malformed response should be readable");
+        let response: super::Response =
+            serde_json::from_slice(&response).expect("error response should be valid JSON");
+        assert!(!response.ok);
+        assert!(
+            response
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("invalid management request")
+        );
+
+        let mut oversized = UnixStream::connect(&socket)
+            .await
+            .expect("second client should connect");
+        let frame = vec![b'x'; super::CONTROL_MAX_FRAME + 1];
+        oversized
+            .write_all(&frame)
+            .await
+            .expect("oversized request should be sent");
+        let mut response = Vec::new();
+        oversized
+            .read_to_end(&mut response)
+            .await
+            .expect("oversized connection should close cleanly");
+        assert!(
+            response.is_empty(),
+            "oversized requests should be dropped without allocating a response"
+        );
 
         control.shutdown().await;
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
