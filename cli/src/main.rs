@@ -164,14 +164,14 @@ fn init_tracing(command: &Command, log: Option<&str>, theme: components::theme::
     if full {
         tracing_subscriber::fmt()
             .with_env_filter(filter)
-            .with_writer(std::io::stderr)
+            .with_writer(components::log::LogBuffer::global())
             .with_ansi(theme.color)
             .with_span_events(FmtSpan::CLOSE)
             .init();
     } else {
         tracing_subscriber::fmt()
             .with_env_filter(filter)
-            .with_writer(std::io::stderr)
+            .with_writer(components::log::LogBuffer::global())
             .with_ansi(theme.color)
             .event_format(crate::components::log::DistimeFormat { theme })
             .init();
