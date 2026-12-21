@@ -312,7 +312,7 @@ async fn request_status_at(path: &Path) -> io::Result<Value> {
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     time::timeout_at(deadline, async {
         stream.write_all(&request).await?;
-        stream.write_all(b"\\n").await
+        stream.write_all(b"\n").await
     })
     .await
     .map_err(|_| {
@@ -327,7 +327,7 @@ async fn request_status_at(path: &Path) -> io::Result<Value> {
             .map_err(|_| {
                 io::Error::new(io::ErrorKind::TimedOut, "runtime status response timed out")
             })??;
-        if byte == b'\\n' {
+        if byte == b'\n' {
             break;
         }
         if frame.len() >= CONTROL_MAX_RESPONSE {
@@ -493,7 +493,7 @@ async fn serve_connection(
         body = serde_json::to_vec(&oversized)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     }
-    body.push(b'\\n');
+    body.push(b'\n');
     time::timeout(CONTROL_REQUEST_TIMEOUT, stream.get_mut().write_all(&body))
         .await
         .map_err(|_| {
@@ -724,7 +724,7 @@ mod tests {
                 "command": command
             });
             let mut frame = serde_json::to_vec(&request).expect("request should serialize");
-            frame.push(b'\\n');
+            frame.push(b'\n');
             stream.write_all(&frame).await.expect("request should be sent");
             let mut response = Vec::new();
             stream
