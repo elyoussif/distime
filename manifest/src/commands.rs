@@ -150,13 +150,11 @@ pub fn transform_command(
         if let Some(Value::Array(options)) = command.get_mut("options") {
             walk_options_tree(
                 options,
-                system_name,
                 command_name,
                 &mut routes,
                 &mut autocomplete,
                 file,
                 src,
-                root_defer,
                 &["options".to_string()],
             )?;
         }
