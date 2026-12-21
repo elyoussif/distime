@@ -19,22 +19,27 @@ pub async fn reload_system(
 
     let mut unit = manifest::project::build_unit(name, dir)?;
 
-    let system_db = database::scoped(&services.database, name)
+    // Migrations and API declarations share the one selected project database.
+    database::apply_schema(&services.database, dir, name)
         .await
-        .map_err(|e| Error::internal(format!("failed to open database for '{name}': {e}")))?;
-
-    database::apply_schema(&system_db, dir, name)
-        .await
-        .map_err(|e| Error::internal(format!("schema/migrations failed for '{name}': {e}")))?;
+        .map_err(|error| Error::internal(format!("schema/migrations failed for '{name}': {error}")))?;
+    database::apis::apply_project_sources(
+        &services.database,
+        std::path::Path::new("systems"),
+    )
+    .await
+    .map_err(|error| Error::internal(format!("API installation failed during reload: {error}")))?;
 
     unit.functions = database::functions::for_system(dir)
         .await
-        .map_err(|e| Error::internal(format!("functions failed for '{name}': {e}")))?;
+        .map_err(|error| Error::internal(format!("functions failed for '{name}': {error}")))?;
 
+    let (resolved, mut errors) =
+        manifest::resolve::resolve(std::path::Path::new("systems"), &services.database).await;
+    unit.api_routes = resolved.for_system(name);
     let mut peers = peer_units(registry, name).await;
     peers.push(unit.clone());
-    let errors = manifest::project::check_all(&peers); // was check_remote_contracts
-
+    errors.extend(manifest::project::check_collisions(&peers));
     if !errors.is_empty() {
         return Err(diagnostics::Error::batch(errors));
     }
