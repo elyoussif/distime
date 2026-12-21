@@ -63,7 +63,13 @@ pub async fn reload_system(
         );
     }
 
-    crate::resync_recurring(name, &old_state.routes, &unit.routes, &services.scheduler).await?;
+    crate::resync_recurring(
+        name,
+        &old_state.api_routes,
+        &unit.api_routes,
+        &services.scheduler,
+    )
+    .await?;
 
     *handle.state.write().await = Arc::new(SystemState {
         routes: unit.routes,
