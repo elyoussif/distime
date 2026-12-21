@@ -577,32 +577,3 @@ fn maybe_sweep_expired(system: &System) {
             .await;
     });
 }
-
-/// Registers the pipeline's one-shot instances. On failure the user is told
-/// and the interaction stops: a half-scheduled action is a failed action.
-async fn commit_schedules(
-    system: &System,
-    core: &Core,
-    schedules: Vec<manifest::types::ScheduleRequest>,
-) -> Result<bool> {
-    if schedules.is_empty() {
-        return Ok(true);
-    }
-    if let Err(e) = crate::register_instances(
-        &system.registry,
-        &system.services.scheduler,
-        &system.services.database,
-        schedules,
-    )
-    .await
-    {
-        core.reply(json!({
-            "content": format!("Could not schedule that: {e}"),
-            "ephemeral": true,
-        }))
-        .await
-        .map_err(|e| Error::outbound(system.name.clone(), "schedule failure reply", e))?;
-        return Ok(false);
-    }
-    Ok(true)
-}
