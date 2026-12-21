@@ -819,6 +819,10 @@ async fn serve_tail(
     )
     .await?;
 
+    if *stop.borrow() {
+        return Ok(());
+    }
+
     loop {
         tokio::select! {
             changed = stop.changed() => {
