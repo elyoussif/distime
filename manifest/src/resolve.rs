@@ -66,7 +66,10 @@ fn json_files(dir: &Path, errors: &mut Vec<Error>) -> Vec<PathBuf> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
             errors.push(Error::project(
-                format!("could not read declaration directory '{}': {error}", dir.display()),
+                format!(
+                    "could not read declaration directory '{}': {error}",
+                    dir.display()
+                ),
                 "check that the directory is readable",
             ));
             return Vec::new();
@@ -102,10 +105,7 @@ fn json_files(dir: &Path, errors: &mut Vec<Error>) -> Vec<PathBuf> {
 /// Discover route names from the existing Discord declaration transforms.
 /// The returned kind is one of commands, components, modals or autocomplete;
 /// execution itself is resolved separately against DEFINE API inventory.
-fn declared_routes(
-    root: &Path,
-    errors: &mut Vec<Error>,
-) -> Vec<(String, String, String, PathBuf)> {
+fn declared_routes(root: &Path, errors: &mut Vec<Error>) -> Vec<(String, String, String, PathBuf)> {
     let systems_dir = root.join("systems");
     let entries = match std::fs::read_dir(&systems_dir) {
         Ok(entries) => entries,
@@ -138,7 +138,10 @@ fn declared_routes(
     for system_dir in system_dirs {
         let Some(system) = system_dir.file_name().and_then(|name| name.to_str()) else {
             errors.push(Error::project(
-                format!("system directory '{}' is not valid UTF-8", system_dir.display()),
+                format!(
+                    "system directory '{}' is not valid UTF-8",
+                    system_dir.display()
+                ),
                 "rename the directory using a UTF-8 system identifier",
             ));
             continue;
@@ -173,10 +176,20 @@ fn declared_routes(
             match crate::commands::transform_command(name, &file, &source, system) {
                 Ok(transformed) => {
                     declared.extend(transformed.routes.into_keys().map(|route| {
-                        (system.to_owned(), "commands".to_owned(), route, path.clone())
+                        (
+                            system.to_owned(),
+                            "commands".to_owned(),
+                            route,
+                            path.clone(),
+                        )
                     }));
                     declared.extend(transformed.autocomplete.into_keys().map(|route| {
-                        (system.to_owned(), "autocomplete".to_owned(), route, path.clone())
+                        (
+                            system.to_owned(),
+                            "autocomplete".to_owned(),
+                            route,
+                            path.clone(),
+                        )
                     }));
                 }
                 Err(error) => errors.push(error),
@@ -205,7 +218,12 @@ fn declared_routes(
             match crate::views::transform_view(name, &file, &source, system, &assets) {
                 Ok(view) => {
                     declared.extend(view.component_routes.into_keys().map(|route| {
-                        (system.to_owned(), "components".to_owned(), route, path.clone())
+                        (
+                            system.to_owned(),
+                            "components".to_owned(),
+                            route,
+                            path.clone(),
+                        )
                     }));
                     if let Some((route, _)) = view.modal_route {
                         declared.push((
