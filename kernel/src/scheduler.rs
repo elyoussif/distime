@@ -46,6 +46,15 @@ struct Entry {
     next: Instant,
 }
 
+/// Descriptive scheduler state published to the local management endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledJobSnapshot {
+    pub system: String,
+    pub job: String,
+    pub kind: &'static str,
+    pub next_due_in_seconds: u64,
+}
+
 /// Small live snapshot for `distime status`; this is descriptive state only.
 #[derive(Clone, Debug, Default)]
 pub struct SchedulerSnapshot {
@@ -55,6 +64,7 @@ pub struct SchedulerSnapshot {
     pub one_shot: usize,
     pub next_due_in_seconds: Option<u64>,
     pub last_heartbeat: Option<Instant>,
+    pub jobs: Vec<ScheduledJobSnapshot>,
 }
 
 pub type SchedulerStatus = Arc<RwLock<SchedulerSnapshot>>;
@@ -70,6 +80,25 @@ async fn publish_status(status: &SchedulerStatus, entries: &[Entry], running: bo
         .iter()
         .map(|entry| entry.next.saturating_duration_since(now).as_secs())
         .min();
+    let mut jobs: Vec<_> = entries
+        .iter()
+        .map(|entry| ScheduledJobSnapshot {
+            system: entry.system.clone(),
+            job: entry.job.clone(),
+            kind: if matches!(&entry.spec, Spec::Recurring(_)) {
+                "recurring"
+            } else {
+                "one_shot"
+            },
+            next_due_in_seconds: entry.next.saturating_duration_since(now).as_secs(),
+        })
+        .collect();
+    jobs.sort_by(|left, right| {
+        left.system
+            .cmp(&right.system)
+            .then_with(|| left.job.cmp(&right.job))
+            .then_with(|| left.kind.cmp(right.kind))
+    });
     *status.write().await = SchedulerSnapshot {
         running,
         scheduled: entries.len(),
@@ -77,6 +106,7 @@ async fn publish_status(status: &SchedulerStatus, entries: &[Entry], running: bo
         one_shot,
         next_due_in_seconds,
         last_heartbeat: Some(now),
+        jobs,
     };
 }
 
@@ -220,5 +250,72 @@ async fn fire(registry: &SystemsRegistry, entry: &Entry) -> bool {
                 "job fired but its system is gone");
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, SchedulerSnapshot, Spec, publish_status};
+    use std::{sync::Arc, time::Duration};
+    use tokio::{sync::RwLock, time::Instant};
+
+    #[tokio::test]
+    async fn published_jobs_are_sorted_and_omit_one_shot_payloads() {
+        let now = Instant::now();
+        let schedule: cron::Schedule = "0 0 0 * * * *"
+            .parse()
+            .expect("cron expression should be valid");
+        let entries = vec![
+            Entry {
+                system: "zeta".into(),
+                job: "remind".into(),
+                spec: Spec::Recurring(schedule),
+                next: now,
+            },
+            Entry {
+                system: "alpha".into(),
+                job: "cleanup".into(),
+                spec: Spec::Once {
+                    at: now,
+                    params: serde_json::json!({"private": "not part of the snapshot"}),
+                    id: Some("internal-instance".into()),
+                },
+                next: now,
+            },
+            Entry {
+                system: "alpha".into(),
+                job: "archive".into(),
+                spec: Spec::Recurring(
+                    "0 0 0 * * * *"
+                        .parse()
+                        .expect("cron expression should be valid"),
+                ),
+                next: now + Duration::from_secs(10),
+            },
+        ];
+        let status = Arc::new(RwLock::new(SchedulerSnapshot::default()));
+
+        publish_status(&status, &entries, true).await;
+
+        let snapshot = status.read().await;
+        assert_eq!(snapshot.jobs.len(), 3);
+        assert_eq!(
+            (
+                snapshot.jobs[0].system.as_str(),
+                snapshot.jobs[0].job.as_str(),
+                snapshot.jobs[0].kind
+            ),
+            ("alpha", "archive", "recurring")
+        );
+        assert_eq!(
+            (
+                snapshot.jobs[1].system.as_str(),
+                snapshot.jobs[1].job.as_str(),
+                snapshot.jobs[1].kind
+            ),
+            ("alpha", "cleanup", "one_shot")
+        );
+        assert_eq!(snapshot.jobs[2].system, "zeta");
+        assert_eq!(snapshot.jobs[0].next_due_in_seconds, 10);
     }
 }
