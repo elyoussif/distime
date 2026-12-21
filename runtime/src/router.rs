@@ -116,7 +116,7 @@ async fn route_component(
     };
 
     maybe_sweep_expired(system);
-    let Some(state) = component_state(&system.db, token).await? else {
+    let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(
             core,
             &system.name,
@@ -158,7 +158,7 @@ async fn route_component(
             return Ok(());
         }
     }
-    if !claim_click(&system.db, token).await? {
+    if !claim_click(&system.db, &system.name, token).await? {
         state_reply(core, &system.name, "This button has reached its limit.").await?;
         return Ok(());
     }
@@ -189,12 +189,12 @@ async fn route_component(
             let consume_click = outcome.verdict == Verdict::Commit;
             let response = respond_api(system, core, None, outcome, payload).await;
             if !consume_click || response.is_err() {
-                release_click(&system.db, token).await;
+                release_click(&system.db, &system.name, token).await;
             }
             response
         }
         Err(error) => {
-            release_click(&system.db, token).await;
+            release_click(&system.db, &system.name, token).await;
             Err(error)
         }
     }
@@ -227,7 +227,7 @@ async fn route_modal(
     };
 
     maybe_sweep_expired(system);
-    let Some(state) = component_state(&system.db, token).await? else {
+    let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(
             core,
             &system.name,
@@ -269,7 +269,7 @@ async fn route_modal(
             return Ok(());
         }
     }
-    if !claim_click(&system.db, token).await? {
+    if !claim_click(&system.db, &system.name, token).await? {
         state_reply(core, &system.name, "This form has reached its limit.").await?;
         return Ok(());
     }
@@ -300,12 +300,12 @@ async fn route_modal(
             let consume_click = outcome.verdict == Verdict::Commit;
             let response = respond_api(system, core, None, outcome, payload).await;
             if !consume_click || response.is_err() {
-                release_click(&system.db, token).await;
+                release_click(&system.db, &system.name, token).await;
             }
             response
         }
         Err(error) => {
-            release_click(&system.db, token).await;
+            release_click(&system.db, &system.name, token).await;
             Err(error)
         }
     }
@@ -389,13 +389,14 @@ fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String
 /// A click is consumed only by a run that completed without error. The claim
 /// is atomic (its WHERE enforces the limit); this is the compensating action,
 /// so a transient failure cannot burn a `limit: 1` button forever.
-async fn release_click(db: &Connection, token: &str) {
+async fn release_click(db: &Connection, system: &str, token: &str) {
     let result = db
         .query(
             "UPDATE component_state SET clicks -= 1 \
-             WHERE id = type::record('component_state', $tk) AND clicks > 0",
+             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0",
         )
         .bind(("tk", token.to_string()))
+        .bind(("system", system.to_string()))
         .await
         .and_then(|r| r.check());
     if let Err(e) = result {
@@ -519,10 +520,11 @@ pub fn resolved_of(payload: &Value) -> Value {
 /// The token store lookup: fresh state row, or None when the token is
 /// unknown/expired. Router-level (not pipeline-level) because clicks on
 /// dead buttons must never wake a handler.
-async fn component_state(db: &Connection, token: &str) -> Result<Option<Value>> {
+async fn component_state(db: &Connection, system: &str, token: &str) -> Result<Option<Value>> {
     let mut res = db
-        .query("SELECT * FROM component_state WHERE id = type::record('component_state', $tk) AND expires_at > time::now() LIMIT 1")
+        .query("SELECT * FROM component_state WHERE id = type::record('component_state', $tk) AND system = $system AND expires_at > time::now() LIMIT 1")
         .bind(("tk", token.to_string()))
+        .bind(("system", system.to_string()))
         .await
         .map_err(|e| Error::outbound(
             String::new(),
@@ -537,14 +539,15 @@ async fn component_state(db: &Connection, token: &str) -> Result<Option<Value>> 
 
 /// Claims one click against the state's limit. The WHERE carries the limit
 /// check, so the claim itself is the enforcement -- no read-then-write gap.
-async fn claim_click(db: &Connection, token: &str) -> Result<bool> {
+async fn claim_click(db: &Connection, system: &str, token: &str) -> Result<bool> {
     let mut res = db
         .query(
             "UPDATE component_state SET clicks += 1 \
-             WHERE id = type::record('component_state', $tk) AND (limit IS NONE OR clicks < limit) \
+             WHERE id = type::record('component_state', $tk) AND system = $system AND (limit IS NONE OR clicks < limit) \
              RETURN AFTER",
         )
         .bind(("tk", token.to_string()))
+        .bind(("system", system.to_string()))
         .await
         .map_err(|e| Error::outbound(String::new(), "component state claim", e.to_string()))?;
     let rows: Vec<Value> = res
