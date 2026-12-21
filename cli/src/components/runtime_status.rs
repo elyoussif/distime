@@ -24,11 +24,20 @@ const CONTROL_PROTOCOL: u32 = 1;
 const CONTROL_SOCKET: &str = ".distime/control.sock";
 const CONTROL_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const CONTROL_MAX_FRAME: usize = 8 * 1024;
+const CONTROL_MAX_RESPONSE: usize = 1024 * 1024;
 const CONTROL_MAX_CLIENTS: usize = 32;
 const STATUS_EVERY: Duration = Duration::from_secs(5);
 
+fn control_directory(root: &Path) -> PathBuf {
+    root.join(".distime")
+}
+
 fn lock_path() -> PathBuf {
-    PathBuf::from(".distime").join("runtime.lock")
+    control_directory(Path::new(".")).join("runtime.lock")
+}
+
+fn socket_path() -> PathBuf {
+    PathBuf::from(CONTROL_SOCKET)
 }
 
 fn now() -> String {
@@ -115,9 +124,14 @@ pub struct RuntimeControl {
 impl RuntimeControl {
     #[cfg(unix)]
     pub fn begin_boot() -> io::Result<Self> {
+        Self::begin_boot_at(Path::new("."))
+    }
+
+    #[cfg(unix)]
+    fn begin_boot_at(root: &Path) -> io::Result<Self> {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
-        let directory = PathBuf::from(".distime");
+        let directory = control_directory(root);
         match fs::symlink_metadata(&directory) {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => {
@@ -127,17 +141,29 @@ impl RuntimeControl {
                 ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&directory)?;
+                match fs::create_dir(&directory) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        let metadata = fs::symlink_metadata(&directory)?;
+                        if !metadata.file_type().is_dir() {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                ".distime must be a real directory, not a file or symbolic link",
+                            ));
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Err(error) => return Err(error),
         }
 
         // The lock is acquired before stale socket cleanup. A live Distime
         // process therefore cannot have its endpoint unlinked by a second one.
-        let lock = RuntimeLock::acquire()?;
+        let lock = RuntimeLock::acquire_at(&directory.join("runtime.lock"))?;
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
 
-        let socket_path = PathBuf::from(CONTROL_SOCKET);
+        let socket_path = root.join(CONTROL_SOCKET);
         match fs::symlink_metadata(&socket_path) {
             Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(&socket_path)?,
             Ok(_) => {
@@ -258,12 +284,18 @@ struct Response {
 /// is opened by the CLI.
 #[cfg(unix)]
 pub async fn request_status() -> io::Result<Value> {
+    request_status_at(&socket_path()).await
+}
+
+#[cfg(unix)]
+async fn request_status_at(path: &Path) -> io::Result<Value> {
     use tokio::{
-        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        io::{AsyncReadExt, AsyncWriteExt, BufReader},
         net::UnixStream,
     };
 
-    let mut stream = time::timeout(CONTROL_REQUEST_TIMEOUT, UnixStream::connect(CONTROL_SOCKET))
+    let deadline = time::Instant::now() + CONTROL_REQUEST_TIMEOUT;
+    let mut stream = time::timeout_at(deadline, UnixStream::connect(path))
         .await
         .map_err(|_| {
             io::Error::new(
@@ -278,24 +310,42 @@ pub async fn request_status() -> io::Result<Value> {
         command: "status".into(),
     })
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    stream.write_all(&request).await?;
-    stream.write_all(b"\n").await?;
+    time::timeout_at(deadline, async {
+        stream.write_all(&request).await?;
+        stream.write_all(b"\\n").await
+    })
+    .await
+    .map_err(|_| {
+        io::Error::new(io::ErrorKind::TimedOut, "runtime management request timed out")
+    })??;
 
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    time::timeout(CONTROL_REQUEST_TIMEOUT, reader.read_line(&mut line))
-        .await
-        .map_err(|_| {
-            io::Error::new(io::ErrorKind::TimedOut, "runtime status response timed out")
-        })??;
-    if line.is_empty() {
+    let mut frame = Vec::with_capacity(512);
+    loop {
+        let byte = time::timeout_at(deadline, reader.read_u8())
+            .await
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, "runtime status response timed out")
+            })??;
+        if byte == b'\\n' {
+            break;
+        }
+        if frame.len() >= CONTROL_MAX_RESPONSE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "runtime status response exceeds the frame limit",
+            ));
+        }
+        frame.push(byte);
+    }
+    if frame.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "runtime closed the management connection without a response",
         ));
     }
 
-    let response: Response = serde_json::from_str(&line)
+    let response: Response = serde_json::from_slice(&frame)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if response.protocol != CONTROL_PROTOCOL || response.request_id != 1 {
         return Err(io::Error::new(
@@ -432,8 +482,26 @@ async fn serve_connection(
 
     let mut body = serde_json::to_vec(&response)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    body.push(b'\n');
-    stream.get_mut().write_all(&body).await?;
+    if body.len() > CONTROL_MAX_RESPONSE {
+        let oversized = Response {
+            protocol: CONTROL_PROTOCOL,
+            request_id: 0,
+            ok: false,
+            data: None,
+            error: Some("runtime status snapshot exceeds the response frame limit".into()),
+        };
+        body = serde_json::to_vec(&oversized)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    }
+    body.push(b'\\n');
+    time::timeout(CONTROL_REQUEST_TIMEOUT, stream.get_mut().write_all(&body))
+        .await
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "management response write timed out",
+            )
+        })??;
     stream.get_mut().shutdown().await
 }
 
@@ -554,6 +622,131 @@ mod tests {
         path::PathBuf,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[cfg(unix)]
+    fn temp_project() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "distime-control-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).expect("temporary project directory should be created");
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn control_endpoint_reports_boot_state_and_releases_resources_on_shutdown() {
+        let root = temp_project();
+        let directory = root.join(".distime");
+        let socket = directory.join("control.sock");
+        let lock = directory.join("runtime.lock");
+
+        let control = super::RuntimeControl::begin_boot_at(&root)
+            .expect("runtime control should bind in a fresh project");
+        assert!(super::lock_is_held_at(&lock).expect("runtime lock should be inspectable"));
+
+        let snapshot = super::request_status_at(&socket)
+            .await
+            .expect("boot snapshot should be served");
+        assert_eq!(snapshot["phase"], "booting");
+        assert_eq!(snapshot["pid"], std::process::id());
+
+        control.shutdown().await;
+
+        assert!(!socket.exists(), "shutdown should remove the socket path");
+        assert!(
+            !super::lock_is_held_at(&lock).expect("released lock should be inspectable"),
+            "shutdown should release project ownership"
+        );
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_second_runtime_cannot_unlink_the_live_control_socket() {
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+
+        let control = super::RuntimeControl::begin_boot_at(&root)
+            .expect("first runtime should start");
+        let second = super::RuntimeControl::begin_boot_at(&root);
+        assert_eq!(
+            second.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+
+        let snapshot = super::request_status_at(&socket)
+            .await
+            .expect("first runtime socket should remain available");
+        assert_eq!(snapshot["phase"], "booting");
+
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn control_server_rejects_unknown_commands_and_protocol_versions() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::UnixStream,
+        };
+
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+        let control = super::RuntimeControl::begin_boot_at(&root)
+            .expect("runtime control should start");
+
+        for (protocol, command, request_id, expected_error) in [
+            (
+                super::CONTROL_PROTOCOL,
+                "restart",
+                41,
+                "unknown management command",
+            ),
+            (
+                super::CONTROL_PROTOCOL + 1,
+                "status",
+                42,
+                "unsupported management protocol",
+            ),
+        ] {
+            let mut stream = UnixStream::connect(&socket)
+                .await
+                .expect("client should connect");
+            let request = serde_json::json!({
+                "protocol": protocol,
+                "request_id": request_id,
+                "command": command
+            });
+            let mut frame = serde_json::to_vec(&request).expect("request should serialize");
+            frame.push(b'\\n');
+            stream.write_all(&frame).await.expect("request should be sent");
+            let mut response = Vec::new();
+            stream
+                .read_to_end(&mut response)
+                .await
+                .expect("response should be readable");
+            let response: super::Response =
+                serde_json::from_slice(&response).expect("response should be valid JSON");
+            assert_eq!(response.request_id, request_id);
+            assert!(!response.ok);
+            assert!(
+                response
+                    .error
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(expected_error)
+            );
+        }
+
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
 
     #[test]
     fn runtime_lock_excludes_a_second_owner_and_releases_on_drop() {
