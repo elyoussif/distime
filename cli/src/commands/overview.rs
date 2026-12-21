@@ -4,10 +4,8 @@ use crate::components::ui;
 
 pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
     let (mut units, mut errors) = project::inspect(std::path::Path::new("systems"));
-    errors.extend(project::resolve(&mut units).await);
-    errors.extend(project::check_all(&units));
-
-    let warnings = project::unused_functions(&units);
+    errors.extend(project::resolve_apis(&mut units, std::path::Path::new(".")).await);
+    errors.extend(project::check_collisions(&units));
     let shown: Vec<&project::SystemUnit> = match system {
         Some(name) => units.iter().filter(|u| u.name == name).collect(),
         None => units.iter().collect(),
@@ -40,9 +38,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
         0
     };
     for unit in &shown {
-        for route in &unit.routes.events {
-            bits |= intents::event_intents(&route.name).unwrap_or(0);
-        }
+        bits |= unit.api_routes.intents;
     }
     let privileged: Vec<&str> = intents::PRIVILEGED
         .iter()
@@ -52,11 +48,11 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
 
     let recurring: usize = shown
         .iter()
-        .map(|u| u.routes.jobs.values().filter(|j| j.schedule.is_some()).count())
+        .map(|unit| unit.api_routes.jobs.values().filter(|job| job.cron.is_some()).count())
         .sum();
-    let templates: usize = shown
+    let one_shot_templates: usize = shown
         .iter()
-        .map(|u| u.routes.jobs.values().filter(|j| j.schedule.is_none()).count())
+        .map(|unit| unit.api_routes.jobs.values().filter(|job| job.cron.is_none()).count())
         .sum();
 
     // Identifiers are a project-wide routing namespace. Overview is the
@@ -80,9 +76,14 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
                 "commands": u.commands.len(),
                 "command_routes": u.routes.commands.len(),
                 "views": u.routes.views.len(),
-                "functions": u.functions.len(),
-                "events": u.routes.events.len(),
-                "jobs": u.routes.jobs.len(),
+                "api_routes": u.api_routes.commands.len()
+                    + u.api_routes.components.len()
+                    + u.api_routes.modals.len()
+                    + u.api_routes.autocomplete.len()
+                    + u.api_routes.events.len()
+                    + u.api_routes.jobs.len(),
+                "events": u.api_routes.events.len(),
+                "jobs": u.api_routes.jobs.len(),
                 "components": u.routes.components.len(),
                 "modals": u.routes.modals.len(),
                 "autocomplete": u.routes.autocomplete.len(),
@@ -95,7 +96,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
                 "id": id, "system": owner, "kind": kind,
             })).collect::<Vec<_>>(),
             "recurring_jobs": recurring,
-            "job_templates": templates,
+            "one_shot_templates": one_shot_templates,
             "configuration": {
                 "guild_id": cfg.guild_id,
                 "database": cfg.database.as_deref().unwrap_or("data"),
@@ -111,7 +112,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
                 },
             },
             "errors": errors.iter().map(|e| e.to_string()).collect::<Vec<_>>(),
-            "warnings": warnings,
+
         });
         println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
         return Ok(());
@@ -128,9 +129,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
         "System".to_owned(),
         "Commands".to_owned(),
         "Views".to_owned(),
-        "Functions".to_owned(),
         "Events".to_owned(),
-        "Jobs".to_owned(),
         "Assets".to_owned(),
         "IDs".to_owned(),
     ]];
@@ -139,9 +138,15 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
             unit.name.clone(),
             unit.commands.len().to_string(),
             unit.routes.views.len().to_string(),
-            unit.functions.len().to_string(),
-            unit.routes.events.len().to_string(),
-            unit.routes.jobs.len().to_string(),
+            (unit.api_routes.commands.len()
+                + unit.api_routes.components.len()
+                + unit.api_routes.modals.len()
+                + unit.api_routes.autocomplete.len()
+                + unit.api_routes.events.len()
+                + unit.api_routes.jobs.len())
+                .to_string(),
+            unit.api_routes.events.len().to_string(),
+            unit.api_routes.jobs.len().to_string(),
             unit.assets.len().to_string(),
             (unit.routes.components.len() + unit.routes.modals.len()).to_string(),
         ]);
@@ -169,7 +174,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
     ui::fields(&[
         ("intents", &format!("{bits:#x}")),
         ("recurring jobs", &recurring.to_string()),
-        ("one-shot templates", &templates.to_string()),
+        ("one-shot templates", &one_shot_templates.to_string()),
     ]);
     for name in &privileged {
         ui::callout(
@@ -204,9 +209,6 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
         for error in &errors {
             ui::note(&error.to_string());
         }
-    }
-    for (owner, function) in &warnings {
-        ui::callout("warning", &format!("Function '{function}' in system '{owner}' is not referenced by a route."));
     }
 
     ui::blank();
