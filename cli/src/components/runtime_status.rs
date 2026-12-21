@@ -870,9 +870,25 @@ async fn serve_tail(
                 .await?;
             }
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                // Recover from the bounded history ring before declaring a gap.
-                for entry in logs
-                    .snapshot(500)
+                // Recover from the bounded history ring, but be explicit about
+                // any prefix that has already been evicted from that ring.
+                let history = logs.snapshot(500);
+                if let Some(first) = history.first()
+                    && first.sequence > last_sequence.saturating_add(1)
+                {
+                    send_tail_frame(
+                        stream,
+                        request_id,
+                        json!({
+                            "kind": "gap",
+                            "dropped": first.sequence - last_sequence - 1,
+                        }),
+                    )
+                    .await?;
+                    last_sequence = first.sequence - 1;
+                }
+
+                for entry in history
                     .into_iter()
                     .filter(|entry| entry.sequence > last_sequence)
                 {
@@ -895,7 +911,6 @@ async fn serve_tail(
                     )
                     .await?;
                 }
-
             }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
             }
@@ -1312,7 +1327,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn tail_stream_recovers_broadcast_lag_from_the_bounded_history_ring() {
+    async fn tail_stream_reports_eviction_and_replays_retained_history_after_lag() {
         use super::super::log::LogBuffer;
 
         let root = temp_project();
@@ -1324,14 +1339,23 @@ mod tests {
             .await
             .expect("tail connection should open");
 
-        // Deliberately exceed the 256-entry broadcast channel without reading
-        // from the client. The server must replay from its larger history ring.
-        for index in 0..300 {
+        // Overflow both the 256-entry broadcast channel and the 500-entry
+        // retained ring so the server must report an unrecoverable prefix.
+        for index in 0..600 {
             logs.push_line(format!("burst {index}"));
         }
 
-        let mut sequences = Vec::with_capacity(300);
-        for _ in 0..300 {
+        let gap = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tail.next(),
+        )
+        .await
+        .expect("eviction gap should arrive")
+        .expect("gap event should be valid");
+        assert!(matches!(gap, Some(super::TailEvent::Gap { dropped: 100 })));
+
+        let mut sequences = Vec::with_capacity(500);
+        for _ in 0..500 {
             let event = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 tail.next(),
@@ -1342,15 +1366,15 @@ mod tests {
             match event {
                 Some(super::TailEvent::Entry(entry)) => sequences.push(entry.sequence),
                 Some(super::TailEvent::Gap { dropped }) => {
-                    panic!("bounded history should recover this burst; lost {dropped} entries");
+                    panic!("unexpected second log gap of {dropped} entries");
                 }
-                None => panic!("tail stream closed before the burst was replayed"),
+                None => panic!("tail stream closed before retained history was replayed"),
             }
         }
 
-        assert_eq!(sequences.len(), 300);
-        assert_eq!(sequences.first(), Some(&1));
-        assert_eq!(sequences.last(), Some(&300));
+        assert_eq!(sequences.len(), 500);
+        assert_eq!(sequences.first(), Some(&101));
+        assert_eq!(sequences.last(), Some(&600));
         drop(tail);
         control.shutdown().await;
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
