@@ -1,5 +1,5 @@
 use diagnostics::Result;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{commands::status, components::ui};
 
