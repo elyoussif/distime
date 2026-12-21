@@ -1,7 +1,7 @@
 //! The API resolver: declarations + database inventory → one route table.
 //! This is the symbol table every other subsystem reads.
 
-use crate::types::{Defer, ParamSchema};
+use crate::types::{CooldownDef, Defer, ParamSchema};
 use database::{Connection, apis::ApiRef};
 use diagnostics::{Error, Result};
 use serde_json::{Map, Value};
@@ -13,6 +13,7 @@ use std::{
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     pub defer: Option<Defer>,
+    pub cooldown: Option<CooldownDef>,
     pub owner_only: bool,
     pub limit: Option<u64>,
     pub ttl_secs: Option<i64>,
@@ -80,10 +81,11 @@ impl RouteTable {
             .filter(|(_, route)| route.system == system)
             .map(|(name, route)| (name.clone(), route.clone()))
             .collect();
+        let api_prefix = format!("/{system}/");
         let autocomplete = self
             .autocomplete
             .iter()
-            .filter(|(name, _)| name.starts_with(&format!("/{system}/")))
+            .filter(|(_, api)| api.starts_with(&api_prefix))
             .map(|(name, api)| (name.clone(), api.clone()))
             .collect();
         let events: Vec<_> = self
@@ -437,6 +439,18 @@ fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
         Some(_) => return Err("defer must be a string".into()),
     };
 
+    let cooldown = match object.get("cooldown") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let parsed: CooldownDef = serde_json::from_value(value.clone())
+                .map_err(|error| format!("cooldown must be an object with mode and positive time: {error}"))?;
+            if parsed.time == 0 {
+                return Err("cooldown time must be positive".into());
+            }
+            Some(parsed)
+        }
+    };
+
     let owner_only = match object.get("owner_only") {
         None => false,
         Some(Value::Bool(value)) => *value,
@@ -476,6 +490,7 @@ fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
 
     Ok(Policy {
         defer,
+        cooldown,
         owner_only,
         limit,
         ttl_secs,
