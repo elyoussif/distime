@@ -110,7 +110,7 @@ where
 }
 
 const LOG_CAPACITY: usize = 500;
-const LOG_BYTES: usize = 256 * 1024;
+const LOG_BYTES: usize = 128 * 1024;
 const LOG_BROADCAST_CAPACITY: usize = 256;
 const MAX_LOG_LINE_BYTES: usize = 32 * 1024;
 
@@ -370,9 +370,9 @@ mod buffer_tests {
 
         let entries = buffer.snapshot(super::LOG_CAPACITY);
         let retained_bytes: usize = entries.iter().map(|entry| entry.line.len()).sum();
-        assert_eq!(entries.len(), 8);
+        assert_eq!(entries.len(), 4);
         assert!(retained_bytes <= super::LOG_BYTES);
-        assert_eq!(entries.first().map(|entry| entry.sequence), Some(3));
+        assert_eq!(entries.first().map(|entry| entry.sequence), Some(7));
         assert_eq!(entries.last().map(|entry| entry.sequence), Some(10));
     }
 }
