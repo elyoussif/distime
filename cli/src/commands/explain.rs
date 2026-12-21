@@ -27,7 +27,12 @@ pub const COMMANDS: &[Cmd] = &[
 The runtime acquires an OS-level project lock before opening the database and holds it for its lifetime. Database maintenance commands acquire the same lock for their complete operation. The lock coordinates Distime processes on filesystems that support advisory locking; it does not coordinate with external programs that ignore it.
 
 Use `--json` for a machine-readable snapshot. Use `--watch` to refresh every two seconds until Ctrl-C. Combining `--json --watch` emits newline-delimited JSON, with one compact snapshot per line. A snapshot older than fifteen seconds is reported as stale and degrades health; a fresh process snapshot alone is not enough to call the bot healthy: the Gateway must be ready, and the snapshot must not show dropped work or a stale scheduler."##,
-        examples: &["distime status", "distime status --json", "distime status --watch", "distime status --watch --json"],
+        examples: &[
+            "distime status",
+            "distime status --json",
+            "distime status --watch",
+            "distime status --watch --json",
+        ],
         related: &["run", "doctor", "jobs list", "db status"],
     },
     Cmd {
@@ -53,7 +58,16 @@ The command requires a live management snapshot. It does not open the database, 
 `distime db backup <directory>` exports every namespace database into a portable SurrealQL backup with a manifest, including scopes whose source system directory has been removed. `distime db restore <backup> --into <new-directory>` restores into a destination that does not already exist and refuses to overwrite the currently configured store. Inspect the result before switching the project with `distime set database <path>`.
 
 Stop the bot before `db status`, `migrations`, `schema`, `migrate`, or `backup`, which open the configured embedded store; these commands hold an exclusive project lock and refuse to proceed while `distime run` owns it. The lock is advisory at the operating-system level, so external programs that ignore `.distime/runtime.lock` can still access the store; stop the bot first. `restore` only creates a separate destination, so it does not read or replace the active store; do not switch to that destination until the bot is stopped. Backups use SurrealDB's portable export format, not raw engine-file copies."##,
-        examples: &["distime db", "distime db status", "distime db migrations economy", "distime db migrate", "distime db migrate economy --apply --yes", "distime db schema economy", "distime db backup backups/before-migration", "distime db restore backups/before-migration --into data-restored"],
+        examples: &[
+            "distime db",
+            "distime db status",
+            "distime db migrations economy",
+            "distime db migrate",
+            "distime db migrate economy --apply --yes",
+            "distime db schema economy",
+            "distime db backup backups/before-migration",
+            "distime db restore backups/before-migration --into data-restored",
+        ],
         related: &["status", "run", "doctor", "set"],
     },
     Cmd {
@@ -109,7 +123,13 @@ Common settings include `message_content`, `database`, `guild_id`, `app_id`, `co
 
 The terminal theme uses `theme.mode` (`dark` or `light`) and semantic roles such as `theme.accent`, `theme.value`, and `theme.fail`. Role values accept the shared color tokens: a family name, `family.step`, `family.dark.step`, `family.light.step`, or `#RRGGBB`. Browse the available scales with `distime colors`."##,
 
-        examples: &["distime set database data", "distime set message_content true", "distime set color auto", "distime set theme.accent violet.11", "distime set theme.mode dark"],
+        examples: &[
+            "distime set database data",
+            "distime set message_content true",
+            "distime set color auto",
+            "distime set theme.accent violet.11",
+            "distime set theme.mode dark",
+        ],
         related: &["login", "overview", "doctor", "colors"],
     },
     Cmd {
@@ -123,7 +143,11 @@ Use a family name for its solid step 9, `family.step` for a particular step, or 
 
 This command is a reference and preview tool; it does not change the active theme. Use `distime set theme.mode` and `distime set theme.<role>` to configure the terminal."##,
 
-        examples: &["distime colors", "distime colors violet", "distime colors --json"],
+        examples: &[
+            "distime colors",
+            "distime colors violet",
+            "distime colors --json",
+        ],
         related: &["set", "spec view", "overview"],
     },
     Cmd {
@@ -135,7 +159,11 @@ This command is a reference and preview tool; it does not change the active them
 
 The command catalog is shared with the bare `distime` overview and the CLI search index, so the displayed command names and summaries come from one source. Add `--json` to retrieve the structured documentation instead of terminal formatting."##,
 
-        examples: &["distime explain run", "distime explain set", "distime explain spec --json"],
+        examples: &[
+            "distime explain run",
+            "distime explain set",
+            "distime explain spec --json",
+        ],
         related: &["spec", "guide", "search"],
     },
     Cmd {
@@ -149,7 +177,11 @@ Each manifest topic documents its purpose, runtime behavior, constraints, accept
 
 Use `distime spec ctx <kind>` for the context shape supplied to a route, and `distime spec returns` for pipeline control behavior. Add `--json` to retrieve the structured definition."##,
 
-        examples: &["distime spec command", "distime spec ctx component", "distime spec returns"],
+        examples: &[
+            "distime spec command",
+            "distime spec ctx component",
+            "distime spec returns",
+        ],
         related: &["guide", "search", "lint"],
     },
     Cmd {
@@ -175,7 +207,11 @@ Choose a domain (`guide`, `spec`, `cli`, or `project`) to narrow the search. Pro
 
 Use search to discover the right reference page or locate where a route, function, or setting is described."##,
 
-        examples: &["distime search finally", "distime search spec component", "distime search project ticket"],
+        examples: &[
+            "distime search finally",
+            "distime search spec component",
+            "distime search project ticket",
+        ],
         related: &["guide", "spec", "explain"],
     },
     Cmd {
@@ -189,7 +225,11 @@ Pass a system name to focus the report. The overview is a static project inspect
 
 The human-readable report is designed to be useful when debugging or asking for help. Add `--json` for a redacted machine-readable summary; the bot token is represented only as a configured/not-configured state."##,
 
-        examples: &["distime overview", "distime overview moderation", "distime overview --json"],
+        examples: &[
+            "distime overview",
+            "distime overview moderation",
+            "distime overview --json",
+        ],
         related: &["lint", "doctor", "graph", "disasm"],
     },
     Cmd {
@@ -203,7 +243,11 @@ Inspect command payloads to understand the Discord registration body, or inspect
 
 Use it when a declaration looks correct but you want to verify what Distime actually understood. Add `--json` for machine-readable output."##,
 
-        examples: &["distime disasm", "distime disasm moderation", "distime disasm moderation/command/warn"],
+        examples: &[
+            "distime disasm",
+            "distime disasm moderation",
+            "distime disasm moderation/command/warn",
+        ],
         related: &["overview", "trace", "lint"],
     },
     Cmd {
@@ -273,7 +317,10 @@ Trace runs the pipeline engine, not the full interaction router: it does not app
 
 Pass a test case file as the fixture to reproduce the route with controlled input. Add `--json` when another tool needs the trace events."##,
 
-        examples: &["distime trace moderation/command/warn", "distime trace moderation/command/warn systems/moderation/tests/commands/warn.json"],
+        examples: &[
+            "distime trace moderation/command/warn",
+            "distime trace moderation/command/warn systems/moderation/tests/commands/warn.json",
+        ],
         related: &["test", "disasm", "lint"],
     },
     Cmd {
@@ -337,7 +384,9 @@ pub fn surface() {
         "info",
         "Run `distime explain <command>` for purpose, usage, examples, behavior, and related commands.",
     );
-    ui::note("Language reference: `distime spec` · Narrative guide: `distime guide` · Search: `distime search`");
+    ui::note(
+        "Language reference: `distime spec` · Narrative guide: `distime guide` · Search: `distime search`",
+    );
     ui::note(&format!("Distime {}", env!("CARGO_PKG_VERSION")));
 }
 
@@ -371,7 +420,10 @@ pub fn one(name: &str, json: bool) -> Result<()> {
             "examples": c.examples,
             "related": c.related,
         });
-        println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -402,10 +454,19 @@ pub fn one(name: &str, json: bool) -> Result<()> {
 
     if !c.related.is_empty() {
         ui::section("related commands and topics");
-        ui::prose(&c.related.iter().map(|v| format!("`distime {v}`")).collect::<Vec<_>>().join("  ·  "));
+        ui::prose(
+            &c.related
+                .iter()
+                .map(|v| format!("`distime {v}`"))
+                .collect::<Vec<_>>()
+                .join("  ·  "),
+        );
     }
 
     ui::blank();
-    ui::callout("info", "Use `distime explain <command> --json` to consume this documentation from scripts and tooling.");
+    ui::callout(
+        "info",
+        "Use `distime explain <command> --json` to consume this documentation from scripts and tooling.",
+    );
     Ok(())
 }
