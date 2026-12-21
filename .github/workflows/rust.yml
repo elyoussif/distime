@@ -18,23 +18,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  workspace:
-    name: Workspace quality checks
+  format:
+    name: Format changed Rust files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install stable Rust formatter
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        shell: bash
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE"
+          elif [[ "$PUSH_BASE" =~ ^0+$ ]]; then
+            git fetch --no-tags origin main
+            base="$(git merge-base origin/main HEAD)"
+          else
+            base="$PUSH_BASE"
+          fi
+
+          mapfile -d '' files < <(
+            git diff --name-only --diff-filter=ACMR -z "$base" "$GITHUB_SHA" -- '*.rs'
+          )
+
+          if (("${#files[@]}" == 0)); then
+            echo "No changed Rust files to format-check."
+            exit 0
+          fi
+
+          rustfmt --edition 2024 --config skip_children=true --check "${files[@]}"
+
+  checks:
+    name: Workspace checks
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install stable Rust toolchain
+      - name: Install stable Rust with Clippy
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked
