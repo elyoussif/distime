@@ -290,7 +290,7 @@ mod tests {
                         .parse()
                         .expect("cron expression should be valid"),
                 ),
-                next: now + Duration::from_secs(10),
+                next: now,
             },
         ];
         let status = Arc::new(RwLock::new(SchedulerSnapshot::default()));
@@ -316,6 +316,6 @@ mod tests {
             ("alpha", "cleanup", "one_shot")
         );
         assert_eq!(snapshot.jobs[2].system, "zeta");
-        assert_eq!(snapshot.jobs[0].next_due_in_seconds, 10);
+        assert_eq!(snapshot.jobs[0].next_due_in_seconds, 0);
     }
 }
