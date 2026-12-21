@@ -1,7 +1,10 @@
 use database::Connection;
 use diagnostics::{Error, Result};
 use discord::interaction::Core;
-use kernel::outcome::run_pipeline_traced;
+use kernel::{
+    outcome::{Outcome, Response, Verdict},
+    registry::Lane,
+};
 use manifest::{params::bind_declared_params, types::CooldownMode};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -11,357 +14,380 @@ use tokio::{
     time::{Duration, Instant},
 };
 
-use crate::{outbound::respond_pipeline, system::System};
+use crate::{outbound::respond_api, system::System};
 
 #[tracing::instrument(skip_all, fields(system = %system.name))]
 pub async fn route(system: &System, payload: &Value) -> Result<()> {
     let interaction_type = payload["type"].as_i64().unwrap_or(0);
-    let data_json = &payload["data"];
+    let data = &payload["data"];
     let core = Core::new(system.services.client.clone(), payload)
-        .map_err(|e| Error::outbound(system.name.clone(), "interaction construction", e))?;
+        .map_err(|error| Error::outbound(system.name.clone(), "interaction construction", error))?;
 
     match interaction_type {
-        // ── APPLICATION_COMMAND ─────────────────────────────────────
-        2 => {
-            let (path, resolved_options) = resolve_command_path(data_json);
-            let route = system.state.routes.commands.get(&path).ok_or_else(|| {
-                Error::outbound(
-                    system.name.clone(),
-                    "command routing",
-                    format!("no handler registered for command '{path}'"),
-                )
-            })?;
+        2 => route_command(system, &core, payload, data).await,
+        3 => route_component(system, &core, payload, data).await,
+        4 => route_autocomplete(system, &core, payload, data).await,
+        5 => route_modal(system, &core, payload, data).await,
+        _ => Ok(()),
+    }
+}
 
-            // ── Cooldown gate ───────────────────────────────────────
-            if let Some(cd) = route.cooldown {
-                let key = cooldown_key(&system.name, &path, cd.mode, payload);
-                if let Some(remaining) =
-                    check_cooldown(&system.cooldowns, &key, cd.duration()).await
-                {
-                    let secs = remaining.as_secs();
-                    core.reply(json!({
-                        "content": format!("Slow down — try again in {secs}s."),
-                        "ephemeral": true,
-                    }))
-                    .await
-                    .map_err(|e| Error::outbound(system.name.clone(), "cooldown reply", e))?;
-                    return Ok(());
-                }
-            }
+async fn route_command(
+    system: &System,
+    core: &Core,
+    payload: &Value,
+    data: &Value,
+) -> Result<()> {
+    let (path, resolved_options) = resolve_command_path(data);
+    let route = system.state.api_routes.commands.get(&path).ok_or_else(|| {
+        Error::outbound(
+            system.name.clone(),
+            "command routing",
+            format!("no API route registered for command '{path}'"),
+        )
+    })?;
 
-            let (options_map, _) = convert_options_json(&resolved_options);
-            core.apply_defer(&system.name, route.defer).await?;
-            let base_ctx = json!({
-                "kind": "command",
-                "user_id": payload.pointer("/member/user/id")
-                    .or_else(|| payload.pointer("/user/id")),
-                "guild_id": payload.get("guild_id"),
-                "channel_id": payload.get("channel_id"),
-                "options": Value::Object(options_map.clone()),
-                "resolved": resolved_of(payload),
-            });
-            let mut outcome = run_pipeline_traced(
+    if let Some(cooldown) = route.policy.cooldown {
+        let key = cooldown_key(&system.name, &path, cooldown.mode, payload);
+        if let Some(remaining) =
+            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        {
+            let seconds = remaining.as_secs();
+            core.reply(json!({
+                "content": format!("Slow down — try again in {seconds}s."),
+                "ephemeral": true,
+            }))
+            .await
+            .map_err(|error| Error::outbound(system.name.clone(), "cooldown reply", error))?;
+            return Ok(());
+        }
+    }
+
+    let (options, _) = convert_options_json(&resolved_options);
+    core.apply_defer(&system.name, route.policy.defer).await?;
+    let context = json!({
+        "kind": "command",
+        "user_id": payload.pointer("/member/user/id")
+            .or_else(|| payload.pointer("/user/id")),
+        "guild_id": payload.get("guild_id"),
+        "channel_id": payload.get("channel_id"),
+        "options": Value::Object(options),
+        "resolved": resolved_of(payload),
+    });
+
+    let outcome = match route.api.as_deref() {
+        Some(api) => invoke_api(system, Lane::Interaction, api, &context, payload).await?,
+        // A render-only command is a first-class declaration: no DB request
+        // is invented merely to supply empty view rows.
+        None => Outcome {
+            status: 200,
+            verdict: Verdict::Commit,
+            response: Response::Data(json!([{}])),
+            request_id: None,
+        },
+    };
+    respond_api(system, core, route.render.as_deref(), outcome, payload).await
+}
+
+async fn route_component(
+    system: &System,
+    core: &Core,
+    payload: &Value,
+    data: &Value,
+) -> Result<()> {
+    let custom_id = data["custom_id"].as_str().unwrap_or_default();
+    let Some((id, token)) = custom_id.split_once(':') else {
+        state_reply(
+            core,
+            &system.name,
+            "This button is from an older version — re-run the command.",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(route) = system.state.api_routes.components.get(id) else {
+        state_reply(
+            core,
+            &system.name,
+            "This button is from an older version — re-run the command.",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    maybe_sweep_expired(system);
+    let Some(state) = component_state(&system.db, token).await? else {
+        state_reply(
+            core,
+            &system.name,
+            "This button has expired — re-run the command.",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    if let Some(cooldown) = route.policy.cooldown {
+        let key = cooldown_key(&system.name, id, cooldown.mode, payload);
+        if let Some(remaining) =
+            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        {
+            let seconds = remaining.as_secs();
+            core.reply(json!({
+                "content": format!("Slow down — try again in {seconds}s."),
+                "ephemeral": true,
+            }))
+            .await
+            .map_err(|error| Error::outbound(system.name.clone(), "cooldown reply", error))?;
+            return Ok(());
+        }
+    }
+
+    if state.get("owner_only").and_then(Value::as_bool) == Some(true) {
+        let clicker = user_id_of(payload).unwrap_or_default();
+        let owner = state
+            .get("owner")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if clicker != owner {
+            state_reply(
+                core,
                 &system.name,
-                "command",
-                &route.steps,
-                &base_ctx,
-                payload,
-                &options_map,
-                &system.db,
-                &system.registry,
-                None,
+                "Only the person who started this can use it.",
             )
             .await?;
-            let schedules = std::mem::take(&mut outcome.schedules);
-            if !commit_schedules(system, &core, schedules).await? {
-                return Ok(());
-            }
-            respond_pipeline(system, &core, route.render.as_deref(), outcome, payload).await?;
+            return Ok(());
         }
-
-        // ── MESSAGE_COMPONENT ───────────────────────────────────────
-        3 => {
-            let custom_id = data_json["custom_id"].as_str().unwrap_or_default();
-            let Some((id, token)) = custom_id.split_once(':') else {
-                // A bare id predates the token store -- its state was never
-                // server-side, so there is nothing to trust.
-                state_reply(
-                    &core,
-                    &system.name,
-                    "This button is from an older version — re-run the command.",
-                )
-                .await?;
-                return Ok(());
-            };
-            if let Some(route) = match_custom_id(&system.state.routes.components, id) {
-                maybe_sweep_expired(system);
-                // Cooldown gate for components (unchanged)
-                let Some(state) = component_state(&system.db, token).await? else {
-                    state_reply(
-                        &core,
-                        &system.name,
-                        "This button has expired — re-run the command.",
-                    )
-                    .await?;
-                    return Ok(());
-                };
-
-                if let Some(cd) = route.cooldown {
-                    let key = cooldown_key(&system.name, id, cd.mode, payload);
-                    if let Some(remaining) =
-                        check_cooldown(&system.cooldowns, &key, cd.duration()).await
-                    {
-                        let secs = remaining.as_secs();
-                        core.reply(json!({
-                            "content": format!("Slow down — try again in {secs}s."),
-                            "ephemeral": true,
-                        }))
-                        .await
-                        .map_err(|e| Error::outbound(system.name.clone(), "cooldown reply", e))?;
-                        return Ok(());
-                    }
-                }
-
-                if state.get("owner_only").and_then(Value::as_bool) == Some(true) {
-                    let clicker = user_id_of(payload).unwrap_or_default();
-                    let owner = state
-                        .get("owner")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if clicker != owner {
-                        state_reply(
-                            &core,
-                            &system.name,
-                            "Only the person who started this can use it.",
-                        )
-                        .await?;
-                        return Ok(());
-                    }
-                }
-                if !claim_click(&system.db, token).await? {
-                    state_reply(&core, &system.name, "This button has reached its limit.").await?;
-                    return Ok(());
-                }
-                // Everything past the claim runs in one block so ANY failure
-                // gives the click back.
-                let ran: Result<bool> = async {
-                    let stored = state.get("params").cloned().unwrap_or(json!({}));
-                    let params = bind_declared_params(&system.name, &route.params, &stored)?;
-                    core.apply_defer(&system.name, route.defer).await?;
-                    let base_ctx = json!({
-                        "kind": "component",
-                        "user_id": payload.pointer("/member/user/id")
-                            .or_else(|| payload.pointer("/user/id")),
-                        "guild_id": payload.get("guild_id"),
-                        "channel_id": payload.get("channel_id"),
-                        "params": params,
-                        "resolved": resolved_of(payload),
-                        "values": data_json.get("values").cloned().unwrap_or_else(|| json!([])),
-                    });
-                    let mut outcome = run_pipeline_traced(
-                        &system.name,
-                        "component",
-                        &route.steps,
-                        &base_ctx,
-                        payload,
-                        &Map::new(),
-                        &system.db,
-                        &system.registry,
-                        None,
-                    )
-                    .await?;
-                    if outcome.error.is_some() {
-                        respond_pipeline(system, &core, None, outcome, payload).await?;
-                        return Ok(false);
-                    }
-                    let schedules = std::mem::take(&mut outcome.schedules);
-                    if !commit_schedules(system, &core, schedules).await? {
-                        return Ok(false);
-                    }
-                    respond_pipeline(system, &core, None, outcome, payload).await?;
-                    Ok(true)
-                }
-                .await;
-
-                if !matches!(ran, Ok(true)) {
-                    release_click(&system.db, token).await;
-                }
-                let _ = ran?;
-            } else {
-                state_reply(
-                    &core,
-                    &system.name,
-                    "This button is from an older version — re-run the command.",
-                )
-                .await?;
-            }
-        }
-
-        // ── APPLICATION_COMMAND_AUTOCOMPLETE ────────────────────────
-        4 => {
-            // No cooldown on autocomplete — it fires on every keystroke
-            let (path, resolved_options) = resolve_command_path(data_json);
-            let (_, focused_name) = convert_options_json(&resolved_options);
-            if let Some(focused_name) = focused_name {
-                let option_path = format!("{path}/{focused_name}");
-                if let Some(ac) = system.state.routes.autocomplete.get(&option_path) {
-                    let input = autocomplete_input(&resolved_options, &focused_name);
-                    let choices = match tokio::time::timeout(
-                        Duration::from_millis(2500),
-                        crate::autocomplete::run_autocomplete(
-                            &system.name,
-                            &system.db,
-                            &ac.handler,
-                            payload,
-                            &input,
-                        ),
-                    )
-                    .await
-                    {
-                        Ok(result) => result?,
-                        Err(_elapsed) => {
-                            tracing::warn!(
-                                system = %system.name,
-                                handler = %ac.handler,
-                                "autocomplete missed Discord's 3s deadline -- sending no choices"
-                            );
-                            Vec::new()
-                        }
-                    };
-                    let payload: Vec<Value> = choices
-                        .into_iter()
-                        .map(|c| json!({ "name": c.name, "value": c.value }))
-                        .collect();
-                    core.autocomplete(payload).await.map_err(|e| {
-                        Error::outbound(system.name.clone(), "autocomplete callback", e)
-                    })?;
-                }
-            }
-        }
-
-        // ── MODAL_SUBMIT ────────────────────────────────────────────
-        5 => {
-            let custom_id = data_json["custom_id"].as_str().unwrap_or_default();
-            let Some((id, token)) = custom_id.split_once(':') else {
-                // A bare id predates the token store -- its state was never
-                // server-side, so there is nothing to trust.
-                state_reply(
-                    &core,
-                    &system.name,
-                    "This form is from an older version — re-run the command.",
-                )
-                .await?;
-                return Ok(());
-            };
-            if let Some(route) = match_custom_id(&system.state.routes.modals, id) {
-                maybe_sweep_expired(system);
-
-                let Some(state) = component_state(&system.db, token).await? else {
-                    state_reply(
-                        &core,
-                        &system.name,
-                        "This button form expired — re-run the command.",
-                    )
-                    .await?;
-                    return Ok(());
-                };
-
-                if let Some(cd) = route.cooldown {
-                    let key = cooldown_key(&system.name, id, cd.mode, payload);
-                    if let Some(remaining) =
-                        check_cooldown(&system.cooldowns, &key, cd.duration()).await
-                    {
-                        let secs = remaining.as_secs();
-                        core.reply(json!({
-                            "content": format!("Slow down — try again in {secs}s."),
-                            "ephemeral": true,
-                        }))
-                        .await
-                        .map_err(|e| Error::outbound(system.name.clone(), "cooldown reply", e))?;
-                        return Ok(());
-                    }
-                }
-
-                if state.get("owner_only").and_then(Value::as_bool) == Some(true) {
-                    let clicker = user_id_of(payload).unwrap_or_default();
-                    let owner = state
-                        .get("owner")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if clicker != owner {
-                        state_reply(
-                            &core,
-                            &system.name,
-                            "Only the person who started this can use it.",
-                        )
-                        .await?;
-                        return Ok(());
-                    }
-                }
-
-                if !claim_click(&system.db, token).await? {
-                    state_reply(&core, &system.name, "This form has reached its limit.").await?;
-                    return Ok(());
-                }
-
-                // Everything past the claim runs in one block so ANY failure
-                // gives the click back.
-                let ran: Result<bool> = async {
-                    let stored = state.get("params").cloned().unwrap_or(json!({}));
-                    let params = bind_declared_params(&system.name, &route.params, &stored)?;
-                    core.apply_defer(&system.name, route.defer).await?;
-                    let base_ctx = json!({
-                        "kind": "modal",
-                        "user_id": payload.pointer("/member/user/id")
-                            .or_else(|| payload.pointer("/user/id")),
-                        "guild_id": payload.get("guild_id"),
-                        "channel_id": payload.get("channel_id"),
-                        "params": params,
-                        "resolved": resolved_of(payload),
-                        "fields": modal_fields(data_json)
-                    });
-                    let mut outcome = run_pipeline_traced(
-                        &system.name,
-                        "modal",
-                        &route.steps,
-                        &base_ctx,
-                        payload,
-                        &Map::new(),
-                        &system.db,
-                        &system.registry,
-                        None,
-                    )
-                    .await?;
-                    if outcome.error.is_some() {
-                        respond_pipeline(system, &core, None, outcome, payload).await?;
-                        return Ok(false);
-                    }
-                    let schedules = std::mem::take(&mut outcome.schedules);
-                    if !commit_schedules(system, &core, schedules).await? {
-                        return Ok(false);
-                    }
-                    respond_pipeline(system, &core, None, outcome, payload).await?;
-                    Ok(true)
-                }
-                .await;
-
-                if !matches!(ran, Ok(true)) {
-                    release_click(&system.db, token).await;
-                }
-                let _ = ran?;
-            } else {
-                state_reply(
-                    &core,
-                    &system.name,
-                    "This form is from an older version — re-run the command.",
-                )
-                .await?;
-            }
-        }
-
-        _ => {}
     }
+    if !claim_click(&system.db, token).await? {
+        state_reply(core, &system.name, "This button has reached its limit.").await?;
+        return Ok(());
+    }
+
+    let result: Result<Outcome> = async {
+        let stored = state.get("params").cloned().unwrap_or(json!({}));
+        let params = bind_declared_params(&system.name, &route.policy.params, &stored)?;
+        core.apply_defer(&system.name, route.policy.defer).await?;
+        let context = json!({
+            "kind": "component",
+            "user_id": payload.pointer("/member/user/id")
+                .or_else(|| payload.pointer("/user/id")),
+            "guild_id": payload.get("guild_id"),
+            "channel_id": payload.get("channel_id"),
+            "params": params,
+            "resolved": resolved_of(payload),
+            "values": data.get("values").cloned().unwrap_or_else(|| json!([])),
+        });
+        let api = route.api.as_deref().ok_or_else(|| {
+            Error::internal(format!("component route '{id}' has no API endpoint"))
+        })?;
+        invoke_api(system, Lane::Interaction, api, &context, payload).await
+    }
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            let consume_click = outcome.verdict == Verdict::Commit;
+            let response = respond_api(system, core, None, outcome, payload).await;
+            if !consume_click || response.is_err() {
+                release_click(&system.db, token).await;
+            }
+            response
+        }
+        Err(error) => {
+            release_click(&system.db, token).await;
+            Err(error)
+        }
+    }
+}
+
+async fn route_modal(
+    system: &System,
+    core: &Core,
+    payload: &Value,
+    data: &Value,
+) -> Result<()> {
+    let custom_id = data["custom_id"].as_str().unwrap_or_default();
+    let Some((id, token)) = custom_id.split_once(':') else {
+        state_reply(
+            core,
+            &system.name,
+            "This form is from an older version — re-run the command.",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(route) = system.state.api_routes.modals.get(id) else {
+        state_reply(
+            core,
+            &system.name,
+            "This form is from an older version — re-run the command.",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    maybe_sweep_expired(system);
+    let Some(state) = component_state(&system.db, token).await? else {
+        state_reply(
+            core,
+            &system.name,
+            "This form has expired — re-run the command.",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    if let Some(cooldown) = route.policy.cooldown {
+        let key = cooldown_key(&system.name, id, cooldown.mode, payload);
+        if let Some(remaining) =
+            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        {
+            let seconds = remaining.as_secs();
+            core.reply(json!({
+                "content": format!("Slow down — try again in {seconds}s."),
+                "ephemeral": true,
+            }))
+            .await
+            .map_err(|error| Error::outbound(system.name.clone(), "cooldown reply", error))?;
+            return Ok(());
+        }
+    }
+
+    if state.get("owner_only").and_then(Value::as_bool) == Some(true) {
+        let clicker = user_id_of(payload).unwrap_or_default();
+        let owner = state
+            .get("owner")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if clicker != owner {
+            state_reply(
+                core,
+                &system.name,
+                "Only the person who started this can use it.",
+            )
+            .await?;
+            return Ok(());
+        }
+    }
+    if !claim_click(&system.db, token).await? {
+        state_reply(core, &system.name, "This form has reached its limit.").await?;
+        return Ok(());
+    }
+
+    let result: Result<Outcome> = async {
+        let stored = state.get("params").cloned().unwrap_or(json!({}));
+        let params = bind_declared_params(&system.name, &route.policy.params, &stored)?;
+        core.apply_defer(&system.name, route.policy.defer).await?;
+        let context = json!({
+            "kind": "modal",
+            "user_id": payload.pointer("/member/user/id")
+                .or_else(|| payload.pointer("/user/id")),
+            "guild_id": payload.get("guild_id"),
+            "channel_id": payload.get("channel_id"),
+            "params": params,
+            "resolved": resolved_of(payload),
+            "fields": modal_fields(data),
+        });
+        let api = route.api.as_deref().ok_or_else(|| {
+            Error::internal(format!("modal route '{id}' has no API endpoint"))
+        })?;
+        invoke_api(system, Lane::Interaction, api, &context, payload).await
+    }
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            let consume_click = outcome.verdict == Verdict::Commit;
+            let response = respond_api(system, core, None, outcome, payload).await;
+            if !consume_click || response.is_err() {
+                release_click(&system.db, token).await;
+            }
+            response
+        }
+        Err(error) => {
+            release_click(&system.db, token).await;
+            Err(error)
+        }
+    }
+}
+
+async fn route_autocomplete(
+    system: &System,
+    core: &Core,
+    payload: &Value,
+    data: &Value,
+) -> Result<()> {
+    let (path, resolved_options) = resolve_command_path(data);
+    let (options, focused_name) = convert_options_json(&resolved_options);
+    let Some(focused_name) = focused_name else {
+        core.autocomplete(Vec::new())
+            .await
+            .map_err(|error| Error::outbound(system.name.clone(), "autocomplete callback", error))?;
+        return Ok(());
+    };
+    let option_path = format!("{path}/{focused_name}");
+    let choices = if let Some(api) = system.state.api_routes.autocomplete.get(&option_path) {
+        let input = autocomplete_input(&resolved_options, &focused_name);
+        let context = json!({
+            "kind": "autocomplete",
+            "input": input,
+            "user_id": payload.pointer("/member/user/id")
+                .or_else(|| payload.pointer("/user/id")),
+            "guild_id": payload.get("guild_id"),
+            "channel_id": payload.get("channel_id"),
+            "options": Value::Object(options),
+            "resolved": resolved_of(payload),
+        });
+        match invoke_api(system, Lane::Autocomplete, api, &context, payload).await {
+            Ok(outcome) => autocomplete_choices(outcome),
+            Err(error) => {
+                tracing::warn!(system = %system.name, error = %error, "autocomplete API failed; returning no choices");
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    core.autocomplete(choices)
+        .await
+        .map_err(|error| Error::outbound(system.name.clone(), "autocomplete callback", error))?;
     Ok(())
+}
+
+async fn invoke_api(
+    system: &System,
+    lane: Lane,
+    path: &str,
+    context: &Value,
+    interaction: &Value,
+) -> Result<Outcome> {
+    let request = json!({
+        "ctx": context,
+        "interaction": interaction,
+    });
+    crate::invoke::run(&system.services, lane, path, request).await
+}
+
+fn autocomplete_choices(outcome: Outcome) -> Vec<Value> {
+    let value = match outcome.response {
+        Response::Data(value) | Response::Reply(value) => value,
+        _ => return Vec::new(),
+    };
+    let rows = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| value.as_array().cloned())
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter(|row| {
+            row.get("name").and_then(Value::as_str).is_some()
+                && row
+                    .get("value")
+                    .is_some_and(|value| value.is_string() || value.is_number())
+        })
+        .take(25)
+        .collect()
 }
 
 fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String>) {
