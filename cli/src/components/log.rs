@@ -109,8 +109,6 @@ where
     }
 }
 
-
-
 const LOG_CAPACITY: usize = 500;
 const LOG_BYTES: usize = 256 * 1024;
 const LOG_BROADCAST_CAPACITY: usize = 256;
@@ -226,7 +224,8 @@ impl LogBufferWriter {
         if truncated {
             line.push_str(" … [log line truncated]");
         }
-        self.buffer.push_line(line.trim_end_matches('\r').to_owned());
+        self.buffer
+            .push_line(line.trim_end_matches('\r').to_owned());
         self.pending.clear();
     }
 }
