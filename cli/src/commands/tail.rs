@@ -1,8 +1,17 @@
+#[cfg(unix)]
 use diagnostics::{Error, Result};
-
+#[cfg(unix)]
 use crate::components::runtime_status::{self, TailEvent};
 
+#[cfg(unix)]
 pub async fn run(lines: usize, follow: bool) -> Result<()> {
+    if !(1..=500).contains(&lines) {
+        return Err(Error::project(
+            format!("tail line count must be between 1 and 500, got {lines}"),
+            "choose a value such as distime tail --lines 100",
+        ));
+    }
+
     let (history, mut stream) = runtime_status::open_tail(lines).await.map_err(|error| {
         Error::project(
             format!("could not open the runtime log stream: {error}"),
@@ -44,4 +53,12 @@ pub async fn run(lines: usize, follow: bool) -> Result<()> {
             }
         }
     }
+}
+
+#[cfg(not(unix))]
+pub async fn run(_lines: usize, _follow: bool) -> diagnostics::Result<()> {
+    Err(diagnostics::Error::project(
+        "management log streaming is not implemented for this operating system yet",
+        "run distime tail on a supported Unix platform",
+    ))
 }
