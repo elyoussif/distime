@@ -700,8 +700,7 @@ mod tests {
         fs::create_dir(&directory).expect("control directory should be created");
         let socket = directory.join("control.sock");
 
-        let stale_listener =
-            UnixListener::bind(&socket).expect("stale socket should be created");
+        let stale_listener = UnixListener::bind(&socket).expect("stale socket should be created");
         drop(stale_listener);
         assert!(socket.exists());
 
@@ -723,7 +722,8 @@ mod tests {
 
         let root = temp_project();
         let target = temp_project();
-        symlink(&target, root.join(".distime")).expect("control directory symlink should be created");
+        symlink(&target, root.join(".distime"))
+            .expect("control directory symlink should be created");
 
         let result = super::RuntimeControl::begin_boot_at(&root);
         assert_eq!(
@@ -750,8 +750,8 @@ mod tests {
 
         let root = temp_project();
         let socket = root.join(".distime/control.sock");
-        let control = super::RuntimeControl::begin_boot_at(&root)
-            .expect("runtime control should start");
+        let control =
+            super::RuntimeControl::begin_boot_at(&root).expect("runtime control should start");
 
         let mut malformed = UnixStream::connect(&socket)
             .await
