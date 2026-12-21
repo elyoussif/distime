@@ -18,49 +18,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  format:
-    name: Format changed Rust files
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install Rust formatter
-        run: rustup component add rustfmt
-
-      - name: Check changed Rust files
-        shell: bash
-        run: |
-          git fetch --no-tags origin main
-          base="$(git merge-base origin/main HEAD)"
-          mapfile -d '' files < <(git diff --name-only -z "$base" HEAD -- '*.rs')
-
-          if (("${#files[@]}" == 0)); then
-            echo "No Rust source files changed."
-            exit 0
-          fi
-
-          rustfmt --edition 2024 --config skip_children=true --check "${files[@]}"
-
-  test:
-    name: Workspace tests
+  workspace:
+    name: Workspace quality checks
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install stable Rust with Clippy
+      - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked
 
       - name: Test workspace
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --all-targets --locked
