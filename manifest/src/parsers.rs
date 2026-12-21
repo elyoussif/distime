@@ -171,6 +171,121 @@ fn parse_cron(name: &str, text: &str, file: &str, src: &str) -> Result<cron::Sch
     Ok(schedule)
 }
 
+/// Parse scheduler metadata stored in an API's JSON COMMENT.
+///
+/// This is intentionally separate from `parse_job`: jobs.json is the legacy
+/// route declaration, while API-backed jobs keep their schedule and parameter
+/// contract beside the DEFINE API that they invoke.
+pub fn parse_job_meta(
+    name: &str,
+    meta: &Value,
+    file: &str,
+    src: &str,
+    span: (usize, usize),
+) -> Result<(Option<cron::Schedule>, HashMap<String, ParamSchema>)> {
+    let Some(object) = meta.as_object() else {
+        if meta.is_null() {
+            return Ok((None, HashMap::new()));
+        }
+        return Err(Error::source(
+            std::path::Path::new(file),
+            src,
+            span,
+            format!("job '{name}' metadata must be a JSON object"),
+            "put scheduler metadata in a JSON object inside the API COMMENT",
+        ));
+    };
+
+    if let Some(params) = object.get("params")
+        && !params.is_object()
+    {
+        return Err(Error::source(
+            std::path::Path::new(file),
+            src,
+            span,
+            format!("job '{name}' params must be an object"),
+            "declare params as an object of named parameter schemas",
+        ));
+    }
+
+    let schedule = match object.get("cron") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(expression)) => {
+            let fields = expression.split_whitespace().count();
+            if fields != 5 {
+                return Err(Error::source(
+                    std::path::Path::new(file),
+                    src,
+                    span,
+                    format!(
+                        "job '{name}' cron has {fields} field(s); Distime expects exactly 5"
+                    ),
+                    "use minute hour day month weekday, for example */5 * * * *",
+                ));
+            }
+
+            let normalized = format!("0 {expression}");
+            let schedule = cron::Schedule::from_str(&normalized).map_err(|error| {
+                Error::source(
+                    std::path::Path::new(file),
+                    src,
+                    span,
+                    format!("job '{name}' cron is invalid: {error}"),
+                    "use a valid 5-field cron expression",
+                )
+            })?;
+
+            if schedule.upcoming(chrono::Utc).next().is_none() {
+                return Err(Error::source(
+                    std::path::Path::new(file),
+                    src,
+                    span,
+                    format!("job '{name}' cron parses but will never fire"),
+                    "check day/month combinations; for example, February 30 never exists",
+                ));
+            }
+            Some(schedule)
+        }
+        Some(_) => {
+            return Err(Error::source(
+                std::path::Path::new(file),
+                src,
+                span,
+                format!("job '{name}' cron must be a string"),
+                "use a valid 5-field cron expression or omit cron for a one-shot job",
+            ));
+        }
+    };
+
+    let params = parse_params(object, "jobs".into(), name.to_string()).map_err(|error| {
+        Error::source(
+            std::path::Path::new(file),
+            src,
+            span,
+            format!("job '{name}' has an invalid params contract: {error}"),
+            "each parameter needs a supported type and any default must satisfy its schema",
+        )
+    })?;
+
+    if schedule.is_some() {
+        for (param_name, schema) in &params {
+            if schema.default.is_none() {
+                return Err(Error::source(
+                    std::path::Path::new(file),
+                    src,
+                    span,
+                    format!(
+                        "recurring job '{name}' declares param '{param_name}' without a default"
+                    ),
+                    "give the parameter a default, or remove cron to make this a one-shot job",
+                ));
+            }
+        }
+    }
+
+    Ok((schedule, params))
+}
+
 pub fn parse_params(
     structure: &Map<String, Value>,
     section: String,
@@ -446,3 +561,81 @@ pub fn parse_param_schema(entry: &Map<String, Value>) -> std::result::Result<Par
     }
     Ok(schema)
 }
+
+#[cfg(test)]
+mod api_job_meta_tests {
+    use super::parse_job_meta;
+    use serde_json::Value;
+
+    fn metadata(source: &str) -> Value {
+        serde_json::from_str(source).expect("test metadata should be valid JSON")
+    }
+
+    #[test]
+    fn recurring_job_metadata_parses_schedule_and_params() {
+        let meta = metadata(
+            r#"{
+                "cron": "*/5 * * * *",
+                "params": {
+                    "market": { "type": "string", "default": "general" }
+                }
+            }"#,
+        );
+        let result = parse_job_meta(
+            "refresh_prices",
+            &meta,
+            "systems/economy/api/jobs/refresh_prices.surql",
+            "DEFINE API \"/economy/jobs/refresh_prices\";",
+            (0, 1),
+        );
+        let (schedule, params) = result.expect("valid recurring job metadata should parse");
+        assert!(schedule.is_some());
+        assert_eq!(params.len(), 1);
+        assert_eq!(
+            params["market"].default,
+            Some(Value::String("general".into()))
+        );
+    }
+
+    #[test]
+    fn one_shot_job_can_require_parameters() {
+        let meta = metadata(
+            r#"{
+                "params": {
+                    "market": { "type": "string" }
+                }
+            }"#,
+        );
+        let result = parse_job_meta(
+            "refresh_prices",
+            &meta,
+            "systems/economy/api/jobs/refresh_prices.surql",
+            "DEFINE API \"/economy/jobs/refresh_prices\";",
+            (0, 1),
+        );
+        let (schedule, params) = result.expect("one-shot job metadata should parse");
+        assert!(schedule.is_none());
+        assert!(params["market"].default.is_none());
+    }
+
+    #[test]
+    fn recurring_job_rejects_parameters_without_defaults() {
+        let meta = metadata(
+            r#"{
+                "cron": "0 * * * *",
+                "params": { "market": { "type": "string" } }
+            }"#,
+        );
+        assert!(
+            parse_job_meta(
+                "refresh_prices",
+                &meta,
+                "systems/economy/api/jobs/refresh_prices.surql",
+                "DEFINE API \"/economy/jobs/refresh_prices\";",
+                (0, 1),
+            )
+            .is_err()
+        );
+    }
+}
+
