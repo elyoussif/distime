@@ -130,12 +130,12 @@ pub async fn dispatch_event(
             2 | 4 => {
                 let cmd = data["name"].as_str().unwrap_or_default();
                 let owning = handles.iter().find(|(_, _, state)| {
-                    state.routes.commands.contains_key(cmd)
+                    state.api_routes.commands.contains_key(cmd)
                         || state
-                            .routes
+                            .api_routes
                             .commands
                             .keys()
-                            .any(|k| k.starts_with(&format!("{cmd}/")))
+                            .any(|key| key.starts_with(&format!("{cmd}/")))
                 });
                 if let Some((system, handle, _)) = owning {
                     let work = if interaction_type == 4 {
@@ -155,8 +155,8 @@ pub async fn dispatch_event(
                 let owning = handles
                     .iter()
                     .find(|(_, _, state)| {
-                        state.routes.components.contains_key(base)
-                            || state.routes.modals.contains_key(base)
+                        state.api_routes.components.contains_key(base)
+                            || state.api_routes.modals.contains_key(base)
                     })
                     .map(|(system, handle, _)| (system.clone(), handle.clone()));
                 if let Some((system, handle)) = &owning {
@@ -168,7 +168,7 @@ pub async fn dispatch_event(
     }
 
     for (system, handle, state) in &handles {
-        if state.routes.events.iter().any(|e| e.name == event_name) {
+        if state.api_routes.events.iter().any(|route| route.name == event_name) {
             delivered &= enqueue(
                 system,
                 handle,
