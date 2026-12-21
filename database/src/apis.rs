@@ -165,10 +165,7 @@ mod invoke_tests {
             .await
             .expect("transaction should commit");
 
-        let transaction = db
-            .begin()
-            .await
-            .expect("second transaction should begin");
+        let transaction = db.begin().await.expect("second transaction should begin");
         let rejected = invoke(&transaction, "/test/rollback", json!({"attempt": 1}))
             .await
             .expect("non-2xx API response should remain an ordinary reply");
@@ -189,11 +186,9 @@ mod invoke_tests {
 
     #[tokio::test]
     async fn rejects_non_absolute_and_network_paths_before_invocation() {
-        let db = Surreal::new::<surrealdb::engine::local::Mem>(
-            surrealdb::opt::Config::default(),
-        )
-        .await
-        .expect("in-memory database should start");
+        let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
+            .await
+            .expect("in-memory database should start");
         db.use_ns("distime")
             .use_db("distime")
             .await
