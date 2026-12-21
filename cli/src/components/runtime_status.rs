@@ -896,19 +896,6 @@ async fn serve_tail(
                     .await?;
                 }
 
-                let latest = logs.latest_sequence();
-                if latest > last_sequence {
-                    send_tail_frame(
-                        stream,
-                        request_id,
-                        json!({
-                            "kind": "gap",
-                            "dropped": latest - last_sequence,
-                        }),
-                    )
-                    .await?;
-                    last_sequence = latest;
-                }
             }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
             }
