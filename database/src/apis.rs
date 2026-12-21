@@ -124,6 +124,19 @@ mod invoke_tests {
                         }
                     }
                 };
+            DEFINE API "/test/rollback"
+                FOR post
+                PERMISSIONS NONE
+                THEN {
+                    {
+                        status: 429,
+                        body: {
+                            "$distime": "deny",
+                            "tx": "rollback",
+                            message: "cooldown",
+                        }
+                    }
+                };
             "#,
         )
         .await
@@ -151,6 +164,27 @@ mod invoke_tests {
             .commit()
             .await
             .expect("transaction should commit");
+
+        let transaction = db
+            .begin()
+            .await
+            .expect("second transaction should begin");
+        let rejected = invoke(&transaction, "/test/rollback", json!({"attempt": 1}))
+            .await
+            .expect("non-2xx API response should remain an ordinary reply");
+        assert_eq!(rejected.status, 429);
+        assert_eq!(
+            rejected.body.into_json_value(),
+            json!({
+                "$distime": "deny",
+                "tx": "rollback",
+                "message": "cooldown"
+            })
+        );
+        transaction
+            .cancel()
+            .await
+            .expect("the caller should own the rollback decision");
     }
 
     #[tokio::test]
