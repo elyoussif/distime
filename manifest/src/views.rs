@@ -4,27 +4,12 @@ use serde_json::{Map, Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 use std::collections::HashMap;
 
-use crate::{
-    parsers::{harvest_cooldown, harvest_defer, parse_steps},
-    types::{
-        Asset, ComponentRoute, ParamSchema, TransformedView, accent_color_to_int,
-        button_style_to_int, component_type_to_int, input_style_to_int, spacing_to_int,
-    },
+use crate::types::{
+    Asset, ComponentRoute, TransformedView, accent_color_to_int, button_style_to_int,
+    component_type_to_int, input_style_to_int, spacing_to_int,
 };
 
 // ── Type mappings (Rule 1) ──────────────────────────────────────────
-
-/// Keys that are distime sugar and get harvested (Rule 2).
-/// These are removed from the payload after extraction.
-const HARVEST_KEYS: &[&str] = &[
-    "steps",
-    "params",
-    "cooldown",
-    "defer",
-    "owner_only",
-    "limit",
-    "ttl",
-];
 
 // ── The transformation ──────────────────────────────────────────────
 
@@ -94,37 +79,8 @@ pub fn transform_view(
                     .build());
             }
         };
-        // Harvest modal steps
-        let steps_val = obj.remove("steps");
-        let steps = parse_steps(system_name, steps_val.as_ref(), file, src, &[])?;
-        if steps.is_empty() {
-            return Err(Error::manifest(file, src)
-                .at(&[("steps")])
-                .message(format!(
-                    "modal view '{view_name}' needs steps to run on submit"
-                ))
-                .label("missing steps")
-                .build());
-        }
-        let params = harvest_params(obj.remove("params"), file, src, &[])?;
-        let defer = harvest_defer(obj, !is_modal, file, src, &[])?;
-        let cooldown = harvest_cooldown(obj, file, src, &[])?;
-        let owner_only = harvest_owner_only(obj, file, src, &[])?;
-        let limit = harvest_limit(obj, file, src, &[])?;
-        let ttl_secs = harvest_ttl(obj, file, src, &[])?;
-
-        modal_route = Some((
-            modal_id.clone(),
-            ComponentRoute {
-                defer,
-                steps,
-                params,
-                cooldown,
-                owner_only,
-                limit,
-                ttl_secs,
-            },
-        ));
+        reject_retired_execution_fields(obj, file, src, &[])?;
+        modal_route = Some((modal_id.clone(), ComponentRoute));
         // Remove `id` from payload for modals (it's in modal_route now)
         obj.remove("id");
         // Remove `type` for modals (it's not a Discord component type)
@@ -335,14 +291,7 @@ fn walk_and_transform(
                     }
                 }
 
-                let steps_val = obj.remove("steps");
-                let steps = parse_steps(system_name, steps_val.as_ref(), file, src, path)?;
-                let params = harvest_params(obj.remove("params"), file, src, path)?;
-                let defer = harvest_defer(obj, true, file, src, path)?;
-                let cooldown = harvest_cooldown(obj, file, src, path)?;
-                let owner_only = harvest_owner_only(obj, file, src, path)?;
-                let limit = harvest_limit(obj, file, src, path)?;
-                let ttl_secs = harvest_ttl(obj, file, src, path)?;
+                reject_retired_execution_fields(obj, file, src, path)?;
 
                 // Register the route
                 if let Some(id) = obj.get("id").and_then(Value::as_str).map(String::from) {
@@ -356,24 +305,10 @@ fn walk_and_transform(
                             .help("pick a different 3-grapheme id")
                             .build());
                     }
-                    routes.insert(
-                        id,
-                        ComponentRoute {
-                            defer,
-                            steps,
-                            params,
-                            cooldown,
-                            owner_only,
-                            limit,
-                            ttl_secs,
-                        },
-                    );
+                    routes.insert(id, ComponentRoute);
                 }
             } else {
-                // Non-interactive: just remove distime keys if present
-                for key in HARVEST_KEYS {
-                    obj.remove(*key);
-                }
+                reject_retired_execution_fields(obj, file, src, path)?;
             }
 
             if let Some(components) = obj.get_mut("components") {
@@ -417,97 +352,27 @@ fn walk_and_transform(
     Ok(())
 }
 
-// ── Harvest helpers ─────────────────────────────────────────────────
+// ── Execution syntax guard ─────────────────────────────────────────
 
-fn harvest_params(
-    value: Option<Value>,
+fn reject_retired_execution_fields(
+    obj: &Map<String, Value>,
     file: &str,
     src: &str,
     path: &[String],
-) -> Result<HashMap<String, ParamSchema>> {
-    let Some(Value::Object(params)) = value else {
-        return Ok(HashMap::new());
-    };
-    let mut out = HashMap::new();
-    for (name, entry) in &params {
-        let loc = &crate::sub(path, "params");
-        let Value::Object(entry) = entry else {
+) -> Result<()> {
+    for key in ["steps", "params", "defer", "cooldown", "owner_only", "limit", "ttl"] {
+        if obj.contains_key(key) {
             return Err(Error::manifest(file, src)
-                .at_path(&crate::sub(loc, name))
-                .message(format!("param '{name}' must be an object"))
-                .label("invalid param")
+                .at_path(&crate::sub(path, key))
+                .message(format!("'{key}' is no longer view execution syntax"))
+                .label("retired pipeline syntax")
+                .help("views now describe layout only; put parameter schemas and execution policy in the matching API COMMENT")
                 .build());
-        };
-        let schema = crate::parsers::parse_param_schema(entry).map_err(|e| {
-            Error::manifest(file, src)
-                .at_path(&crate::sub(loc, name))
-                .message(format!("param '{name}': {e}"))
-                .label("invalid param")
-                .build()
-        })?;
-        out.insert(name.clone(), schema);
+        }
     }
-    Ok(out)
+    Ok(())
 }
 
-fn harvest_owner_only(
-    obj: &mut Map<String, Value>,
-    file: &str,
-    src: &str,
-    path: &[String],
-) -> Result<bool> {
-    let Some(v) = obj.remove("owner_only") else {
-        return Ok(false);
-    };
-    v.as_bool().ok_or_else(|| {
-        Error::manifest(file, src)
-            .at_path(&crate::sub(path, "owner_only"))
-            .message("owner_only must be a boolean")
-            .label("invalid owner_only")
-            .help("use true or false")
-            .build()
-    })
-}
-
-fn harvest_limit(
-    obj: &mut Map<String, Value>,
-    file: &str,
-    src: &str,
-    path: &[String],
-) -> Result<Option<u64>> {
-    let Some(v) = obj.remove("limit") else {
-        return Ok(None);
-    };
-    match v.as_u64() {
-        Some(n) if n > 0 => Ok(Some(n)),
-        _ => Err(Error::manifest(file, src)
-            .at_path(&crate::sub(path, "limit"))
-            .message("limit must be a positive integer")
-            .label("invalid limit")
-            .help("total number of times this component can be used")
-            .build()),
-    }
-}
-
-fn harvest_ttl(
-    obj: &mut Map<String, Value>,
-    file: &str,
-    src: &str,
-    path: &[String],
-) -> Result<Option<i64>> {
-    let Some(v) = obj.remove("ttl") else {
-        return Ok(None);
-    };
-    match v.as_i64() {
-        Some(n) if n > 0 => Ok(Some(n)),
-        _ => Err(Error::manifest(file, src)
-            .at_path(&crate::sub(path, "ttl"))
-            .message("ttl must be a positive number of seconds")
-            .label("invalid ttl")
-            .help("how long the state lives before the button expires")
-            .build()),
-    }
-}
 
 /// Validates a three-grapheme component routing ID.
 fn validate_component_id(
