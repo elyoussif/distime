@@ -1,7 +1,5 @@
 use diagnostics::{Error, Result};
-use manifest::types::TransformedView;
-
-use manifest::params::bind_declared_params;
+use manifest::{params::bind_declared_params, resolve::{CommandRoute, RouteTable}, types::TransformedView};
 use serde_json::{Map, Value, json};
 
 const ROW: u64 = 1;
@@ -41,6 +39,7 @@ pub fn mint_token() -> String {
 pub async fn render_message(
     view: &TransformedView,
     rows: &[Value],
+    routes: &RouteTable,
 ) -> Result<(Value, Vec<PendingState>)> {
     if view.is_modal {
         return Err(Error::render(
@@ -64,7 +63,7 @@ pub async fn render_message(
     } else {
         let mut payload = view.payload.clone();
         if let Some(components) = payload.get_mut("components") {
-            render_node(components, rows, view, &mut pending)?;
+            render_node(components, rows, view, routes, &mut pending)?;
         }
         payload
     };
@@ -78,6 +77,7 @@ fn render_node(
     node: &mut Value,
     rows: &[Value],
     view: &TransformedView,
+    routes: &RouteTable,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
     match node {
@@ -91,14 +91,14 @@ fn render_node(
                             obj.remove("each");
                         }
                         interpolate_node(&mut stamped, row, Some(i + 1));
-                        stamp_ids(&mut stamped, row, view, pending)?;
+                        stamp_ids(&mut stamped, row, view, routes, pending)?;
                         expanded.push(stamped);
                     }
                 } else {
                     let row = rows.first().unwrap_or(&Value::Null);
                     let mut cloned = item.clone();
                     interpolate_node(&mut cloned, row, None);
-                    stamp_ids(&mut cloned, row, view, pending)?;
+                    stamp_ids(&mut cloned, row, view, routes, pending)?;
                     expanded.push(cloned);
                 }
             }
@@ -120,6 +120,7 @@ fn stamp_ids(
     node: &mut Value,
     row: &Value,
     view: &TransformedView,
+    routes: &RouteTable,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
     match node {
@@ -128,19 +129,19 @@ fn stamp_ids(
                 let route = obj
                     .get("id")
                     .and_then(Value::as_str)
-                    .and_then(|id| view.component_routes.get(id));
+                    .and_then(|id| routes.components.get(id));
                 create_pending(obj, row, route, pending)?;
             }
             if let Some(components) = obj.get_mut("components") {
-                stamp_ids(components, row, view, pending)?;
+                stamp_ids(components, row, view, routes, pending)?;
             }
             if let Some(accessory) = obj.get_mut("accessory") {
-                stamp_ids(accessory, row, view, pending)?;
+                stamp_ids(accessory, row, view, routes, pending)?;
             }
         }
         Value::Array(items) => {
             for item in items.iter_mut() {
-                stamp_ids(item, row, view, pending)?;
+                stamp_ids(item, row, view, routes, pending)?;
             }
         }
         _ => {}
@@ -196,20 +197,25 @@ fn interpolate(tpl: &str, row: &Value, index: Option<usize>) -> String {
 fn create_pending(
     obj: &mut Map<String, Value>,
     row: &Value,
-    route: Option<&manifest::types::ComponentRoute>,
+    route: Option<&CommandRoute>,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
     let Some(route_id) = obj.remove("id").and_then(|v| v.as_str().map(String::from)) else {
         return Ok(());
     };
     let token = mint_token();
-    let params = match route {
-        Some(r) => bind_declared_params("render", &r.params, row)?,
-        None => Value::Object(Map::new()),
-    };
-    let owner_only = route.map(|r| r.owner_only).unwrap_or(false);
-    let limit = route.and_then(|r| r.limit);
-    let ttl_secs = route.and_then(|r| r.ttl_secs);
+    let route = route.ok_or_else(|| {
+        Error::render(
+            "render",
+            "interactive component",
+            format!("component id '{route_id}' has no resolved API route"),
+            format!("define API OVERWRITE for the component route under systems/*/api/components/{route_id}.surql"),
+        )
+    })?;
+    let params = bind_declared_params("render", &route.policy.params, row)?;
+    let owner_only = route.policy.owner_only;
+    let limit = route.policy.limit;
+    let ttl_secs = route.policy.ttl_secs;
     obj.insert("custom_id".into(), json!(format!("{route_id}:{token}")));
     pending.push(PendingState {
         token,
