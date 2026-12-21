@@ -179,7 +179,7 @@ fn parse_cron(name: &str, text: &str, file: &str, src: &str) -> Result<cron::Sch
 pub fn parse_job_meta(
     name: &str,
     meta: &Value,
-    file: &str,
+    file: &std::path::Path,
     src: &str,
     span: (usize, usize),
 ) -> Result<(Option<cron::Schedule>, HashMap<String, ParamSchema>)> {
@@ -188,7 +188,7 @@ pub fn parse_job_meta(
             return Ok((None, HashMap::new()));
         }
         return Err(Error::source(
-            std::path::Path::new(file),
+            file,
             src,
             span,
             format!("job '{name}' metadata must be a JSON object"),
@@ -200,7 +200,7 @@ pub fn parse_job_meta(
         && !params.is_object()
     {
         return Err(Error::source(
-            std::path::Path::new(file),
+            file,
             src,
             span,
             format!("job '{name}' params must be an object"),
@@ -214,7 +214,7 @@ pub fn parse_job_meta(
             let fields = expression.split_whitespace().count();
             if fields != 5 {
                 return Err(Error::source(
-                    std::path::Path::new(file),
+                    file,
                     src,
                     span,
                     format!(
@@ -227,7 +227,7 @@ pub fn parse_job_meta(
             let normalized = format!("0 {expression}");
             let schedule = cron::Schedule::from_str(&normalized).map_err(|error| {
                 Error::source(
-                    std::path::Path::new(file),
+                    file,
                     src,
                     span,
                     format!("job '{name}' cron is invalid: {error}"),
@@ -237,7 +237,7 @@ pub fn parse_job_meta(
 
             if schedule.upcoming(chrono::Utc).next().is_none() {
                 return Err(Error::source(
-                    std::path::Path::new(file),
+                    file,
                     src,
                     span,
                     format!("job '{name}' cron parses but will never fire"),
@@ -248,7 +248,7 @@ pub fn parse_job_meta(
         }
         Some(_) => {
             return Err(Error::source(
-                std::path::Path::new(file),
+                file,
                 src,
                 span,
                 format!("job '{name}' cron must be a string"),
@@ -259,7 +259,7 @@ pub fn parse_job_meta(
 
     let params = parse_params(object, "jobs".into(), name.to_string()).map_err(|error| {
         Error::source(
-            std::path::Path::new(file),
+            file,
             src,
             span,
             format!("job '{name}' has an invalid params contract: {error}"),
@@ -271,7 +271,7 @@ pub fn parse_job_meta(
         for (param_name, schema) in &params {
             if schema.default.is_none() {
                 return Err(Error::source(
-                    std::path::Path::new(file),
+                    file,
                     src,
                     span,
                     format!(
@@ -584,7 +584,7 @@ mod api_job_meta_tests {
         let result = parse_job_meta(
             "refresh_prices",
             &meta,
-            "systems/economy/api/jobs/refresh_prices.surql",
+            std::path::Path::new("systems/economy/api/jobs/refresh_prices.surql"),
             "DEFINE API \"/economy/jobs/refresh_prices\";",
             (0, 1),
         );
@@ -609,7 +609,7 @@ mod api_job_meta_tests {
         let result = parse_job_meta(
             "refresh_prices",
             &meta,
-            "systems/economy/api/jobs/refresh_prices.surql",
+            std::path::Path::new("systems/economy/api/jobs/refresh_prices.surql"),
             "DEFINE API \"/economy/jobs/refresh_prices\";",
             (0, 1),
         );
@@ -630,7 +630,7 @@ mod api_job_meta_tests {
             parse_job_meta(
                 "refresh_prices",
                 &meta,
-                "systems/economy/api/jobs/refresh_prices.surql",
+                std::path::Path::new("systems/economy/api/jobs/refresh_prices.surql"),
                 "DEFINE API \"/economy/jobs/refresh_prices\";",
                 (0, 1),
             )
