@@ -546,6 +546,18 @@ async fn snapshot(
 
     drop(table);
     let scheduler = scheduler.read().await;
+    let scheduled_jobs: Vec<_> = scheduler
+        .jobs
+        .iter()
+        .map(|job| {
+            json!({
+                "system": job.system,
+                "job": job.job,
+                "kind": job.kind,
+                "next_due_in_seconds": job.next_due_in_seconds,
+            })
+        })
+        .collect();
 
     let gateway_state = gateway.state();
     let phase = match gateway_state {
@@ -580,6 +592,7 @@ async fn snapshot(
             "one_shot": scheduler.one_shot,
             "next_due_in_seconds": scheduler.next_due_in_seconds,
             "heartbeat_age_seconds": scheduler.last_heartbeat.map(|beat| beat.elapsed().as_secs()),
+            "jobs": scheduled_jobs,
         },
         "systems": systems,
         "queues": queues,
