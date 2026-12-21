@@ -18,6 +18,21 @@ fn push_if_file(out: &mut Vec<PathBuf>, path: PathBuf) {
     }
 }
 
+fn push_recursive_files(out: &mut Vec<PathBuf>, root: &Path, extension: &str) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            push_recursive_files(out, &path, extension);
+        } else if path.extension().and_then(|value| value.to_str()) == Some(extension) {
+            out.push(path);
+        }
+    }
+}
+
 /// Content-aware change detection. DefaultHasher is not cryptographic and not
 /// stable across Rust versions -- it doesn't need to be: the baseline lives
 /// only in this process's memory.
@@ -36,10 +51,6 @@ pub fn fingerprint(system_dir: &Path) -> Option<Fingerprint> {
         }
     }
 
-    for file in [system_dir.join("events.json"), system_dir.join("jobs.json")] {
-        push_if_file(&mut text_files, file);
-    }
-
     for (subdir, ext) in [
         ("migrations", "surql"),
         ("commands", "json"),
@@ -55,6 +66,8 @@ pub fn fingerprint(system_dir: &Path) -> Option<Fingerprint> {
             }
         }
     }
+
+    push_recursive_files(&mut text_files, &system_dir.join("api"), "surql");
 
     text_files.sort();
     asset_files.sort();
