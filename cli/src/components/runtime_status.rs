@@ -1296,12 +1296,13 @@ mod tests {
         .expect("live log event should arrive")
         .expect("tail event should be valid");
         match event {
-            super::TailEvent::Entry(entry) => {
+            Some(super::TailEvent::Entry(entry)) => {
                 assert_eq!(entry.line, "gateway connected");
             }
-            super::TailEvent::Gap { dropped } => {
+            Some(super::TailEvent::Gap { dropped }) => {
                 panic!("unexpected log gap of {dropped} entries");
             }
+            None => panic!("tail stream closed before the live entry arrived"),
         }
 
         drop(tail);
