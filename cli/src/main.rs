@@ -29,8 +29,12 @@ pub enum Command {
     Run,
     /// Inspect runtime health, Gateway state, and worker queues
     Status {
+        /// Emit the complete status snapshot as JSON
         #[arg(long)]
         json: bool,
+        /// Refresh every two seconds until Ctrl-C
+        #[arg(long)]
+        watch: bool,
     },
     /// Inspect, migrate, back up, and restore local system databases
     Database {
@@ -218,7 +222,7 @@ async fn run_cli() -> diagnostics::Result<()> {
 
     match command {
         Command::Run => commands::run::run().await,
-        Command::Status { json } => commands::status::run(json).await,
+        Command::Status { json, watch } => commands::status::run(json, watch).await,
         Command::Database { action } => commands::database::run(action).await,
         Command::New { name } => commands::scaffold::run(std::path::Path::new("."), &name),
         Command::Login => commands::login::run(None, None).await,
