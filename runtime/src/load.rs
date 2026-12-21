@@ -88,7 +88,7 @@ pub async fn load_systems(
 
         let listens = system
             .state
-            .routes
+            .api_routes
             .events
             .iter()
             .any(|e| e.name == "message_create" || e.name == "message_update");
