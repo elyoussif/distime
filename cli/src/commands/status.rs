@@ -112,7 +112,9 @@ fn enrich(mut marker: Value) -> Value {
     marker
 }
 
-pub async fn run(json_output: bool) -> Result<()> {
+const STATUS_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn read_snapshot() -> Result<Value> {
     let snapshot = match runtime_status::request_status().await {
         Ok(snapshot) => enrich(snapshot),
         Err(error) if endpoint_unavailable(&error) => {
@@ -136,12 +138,19 @@ pub async fn run(json_output: bool) -> Result<()> {
             ));
         }
     };
+    Ok(snapshot)
+}
 
+fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> {
+    use super::super::components::ui;
     if json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&snapshot).unwrap_or_default()
-        );
+        let serialized = if watch_output {
+            serde_json::to_string(&snapshot)
+        } else {
+            serde_json::to_string_pretty(&snapshot)
+        }
+        .unwrap_or_default();
+        println!("{serialized}");
         return Ok(());
     }
 
@@ -299,6 +308,38 @@ pub async fn run(json_output: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub async fn run(json_output: bool, watch: bool) -> Result<()> {
+    use std::io::IsTerminal;
+
+    if !watch {
+        return render(read_snapshot().await?, json_output, false);
+    }
+
+    let clear_screen = !json_output && std::io::stdout().is_terminal();
+    let mut interval = tokio::time::interval(STATUS_WATCH_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let shutdown = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown);
+
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => return Ok(()),
+            _ = interval.tick() => {
+                let snapshot = tokio::select! {
+                    _ = &mut shutdown => return Ok(()),
+                    result = read_snapshot() => result?,
+                };
+                if clear_screen {
+                    use std::io::Write;
+                    print!("\\x1b[2J\\x1b[H");
+                    let _ = std::io::stdout().flush();
+                }
+                render(snapshot, json_output, true)?;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
