@@ -54,7 +54,9 @@ pub async fn invoke(
     request: Value,
 ) -> Result<Reply, String> {
     if !path.starts_with('/') || path.starts_with("//") {
-        return Err(format!("API path must be an absolute database-local path, got '{path}'"));
+        return Err(format!(
+            "API path must be an absolute database-local path, got '{path}'"
+        ));
     }
 
     let response = transaction
@@ -91,7 +93,6 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
     Ok(out)
 }
 
-
 #[cfg(test)]
 mod invoke_tests {
     use super::invoke;
@@ -100,11 +101,9 @@ mod invoke_tests {
 
     #[tokio::test]
     async fn invokes_defined_api_inside_the_callers_transaction() {
-        let db = Surreal::new::<surrealdb::engine::local::Mem>(
-            surrealdb::opt::Config::default(),
-        )
-        .await
-        .expect("in-memory database should start");
+        let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
+            .await
+            .expect("in-memory database should start");
         db.use_ns("distime")
             .use_db("distime")
             .await
@@ -132,17 +131,10 @@ mod invoke_tests {
         .check()
         .expect("test API definition should succeed");
 
-        let transaction = db
-            .begin()
+        let transaction = db.begin().await.expect("transaction should begin");
+        let reply = invoke(&transaction, "/test/echo", json!({"message": "hello"}))
             .await
-            .expect("transaction should begin");
-        let reply = invoke(
-            &transaction,
-            "/test/echo",
-            json!({"message": "hello"}),
-        )
-        .await
-        .expect("defined API should be invoked");
+            .expect("defined API should be invoked");
 
         assert_eq!(reply.status, 201);
         assert_eq!(reply.request_id().as_deref(), Some("req-123"));
@@ -172,13 +164,14 @@ mod invoke_tests {
             .use_db("distime")
             .await
             .expect("test namespace and database should be selected");
-        let transaction = db
-            .begin()
-            .await
-            .expect("transaction should begin");
+        let transaction = db.begin().await.expect("transaction should begin");
 
         assert!(invoke(&transaction, "test/echo", json!({})).await.is_err());
-        assert!(invoke(&transaction, "//other/path", json!({})).await.is_err());
+        assert!(
+            invoke(&transaction, "//other/path", json!({}))
+                .await
+                .is_err()
+        );
 
         transaction
             .cancel()
