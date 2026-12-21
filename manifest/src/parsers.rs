@@ -217,9 +217,7 @@ pub fn parse_job_meta(
                     file,
                     src,
                     span,
-                    format!(
-                        "job '{name}' cron has {fields} field(s); Distime expects exactly 5"
-                    ),
+                    format!("job '{name}' cron has {fields} field(s); Distime expects exactly 5"),
                     "use minute hour day month weekday, for example */5 * * * *",
                 ));
             }
@@ -638,4 +636,3 @@ mod api_job_meta_tests {
         );
     }
 }
-
