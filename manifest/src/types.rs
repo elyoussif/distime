@@ -22,22 +22,6 @@ impl CooldownDef {
     }
 }
 
-/// One entry of a route's steps array-of-objects: a handler invocation. `system` makes
-/// it a remote call into another system's pub handler.
-///
-/// those re-resolve from the live registry on every call, so a
-/// serving system's reload re-composes its callers.
-#[derive(Clone, Debug, Deserialize)]
-pub struct StepRef {
-    pub name: String,
-    #[serde(default)]
-    pub system: Option<String>,
-    #[serde(default)]
-    pub params: serde_json::Map<String, Value>,
-    #[serde(default)]
-    pub finally: bool,
-}
-
 /// Declarative defer: `defer = "ephemeral" | "public"` on a command with the addition of
 /// `"update"` for a component. Rust acks the interaction before the handler runs, so the
 /// handler gets Discord's full response window instead of racing the
@@ -55,49 +39,13 @@ pub struct CommandRoute {
     pub render: Option<String>,
 }
 
-#[derive(Clone, Debug)]
-pub struct ComponentRoute {
-    pub defer: Option<Defer>,
-    pub steps: Vec<StepRef>,
-    pub params: HashMap<String, ParamSchema>,
-    pub cooldown: Option<CooldownDef>,
-    pub owner_only: bool,
-    pub limit: Option<u64>,
-    pub ttl_secs: Option<i64>,
-}
+/// Routing marker retained by a view transform. Execution policy is
+/// resolved exclusively from the matching DEFINE API COMMENT.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ComponentRoute;
 
-#[derive(Clone, Debug)]
-pub struct EventRoute {
-    pub name: String,
-    pub steps: Vec<StepRef>,
-}
-
-/// One jobs.json entry. `schedule = None` marks a ONE-SHOT TEMPLATE: it
-/// never fires on its own; handlers register instances at runtime via
-/// `RETURN { schedule: { job, at, params } }`. Recurring jobs are armed
-/// at boot and re-armed on hot-reload.
-#[derive(Clone, Debug)]
-pub struct JobRoute {
-    pub steps: Vec<StepRef>,
-    /// Parsed at load time; a bad cron is a boot error with a span.
-    pub schedule: Option<cron::Schedule>,
-    /// The param contract. Recurring fires fill defaults; one-shot
-    /// instances are validated at registration and re-bound at fire time.
-    pub params: HashMap<String, ParamSchema>,
-}
-
-/// A one-shot instance request, emitted by a handler's
-/// `RETURN { schedule: { job, at, params } }` and collected into the
-/// PipelineOutcome for the caller to register.
-#[derive(Clone, Debug)]
-pub struct ScheduleRequest {
-    pub job: String,
-    /// RFC3339 datetime; parsed, future-checked and bound at registration.
-    pub at: String,
-    pub params: Value,
-}
-
-/// A declarative autocomplete: run this handler with $ctx.input on every keystroke.
+/// Marker that a Discord option has autocomplete enabled. Its API endpoint is
+/// discovered by convention from the option route.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AutocompleteRef;
 
@@ -107,8 +55,6 @@ pub struct Routes {
     pub components: HashMap<String, ComponentRoute>,
     pub modals: HashMap<String, ComponentRoute>,
     pub autocomplete: HashMap<String, AutocompleteRef>,
-    pub events: Vec<EventRoute>,
-    pub jobs: HashMap<String, JobRoute>,
     pub views: HashMap<String, TransformedView>,
 }
 
