@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 
 use crate::components::{runtime_status, ui};
 
+const STALE_AFTER_SECONDS: u64 = 15;
+
 fn absent_status() -> Value {
     json!({
         "schema": 2,
@@ -74,7 +76,7 @@ fn enrich(mut marker: Value) -> Value {
         .get("heartbeat_age_seconds")
         .and_then(Value::as_u64);
     let scheduler_stale = scheduler_running
-        && scheduler_heartbeat_age_seconds.map_or(true, |age| age > 15);
+        && scheduler_heartbeat_age_seconds.map_or(true, |age| age > STALE_AFTER_SECONDS);
     let snapshot_age_seconds = marker["updated_at"]
         .as_str()
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
@@ -232,6 +234,10 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
     ]);
 
     let scheduler = &snapshot["scheduler"];
+    let scheduler_heartbeat = snapshot["scheduler_heartbeat_age_seconds"]
+        .as_u64()
+        .map(|age| format!("{age}s ago"))
+        .unwrap_or_else(|| "unknown".into());
     ui::section("scheduler");
     if snapshot["scheduler_stale"] == true {
         ui::warn("scheduler heartbeat is stale; scheduled work may not be progressing");
@@ -245,14 +251,7 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
                 "stopped"
             },
         ),
-        (
-            "heartbeat",
-            snapshot["scheduler_heartbeat_age_seconds"]
-                .as_u64()
-                .map(|age| format!("{age}s ago"))
-                .unwrap_or_else(|| "unknown".into())
-                .as_str(),
-        ),
+        ("heartbeat", &scheduler_heartbeat),
         (
             "scheduled",
             &scheduler["scheduled"]
