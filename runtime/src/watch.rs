@@ -12,12 +12,6 @@ pub struct Fingerprint {
     pub hash: u64,
 }
 
-fn push_if_file(out: &mut Vec<PathBuf>, path: PathBuf) {
-    if path.is_file() {
-        out.push(path);
-    }
-}
-
 fn push_recursive_files(out: &mut Vec<PathBuf>, root: &Path, extension: &str) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
