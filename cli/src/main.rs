@@ -36,6 +36,11 @@ pub enum Command {
         #[arg(long)]
         watch: bool,
     },
+    /// Inspect jobs registered with the live scheduler
+    Jobs {
+        #[command(subcommand)]
+        action: Option<commands::jobs::Action>,
+    },
     /// Inspect, migrate, back up, and restore local system databases
     Database {
         #[command(subcommand)]
@@ -223,6 +228,7 @@ async fn run_cli() -> diagnostics::Result<()> {
     match command {
         Command::Run => commands::run::run().await,
         Command::Status { json, watch } => commands::status::run(json, watch).await,
+        Command::Jobs { action } => commands::jobs::run(action).await,
         Command::Database { action } => commands::database::run(action).await,
         Command::New { name } => commands::scaffold::run(std::path::Path::new("."), &name),
         Command::Login => commands::login::run(None, None).await,
