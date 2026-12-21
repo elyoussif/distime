@@ -86,15 +86,28 @@ pub struct RuntimeControl {
     stop: watch::Sender<bool>,
     #[cfg(unix)]
     task: Option<JoinHandle<()>>,
+    started_at: String,
 }
 
 impl RuntimeControl {
     #[cfg(unix)]
     pub fn begin_boot() -> io::Result<Self> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
         let directory = PathBuf::from(".distime");
-        fs::create_dir_all(&directory)?;
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    ".distime must be a real directory, not a file or symbolic link",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&directory)?;
+            }
+            Err(error) => return Err(error),
+        }
 
         // The lock is acquired before stale socket cleanup. A live Distime
         // process therefore cannot have its endpoint unlinked by a second one.
@@ -103,7 +116,13 @@ impl RuntimeControl {
 
         let socket_path = PathBuf::from(CONTROL_SOCKET);
         match fs::symlink_metadata(&socket_path) {
-            Ok(_) => fs::remove_file(&socket_path)?,
+            Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(&socket_path)?,
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    ".distime/control.sock exists but is not a Unix socket; move it aside before starting Distime",
+                ));
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
@@ -134,19 +153,35 @@ impl RuntimeControl {
             socket_path,
             stop,
             task: Some(task),
+            started_at,
         })
     }
 
     #[cfg(not(unix))]
     pub fn begin_boot() -> io::Result<Self> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "management IPC is not implemented for this operating system yet",
-        ))
+        let lock = RuntimeLock::acquire()?;
+        let started_at = now();
+        let booting = json!({
+            "schema": 2,
+            "phase": "booting",
+            "pid": std::process::id(),
+            "started_at": started_at,
+            "gateway": "booting",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": false },
+            "systems": [],
+            "queues": {},
+        });
+        let (status, _) = watch::channel(booting);
+        Ok(Self { _lock: lock, status, started_at })
     }
 
     pub fn status_sender(&self) -> watch::Sender<Value> {
         self.status.clone()
+    }
+
+    pub fn started_at(&self) -> &str {
+        &self.started_at
     }
 
     /// Stop accepting management requests before releasing the process lock.
@@ -277,12 +312,14 @@ async fn serve(
             }
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
-                    let permits = clients.clone();
+                    let Ok(permit) = clients.clone().try_acquire_owned() else {
+                        tracing::debug!("management client limit reached; rejecting connection");
+                        drop(stream);
+                        continue;
+                    };
                     let status = status.clone();
                     tokio::spawn(async move {
-                        let Ok(_permit) = permits.try_acquire_owned() else {
-                            return;
-                        };
+                        let _permit = permit;
                         if let Err(error) = serve_connection(stream, status).await {
                             tracing::debug!(error = %error, "management client disconnected");
                         }
@@ -402,11 +439,29 @@ async fn snapshot(
     drop(table);
     let scheduler = scheduler.read().await;
 
+    let gateway_state = gateway.state();
+    let phase = match gateway_state {
+        discord::gateway::GatewayState::Ready => "running",
+        discord::gateway::GatewayState::Reconnecting => "reconnecting",
+        discord::gateway::GatewayState::Stopping => "stopping",
+        discord::gateway::GatewayState::Failed => "failed",
+        discord::gateway::GatewayState::Connecting => "starting",
+    };
+    let uptime_seconds = chrono::DateTime::parse_from_rfc3339(started_at)
+        .ok()
+        .map(|started| {
+            chrono::Utc::now()
+                .signed_duration_since(started.with_timezone(&chrono::Utc))
+                .num_seconds()
+                .max(0) as u64
+        });
+
     json!({
         "schema": 2,
-        "phase": "running",
+        "phase": phase,
         "pid": pid,
         "started_at": started_at,
+        "uptime_seconds": uptime_seconds,
         "gateway": gateway.state().as_str(),
         "gateway_events_dropped": gateway.dropped(),
         "scheduler": {
@@ -428,11 +483,12 @@ pub async fn spawn(
     registry: kernel::registry::SystemsRegistry,
     gateway: discord::gateway::EventSink,
     scheduler: kernel::scheduler::SchedulerStatus,
+    started_at: &str,
     status: watch::Sender<Value>,
     mut stop: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     let pid = std::process::id();
-    let started_at = now();
+    let started_at = started_at.to_owned();
     let first = snapshot(pid, &started_at, &registry, &gateway, &scheduler).await;
     status.send_replace(first);
 

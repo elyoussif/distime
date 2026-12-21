@@ -50,13 +50,17 @@ fn enrich(mut marker: Value) -> Value {
         "healthy"
     };
 
+    let phase = marker
+        .get("phase")
+        .cloned()
+        .unwrap_or(Value::String("unknown".into()));
     if let Some(object) = marker.as_object_mut() {
         object.insert("status".into(), Value::String("running".into()));
         object.insert("active".into(), Value::Bool(true));
         object.insert("health".into(), Value::String(health.into()));
         object.insert("gateway_ready".into(), Value::Bool(gateway_ready));
         object.insert("worker_events_dropped".into(), Value::from(worker_dropped));
-        object.insert("phase".into(), object.get("phase").cloned().unwrap_or(Value::String("unknown".into())));
+        object.insert("phase".into(), phase);
     }
     marker
 }

@@ -58,18 +58,6 @@ pub async fn run() -> diagnostics::Result<()> {
         scheduler_status.clone(),
     ));
 
-    // The control socket was already available during boot. Publish the
-    // runtime-owned queues, Gateway state, and scheduler snapshot now.
-    let (status_stop, status_stop_rx) = tokio::sync::watch::channel(false);
-    let status_task = components::runtime_status::spawn(
-        registry.clone(),
-        sink.clone(),
-        scheduler_status.clone(),
-        runtime_control.status_sender(),
-        status_stop_rx,
-    )
-    .await;
-
     runtime::register_recurring(&registry, &services.scheduler).await?;
     runtime::register_pending(&services.database, &registry, &services.scheduler).await?;
 
@@ -86,6 +74,19 @@ pub async fn run() -> diagnostics::Result<()> {
         registry.clone(),
         shutdown.receiver(),
     ));
+
+    // The scheduler, recurring jobs, and workers are registered. The status
+    // snapshot now reports the actual runtime phase and full process uptime.
+    let (status_stop, status_stop_rx) = tokio::sync::watch::channel(false);
+    let status_task = components::runtime_status::spawn(
+        registry.clone(),
+        sink.clone(),
+        scheduler_status.clone(),
+        runtime_control.started_at(),
+        runtime_control.status_sender(),
+        status_stop_rx,
+    )
+    .await;
 
     let mut session = gateway::SessionInfo::default();
     let mut consecutive_failures: u32 = 0;
