@@ -106,7 +106,7 @@ fn render_node(
         Value::Object(_) => {
             let row = rows.first().unwrap_or(&Value::Null);
             interpolate_node(node, row, None);
-            stamp_ids(node, row, view, pending)?;
+            stamp_ids(node, row, routes, pending)?;
         }
         _ => {}
     }
