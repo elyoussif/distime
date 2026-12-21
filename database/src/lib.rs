@@ -21,7 +21,7 @@ const QUERY_HARD_CAP: Duration = Duration::from_secs(30);
 pub async fn connect(path: &str) -> Result<Connection, surrealdb::Error> {
     use surrealdb::engine::local::SurrealKv;
     let db = Surreal::new::<SurrealKv>((path, Config::new().query_timeout(QUERY_HARD_CAP))).await?;
-    db.use_ns("distime").await?;
+    db.use_ns("distime").use_db("distime").await?;
 
     Ok(db)
 }
@@ -33,7 +33,7 @@ pub async fn connect(path: &str) -> Result<Connection, surrealdb::Error> {
 pub async fn connect_memory() -> Result<Connection, surrealdb::Error> {
     use surrealdb::engine::local::Mem;
     let db = Surreal::new::<Mem>(Config::new().query_timeout(QUERY_HARD_CAP)).await?;
-    db.use_ns("distime").await?;
+    db.use_ns("distime").use_db("distime").await?;
     Ok(db)
 }
 
@@ -222,6 +222,40 @@ pub async fn apply_schema(
                 .check()
                 .map_err(|e| format!("repeatable '{file_name}' failed and was rolled back: {e}"))?;
         }
+    }
+    Ok(())
+}
+
+
+/// Apply every system's migrations to the one project database. The migration
+/// ledger is shared, with (system, file) identifying each source file.
+pub async fn apply_project_schema(
+    db: &Connection,
+    systems_dir: &std::path::Path,
+) -> Result<(), String> {
+    let entries = fs::read_dir(systems_dir).map_err(|error| {
+        format!(
+            "failed to read systems directory '{}': {error}",
+            systems_dir.display()
+        )
+    })?;
+    let mut systems = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect::<Vec<_>>();
+    systems.sort();
+
+    for system_dir in systems {
+        let Some(system) = system_dir.file_name().and_then(|name| name.to_str()) else {
+            return Err(format!(
+                "system directory '{}' is not valid UTF-8",
+                system_dir.display()
+            ));
+        };
+        apply_schema(db, &system_dir, system)
+            .await
+            .map_err(|error| format!("migrations for system '{system}' failed: {error}"))?;
     }
     Ok(())
 }
