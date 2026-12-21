@@ -1,111 +1,63 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::BTreeMap;
 
 use diagnostics::Result;
 use manifest::project;
 
 use crate::components::ui;
 
+/// Show the project's native API route map. There are no cross-system
+/// handler-call edges: APIs address the global database directly.
 pub async fn run(json: bool) -> Result<()> {
-    let (mut units, mut errors) = project::inspect(Path::new("systems"));
-    errors.extend(project::resolve(&mut units).await);
-    errors.extend(project::check_all(&units));
+    let (mut units, mut errors) = project::inspect(std::path::Path::new("systems"));
+    errors.extend(project::resolve_apis(&mut units, std::path::Path::new(".")).await);
+    errors.extend(project::check_collisions(&units));
 
-    let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut called: BTreeSet<String> = BTreeSet::new();
-    let mut broken: Vec<String> = Vec::new();
-
+    let mut routes = BTreeMap::new();
     for unit in &units {
-        edges.entry(unit.name.clone()).or_default();
-        let mut collect = |steps: &[manifest::types::StepRef]| {
-            for step in steps {
-                let Some(target) = &step.system else { continue };
-                edges
-                    .entry(unit.name.clone())
-                    .or_default()
-                    .insert(format!("{target}::{}", step.name));
-                called.insert(format!("{target}::{}", step.name));
-                let serves = units
-                    .iter()
-                    .find(|u| &u.name == target)
-                    .and_then(|u| u.functions.get(&step.name))
-                    .is_some_and(|h| h.public);
-                if !serves {
-                    broken.push(format!(
-                        "{} → {target}::{} (not served as pub)",
-                        unit.name, step.name
-                    ));
-                }
-            }
-        };
-        for route in unit.routes.commands.values() {
-            collect(&route.steps);
-        }
-        for route in unit
-            .routes
-            .components
-            .values()
-            .chain(unit.routes.modals.values())
-        {
-            collect(&route.steps);
-        }
-        for route in &unit.routes.events {
-            collect(&route.steps);
-        }
-        for route in unit.routes.jobs.values() {
-            collect(&route.steps);
-        }
+        let mut paths = Vec::new();
+        paths.extend(unit.api_routes.commands.values().filter_map(|route| route.api.clone()));
+        paths.extend(unit.api_routes.components.values().filter_map(|route| route.api.clone()));
+        paths.extend(unit.api_routes.modals.values().filter_map(|route| route.api.clone()));
+        paths.extend(unit.api_routes.autocomplete.values().cloned());
+        paths.extend(unit.api_routes.events.iter().map(|route| route.api.clone()));
+        paths.extend(unit.api_routes.jobs.values().map(|route| route.api.clone()));
+        paths.sort();
+        paths.dedup();
+        routes.insert(unit.name.clone(), paths);
     }
-
-    let mut uncalled: Vec<String> = Vec::new();
-    for unit in &units {
-        for (name, handler) in &unit.functions {
-            let key = format!("{}::{name}", unit.name);
-            if handler.public && !called.contains(&key) {
-                uncalled.push(key);
-            }
-        }
-    }
-    uncalled.sort();
 
     if json {
-        let body = serde_json::json!({
-            "edges": edges,
-            "broken": broken,
-            "uncalled_pub": uncalled,
-        });
         println!(
             "{}",
-            serde_json::to_string_pretty(&body).unwrap_or_default()
+            serde_json::to_string_pretty(&serde_json::json!({
+                "routes": routes,
+                "errors": errors.iter().map(|error| error.to_string()).collect::<Vec<_>>(),
+            }))
+            .unwrap_or_default()
         );
-        return Ok(());
-    }
-
-    ui::rule("call graph");
-    for (system, targets) in &edges {
-        if targets.is_empty() {
-            ui::fields(&[(system, "—")]);
-        } else {
-            ui::fields(&[(
-                system,
-                &targets.iter().cloned().collect::<Vec<_>>().join(" · "),
-            )]);
+    } else {
+        ui::rule("API route map");
+        for (system, paths) in &routes {
+            ui::section(system);
+            if paths.is_empty() {
+                ui::note("No API endpoints are currently declared.");
+            } else {
+                for path in paths {
+                    ui::prose(&format!("• {path}"));
+                }
+            }
+        }
+        if !errors.is_empty() {
+            ui::section("validation errors");
+            for error in &errors {
+                ui::fail(&error.to_string());
+            }
         }
     }
 
-    if !broken.is_empty() {
-        ui::section("unresolved");
-        for edge in &broken {
-            ui::fail(edge);
-        }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(diagnostics::Error::batch(errors))
     }
-    if !uncalled.is_empty() {
-        ui::section("pub functions nobody calls");
-        for key in &uncalled {
-            ui::warn(key);
-        }
-    }
-    Ok(())
 }
