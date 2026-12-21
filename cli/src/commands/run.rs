@@ -64,6 +64,12 @@ pub async fn run() -> diagnostics::Result<()> {
 
     runtime::register_recurring(&registry, &services.scheduler).await?;
     runtime::register_pending(&services.database, &registry, &services.scheduler).await?;
+    let pending_reconciler = runtime::spawn_pending_reconciler(
+        services.database.clone(),
+        registry.clone(),
+        services.scheduler.clone(),
+        shutdown.receiver(),
+    );
 
     let mut workers = Vec::new();
     for (system, rxs) in systems.into_iter().zip(receivers) {
@@ -165,6 +171,8 @@ pub async fn run() -> diagnostics::Result<()> {
     }
 
     tracing::info!("distime stopped");
+    pending_reconciler.abort();
+    let _ = pending_reconciler.await;
     let _ = status_stop.send(true);
     let _ = status_task.await;
     runtime_control.shutdown().await;
