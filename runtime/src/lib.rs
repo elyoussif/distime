@@ -212,3 +212,29 @@ pub async fn register_pending(
     }
     Ok(())
 }
+
+/// Poll the durable scheduled table so API-created one-shots are armed without
+/// requiring a Rust-side scheduling effect. IDs are deduplicated by the kernel
+/// scheduler while queued/running and cleared only after the worker retires
+/// the durable row.
+pub fn spawn_pending_reconciler(
+    db: database::Connection,
+    registry: SystemsRegistry,
+    scheduler: mpsc::Sender<ScheduleMsg>,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = kernel::shutdown::wait(stop.clone()) => break,
+                _ = interval.tick() => {
+                    if let Err(error) = register_pending(&db, &registry, &scheduler).await {
+                        tracing::warn!(error = %error, "could not reconcile durable one-shot jobs");
+                    }
+                }
+            }
+        }
+    })
+}
