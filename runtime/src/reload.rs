@@ -30,12 +30,8 @@ pub async fn reload_system(
     .await
     .map_err(|error| Error::internal(format!("API installation failed during reload: {error}")))?;
 
-    unit.functions = database::functions::for_system(dir)
-        .await
-        .map_err(|error| Error::internal(format!("functions failed for '{name}': {error}")))?;
-
     let (resolved, mut errors) =
-        manifest::resolve::resolve(std::path::Path::new("systems"), &services.database).await;
+        manifest::resolve::resolve(std::path::Path::new("."), &services.database).await;
     unit.api_routes = resolved.for_system(name);
     let mut peers = peer_units(registry, name).await;
     peers.push(unit.clone());
@@ -45,7 +41,7 @@ pub async fn reload_system(
     }
 
     let boot_intents = handle.intents.load(std::sync::atomic::Ordering::Relaxed);
-    for route in &unit.routes.events {
+    for route in &unit.api_routes.events {
         if let Some(needed) = manifest::intents::event_intents(&route.name)
             && needed & boot_intents != needed
         {
@@ -74,7 +70,6 @@ pub async fn reload_system(
     *handle.state.write().await = Arc::new(SystemState {
         routes: unit.routes,
         api_routes: unit.api_routes,
-        functions: unit.functions,
         commands: unit.commands,
         assets: unit.assets,
     });
@@ -97,7 +92,6 @@ async fn peer_units(registry: &SystemsRegistry, skip: &str) -> Vec<SystemUnit> {
             dir: PathBuf::from("systems").join(name),
             routes: state.routes.clone(),
             api_routes: state.api_routes.clone(),
-            functions: state.functions.clone(),
             commands: state.commands.clone(),
             assets: state.assets.clone(),
         });
