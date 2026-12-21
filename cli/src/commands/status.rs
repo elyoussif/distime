@@ -70,12 +70,27 @@ fn enrich(mut marker: Value) -> Value {
         .get("running")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let health =
-        if !gateway_ready || gateway_dropped > 0 || worker_dropped > 0 || !scheduler_running {
-            "degraded"
-        } else {
-            "healthy"
-        };
+    let snapshot_age_seconds = marker["updated_at"]
+        .as_str()
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .map(|updated| {
+            chrono::Utc::now()
+                .signed_duration_since(updated.with_timezone(&chrono::Utc))
+                .num_seconds()
+                .max(0) as u64
+        });
+    let snapshot_stale = snapshot_age_seconds.map_or(true, |age| age > 15);
+
+    let health = if snapshot_stale
+        || !gateway_ready
+        || gateway_dropped > 0
+        || worker_dropped > 0
+        || !scheduler_running
+    {
+        "degraded"
+    } else {
+        "healthy"
+    };
 
     let phase = marker
         .get("phase")
@@ -87,6 +102,11 @@ fn enrich(mut marker: Value) -> Value {
         object.insert("health".into(), Value::String(health.into()));
         object.insert("gateway_ready".into(), Value::Bool(gateway_ready));
         object.insert("worker_events_dropped".into(), Value::from(worker_dropped));
+        object.insert(
+            "snapshot_age_seconds".into(),
+            snapshot_age_seconds.map(Value::from).unwrap_or(Value::Null),
+        );
+        object.insert("snapshot_stale".into(), Value::Bool(snapshot_stale));
         object.insert("phase".into(), phase);
     }
     marker
@@ -150,12 +170,20 @@ pub async fn run(json_output: bool) -> Result<()> {
     ui::rule("runtime status");
     if health == "healthy" {
         ui::ok(&format!("runtime is healthy · Gateway ready · PID {pid}"));
+    } else if snapshot["snapshot_stale"] == true {
+        ui::warn(&format!(
+            "runtime is active but its management snapshot is stale · PID {pid}"
+        ));
     } else {
         ui::warn(&format!(
             "runtime is active but degraded · Gateway {gateway} · PID {pid}"
         ));
     }
 
+    let snapshot_age = snapshot["snapshot_age_seconds"]
+        .as_u64()
+        .map(|age| format!("{age}s ago"))
+        .unwrap_or_else(|| "unknown".into());
     let systems = snapshot["systems"]
         .as_array()
         .map(Vec::len)
@@ -164,6 +192,7 @@ pub async fn run(json_output: bool) -> Result<()> {
         ("phase", snapshot["phase"].as_str().unwrap_or("unknown")),
         ("health", health),
         ("gateway", gateway),
+        ("snapshot age", &snapshot_age),
         ("systems", &systems.to_string()),
         (
             "gateway events dropped",
@@ -281,6 +310,40 @@ mod tests {
         let value = absent_status();
         assert_eq!(value["status"], "not_running");
         assert_eq!(value["active"], false);
+    }
+
+    #[test]
+    fn stale_management_snapshot_is_degraded_even_if_runtime_services_look_healthy() {
+        let updated_at = (chrono::Utc::now() - chrono::Duration::seconds(60)).to_rfc3339();
+        let value = enrich(serde_json::json!({
+            "phase": "running",
+            "pid": 1,
+            "updated_at": updated_at,
+            "gateway": "ready",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": true },
+            "systems": [],
+            "queues": {}
+        }));
+        assert_eq!(value["snapshot_stale"], true);
+        assert_eq!(value["health"], "degraded");
+        assert_eq!(value["snapshot_age_seconds"], 60);
+    }
+
+    #[test]
+    fn fresh_management_snapshot_can_be_healthy() {
+        let value = enrich(serde_json::json!({
+            "phase": "running",
+            "pid": 1,
+            "updated_at": chrono::Utc::now().to_rfc3339(),
+            "gateway": "ready",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": true },
+            "systems": [],
+            "queues": {}
+        }));
+        assert_eq!(value["snapshot_stale"], false);
+        assert_eq!(value["health"], "healthy");
     }
 
     #[test]
