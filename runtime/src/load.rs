@@ -35,8 +35,7 @@ pub async fn load_systems(
         .map_err(|error| Error::internal(format!("project API installation failed: {error}")))?;
 
     let (mut units, mut errors) = manifest::project::inspect(systems_root);
-    errors.extend(manifest::project::resolve(&mut units).await);
-    errors.extend(manifest::project::check_all(&units));
+    errors.extend(manifest::project::check_collisions(&units));
 
     let (api_routes, api_errors) =
         manifest::resolve::resolve(systems_root, &services.database).await;
