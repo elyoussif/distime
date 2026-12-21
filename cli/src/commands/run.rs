@@ -8,12 +8,14 @@ use std::sync::Arc;
 use crate::components;
 
 pub async fn run() -> diagnostics::Result<()> {
+    // Publish the control socket and acquire exclusive project ownership
+    // before touching the embedded database.
+    let runtime_control = components::runtime_status::RuntimeControl::begin_boot()
+        .map_err(|error| Error::internal(format!("could not start the runtime control plane: {error}")))?;
     let config = components::config::load()?;
-    let status_marker = components::runtime_status::RuntimeMarker::begin_boot()
-        .map_err(|error| Error::internal(format!("could not acquire the runtime status marker: {error}")))?;
 
     if !sim::harness::receipt_is_fresh(std::path::Path::new(".")) {
-        tracing::warn!("no fresh test receipt -- run `distime test` before deploying");
+        tracing::warn!("no fresh test receipt -- run distime test before deploying");
     }
 
     let database = connect(&config.database_path)
@@ -56,19 +58,17 @@ pub async fn run() -> diagnostics::Result<()> {
         scheduler_status.clone(),
     ));
 
-    // The boot marker was acquired before opening the database. Start refreshing
-    // it before any further fallible registration so maintenance stays guarded
-    // throughout the entire runtime startup sequence.
+    // The control socket was already available during boot. Publish the
+    // runtime-owned queues, Gateway state, and scheduler snapshot now.
     let (status_stop, status_stop_rx) = tokio::sync::watch::channel(false);
     let status_task = components::runtime_status::spawn(
         registry.clone(),
         sink.clone(),
         scheduler_status.clone(),
-        &status_marker,
+        runtime_control.status_sender(),
         status_stop_rx,
     )
-    .await
-    .map_err(|error| Error::internal(format!("could not start runtime status heartbeat: {error}")))?;
+    .await;
 
     runtime::register_recurring(&registry, &services.scheduler).await?;
     runtime::register_pending(&services.database, &registry, &services.scheduler).await?;
@@ -162,12 +162,13 @@ pub async fn run() -> diagnostics::Result<()> {
     tracing::info!("distime stopped");
     let _ = status_stop.send(true);
     let _ = status_task.await;
+    runtime_control.shutdown().await;
     outcome?;
     done();
 }
 
 /// Immediate successful exit used after the long-running runtime has drained
-/// its workers. Short-lived database commands use `Surreal::shutdown()` and
+/// its workers. Short-lived database commands use Surreal::shutdown() and
 /// return normally, so machine-readable output and destructors remain intact.
 pub fn done() -> ! {
     use std::io::Write;

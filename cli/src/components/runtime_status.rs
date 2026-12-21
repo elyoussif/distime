@@ -1,20 +1,18 @@
-//! A small, project-local runtime heartbeat for `distime status`.
+//! Local management IPC and the project-wide process lock.
 //!
-//! It deliberately reports only facts the running process can publish. A
-//! heartbeat that stops is marked stale by the reader; it is never presented
-//! as proof that a crashed process shut down cleanly.
+//! The runtime owns the embedded database and publishes live state over a
+//! private Unix-domain socket. The lock is held for the full runtime lifetime;
+//! the operating system releases it automatically after a crash.
 
 use std::{
-    fs,
-    fs::OpenOptions,
+    fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use fs2::FileExt;
-
-use kernel::registry::{Lane, SystemsRegistry};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::{
     sync::watch,
@@ -22,11 +20,12 @@ use tokio::{
     time::{self, MissedTickBehavior},
 };
 
-const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
-
-fn marker_path() -> PathBuf {
-    PathBuf::from(".distime").join("runtime.json")
-}
+const CONTROL_PROTOCOL: u32 = 1;
+const CONTROL_SOCKET: &str = ".distime/control.sock";
+const CONTROL_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const CONTROL_MAX_FRAME: usize = 8 * 1024;
+const CONTROL_MAX_CLIENTS: usize = 32;
+const STATUS_EVERY: Duration = Duration::from_secs(5);
 
 fn lock_path() -> PathBuf {
     PathBuf::from(".distime").join("runtime.lock")
@@ -36,13 +35,346 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// An advisory OS-level lock shared by the runtime and every database
+/// maintenance command. It is the authority for exclusive project ownership.
+pub struct RuntimeLock {
+    _file: fs::File,
+}
+
+impl RuntimeLock {
+    fn acquire() -> io::Result<Self> {
+        let path = lock_path();
+        fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")))?;
+        Self::acquire_at(&path)
+    }
+
+    fn acquire_at(path: &Path) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        let contended_kind = fs2::lock_contended_error().kind();
+        file.try_lock_exclusive().map_err(|error| {
+            if error.kind() == contended_kind {
+                io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "another Distime process holds the project lock",
+                )
+            } else {
+                error
+            }
+        })?;
+        Ok(Self { _file: file })
+    }
+}
+
+/// Acquire the project lock for the duration of an offline database operation.
+pub fn maintenance_lock() -> io::Result<RuntimeLock> {
+    RuntimeLock::acquire()
+}
+
+/// Owns both the process lock and the management socket. It is created before
+/// the database is opened, so status can observe the boot phase too.
+pub struct RuntimeControl {
+    _lock: RuntimeLock,
+    status: watch::Sender<Value>,
+    #[cfg(unix)]
+    socket_path: PathBuf,
+    #[cfg(unix)]
+    stop: watch::Sender<bool>,
+    #[cfg(unix)]
+    task: Option<JoinHandle<()>>,
+}
+
+impl RuntimeControl {
+    #[cfg(unix)]
+    pub fn begin_boot() -> io::Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = PathBuf::from(".distime");
+        fs::create_dir_all(&directory)?;
+
+        // The lock is acquired before stale socket cleanup. A live Distime
+        // process therefore cannot have its endpoint unlinked by a second one.
+        let lock = RuntimeLock::acquire()?;
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+
+        let socket_path = PathBuf::from(CONTROL_SOCKET);
+        match fs::symlink_metadata(&socket_path) {
+            Ok(_) => fs::remove_file(&socket_path)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let listener = tokio::net::UnixListener::bind(&socket_path)?;
+        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+
+        let pid = std::process::id();
+        let started_at = now();
+        let booting = json!({
+            "schema": 2,
+            "phase": "booting",
+            "pid": pid,
+            "started_at": started_at,
+            "gateway": "booting",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": false },
+            "systems": [],
+            "queues": {},
+        });
+        let (status, status_rx) = watch::channel(booting);
+        let (stop, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(serve(listener, status_rx, stop_rx));
+
+        Ok(Self {
+            _lock: lock,
+            status,
+            socket_path,
+            stop,
+            task: Some(task),
+        })
+    }
+
+    #[cfg(not(unix))]
+    pub fn begin_boot() -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "management IPC is not implemented for this operating system yet",
+        ))
+    }
+
+    pub fn status_sender(&self) -> watch::Sender<Value> {
+        self.status.clone()
+    }
+
+    /// Stop accepting management requests before releasing the process lock.
+    pub async fn shutdown(mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.stop.send(true);
+            if let Some(task) = self.task.take() {
+                let _ = task.await;
+            }
+        }
+    }
+}
+
+impl Drop for RuntimeControl {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.stop.send(true);
+            if let Some(task) = self.task.take() {
+                task.abort();
+            }
+            let _ = fs::remove_file(&self.socket_path);
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Request {
+    protocol: u32,
+    request_id: u64,
+    command: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Response {
+    protocol: u32,
+    request_id: u64,
+    ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Ask the runtime for one authoritative status snapshot. No database handle
+/// is opened by the CLI.
+#[cfg(unix)]
+pub async fn request_status() -> io::Result<Value> {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::UnixStream,
+    };
+
+    let mut stream = time::timeout(
+        CONTROL_REQUEST_TIMEOUT,
+        UnixStream::connect(CONTROL_SOCKET),
+    )
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime control connection timed out"))??;
+
+    let request = serde_json::to_vec(&Request {
+        protocol: CONTROL_PROTOCOL,
+        request_id: 1,
+        command: "status".into(),
+    })
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    stream.write_all(&request).await?;
+    stream.write_all(b"\n").await?;
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    time::timeout(CONTROL_REQUEST_TIMEOUT, reader.read_line(&mut line))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime status response timed out"))??;
+    if line.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "runtime closed the management connection without a response",
+        ));
+    }
+
+    let response: Response = serde_json::from_str(&line)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if response.protocol != CONTROL_PROTOCOL || response.request_id != 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime returned an incompatible management response",
+        ));
+    }
+    if !response.ok {
+        return Err(io::Error::other(
+            response.error.unwrap_or_else(|| "runtime rejected the request".into()),
+        ));
+    }
+    response.data.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime status response did not contain a snapshot",
+        )
+    })
+}
+
+#[cfg(not(unix))]
+pub async fn request_status() -> io::Result<Value> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "management IPC is not implemented for this operating system yet",
+    ))
+}
+
+#[cfg(unix)]
+async fn serve(
+    listener: tokio::net::UnixListener,
+    status: watch::Receiver<Value>,
+    mut stop: watch::Receiver<bool>,
+) {
+    use std::sync::Arc;
+    use tokio::sync::Semaphore;
+
+    let clients = Arc::new(Semaphore::new(CONTROL_MAX_CLIENTS));
+    loop {
+        tokio::select! {
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    break;
+                }
+            }
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    let permits = clients.clone();
+                    let status = status.clone();
+                    tokio::spawn(async move {
+                        let Ok(_permit) = permits.try_acquire_owned() else {
+                            return;
+                        };
+                        if let Err(error) = serve_connection(stream, status).await {
+                            tracing::debug!(error = %error, "management client disconnected");
+                        }
+                    });
+                }
+                Err(error) => {
+                    tracing::warn!(error = %error, "management socket accept failed");
+                    time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn serve_connection(
+    stream: tokio::net::UnixStream,
+    status: watch::Receiver<Value>,
+) -> io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let mut stream = BufReader::new(stream);
+    let deadline = time::Instant::now() + CONTROL_REQUEST_TIMEOUT;
+    let mut frame = Vec::with_capacity(128);
+
+    loop {
+        let byte = time::timeout_at(deadline, stream.read_u8())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "management request timed out"))??;
+        if byte == b'\n' {
+            break;
+        }
+        if frame.len() >= CONTROL_MAX_FRAME {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "management request exceeds the frame limit",
+            ));
+        }
+        frame.push(byte);
+    }
+
+    let response = match serde_json::from_slice::<Request>(&frame) {
+        Ok(request) if request.protocol != CONTROL_PROTOCOL => Response {
+            protocol: CONTROL_PROTOCOL,
+            request_id: request.request_id,
+            ok: false,
+            data: None,
+            error: Some(format!(
+                "unsupported management protocol {}; this runtime supports {}",
+                request.protocol, CONTROL_PROTOCOL
+            )),
+        },
+        Ok(request) if request.command == "status" => Response {
+            protocol: CONTROL_PROTOCOL,
+            request_id: request.request_id,
+            ok: true,
+            data: Some(status.borrow().clone()),
+            error: None,
+        },
+        Ok(request) => Response {
+            protocol: CONTROL_PROTOCOL,
+            request_id: request.request_id,
+            ok: false,
+            data: None,
+            error: Some(format!("unknown management command '{}'", request.command)),
+        },
+        Err(error) => Response {
+            protocol: CONTROL_PROTOCOL,
+            request_id: 0,
+            ok: false,
+            data: None,
+            error: Some(format!("invalid management request: {error}")),
+        },
+    };
+
+    let mut body = serde_json::to_vec(&response)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    body.push(b'\n');
+    stream.get_mut().write_all(&body).await?;
+    stream.get_mut().shutdown().await
+}
+
+/// Build the live status view from runtime-owned state.
 async fn snapshot(
     pid: u32,
     started_at: &str,
-    registry: &SystemsRegistry,
+    registry: &kernel::registry::SystemsRegistry,
     gateway: &discord::gateway::EventSink,
     scheduler: &kernel::scheduler::SchedulerStatus,
 ) -> Value {
+    use kernel::registry::Lane;
+
     let table = registry.read().await;
     let mut entries: Vec<_> = table.iter().collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -71,11 +403,10 @@ async fn snapshot(
     let scheduler = scheduler.read().await;
 
     json!({
-        "schema": 1,
+        "schema": 2,
         "phase": "running",
         "pid": pid,
         "started_at": started_at,
-        "updated_at": now(),
         "gateway": gateway.state().as_str(),
         "gateway_events_dropped": gateway.dropped(),
         "scheduler": {
@@ -91,185 +422,22 @@ async fn snapshot(
     })
 }
 
-fn write_snapshot(path: &Path, value: &Value) -> io::Result<()> {
-    let body = serde_json::to_vec_pretty(value)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, body)?;
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(first) => {
-            // Windows does not replace an existing destination with rename.
-            if path.exists() {
-                fs::remove_file(path)?;
-                fs::rename(&temp, path)
-            } else {
-                let _ = fs::remove_file(&temp);
-                Err(first)
-            }
-        }
-    }
-}
-
-fn remove_if_owned(path: &Path, pid: u32) {
-    let owned = fs::read_to_string(path)
-        .ok()
-        .and_then(|src| serde_json::from_str::<Value>(&src).ok())
-        .and_then(|value| value.get("pid").and_then(Value::as_u64))
-        == Some(pid as u64);
-    if owned {
-        let _ = fs::remove_file(path);
-    }
-}
-
-/// An advisory OS-level lock shared by the runtime and every Distime
-/// database-maintenance command. The operating system releases it on exit or
-/// crash, unlike a lock-file-exists convention that can leave stale locks.
-pub struct RuntimeLock {
-    _file: fs::File,
-}
-
-impl RuntimeLock {
-    fn acquire() -> io::Result<Self> {
-        let path = lock_path();
-        fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")))?;
-        Self::acquire_at(&path)
-    }
-
-    fn acquire_at(path: &Path) -> io::Result<Self> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        let contended_kind = fs2::lock_contended_error().kind();
-        file.try_lock_exclusive().map_err(|error| {
-            if error.kind() == contended_kind {
-                io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "another Distime process holds the project runtime lock",
-                )
-            } else {
-                error
-            }
-        })?;
-        Ok(Self { _file: file })
-    }
-}
-
-/// Acquire the same exclusive lock used by `distime run` for the duration of a
-/// database maintenance operation.
-pub fn maintenance_lock() -> io::Result<RuntimeLock> {
-    let lock = RuntimeLock::acquire()?;
-    ensure_no_fresh_legacy_marker()?;
-    Ok(lock)
-}
-
-fn ensure_no_fresh_legacy_marker() -> io::Result<()> {
-    let path = marker_path();
-    let source = match fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let marker: Value = serde_json::from_str(&source).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("existing runtime marker is invalid: {error}"),
-        )
-    })?;
-    let timestamp = marker
-        .get("updated_at")
-        .and_then(Value::as_str)
-        .ok_or_else(|| io::Error::new(
-            io::ErrorKind::InvalidData,
-            "existing runtime marker has no update timestamp",
-        ))?;
-    let timestamp = chrono::DateTime::parse_from_rfc3339(timestamp).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("existing runtime marker timestamp is invalid: {error}"),
-        )
-    })?;
-    let age = chrono::Utc::now()
-        .signed_duration_since(timestamp.with_timezone(&chrono::Utc))
-        .num_seconds();
-    if age <= 15 {
-        let owner = marker
-            .get("pid")
-            .and_then(Value::as_u64)
-            .map(|pid| format!("PID {pid}"))
-            .unwrap_or_else(|| "an unknown process".into());
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("a fresh runtime heartbeat is already owned by {owner}"),
-        ));
-    }
-    Ok(())
-}
-
-/// Holds the OS lock and heartbeat identity from the start of boot. The lock
-/// stays in the `run` future for the full lifetime of the bot process.
-pub struct RuntimeMarker {
-    path: PathBuf,
-    pid: u32,
-    started_at: String,
-    _lock: RuntimeLock,
-}
-
-impl RuntimeMarker {
-    pub fn begin_boot() -> io::Result<Self> {
-        let lock = RuntimeLock::acquire()?;
-        ensure_no_fresh_legacy_marker()?;
-        let path = marker_path();
-        fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")))?;
-
-        let marker = Self {
-            path,
-            pid: std::process::id(),
-            started_at: now(),
-            _lock: lock,
-        };
-        let booting = json!({
-            "schema": 1,
-            "pid": marker.pid,
-            "started_at": marker.started_at,
-            "updated_at": marker.started_at,
-            "phase": "booting",
-            "gateway": "booting",
-            "gateway_events_dropped": 0,
-            "scheduler": { "running": false },
-            "systems": [],
-            "queues": {},
-        });
-        write_snapshot(&marker.path, &booting)?;
-        Ok(marker)
-    }
-}
-
-impl Drop for RuntimeMarker {
-    fn drop(&mut self) {
-        remove_if_owned(&self.path, self.pid);
-    }
-}
-
-/// Start refreshing the marker acquired at the beginning of boot.
+/// Refresh the management snapshot while the runtime is alive. The socket
+/// serves the latest in-memory value; it never reads a marker file or database.
 pub async fn spawn(
-    registry: SystemsRegistry,
+    registry: kernel::registry::SystemsRegistry,
     gateway: discord::gateway::EventSink,
     scheduler: kernel::scheduler::SchedulerStatus,
-    marker: &RuntimeMarker,
+    status: watch::Sender<Value>,
     mut stop: watch::Receiver<bool>,
-) -> io::Result<JoinHandle<()>> {
-    let path = marker.path.clone();
-    let pid = marker.pid;
-    let started_at = marker.started_at.clone();
+) -> JoinHandle<()> {
+    let pid = std::process::id();
+    let started_at = now();
     let first = snapshot(pid, &started_at, &registry, &gateway, &scheduler).await;
-    write_snapshot(&path, &first)?;
+    status.send_replace(first);
 
-    Ok(tokio::spawn(async move {
-        let mut interval = time::interval(HEARTBEAT_EVERY);
+    tokio::spawn(async move {
+        let mut interval = time::interval(STATUS_EVERY);
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -280,20 +448,21 @@ pub async fn spawn(
                 }
                 _ = interval.tick() => {
                     let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler).await;
-                    if let Err(error) = write_snapshot(&path, &value) {
-                        tracing::warn!(error = %error, "could not update runtime status marker");
-                    }
+                    status.send_replace(value);
                 }
             }
         }
-        remove_if_owned(&path, pid);
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::RuntimeLock;
-    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     #[test]
     fn runtime_lock_excludes_a_second_owner_and_releases_on_drop() {
@@ -306,11 +475,17 @@ mod tests {
 
         let first = RuntimeLock::acquire_at(&path).expect("first lock should succeed");
         let second = RuntimeLock::acquire_at(&path);
-        assert_eq!(second.err().map(|error| error.kind()), Some(std::io::ErrorKind::AlreadyExists));
+        assert_eq!(
+            second.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
 
         drop(first);
         let after_release = RuntimeLock::acquire_at(&path);
-        assert!(after_release.is_ok(), "lock should be released when its owner drops");
+        assert!(
+            after_release.is_ok(),
+            "lock should be released when its owner drops"
+        );
         drop(after_release);
         let _ = fs::remove_file(path);
     }
