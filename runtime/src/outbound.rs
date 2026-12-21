@@ -61,6 +61,7 @@ async fn render_view(
         commit_states(
             &system.db,
             &[render::PendingState {
+                system: system.name.clone(),
                 token: token.clone(),
                 params: bound,
                 owner_only: route.policy.owner_only,
@@ -74,7 +75,7 @@ async fn render_view(
         return Ok(Rendered::Modal { definition });
     }
     let (payload, pending) =
-        render::render_message(view, rows, &system.state.api_routes).await?;
+        render::render_message(&system.name, view, rows, &system.state.api_routes).await?;
     commit_states(&system.db, &pending, owner).await?;
     Ok(Rendered::Message {
         payload,
