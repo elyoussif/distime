@@ -3,7 +3,11 @@
 
 use crate::Connection;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::{Path, PathBuf},
+};
 
 use surrealdb::{engine::local::Db, method::Transaction};
 
@@ -70,6 +74,96 @@ pub async fn invoke(
         headers: response.headers,
         body: response.body,
     })
+}
+
+
+fn collect_api_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "could not read API directory '{}': {error}",
+                dir.display()
+            ));
+        }
+    };
+    let mut paths = entries
+        .map(|entry| entry.map(|entry| entry.path()).map_err(|error| error.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            collect_api_files(&path, out)?;
+        } else if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Install all project API definitions into the single selected database.
+/// Each source is checked for namespace ownership and idempotent OVERWRITE.
+pub async fn apply_project_sources(db: &Connection, systems_dir: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(systems_dir).map_err(|error| {
+        format!(
+            "failed to read systems directory '{}': {error}",
+            systems_dir.display()
+        )
+    })?;
+    let mut system_dirs = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect::<Vec<_>>();
+    system_dirs.sort();
+
+    for system_dir in system_dirs {
+        let Some(system) = system_dir.file_name().and_then(|name| name.to_str()) else {
+            return Err(format!(
+                "system directory '{}' is not valid UTF-8",
+                system_dir.display()
+            ));
+        };
+        let api_dir = system_dir.join("api");
+        let mut files = Vec::new();
+        collect_api_files(&api_dir, &mut files)?;
+        for file in files {
+            let source = fs::read_to_string(&file)
+                .map_err(|error| format!("could not read API source '{}': {error}", file.display()))?;
+            let definitions = crate::surql_scan::api_definitions(&source);
+            if definitions.is_empty() {
+                return Err(format!(
+                    "API source '{}' contains no DEFINE API statement",
+                    file.display()
+                ));
+            }
+            for definition in &definitions {
+                let expected_prefix = format!("/{system}/");
+                if !definition.path.starts_with(&expected_prefix) {
+                    return Err(format!(
+                        "API '{}' in '{}' is outside its owning system namespace '{expected_prefix}'",
+                        definition.path,
+                        file.display()
+                    ));
+                }
+                if !definition.overwrite {
+                    return Err(format!(
+                        "API '{}' in '{}' must use DEFINE API OVERWRITE for idempotent installation",
+                        definition.path,
+                        file.display()
+                    ));
+                }
+            }
+
+            db.query(&source)
+                .await
+                .map_err(|error| format!("API source '{}' transport failed: {error}", file.display()))?
+                .check()
+                .map_err(|error| format!("API source '{}' failed: {error}", file.display()))?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, String> {
