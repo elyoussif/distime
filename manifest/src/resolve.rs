@@ -447,7 +447,7 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
     // 2. Declared kinds: commands, components, modals, autocomplete.
     //    `declared` comes from the existing JSON transforms, minus route harvesting.
     for (system, kind, route, span_file) in declared_routes(root, &mut errors) {
-        let expected = convention(&system, kind, &route);
+        let expected = convention(&system, &kind, &route);
         let Some(api) = apis.get(&expected) else {
             errors.push(Error::project(
                 format!("no API defined at '{expected}'"),
@@ -480,7 +480,7 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                 let duplicate = route.clone();
                 let inserted = insert_declared(
                     &mut table,
-                    kind,
+                    &kind,
                     route,
                     CommandRoute {
                         api: Some(expected),
