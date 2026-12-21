@@ -233,42 +233,44 @@ impl LogBufferWriter {
 
     /// Capture formatted bytes without retaining the remainder of an oversized
     /// logical line as a misleading second log entry.
-    fn capture(&mut self, bytes: &[u8]) {
-        let mut remaining = bytes;
-        if self.discarding_line {
+    fn capture(&mut self, mut remaining: &[u8]) {
+        while !remaining.is_empty() {
+            if self.discarding_line {
+                match remaining.iter().position(|byte| *byte == b'\n') {
+                    Some(newline) => {
+                        remaining = &remaining[newline + 1..];
+                        self.discarding_line = false;
+                        continue;
+                    }
+                    None => return,
+                }
+            }
+
+            let available = MAX_LOG_LINE_BYTES.saturating_sub(self.pending.len());
             match remaining.iter().position(|byte| *byte == b'\n') {
-                Some(newline) => {
+                Some(newline) if newline <= available => {
+                    self.pending.extend_from_slice(&remaining[..newline]);
+                    self.commit_pending(false);
                     remaining = &remaining[newline + 1..];
-                    self.discarding_line = false;
                 }
-                None => return,
-            }
-        }
-
-        self.pending.extend_from_slice(remaining);
-        loop {
-            if let Some(newline) = self.pending.iter().position(|byte| *byte == b'\n') {
-                let truncated = newline > MAX_LOG_LINE_BYTES;
-                let line: Vec<u8> = self
-                    .pending
-                    .drain(..=newline)
-                    .take(MAX_LOG_LINE_BYTES)
-                    .collect();
-                let text = String::from_utf8_lossy(&line);
-                let mut text = text.trim_end_matches('\r').to_owned();
-                if truncated {
-                    text.push_str(" … [log line truncated]");
+                Some(newline) => {
+                    self.pending.extend_from_slice(&remaining[..available]);
+                    self.commit_pending(true);
+                    // Drop the rest of this oversized line, but preserve any
+                    // subsequent complete lines in the same writer call.
+                    remaining = &remaining[newline + 1..];
                 }
-                self.buffer.push_line(text);
-                continue;
+                None if remaining.len() <= available => {
+                    self.pending.extend_from_slice(remaining);
+                    return;
+                }
+                None => {
+                    self.pending.extend_from_slice(&remaining[..available]);
+                    self.commit_pending(true);
+                    self.discarding_line = true;
+                    return;
+                }
             }
-
-            if self.pending.len() > MAX_LOG_LINE_BYTES {
-                self.pending.truncate(MAX_LOG_LINE_BYTES);
-                self.commit_pending(true);
-                self.discarding_line = true;
-            }
-            break;
         }
     }
 }
@@ -341,10 +343,10 @@ mod buffer_tests {
             buffer.push_line(line.clone());
         }
 
-        let entries = buffer.snapshot(LOG_CAPACITY);
+        let entries = buffer.snapshot(super::LOG_CAPACITY);
         let retained_bytes: usize = entries.iter().map(|entry| entry.line.len()).sum();
         assert_eq!(entries.len(), 8);
-        assert!(retained_bytes <= LOG_BYTES);
+        assert!(retained_bytes <= super::LOG_BYTES);
         assert_eq!(entries.first().map(|entry| entry.sequence), Some(3));
         assert_eq!(entries.last().map(|entry| entry.sequence), Some(10));
     }
