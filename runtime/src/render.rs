@@ -14,6 +14,7 @@ pub const DEFAULT_TOKEN_TTL_SECS: i64 = 30 * 86_400;
 /// payload carries only `id:token`; everything else lives in the database.
 #[derive(Clone, Debug)]
 pub struct PendingState {
+    pub system: String,
     pub token: String,
     pub params: Value,
     pub owner_only: bool,
@@ -37,6 +38,7 @@ pub fn mint_token() -> String {
 
 /// Renders a message view: rows in, Discord payload + pending states out.
 pub async fn render_message(
+    system: &str,
     view: &TransformedView,
     rows: &[Value],
     routes: &RouteTable,
@@ -63,7 +65,7 @@ pub async fn render_message(
     } else {
         let mut payload = view.payload.clone();
         if let Some(components) = payload.get_mut("components") {
-            render_node(components, rows, routes, &mut pending)?;
+            render_node(components, rows, system, routes, &mut pending)?;
         }
         payload
     };
@@ -76,6 +78,7 @@ pub async fn render_message(
 fn render_node(
     node: &mut Value,
     rows: &[Value],
+    system: &str,
     routes: &RouteTable,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
@@ -90,14 +93,14 @@ fn render_node(
                             obj.remove("each");
                         }
                         interpolate_node(&mut stamped, row, Some(i + 1));
-                        stamp_ids(&mut stamped, row, routes, pending)?;
+                        stamp_ids(&mut stamped, row, system, routes, pending)?;
                         expanded.push(stamped);
                     }
                 } else {
                     let row = rows.first().unwrap_or(&Value::Null);
                     let mut cloned = item.clone();
                     interpolate_node(&mut cloned, row, None);
-                    stamp_ids(&mut cloned, row, routes, pending)?;
+                    stamp_ids(&mut cloned, row, system, routes, pending)?;
                     expanded.push(cloned);
                 }
             }
@@ -106,7 +109,7 @@ fn render_node(
         Value::Object(_) => {
             let row = rows.first().unwrap_or(&Value::Null);
             interpolate_node(node, row, None);
-            stamp_ids(node, row, routes, pending)?;
+            stamp_ids(node, row, system, routes, pending)?;
         }
         _ => {}
     }
@@ -118,6 +121,7 @@ fn render_node(
 fn stamp_ids(
     node: &mut Value,
     row: &Value,
+    system: &str,
     routes: &RouteTable,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
@@ -128,18 +132,18 @@ fn stamp_ids(
                     .get("id")
                     .and_then(Value::as_str)
                     .and_then(|id| routes.components.get(id));
-                create_pending(obj, row, route, pending)?;
+                create_pending(obj, row, system, route, pending)?;
             }
             if let Some(components) = obj.get_mut("components") {
-                stamp_ids(components, row, routes, pending)?;
+                stamp_ids(components, row, system, routes, pending)?;
             }
             if let Some(accessory) = obj.get_mut("accessory") {
-                stamp_ids(accessory, row, routes, pending)?;
+                stamp_ids(accessory, row, system, routes, pending)?;
             }
         }
         Value::Array(items) => {
             for item in items.iter_mut() {
-                stamp_ids(item, row, routes, pending)?;
+                stamp_ids(item, row, system, routes, pending)?;
             }
         }
         _ => {}
@@ -195,6 +199,7 @@ fn interpolate(tpl: &str, row: &Value, index: Option<usize>) -> String {
 fn create_pending(
     obj: &mut Map<String, Value>,
     row: &Value,
+    system: &str,
     route: Option<&CommandRoute>,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
@@ -216,6 +221,7 @@ fn create_pending(
     let ttl_secs = route.policy.ttl_secs;
     obj.insert("custom_id".into(), json!(format!("{route_id}:{token}")));
     pending.push(PendingState {
+        system: system.to_owned(),
         token,
         params,
         owner_only,
