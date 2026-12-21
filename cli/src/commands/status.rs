@@ -70,6 +70,11 @@ fn enrich(mut marker: Value) -> Value {
         .get("running")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let scheduler_heartbeat_age_seconds = scheduler
+        .get("heartbeat_age_seconds")
+        .and_then(Value::as_u64);
+    let scheduler_stale = scheduler_running
+        && scheduler_heartbeat_age_seconds.map_or(true, |age| age > 15);
     let snapshot_age_seconds = marker["updated_at"]
         .as_str()
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
@@ -86,6 +91,7 @@ fn enrich(mut marker: Value) -> Value {
         || gateway_dropped > 0
         || worker_dropped > 0
         || !scheduler_running
+        || scheduler_stale
     {
         "degraded"
     } else {
@@ -107,6 +113,13 @@ fn enrich(mut marker: Value) -> Value {
             snapshot_age_seconds.map(Value::from).unwrap_or(Value::Null),
         );
         object.insert("snapshot_stale".into(), Value::Bool(snapshot_stale));
+        object.insert("scheduler_stale".into(), Value::Bool(scheduler_stale));
+        object.insert(
+            "scheduler_heartbeat_age_seconds".into(),
+            scheduler_heartbeat_age_seconds
+                .map(Value::from)
+                .unwrap_or(Value::Null),
+        );
         object.insert("phase".into(), phase);
     }
     marker
@@ -220,6 +233,9 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
 
     let scheduler = &snapshot["scheduler"];
     ui::section("scheduler");
+    if snapshot["scheduler_stale"] == true {
+        ui::warn("scheduler heartbeat is stale; scheduled work may not be progressing");
+    }
     ui::fields(&[
         (
             "state",
@@ -228,6 +244,14 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
             } else {
                 "stopped"
             },
+        ),
+        (
+            "heartbeat",
+            snapshot["scheduler_heartbeat_age_seconds"]
+                .as_u64()
+                .map(|age| format!("{age}s ago"))
+                .unwrap_or_else(|| "unknown".into())
+                .as_str(),
         ),
         (
             "scheduled",
@@ -361,7 +385,7 @@ mod tests {
             "updated_at": updated_at,
             "gateway": "ready",
             "gateway_events_dropped": 0,
-            "scheduler": { "running": true },
+            "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
             "systems": [],
             "queues": {}
         }));
@@ -378,12 +402,30 @@ mod tests {
             "updated_at": chrono::Utc::now().to_rfc3339(),
             "gateway": "ready",
             "gateway_events_dropped": 0,
-            "scheduler": { "running": true },
+            "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
             "systems": [],
             "queues": {}
         }));
         assert_eq!(value["snapshot_stale"], false);
         assert_eq!(value["health"], "healthy");
+    }
+
+    #[test]
+    fn stale_scheduler_heartbeat_degrades_a_fresh_process_snapshot() {
+        let value = enrich(serde_json::json!({
+            "phase": "running",
+            "pid": 1,
+            "updated_at": chrono::Utc::now().to_rfc3339(),
+            "gateway": "ready",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": true, "heartbeat_age_seconds": 30 },
+            "systems": [],
+            "queues": {}
+        }));
+        assert_eq!(value["snapshot_stale"], false);
+        assert_eq!(value["scheduler_stale"], true);
+        assert_eq!(value["scheduler_heartbeat_age_seconds"], 30);
+        assert_eq!(value["health"], "degraded");
     }
 
     #[test]
@@ -393,7 +435,7 @@ mod tests {
             "pid": 1,
             "gateway": "reconnecting",
             "gateway_events_dropped": 0,
-            "scheduler": { "running": true },
+            "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
             "systems": [],
             "queues": {}
         }));
