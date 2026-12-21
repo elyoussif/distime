@@ -175,13 +175,6 @@ impl LogBuffer {
         self.sender.subscribe()
     }
 
-    pub fn latest_sequence(&self) -> u64 {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .next_sequence
-    }
-
     pub(super) fn push_line(&self, line: String) {
         let entry = {
             let mut state = self
