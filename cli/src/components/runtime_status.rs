@@ -600,14 +600,20 @@ async fn serve(
     mut stop: watch::Receiver<bool>,
 ) {
     use std::sync::Arc;
-    use tokio::sync::Semaphore;
+    use tokio::{sync::Semaphore, task::JoinSet};
 
     let clients = Arc::new(Semaphore::new(CONTROL_MAX_CLIENTS));
+    let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             changed = stop.changed() => {
                 if changed.is_err() || *stop.borrow() {
                     break;
+                }
+            }
+            joined = connections.join_next(), if !connections.is_empty() => {
+                if let Some(Err(error)) = joined {
+                    tracing::debug!(error = %error, "management client task failed");
                 }
             }
             accepted = listener.accept() => match accepted {
@@ -619,9 +625,12 @@ async fn serve(
                     };
                     let status = status.clone();
                     let logs = logs.clone();
-                    tokio::spawn(async move {
+                    let client_stop = stop.clone();
+                    connections.spawn(async move {
                         let _permit = permit;
-                        if let Err(error) = serve_connection(stream, status, logs).await {
+                        if let Err(error) =
+                            serve_connection(stream, status, logs, client_stop).await
+                        {
                             tracing::debug!(error = %error, "management client disconnected");
                         }
                     });
@@ -633,6 +642,14 @@ async fn serve(
             }
         }
     }
+
+    // Tail subscriptions are long-lived. Stop them and drain every accepted
+    // connection before the runtime releases its project lock.
+    while let Some(result) = connections.join_next().await {
+        if let Err(error) = result {
+            tracing::debug!(error = %error, "management client task failed during shutdown");
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -640,6 +657,7 @@ async fn serve_connection(
     stream: tokio::net::UnixStream,
     status: watch::Receiver<Value>,
     logs: super::log::LogBuffer,
+    stop: watch::Receiver<bool>,
 ) -> io::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -675,6 +693,7 @@ async fn serve_connection(
             logs,
             request.request_id,
             request.lines.unwrap_or(50),
+            stop,
         )
         .await;
     }
@@ -780,6 +799,7 @@ async fn serve_tail(
     logs: super::log::LogBuffer,
     request_id: u64,
     lines: usize,
+    mut stop: watch::Receiver<bool>,
 ) -> io::Result<()> {
     let mut receiver = logs.subscribe();
     let history = logs.snapshot(lines.clamp(1, 500));
@@ -800,7 +820,28 @@ async fn serve_tail(
     .await?;
 
     loop {
-        match receiver.recv().await {
+        tokio::select! {
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return Ok(());
+                }
+            }
+            readable = stream.readable() => {
+                readable?;
+                let mut byte = [0u8; 1];
+                match stream.try_read(&mut byte) {
+                    Ok(0) => return Ok(()),
+                    Ok(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "tail client sent unexpected data after its request",
+                        ));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            received = receiver.recv() => match received {
             Ok(entry) => {
                 if entry.sequence <= last_sequence {
                     continue;
@@ -866,6 +907,7 @@ async fn serve_tail(
                 }
             }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
+            }
         }
     }
 }
