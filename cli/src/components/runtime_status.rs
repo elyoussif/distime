@@ -316,7 +316,10 @@ async fn request_status_at(path: &Path) -> io::Result<Value> {
     })
     .await
     .map_err(|_| {
-        io::Error::new(io::ErrorKind::TimedOut, "runtime management request timed out")
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "runtime management request timed out",
+        )
     })??;
 
     let mut reader = BufReader::new(stream);
@@ -629,10 +632,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "distime-control-{}-{nonce}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("distime-control-{}-{nonce}", std::process::id()));
         fs::create_dir(&path).expect("temporary project directory should be created");
         path
     }
@@ -671,8 +672,8 @@ mod tests {
         let root = temp_project();
         let socket = root.join(".distime/control.sock");
 
-        let control = super::RuntimeControl::begin_boot_at(&root)
-            .expect("first runtime should start");
+        let control =
+            super::RuntimeControl::begin_boot_at(&root).expect("first runtime should start");
         let second = super::RuntimeControl::begin_boot_at(&root);
         assert_eq!(
             second.err().map(|error| error.kind()),
@@ -698,8 +699,8 @@ mod tests {
 
         let root = temp_project();
         let socket = root.join(".distime/control.sock");
-        let control = super::RuntimeControl::begin_boot_at(&root)
-            .expect("runtime control should start");
+        let control =
+            super::RuntimeControl::begin_boot_at(&root).expect("runtime control should start");
 
         for (protocol, command, request_id, expected_error) in [
             (
@@ -725,7 +726,10 @@ mod tests {
             });
             let mut frame = serde_json::to_vec(&request).expect("request should serialize");
             frame.push(b'\n');
-            stream.write_all(&frame).await.expect("request should be sent");
+            stream
+                .write_all(&frame)
+                .await
+                .expect("request should be sent");
             let mut response = Vec::new();
             stream
                 .read_to_end(&mut response)
