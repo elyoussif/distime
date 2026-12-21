@@ -33,6 +33,8 @@ async fn list(json_output: bool) -> Result<()> {
         "status": runtime_status,
         "scheduler_running": scheduler_running,
         "snapshot_stale": snapshot["snapshot_stale"].as_bool(),
+        "scheduler_stale": snapshot["scheduler_stale"].as_bool(),
+        "scheduler_heartbeat_age_seconds": snapshot["scheduler_heartbeat_age_seconds"].as_u64(),
         "jobs": jobs,
     });
     if json_output {
@@ -59,7 +61,10 @@ async fn list(json_output: bool) -> Result<()> {
         return Ok(());
     }
     if snapshot["snapshot_stale"] == true {
-        ui::warn("the scheduler snapshot is stale; showing the last published registrations");
+        ui::warn("the process snapshot is stale; showing the last published registrations");
+    }
+    if snapshot["scheduler_stale"] == true {
+        ui::warn("the scheduler heartbeat is stale; the listed registrations may not be advancing");
     }
     ui::fields(&[
         (
