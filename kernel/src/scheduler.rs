@@ -5,7 +5,10 @@ use crate::{
     shutdown::wait,
 };
 use serde_json::{Map, Value};
-use tokio::{sync::{mpsc, RwLock}, time::Instant};
+use tokio::{
+    sync::{RwLock, mpsc},
+    time::Instant,
+};
 
 /// Re-evaluation ceiling: even with nothing due, the loop wakes at least
 /// this often, which keeps suspend/clock-drift self-healing.
