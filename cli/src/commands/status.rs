@@ -114,7 +114,7 @@ fn enrich(mut marker: Value) -> Value {
 
 const STATUS_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
-async fn read_snapshot() -> Result<Value> {
+pub(crate) async fn read_snapshot() -> Result<Value> {
     let snapshot = match runtime_status::request_status().await {
         Ok(snapshot) => enrich(snapshot),
         Err(error) if endpoint_unavailable(&error) => {
