@@ -142,7 +142,6 @@ async fn read_snapshot() -> Result<Value> {
 }
 
 fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> {
-    use super::super::components::ui;
     if json_output {
         let serialized = if watch_output {
             serde_json::to_string(&snapshot)
@@ -333,7 +332,7 @@ pub async fn run(json_output: bool, watch: bool) -> Result<()> {
                 };
                 if clear_screen {
                     use std::io::Write;
-                    print!("\\x1b[2J\\x1b[H");
+                    print!("\x1b[2J\x1b[H");
                     let _ = std::io::stdout().flush();
                 }
                 render(snapshot, json_output, true)?;
