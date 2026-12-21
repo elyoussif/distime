@@ -86,7 +86,7 @@ fn enrich(mut marker: Value) -> Value {
                 .num_seconds()
                 .max(0) as u64
         });
-    let snapshot_stale = snapshot_age_seconds.map_or(true, |age| age > 15);
+    let snapshot_stale = snapshot_age_seconds.map_or(true, |age| age > STALE_AFTER_SECONDS);
 
     let health = if snapshot_stale
         || !gateway_ready
