@@ -757,7 +757,7 @@ mod tests {
             .await
             .expect("client should connect");
         malformed
-            .write_all(b"{invalid json}\\n")
+            .write_all(b"{invalid json}\n")
             .await
             .expect("malformed request should be sent");
         let mut response = Vec::new();
