@@ -297,6 +297,7 @@ pub async fn build_system(
 
     let state = Arc::new(SystemState {
         routes: unit.routes.clone(),
+        api_routes: unit.api_routes.clone(),
         functions: unit.functions.clone(),
         commands: unit.commands.clone(),
         assets: unit.assets.clone(),
