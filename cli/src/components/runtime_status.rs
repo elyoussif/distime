@@ -1284,6 +1284,36 @@ mod tests {
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
     }
 
+    #[test]
+    fn worst_case_json_escaped_log_history_fits_the_ipc_response_limit() {
+        use super::super::log::LogBuffer;
+
+        let logs = LogBuffer::new();
+        let control_character = "\u{1}".repeat(1024);
+        for _ in 0..128 {
+            logs.push_line(control_character.clone());
+        }
+
+        let response = super::Response {
+            protocol: super::CONTROL_PROTOCOL,
+            request_id: 2,
+            ok: true,
+            data: Some(serde_json::json!({
+                "kind": "history",
+                "entries": logs.snapshot(500),
+                "last_sequence": 128,
+            })),
+            error: None,
+        };
+        let frame = serde_json::to_vec(&response)
+            .expect("worst-case log history should serialize");
+        assert!(
+            frame.len() <= super::CONTROL_MAX_RESPONSE,
+            "encoded history frame is {} bytes",
+            frame.len()
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn tail_stream_replays_history_and_delivers_live_entries() {
