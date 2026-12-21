@@ -53,7 +53,7 @@ The command requires a live management snapshot. It does not open the database, 
         summary: "inspect and follow the live runtime log buffer",
         detail: r##"Reads the latest formatted log entries from the running process. By default, it prints the last fifty retained lines and follows new entries until Ctrl-C. Use `--lines N` to choose the initial history size (the buffer retains at most 500 lines), or `--no-follow` to print the initial history and exit.
 
-The runtime keeps a bounded in-memory history (at most 500 entries and 256 KiB) and a bounded live stream. Logs are not persisted and are lost when the runtime exits. If a client cannot keep up with the stream, Distime replays entries still in the ring and explicitly reports any gap it cannot recover. The command does not read log files or open the database."##,
+The runtime keeps a bounded in-memory history (at most 500 entries and 128 KiB) and a bounded live stream. Logs are not persisted and are lost when the runtime exits. If a client cannot keep up with the stream, Distime replays entries still in the ring and explicitly reports any gap it cannot recover. The command does not read log files or open the database."##,
         examples: &["distime tail", "distime tail --lines 100", "distime tail --no-follow"],
         related: &["run", "status", "jobs list"],
     },
