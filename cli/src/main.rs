@@ -41,6 +41,15 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<commands::jobs::Action>,
     },
+    /// Follow the live runtime log buffer
+    Tail {
+        /// Number of recent lines to print before following
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: usize,
+        /// Print the initial history and exit
+        #[arg(long)]
+        no_follow: bool,
+    },
     /// Inspect, migrate, back up, and restore local system databases
     Database {
         #[command(subcommand)]
@@ -229,6 +238,7 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Run => commands::run::run().await,
         Command::Status { json, watch } => commands::status::run(json, watch).await,
         Command::Jobs { action } => commands::jobs::run(action).await,
+        Command::Tail { lines, no_follow } => commands::tail::run(lines, !no_follow).await,
         Command::Database { action } => commands::database::run(action).await,
         Command::New { name } => commands::scaffold::run(std::path::Path::new("."), &name),
         Command::Login => commands::login::run(None, None).await,
