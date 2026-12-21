@@ -50,12 +50,9 @@ pub enum Defer {
     Update,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CommandRoute {
-    pub defer: Option<Defer>,
-    pub steps: Vec<StepRef>,
     pub render: Option<String>,
-    pub cooldown: Option<CooldownDef>,
 }
 
 #[derive(Clone, Debug)]
@@ -101,10 +98,8 @@ pub struct ScheduleRequest {
 }
 
 /// A declarative autocomplete: run this handler with $ctx.input on every keystroke.
-#[derive(Clone, Debug)]
-pub struct AutocompleteRef {
-    pub handler: String,
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AutocompleteRef;
 
 #[derive(Default, Clone, Debug)]
 pub struct Routes {
