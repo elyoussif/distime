@@ -129,6 +129,14 @@ impl RuntimeControl {
 
     #[cfg(unix)]
     fn begin_boot_at(root: &Path) -> io::Result<Self> {
+        Self::begin_boot_at_with_logs(root, super::log::LogBuffer::global())
+    }
+
+    #[cfg(unix)]
+    fn begin_boot_at_with_logs(
+        root: &Path,
+        logs: super::log::LogBuffer,
+    ) -> io::Result<Self> {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
         let directory = control_directory(root);
@@ -195,7 +203,7 @@ impl RuntimeControl {
         });
         let (status, status_rx) = watch::channel(booting);
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(serve(listener, status_rx, stop_rx));
+        let task = tokio::spawn(serve(listener, status_rx, logs, stop_rx));
 
         Ok(Self {
             _lock: lock,
@@ -268,6 +276,8 @@ struct Request {
     protocol: u32,
     request_id: u64,
     command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lines: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -309,6 +319,7 @@ async fn request_status_at(path: &Path) -> io::Result<Value> {
         protocol: CONTROL_PROTOCOL,
         request_id: 1,
         command: "status".into(),
+        lines: None,
     })
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     time::timeout_at(deadline, async {
@@ -384,6 +395,7 @@ pub async fn request_status() -> io::Result<Value> {
 async fn serve(
     listener: tokio::net::UnixListener,
     status: watch::Receiver<Value>,
+    logs: super::log::LogBuffer,
     mut stop: watch::Receiver<bool>,
 ) {
     use std::sync::Arc;
@@ -405,9 +417,10 @@ async fn serve(
                         continue;
                     };
                     let status = status.clone();
+                    let logs = logs.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        if let Err(error) = serve_connection(stream, status).await {
+                        if let Err(error) = serve_connection(stream, status, logs).await {
                             tracing::debug!(error = %error, "management client disconnected");
                         }
                     });
@@ -425,6 +438,7 @@ async fn serve(
 async fn serve_connection(
     stream: tokio::net::UnixStream,
     status: watch::Receiver<Value>,
+    logs: super::log::LogBuffer,
 ) -> io::Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -450,7 +464,21 @@ async fn serve_connection(
         frame.push(byte);
     }
 
-    let response = match serde_json::from_slice::<Request>(&frame) {
+    let parsed_request = serde_json::from_slice::<Request>(&frame);
+    if let Ok(request) = &parsed_request
+        && request.protocol == CONTROL_PROTOCOL
+        && request.command == "tail"
+    {
+        return serve_tail(
+            stream.get_mut(),
+            logs,
+            request.request_id,
+            request.lines.unwrap_or(50),
+        )
+        .await;
+    }
+
+    let response = match parsed_request {
         Ok(request) if request.protocol != CONTROL_PROTOCOL => Response {
             protocol: CONTROL_PROTOCOL,
             request_id: request.request_id,
