@@ -1,0 +1,10 @@
+[package]
+name = "database"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+surrealdb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+diagnostics = { path = "../diagnostics" }

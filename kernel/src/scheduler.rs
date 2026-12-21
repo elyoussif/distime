@@ -1,0 +1,224 @@
+use std::{sync::Arc, time::Duration};
+
+use crate::{
+    registry::{SystemsRegistry, Work, enqueue},
+    shutdown::wait,
+};
+use serde_json::{Map, Value};
+use tokio::{sync::{mpsc, RwLock}, time::Instant};
+
+/// Re-evaluation ceiling: even with nothing due, the loop wakes at least
+/// this often, which keeps suspend/clock-drift self-healing.
+const REEVALUATE_EVERY: Duration = Duration::from_secs(60);
+
+const RETRY_EVERY: Duration = Duration::from_secs(5);
+const STATUS_HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
+
+/// One scheduled thing. Recurring entries re-arm after every fire;
+/// one-shots remove themselves.
+pub enum Spec {
+    Recurring(cron::Schedule),
+    Once {
+        at: Instant,
+        params: Value,
+        id: Option<String>,
+    },
+}
+
+/// Control-plane messages for the scheduler task. Registration is rare
+/// (boot, reload, a handler scheduling something), so a small bounded
+/// channel is plenty.
+pub enum ScheduleMsg {
+    Add {
+        system: String,
+        job: String,
+        spec: Box<Spec>,
+    },
+    /// Removes the system's RECURRING entry for this job. One-shot
+    /// instances are promises already made and survive reloads.
+    RemoveRecurring { system: String, job: String },
+}
+
+struct Entry {
+    system: String,
+    job: String,
+    spec: Spec,
+    next: Instant,
+}
+
+/// Small live snapshot for `distime status`; this is descriptive state only.
+#[derive(Clone, Debug, Default)]
+pub struct SchedulerSnapshot {
+    pub running: bool,
+    pub scheduled: usize,
+    pub recurring: usize,
+    pub one_shot: usize,
+    pub next_due_in_seconds: Option<u64>,
+    pub last_heartbeat: Option<Instant>,
+}
+
+pub type SchedulerStatus = Arc<RwLock<SchedulerSnapshot>>;
+
+async fn publish_status(status: &SchedulerStatus, entries: &[Entry], running: bool) {
+    let recurring = entries
+        .iter()
+        .filter(|entry| matches!(&entry.spec, Spec::Recurring(_)))
+        .count();
+    let one_shot = entries.len().saturating_sub(recurring);
+    let now = Instant::now();
+    let next_due_in_seconds = entries
+        .iter()
+        .map(|entry| entry.next.saturating_duration_since(now).as_secs())
+        .min();
+    *status.write().await = SchedulerSnapshot {
+        running,
+        scheduled: entries.len(),
+        recurring,
+        one_shot,
+        next_due_in_seconds,
+        last_heartbeat: Some(now),
+    };
+}
+
+/// The next fire of a recurring spec, as a tokio Instant.
+fn next_instant(schedule: &cron::Schedule) -> Option<Instant> {
+    let next = schedule.upcoming(chrono::Utc).next()?;
+    let delta = (next - chrono::Utc::now())
+        .to_std()
+        .unwrap_or(Duration::ZERO);
+    Some(Instant::now() + delta)
+}
+
+/// The whole scheduler: sleep until the earliest deadline, fire whatever
+/// is due, re-arm recurring entries, and wake early on registrations.
+pub async fn scheduler_task(
+    mut rx: mpsc::Receiver<ScheduleMsg>,
+    registry: SystemsRegistry,
+    stop: tokio::sync::watch::Receiver<bool>,
+    status: SchedulerStatus,
+) {
+    let mut entries: Vec<Entry> = Vec::new();
+    publish_status(&status, &entries, true).await;
+    loop {
+        let now = Instant::now();
+        let deadline = entries
+            .iter()
+            .map(|e| e.next)
+            .min()
+            .unwrap_or(now + REEVALUATE_EVERY)
+            .min(now + REEVALUATE_EVERY)
+            .min(now + STATUS_HEARTBEAT_EVERY);
+
+        tokio::select! {
+        _ = wait(stop.clone()) => {
+            report_pending(&entries);
+            publish_status(&status, &entries, false).await;
+            return;
+        }
+        msg = rx.recv() => match msg {
+            Some(msg) => {
+                apply_msg(msg, &mut entries);
+                publish_status(&status, &entries, true).await;
+            }
+            None => {
+                publish_status(&status, &entries, false).await;
+                return;
+            }
+        },
+        _ = tokio::time::sleep_until(deadline) => {
+            let now = Instant::now();
+            let mut i = 0;
+            while i < entries.len() {
+                if entries[i].next > now { i += 1; continue; }
+                let entry = entries.swap_remove(i);
+                if fire(&registry, &entry).await {
+                    let next = match &entry.spec {
+                        Spec::Recurring(schedule) => next_instant(schedule),
+                        Spec::Once { .. } => None,
+                    };
+                    if let Some(next) = next { entries.push(Entry { next, ..entry }); }
+                } else {
+                    entries.push(Entry { next: Instant::now() + RETRY_EVERY, ..entry });
+                }
+            }
+            // Monotonic time does not advance through a suspend; wall time does.
+            // Re-anchor the survivors, but only ever PULL a deadline earlier --
+            // pushing one out would silently skip a fire.
+            for entry in entries.iter_mut() {
+                if let Spec::Recurring(schedule) = &entry.spec
+                    && let Some(next) = next_instant(schedule)
+                    && next < entry.next
+                {
+                    entry.next = next;
+                }
+            }
+            publish_status(&status, &entries, true).await;
+        }        }
+    }
+}
+
+/// The promise made when one-shots went in-memory: they may be lost, but
+/// never silently. This is the receipt.
+fn report_pending(entries: &[Entry]) {
+    let once = entries
+        .iter()
+        .filter(|e| matches!(e.spec, Spec::Once { .. }))
+        .count();
+    tracing::info!(
+        once,
+        recurring = entries.len() - once,
+        "scheduler stopped -- persisted one-shots re-arm at boot"
+    );
+}
+
+fn apply_msg(msg: ScheduleMsg, entries: &mut Vec<Entry>) {
+    match msg {
+        ScheduleMsg::Add { system, job, spec } => {
+            let next = match &*spec {
+                Spec::Recurring(schedule) => next_instant(schedule),
+                Spec::Once { at, .. } => Some(*at),
+            };
+            if let Some(next) = next {
+                entries.push(Entry {
+                    system,
+                    job,
+                    spec: *spec,
+                    next,
+                });
+            }
+        }
+        ScheduleMsg::RemoveRecurring { system, job } => {
+            entries.retain(|e| {
+                !(e.system == system && e.job == job && matches!(e.spec, Spec::Recurring(_)))
+            });
+        }
+    }
+}
+
+/// The work is queued; the promise is retired by the WORKER after the
+/// pipeline finishes. A crash anywhere before that leaves the row intact,
+/// so the instance re-fires at boot. Handlers should be idempotent.
+async fn fire(registry: &SystemsRegistry, entry: &Entry) -> bool {
+    tracing::info!(system = %entry.system, job = %entry.job, "job firing");
+    let (params, instance) = match &entry.spec {
+        Spec::Recurring(_) => (Value::Object(Map::new()), None),
+        Spec::Once { params, id, .. } => (params.clone(), id.clone()),
+    };
+    let table = registry.read().await;
+    match table.get(&entry.system) {
+        Some(handle) => enqueue(
+            &entry.system,
+            handle,
+            Work::Job {
+                name: entry.job.clone(),
+                params,
+                instance,
+            },
+        ),
+        None => {
+            tracing::warn!(system = %entry.system, job = %entry.job,
+                "job fired but its system is gone");
+            true
+        }
+    }
+}

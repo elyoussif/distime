@@ -1,0 +1,16 @@
+[package]
+name = "sim"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+surrealdb.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+discord = { path = "../discord" }
+database = { path = "../database" }
+kernel = { path = "../kernel" }
+runtime = { path = "../runtime" }
+diagnostics = { path = "../diagnostics" }
+manifest = { path = "../manifest" }

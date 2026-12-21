@@ -1,0 +1,163 @@
+use std::{
+    collections::HashMap,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
+
+use manifest::types::{Asset, Routes};
+use serde_json::Value;
+use tokio::sync::{RwLock, mpsc};
+
+pub type SystemsRegistry = Arc<RwLock<HashMap<String, SystemHandle>>>;
+
+/// Scheduling class. Each lane is its own bounded queue + sequential worker:
+/// within-lane order survives, cross-lane order was never a promise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Interaction,
+    Autocomplete,
+    Event,
+    Job,
+}
+
+impl Lane {
+    pub const ALL: [Lane; 4] = [
+        Lane::Interaction,
+        Lane::Autocomplete,
+        Lane::Event,
+        Lane::Job,
+    ];
+
+    pub fn idx(self) -> usize {
+        match self {
+            Lane::Interaction => 0,
+            Lane::Autocomplete => 1,
+            Lane::Event => 2,
+            Lane::Job => 3,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Lane::Interaction => "interaction",
+            Lane::Autocomplete => "autocomplete",
+            Lane::Event => "event",
+            Lane::Job => "job",
+        }
+    }
+
+    pub fn capacity(self) -> usize {
+        match self {
+            Lane::Autocomplete => 8,
+            _ => 64,
+        }
+    }
+
+    /// How many workers drain this lane. Interactions have no cross-user
+    /// ordering requirement, so one slow handler must not starve the others;
+    /// events keep exactly one worker because audit/event correlation depends
+    /// on order. Jobs stay sequential so a job never interleaves with itself.
+    pub fn concurrency(self) -> usize {
+        match self {
+            Lane::Interaction => 4,
+            _ => 1,
+        }
+    }
+
+    /// Outer watchdog for one item on this lane.
+    pub fn budget(self) -> Duration {
+        match self {
+            Lane::Interaction | Lane::Event => Duration::from_secs(15),
+            Lane::Autocomplete => Duration::from_secs(3),
+            Lane::Job => Duration::from_secs(30),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct SystemState {
+    pub routes: Routes,
+    pub functions: HashMap<String, database::functions::FunctionRef>,
+    pub commands: Vec<Value>,
+    pub assets: HashMap<String, Asset>,
+}
+
+#[derive(Clone)]
+pub struct LaneHandle {
+    pub tx: mpsc::Sender<Work>,
+    pub dropped: Arc<AtomicU64>,
+}
+
+#[derive(Clone)]
+pub struct SystemHandle {
+    pub lanes: [LaneHandle; 4],
+    pub state: Arc<RwLock<Arc<SystemState>>>,
+    pub intents: Arc<AtomicU64>,
+}
+
+impl SystemHandle {
+    pub fn channel(state: Arc<SystemState>) -> (Self, [mpsc::Receiver<Work>; 4]) {
+        let mut txs = Vec::with_capacity(4);
+        let mut rxs = Vec::with_capacity(4);
+        for lane in Lane::ALL {
+            let (tx, rx) = mpsc::channel(lane.capacity());
+            txs.push(LaneHandle {
+                tx,
+                dropped: Arc::new(AtomicU64::new(0)),
+            });
+            rxs.push(rx);
+        }
+        let handle = Self {
+            lanes: txs.try_into().ok().expect("four lanes"),
+            state: Arc::new(RwLock::new(state)),
+            intents: Arc::new(AtomicU64::new(0)),
+        };
+        (handle, rxs.try_into().ok().expect("four receivers"))
+    }
+}
+
+pub enum Work {
+    Interaction(Value),
+    Autocomplete(Value),
+    Event {
+        name: String,
+        payload: Value,
+    },
+    Job {
+        name: String,
+        params: Value,
+        instance: Option<String>,
+    },
+}
+
+impl Work {
+    pub fn lane(&self) -> Lane {
+        match self {
+            Work::Interaction(_) => Lane::Interaction,
+            Work::Autocomplete(_) => Lane::Autocomplete,
+            Work::Event { .. } => Lane::Event,
+            Work::Job { .. } => Lane::Job,
+        }
+    }
+}
+
+/// A full lane sheds work (counted) instead of growing without bound.
+pub fn enqueue(system: &str, handle: &SystemHandle, work: Work) -> bool {
+    let lane = work.lane();
+    let slot = &handle.lanes[lane.idx()];
+    if slot.tx.try_send(work).is_ok() {
+        return true;
+    }
+    let dropped = slot
+        .dropped
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    if dropped == 1 || dropped.is_multiple_of(100) {
+        tracing::warn!(
+            system,
+            lane = lane.as_str(),
+            "lane saturated -- {dropped} item(s) dropped so far"
+        );
+    }
+    false
+}

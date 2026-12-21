@@ -1,0 +1,8 @@
+[package]
+name = "colors"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "Shared Radix-inspired color scales and token resolution for Distime"
+
+[dependencies]

@@ -1,0 +1,309 @@
+use std::sync::Arc;
+
+use crate::http::{DiscordClient, Method, Upload};
+use diagnostics::{self, Error};
+
+use manifest::types::Defer;
+use serde_json::{Value, json};
+use tokio::sync::RwLock;
+
+const EPHEMERAL: u64 = 1 << 6;
+const COMPONENTS_V2: u64 = 1 << 15;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Command,
+    Component,
+    Autocomplete,
+    Modal,
+}
+
+impl Kind {
+    pub fn from_type(interaction_type: i64) -> Option<Self> {
+        match interaction_type {
+            2 => Some(Kind::Command),
+            3 => Some(Kind::Component),
+            4 => Some(Kind::Autocomplete),
+            5 => Some(Kind::Modal),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Fresh,
+    Deferred,
+    Responded,
+    Shown,
+}
+
+/// Everything one interaction needs to talk back to Discord, plus the
+/// response state machine. Constructed straight from the interaction JSON.
+pub struct Core {
+    client: Arc<DiscordClient>,
+    id: String,
+    token: String,
+    app_id: String,
+    kind: Kind,
+    state: RwLock<State>,
+}
+
+impl Core {
+    /// Builds the responder straight from the interaction JSON. No VM.
+    pub fn new(client: Arc<DiscordClient>, raw: &Value) -> Result<Core, String> {
+        let kind = Kind::from_type(raw["type"].as_i64().unwrap_or(0))
+            .ok_or_else(|| "unsupported interaction type".to_string())?;
+        let field = |key: &str| {
+            raw[key]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("interaction is missing '{key}'"))
+        };
+        Ok(Core {
+            client,
+            id: field("id")?,
+            token: field("token")?,
+            app_id: field("application_id")?,
+            kind,
+            state: RwLock::new(State::Fresh),
+        })
+    }
+
+    async fn callback(
+        &self,
+        response_type: u8,
+        data: Option<Value>,
+        files: &[Upload],
+    ) -> Result<(), String> {
+        let mut body = json!({ "type": response_type });
+        if let Some(data) = data {
+            body["data"] = data;
+        }
+        let path = format!("/interactions/{}/{}/callback", self.id, self.token);
+        if files.is_empty() {
+            self.client
+                .call(Method::Post, &path, Some(&body), false)
+                .await
+        } else {
+            self.client
+                .call_multipart(Method::Post, &path, &body, files, false)
+                .await
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn webhook(&self, suffix: &str) -> String {
+        format!("/webhooks/{}/{}{suffix}", self.app_id, self.token)
+    }
+
+    async fn edit_original(&self, body: &Value, files: &[Upload]) -> Result<(), String> {
+        let path = self.webhook("/messages/@original");
+        if files.is_empty() {
+            self.client
+                .call(Method::Patch, &path, Some(body), false)
+                .await
+        } else {
+            self.client
+                .call_multipart(Method::Patch, &path, body, files, false)
+                .await
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    async fn post_followup(&self, body: &Value, files: &[Upload]) -> Result<(), String> {
+        let path = self.webhook("");
+
+        if files.is_empty() {
+            self.client
+                .call(Method::Post, &path, Some(body), false)
+                .await
+        } else {
+            self.client
+                .call_multipart(Method::Post, &path, body, files, false)
+                .await
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub async fn reply(&self, body: Value) -> Result<(), String> {
+        self.reply_with_files(body, &[]).await
+    }
+
+    pub async fn reply_with_files(&self, body: Value, files: &[Upload]) -> Result<(), String> {
+        let body = message_payload(body)?;
+
+        let state = *self.state.read().await;
+        match state {
+            State::Fresh => {
+                *self.state.write().await = State::Responded;
+                if let Err(e) = self.callback(4, Some(body), files).await {
+                    *self.state.write().await = State::Fresh;
+                    return Err(e);
+                }
+            }
+            State::Deferred => {
+                *self.state.write().await = State::Responded;
+                self.edit_original(&body, files).await?;
+            }
+            State::Responded => self.post_followup(&body, files).await?,
+            State::Shown => {
+                return Err("reply() has no message to reply to: this interaction was answered with a modal or autocomplete choices".into());
+            }
+        }
+        Ok(())
+    }
+
+    async fn defer(&self, ephemeral: bool) -> Result<(), String> {
+        if *self.state.read().await != State::Fresh {
+            return Err("defer() must be the first response".into());
+        }
+        *self.state.write().await = State::Deferred;
+        let data = ephemeral.then(|| json!({ "flags": EPHEMERAL }));
+        if let Err(e) = self.callback(5, data, &[]).await {
+            *self.state.write().await = State::Fresh;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    async fn defer_update(&self) -> Result<(), String> {
+        if *self.state.read().await != State::Fresh {
+            return Err("defer_update() must be the first response".into());
+        }
+        *self.state.write().await = State::Deferred;
+        if let Err(e) = self.callback(6, None, &[]).await {
+            *self.state.write().await = State::Fresh;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub async fn autocomplete(&self, choices: Vec<Value>) -> Result<(), String> {
+        if *self.state.read().await != State::Fresh {
+            return Err("autocomplete() must be the first response".into());
+        }
+        if choices.len() > 25 {
+            return Err("autocomplete responses cannot contain more than 25 choices".into());
+        }
+        *self.state.write().await = State::Shown;
+        if let Err(e) = self
+            .callback(8, Some(json!({ "choices": choices })), &[])
+            .await
+        {
+            *self.state.write().await = State::Fresh;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Shows a form. Like autocomplete, this creates no message, so the
+    /// state machine moves to Shown and reply/edit/followup stop existing.
+    pub async fn modal(&self, definition: Value) -> Result<(), String> {
+        if *self.state.read().await != State::Fresh {
+            return Err("modal() must be the first response".into());
+        }
+        for field in ["custom_id", "title", "components"] {
+            if definition.get(field).is_none() {
+                return Err(format!("modal is missing '{field}'"));
+            }
+        }
+        *self.state.write().await = State::Shown;
+        if let Err(e) = self.callback(9, Some(definition), &[]).await {
+            *self.state.write().await = State::Fresh;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Called when a handler failed or timed out. The user gets `notice`;
+    /// the real error stays in the log (the caller already logged it with
+    /// system context, so we do not log it twice here).
+    pub async fn report_error(&self, notice: &str) {
+        let state = *self.state.read().await;
+        let result = match (self.kind, state) {
+            (Kind::Autocomplete, State::Fresh) => {
+                self.callback(8, Some(json!({ "choices": [] })), &[]).await
+            }
+            (_, State::Fresh) => {
+                self.callback(
+                    4,
+                    Some(json!({ "content": notice, "flags": EPHEMERAL })),
+                    &[],
+                )
+                .await
+            }
+            (_, State::Deferred) => self.edit_original(&json!({ "content": notice }), &[]).await,
+            (_, State::Responded | State::Shown) => Ok(()),
+        };
+        if let Err(e) = result {
+            tracing::error!(error = ?e, "could not report the failure to the user");
+        }
+    }
+
+    pub async fn apply_defer(&self, system: &str, defer: Option<Defer>) -> diagnostics::Result<()> {
+        let result = match defer {
+            None => return Ok(()),
+            Some(Defer::Ephemeral) => self.defer(true).await,
+            Some(Defer::Public) => self.defer(false).await,
+            Some(Defer::Update) => self.defer_update().await,
+        };
+        result.map_err(|e| Error::outbound(system, "defer", e))?;
+        Ok(())
+    }
+}
+
+/// Accepts a string (→ content) or an object. Folds `ephemeral` /
+/// `components_v2` / `flags` into Discord's flags bitfield. Pure JSON.
+pub fn message_payload(mut payload: Value) -> Result<Value, String> {
+    if payload.is_string() {
+        let s = payload.as_str().unwrap_or_default().to_string();
+        payload = json!({ "content": s });
+    }
+    if !payload.is_object() {
+        return Err("a message must be a string or an object".into());
+    }
+    if let Some(object) = payload.as_object_mut() {
+        let mut bits = match object.remove("flags") {
+            Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
+            Some(Value::Array(names)) => names
+                .iter()
+                .filter_map(Value::as_str)
+                .fold(0, |bits, name| bits | flag_bit(name)),
+            _ => 0,
+        };
+        if object.remove("ephemeral").and_then(|v| v.as_bool()) == Some(true) {
+            bits |= EPHEMERAL;
+        }
+        if object.remove("components_v2").and_then(|v| v.as_bool()) == Some(true) {
+            bits |= COMPONENTS_V2;
+        }
+        if bits != 0 {
+            object.insert("flags".into(), json!(bits));
+        }
+        if !object.contains_key("allowed_mentions") {
+            object.insert("allowed_mentions".into(), json!({ "parse": [] }));
+        }
+
+        if let Some(Value::String(content)) = object.get("content")
+            && content.chars().count() > 2000
+        {
+            return Err(format!(
+                "content is {} characters — Discord's limit is 2000",
+                content.chars().count()
+            ));
+        }
+    }
+    Ok(payload)
+}
+
+fn flag_bit(name: &str) -> u64 {
+    match name {
+        "ephemeral" => EPHEMERAL,
+        "components_v2" => COMPONENTS_V2,
+        _ => 0,
+    }
+}

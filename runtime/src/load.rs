@@ -1,0 +1,126 @@
+use std::{collections::HashMap, sync::Arc};
+
+use diagnostics::{Error, Result};
+use kernel::registry::{SystemsRegistry, Work};
+use manifest::intents::{MESSAGE_CONTENT, PRIVILEGED, event_intents};
+use serde_json::Value;
+use tokio::sync::{RwLock, mpsc};
+
+use crate::{
+    Services,
+    system::{System, build_system},
+};
+
+pub async fn load_systems(
+    services: Arc<Services>,
+    config: &crate::Config,
+) -> Result<(
+    Vec<System>,
+    Vec<[mpsc::Receiver<Work>; 4]>,
+    u64,
+    SystemsRegistry,
+)> {
+    let mut systems = Vec::new();
+    let mut receivers = Vec::new();
+    let mut commands = Vec::new();
+    let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+
+    let (mut units, mut errors) = manifest::project::inspect(std::path::Path::new("systems"));
+    errors.extend(manifest::project::resolve(&mut units).await);
+    errors.extend(manifest::project::check_all(&units));
+
+    if !errors.is_empty() {
+        return Err(Error::batch(errors));
+    }
+
+    if units.is_empty() {
+        return Err(Error::project(
+            "no systems loaded -- refusing to register an empty command list",
+            "create systems/<name>/ or run from the project root",
+        ));
+    }
+
+    let env = crate::system::BuildEnv {
+        services: &services,
+        registry: &registry,
+    };
+
+    for unit in units {
+        let (system, rxs) = build_system(&env, &unit).await?;
+
+        tracing::debug!("system '{}' is valid", &unit.name);
+        commands.extend(unit.commands.clone());
+
+        registry
+            .write()
+            .await
+            .insert(unit.name.clone(), system.handle.clone());
+
+        systems.push(system);
+        receivers.push(rxs);
+    }
+
+    // Intent derivation: subscribe to exactly what the systems declared.
+    let mut intents: u64 = 0;
+    if config.message_content {
+        intents |= MESSAGE_CONTENT;
+    }
+
+    for system in &systems {
+        for route in &system.state.routes.events {
+            intents |= event_intents(&route.name).unwrap_or(0);
+        }
+
+        let listens = system
+            .state
+            .routes
+            .events
+            .iter()
+            .any(|e| e.name == "message_create" || e.name == "message_update");
+        if listens && !config.message_content {
+            tracing::debug!(
+                "system '{}' listens to message events but `MESSAGE_CONTENT` is off in .env -- $ctx.payload.content will be empty; set message_content = true and enable the intent in the developer portal",
+                system.name
+            );
+        }
+    }
+
+    for (bit, name) in PRIVILEGED {
+        if intents & bit != 0 {
+            tracing::debug!(
+                "a system declares events that need the privileged '{name}' intent -- enable it in the developer portal or the gateway will close with 4014"
+            );
+        }
+    }
+    if intents == 0 {
+        tracing::debug!("no gateway events declared -- running interaction-only");
+    } else {
+        tracing::debug!("gateway intents: {intents}");
+    }
+
+    // Record what the gateway is subscribed to, so hot-reloads can warn when
+    // a new event needs intents that were never subscribed.
+    for system in &systems {
+        if let Some(handle) = registry.read().await.get(&system.name) {
+            handle
+                .intents
+                .store(intents, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    services
+        .client
+        .call(
+            discord::http::Method::Put,
+            &format!(
+                "/applications/{}/guilds/{}/commands",
+                config.app_id, config.guild_id
+            ),
+            Some(&Value::Array(commands)),
+            true,
+        )
+        .await
+        .map_err(|e| Error::internal(format!("failed to register application commands: {e}")))?;
+
+    Ok((systems, receivers, intents, registry))
+}
