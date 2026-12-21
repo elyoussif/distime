@@ -5,11 +5,10 @@ use std::{
 };
 
 use diagnostics::{Error, Result};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     MAX_ASSET_BYTES,
-    parsers::parse_steps,
     types::{Asset, Routes},
 };
 
@@ -25,8 +24,7 @@ pub fn build_manifest(system_name: &str, dir: &Path) -> Result<Manifest> {
     let mut routes = Routes::default();
     let assets = scan_assets(dir, system_name)?;
     let commands = scan_commands(dir, system_name, &mut routes)?;
-    scan_events(dir, system_name, &mut routes)?;
-    scan_jobs(dir, system_name, &mut routes)?;
+    reject_legacy_trigger_files(dir, system_name)?;
     scan_views(dir, system_name, &mut routes, &assets)?;
 
     for (path, route) in &routes.commands {
@@ -182,90 +180,21 @@ fn scan_commands(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<V
 
     Ok(commands)
 }
-fn scan_events(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<()> {
-    let Some(src) = read_optional(&dir.join("events.json"), system_name, "events.json")? else {
-        return Ok(());
-    };
-    let file = format!("systems/{system_name}/events.json");
-
-    let events: Map<String, Value> = serde_json::from_str(&src).map_err(|e| {
-        Error::manifest(&file, &src)
-            .at(&[])
-            .message(format!(
-                "failed to read events.json for '{system_name}': {e}"
-            ))
-            .label("parsing error")
-            .build()
-    })?;
-
-    for event in events {
-        let steps = parse_steps(
-            system_name,
-            event.1.get("steps"),
-            &file,
-            &src,
-            std::slice::from_ref(&event.0),
-        )?;
-        if steps.is_empty() {
-            return Err(Error::manifest(&file, &src)
-                .at(&[("steps")])
-                .message(format!("event '{}' declares no steps", event.0))
-                .label("missing steps")
-                .help("declare \"steps\": [{ \"name\": \"...\" }]")
-                .build());
+fn reject_legacy_trigger_files(dir: &Path, system_name: &str) -> Result<()> {
+    for (file, replacement) in [
+        ("events.json", "systems/<system>/api/events/<event>.surql"),
+        ("jobs.json", "systems/<system>/api/jobs/<job>.surql"),
+    ] {
+        if dir.join(file).exists() {
+            return Err(Error::project(
+                format!("systems/{system_name}/{file} uses the retired pipeline trigger format"),
+                format!("move the declaration to {replacement} and implement it with DEFINE API OVERWRITE"),
+            ));
         }
-        routes
-            .events
-            .push(crate::parsers::parse_event(&event.0, steps, &file, &src)?);
     }
-
     Ok(())
 }
-fn scan_jobs(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<()> {
-    let Some(src) = read_optional(&dir.join("jobs.json"), system_name, "jobs.json")? else {
-        return Ok(());
-    };
-    let file = format!("systems/{system_name}/jobs.json");
 
-    let jobs: Map<String, Value> = serde_json::from_str(&src).map_err(|e| {
-        Error::manifest(&file, &src)
-            .at(&[])
-            .message(format!("failed to read jobs.json for '{system_name}': {e}"))
-            .label("parsing error")
-            .build()
-    })?;
-
-    for job in jobs {
-        let steps = parse_steps(
-            system_name,
-            job.1.get("steps"),
-            &file,
-            &src,
-            std::slice::from_ref(&job.0),
-        )?;
-        if steps.is_empty() {
-            return Err(Error::manifest(&file, &src)
-                .at(&[("steps")])
-                .message(format!("job '{}' declares no steps", job.0))
-                .label("missing steps")
-                .help("declare \"steps\": [{ \"name\": \"...\" }]")
-                .build());
-        }
-        let object = job.1.as_object().ok_or_else(|| {
-            Error::manifest(&file, &src)
-                .at(&[job.0.as_str()])
-                .message(format!("job '{}' must be an object", job.0))
-                .label("invalid job")
-                .build()
-        })?;
-        routes.jobs.insert(
-            job.0.clone(),
-            crate::parsers::parse_job(&job.0, steps, &file, &src, object)?,
-        );
-    }
-
-    Ok(())
-}
 fn scan_views(
     dir: &Path,
     system_name: &str,
@@ -319,15 +248,4 @@ fn scan_views(
     }
 
     Ok(())
-}
-
-fn read_optional(path: &Path, system_name: &str, label: &str) -> Result<Option<String>> {
-    match fs::read_to_string(path) {
-        Ok(src) => Ok(Some(src)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(Error::project(
-            format!("failed to read {label} for '{system_name}': {e}"),
-            "check the file exists and is readable",
-        )),
-    }
 }
