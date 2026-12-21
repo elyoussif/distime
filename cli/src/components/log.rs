@@ -205,6 +205,7 @@ pub struct LogBufferWriter {
     buffer: LogBuffer,
     stderr: io::Stderr,
     pending: Vec<u8>,
+    discarding_line: bool,
 }
 
 impl LogBufferWriter {
@@ -213,6 +214,7 @@ impl LogBufferWriter {
             buffer,
             stderr: io::stderr(),
             pending: Vec::with_capacity(256),
+            discarding_line: false,
         }
     }
 
@@ -228,32 +230,53 @@ impl LogBufferWriter {
             .push_line(line.trim_end_matches('\r').to_owned());
         self.pending.clear();
     }
+
+    /// Capture formatted bytes without retaining the remainder of an oversized
+    /// logical line as a misleading second log entry.
+    fn capture(&mut self, bytes: &[u8]) {
+        let mut remaining = bytes;
+        if self.discarding_line {
+            match remaining.iter().position(|byte| *byte == b'\n') {
+                Some(newline) => {
+                    remaining = &remaining[newline + 1..];
+                    self.discarding_line = false;
+                }
+                None => return,
+            }
+        }
+
+        self.pending.extend_from_slice(remaining);
+        loop {
+            if let Some(newline) = self.pending.iter().position(|byte| *byte == b'\n') {
+                let truncated = newline > MAX_LOG_LINE_BYTES;
+                let line: Vec<u8> = self
+                    .pending
+                    .drain(..=newline)
+                    .take(MAX_LOG_LINE_BYTES)
+                    .collect();
+                let text = String::from_utf8_lossy(&line);
+                let mut text = text.trim_end_matches('\r').to_owned();
+                if truncated {
+                    text.push_str(" … [log line truncated]");
+                }
+                self.buffer.push_line(text);
+                continue;
+            }
+
+            if self.pending.len() > MAX_LOG_LINE_BYTES {
+                self.pending.truncate(MAX_LOG_LINE_BYTES);
+                self.commit_pending(true);
+                self.discarding_line = true;
+            }
+            break;
+        }
+    }
 }
 
 impl Write for LogBufferWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.stderr.write_all(bytes)?;
-        self.pending.extend_from_slice(bytes);
-
-        while let Some(newline) = self.pending.iter().position(|byte| *byte == b'\n') {
-            let truncated = newline > MAX_LOG_LINE_BYTES;
-            let line: Vec<u8> = self
-                .pending
-                .drain(..=newline)
-                .take(MAX_LOG_LINE_BYTES)
-                .collect();
-            let text = String::from_utf8_lossy(&line);
-            let mut text = text.trim_end_matches('\r').to_owned();
-            if truncated {
-                text.push_str(" … [log line truncated]");
-            }
-            self.buffer.push_line(text);
-        }
-
-        if self.pending.len() > MAX_LOG_LINE_BYTES {
-            self.pending.truncate(MAX_LOG_LINE_BYTES);
-            self.commit_pending(true);
-        }
+        self.capture(bytes);
         Ok(bytes.len())
     }
 
@@ -292,6 +315,22 @@ mod buffer_tests {
         assert_eq!(entries[0].line, "entry 507");
         assert_eq!(entries[2].line, "entry 509");
         assert_eq!(entries[2].sequence, 510);
+    }
+
+    #[test]
+    fn oversized_log_lines_are_truncated_without_emitting_fragments() {
+        let buffer = LogBuffer::new();
+        let mut writer = super::LogBufferWriter::new(buffer.clone());
+
+        writer.capture(&vec![b'x'; super::MAX_LOG_LINE_BYTES + 10]);
+        writer.capture(b"discarded continuation\nnext event\n");
+        drop(writer);
+
+        let entries = buffer.snapshot(10);
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].line.starts_with("x"));
+        assert!(entries[0].line.ends_with("[log line truncated]"));
+        assert_eq!(entries[1].line, "next event");
     }
 
     #[test]
