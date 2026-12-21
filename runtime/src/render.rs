@@ -63,7 +63,7 @@ pub async fn render_message(
     } else {
         let mut payload = view.payload.clone();
         if let Some(components) = payload.get_mut("components") {
-            render_node(components, rows, view, routes, &mut pending)?;
+            render_node(components, rows, routes, &mut pending)?;
         }
         payload
     };
@@ -76,7 +76,6 @@ pub async fn render_message(
 fn render_node(
     node: &mut Value,
     rows: &[Value],
-    view: &TransformedView,
     routes: &RouteTable,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
@@ -91,14 +90,14 @@ fn render_node(
                             obj.remove("each");
                         }
                         interpolate_node(&mut stamped, row, Some(i + 1));
-                        stamp_ids(&mut stamped, row, view, routes, pending)?;
+                        stamp_ids(&mut stamped, row, routes, pending)?;
                         expanded.push(stamped);
                     }
                 } else {
                     let row = rows.first().unwrap_or(&Value::Null);
                     let mut cloned = item.clone();
                     interpolate_node(&mut cloned, row, None);
-                    stamp_ids(&mut cloned, row, view, routes, pending)?;
+                    stamp_ids(&mut cloned, row, routes, pending)?;
                     expanded.push(cloned);
                 }
             }
@@ -119,7 +118,6 @@ fn render_node(
 fn stamp_ids(
     node: &mut Value,
     row: &Value,
-    view: &TransformedView,
     routes: &RouteTable,
     pending: &mut Vec<PendingState>,
 ) -> Result<()> {
@@ -133,15 +131,15 @@ fn stamp_ids(
                 create_pending(obj, row, route, pending)?;
             }
             if let Some(components) = obj.get_mut("components") {
-                stamp_ids(components, row, view, routes, pending)?;
+                stamp_ids(components, row, routes, pending)?;
             }
             if let Some(accessory) = obj.get_mut("accessory") {
-                stamp_ids(accessory, row, view, routes, pending)?;
+                stamp_ids(accessory, row, routes, pending)?;
             }
         }
         Value::Array(items) => {
             for item in items.iter_mut() {
-                stamp_ids(item, row, view, routes, pending)?;
+                stamp_ids(item, row, routes, pending)?;
             }
         }
         _ => {}
