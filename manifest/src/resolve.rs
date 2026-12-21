@@ -60,6 +60,170 @@ pub fn convention(system: &str, kind: &str, route: &str) -> String {
     format!("/{system}/{kind}/{route}")
 }
 
+fn json_files(dir: &Path, errors: &mut Vec<Error>) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            errors.push(Error::project(
+                format!("could not read declaration directory '{}': {error}", dir.display()),
+                "check that the directory is readable",
+            ));
+            return Vec::new();
+        }
+    };
+
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(Error::project(
+                    format!("could not read an entry in '{}': {error}", dir.display()),
+                    "check the directory and filesystem permissions",
+                ));
+                continue;
+            }
+        };
+        let path = entry.path();
+        let is_json_file = entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false)
+            && path.extension().and_then(|extension| extension.to_str()) == Some("json");
+        if is_json_file {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Discover route names from the existing Discord declaration transforms.
+/// The returned kind is one of commands, components, modals or autocomplete;
+/// execution itself is resolved separately against DEFINE API inventory.
+fn declared_routes(
+    root: &Path,
+    errors: &mut Vec<Error>,
+) -> Vec<(String, String, String, PathBuf)> {
+    let systems_dir = root.join("systems");
+    let entries = match std::fs::read_dir(&systems_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            errors.push(Error::project(
+                format!("could not read systems/: {error}"),
+                "run Distime from the project root and check that systems/ is readable",
+            ));
+            return Vec::new();
+        }
+    };
+
+    let mut system_dirs = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) => {
+                system_dirs.push(entry.path());
+            }
+            Ok(_) => {}
+            Err(error) => errors.push(Error::project(
+                format!("could not read a systems/ entry: {error}"),
+                "check that systems/ is readable",
+            )),
+        }
+    }
+    system_dirs.sort();
+
+    let mut declared = Vec::new();
+    for system_dir in system_dirs {
+        let Some(system) = system_dir.file_name().and_then(|name| name.to_str()) else {
+            errors.push(Error::project(
+                format!("system directory '{}' is not valid UTF-8", system_dir.display()),
+                "rename the directory using a UTF-8 system identifier",
+            ));
+            continue;
+        };
+        let assets = match crate::build::scan_assets(&system_dir, system) {
+            Ok(assets) => assets,
+            Err(error) => {
+                errors.push(error);
+                continue;
+            }
+        };
+
+        for path in json_files(&system_dir.join("commands"), errors) {
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                errors.push(Error::project(
+                    format!("command file '{}' has no UTF-8 name", path.display()),
+                    "rename the command file using a UTF-8 name",
+                ));
+                continue;
+            };
+            let source = match std::fs::read_to_string(&path) {
+                Ok(source) => source,
+                Err(error) => {
+                    errors.push(Error::project(
+                        format!("could not read command file '{}': {error}", path.display()),
+                        "check that the file is readable",
+                    ));
+                    continue;
+                }
+            };
+            let file = path.to_string_lossy().into_owned();
+            match crate::commands::transform_command(name, &file, &source, system) {
+                Ok(transformed) => {
+                    declared.extend(transformed.routes.into_keys().map(|route| {
+                        (system.to_owned(), "commands".to_owned(), route, path.clone())
+                    }));
+                    declared.extend(transformed.autocomplete.into_keys().map(|route| {
+                        (system.to_owned(), "autocomplete".to_owned(), route, path.clone())
+                    }));
+                }
+                Err(error) => errors.push(error),
+            }
+        }
+
+        for path in json_files(&system_dir.join("views"), errors) {
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                errors.push(Error::project(
+                    format!("view file '{}' has no UTF-8 name", path.display()),
+                    "rename the view file using a UTF-8 name",
+                ));
+                continue;
+            };
+            let source = match std::fs::read_to_string(&path) {
+                Ok(source) => source,
+                Err(error) => {
+                    errors.push(Error::project(
+                        format!("could not read view file '{}': {error}", path.display()),
+                        "check that the file is readable",
+                    ));
+                    continue;
+                }
+            };
+            let file = path.to_string_lossy().into_owned();
+            match crate::views::transform_view(name, &file, &source, system, &assets) {
+                Ok(view) => {
+                    declared.extend(view.component_routes.into_keys().map(|route| {
+                        (system.to_owned(), "components".to_owned(), route, path.clone())
+                    }));
+                    if let Some((route, _)) = view.modal_route {
+                        declared.push((
+                            system.to_owned(),
+                            "modals".to_owned(),
+                            route,
+                            path.clone(),
+                        ));
+                    }
+                }
+                Err(error) => errors.push(error),
+            }
+        }
+    }
+
+    declared
+}
+
 /// Split an API path into (system, kind, rest). Reserved paths return None.
 fn parse_path(path: &str) -> Option<(&str, &str, &str)> {
     let mut it = path.trim_start_matches('/').splitn(3, '/');
@@ -135,18 +299,103 @@ fn policy_of(api: &ApiRef, file: &Path, span: (usize, usize)) -> Result<(Policy,
         Some(s) if s.starts_with('{') => s,
         _ => return Ok((Policy::default(), Value::Null)),
     };
+    let source = read(file);
     let meta: Value = serde_json::from_str(raw).map_err(|e| {
         Error::source(
             file,
-            &std::fs::read_to_string(file).unwrap_or_default(),
+            &source,
             span,
             format!("COMMENT is not valid JSON: {e}"),
             "COMMENT is either prose or a JSON policy object",
         )
     })?;
-    // defer / owner_only / limit / ttl / params parsed here, reusing
-    // parsers::parse_param_schema for the params block.
-    Ok((policy_from_meta(&meta)?, meta))
+    let policy = policy_from_meta(&meta).map_err(|message| {
+        Error::source(
+            file,
+            &source,
+            span,
+            message,
+            "check the JSON policy fields and their value types",
+        )
+    })?;
+    Ok((policy, meta))
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Parse the policy subset shared by command, component, modal and API routes.
+/// Event/job-specific COMMENT keys are left in the metadata object for their
+/// respective resolvers.
+fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
+    let Some(object) = meta.as_object() else {
+        return if meta.is_null() {
+            Ok(Policy::default())
+        } else {
+            Err("API policy COMMENT must contain a JSON object".into())
+        };
+    };
+
+    let defer = match object.get("defer") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(match value.as_str() {
+            "ephemeral" => Defer::Ephemeral,
+            "public" => Defer::Public,
+            "update" => Defer::Update,
+            _ => {
+                return Err(format!(
+                    "defer must be one of ephemeral, public, or update; got '{value}'"
+                ));
+            }
+        }),
+        Some(_) => return Err("defer must be a string".into()),
+    };
+
+    let owner_only = match object.get("owner_only") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("owner_only must be a boolean".into()),
+    };
+
+    let limit = match object.get("limit") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_u64() {
+            Some(value) if value > 0 => Some(value),
+            _ => return Err("limit must be a positive integer".into()),
+        },
+    };
+
+    let ttl_secs = match object.get("ttl").or_else(|| object.get("ttl_secs")) {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_i64() {
+            Some(value) if value > 0 => Some(value),
+            _ => return Err("ttl must be a positive number of seconds".into()),
+        },
+    };
+
+    let mut params = HashMap::new();
+    if let Some(value) = object.get("params") {
+        let Some(values) = value.as_object() else {
+            return Err("params must be an object of named parameter schemas".into());
+        };
+        for (name, value) in values {
+            let Some(schema) = value.as_object() else {
+                return Err(format!("param '{name}' must be an object"));
+            };
+            let schema = crate::parsers::parse_param_schema(schema)
+                .map_err(|error| format!("param '{name}': {error}"))?;
+            params.insert(name.clone(), schema);
+        }
+    }
+
+    Ok(Policy {
+        defer,
+        owner_only,
+        limit,
+        ttl_secs,
+        params,
+    })
 }
 
 pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
@@ -209,17 +458,26 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
             .map(|(f, o, l)| (f.clone(), (*o, *l)))
             .unwrap_or((span_file.clone(), (0, 0)));
         match policy_of(api, &file, span) {
-            Ok((policy, _)) => insert_declared(
-                &mut table,
-                kind,
-                route,
-                CommandRoute {
-                    api: Some(expected),
-                    render: None,
-                    pinned: Map::new(),
-                    policy,
-                },
-            ),
+            Ok((policy, _)) => {
+                let duplicate = route.clone();
+                let inserted = insert_declared(
+                    &mut table,
+                    kind,
+                    route,
+                    CommandRoute {
+                        api: Some(expected),
+                        render: None,
+                        pinned: Map::new(),
+                        policy,
+                    },
+                );
+                if !inserted {
+                    errors.push(Error::project(
+                        format!("duplicate {kind} route '{duplicate}'"),
+                        "Discord command names, component IDs, modal IDs and autocomplete routes must be unique",
+                    ));
+                }
+            }
             Err(e) => errors.push(e),
         }
     }
@@ -247,7 +505,13 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                     continue;
                 };
                 table.intents |= bits;
-                let (_, meta) = policy_of(api, file, span).unwrap_or_default();
+                let (_, meta) = match policy_of(api, file, span) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
+                    }
+                };
                 table.events.push(EventRoute {
                     name: rest.to_owned(),
                     api: path.clone(),
@@ -291,4 +555,24 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
     }
 
     (table, errors)
+}
+
+/// Insert a declaration into the route table selected by its source kind.
+/// Autocomplete has no route policy of its own; it maps directly to the API.
+fn insert_declared(
+    table: &mut RouteTable,
+    kind: &str,
+    route: String,
+    declaration: CommandRoute,
+) -> bool {
+    match kind {
+        "commands" => table.commands.insert(route, declaration).is_none(),
+        "components" => table.components.insert(route, declaration).is_none(),
+        "modals" => table.modals.insert(route, declaration).is_none(),
+        "autocomplete" => match declaration.api {
+            Some(api) => table.autocomplete.insert(route, api).is_none(),
+            None => false,
+        },
+        _ => false,
+    }
 }
