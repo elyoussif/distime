@@ -3,7 +3,7 @@ use kernel::{
     registry::SystemsRegistry,
     scheduler::{ScheduleMsg, Spec},
 };
-use manifest::types::Routes;
+use manifest::resolve::RouteTable;
 use tokio::sync::mpsc;
 
 pub mod autocomplete;
@@ -47,8 +47,8 @@ pub async fn register_recurring(
     let table = registry.read().await;
     for (system, handle) in table.iter() {
         let state = handle.state.read().await;
-        for (job, route) in &state.routes.jobs {
-            let Some(schedule) = &route.schedule else {
+        for (job, route) in &state.api_routes.jobs {
+            let Some(schedule) = &route.cron else {
                 continue; // one-shot template: nothing to arm
             };
             scheduler
@@ -68,8 +68,8 @@ pub async fn register_recurring(
 /// the new routes. Adds, removals, and cron changes in one sweep.
 pub async fn resync_recurring(
     system: &str,
-    old: &Routes,
-    new: &Routes,
+    old: &RouteTable,
+    new: &RouteTable,
     scheduler: &mpsc::Sender<ScheduleMsg>,
 ) -> Result<()> {
     for job in old.jobs.keys().chain(new.jobs.keys()) {
@@ -82,7 +82,7 @@ pub async fn resync_recurring(
             .map_err(|_| scheduler_gone())?;
     }
     for (job, route) in &new.jobs {
-        let Some(schedule) = &route.schedule else {
+        let Some(schedule) = &route.cron else {
             continue;
         };
         scheduler
@@ -106,125 +106,101 @@ fn scheduler_gone() -> Error {
     )
 }
 
-/// Validate and register the one-shot instances a pipeline emitted.
-/// This is the runtime boundary: template existence (load-time uniqueness
-/// guarantees the name resolves), the timestamp, and the params are all
-/// checked here, so the scheduler itself can stay dumb.
-pub async fn register_instances(
+/// Re-arm every durable one-shot. Overdue instances fire immediately: the
+/// promise was made, downtime does not cancel it.
+pub async fn register_pending(
+    db: &database::Connection,
     registry: &SystemsRegistry,
     scheduler: &mpsc::Sender<ScheduleMsg>,
-    db: &database::Connection,
-    requests: Vec<manifest::types::ScheduleRequest>,
 ) -> Result<()> {
-    let mut prepared = Vec::with_capacity(requests.len());
+    db.query("DEFINE TABLE IF NOT EXISTS scheduled SCHEMALESS")
+        .await
+        .map_err(|error| Error::internal(format!("failed to prepare scheduled table: {error}")))?
+        .check()
+        .map_err(|error| Error::internal(format!("failed to prepare scheduled table: {error}")))?;
 
-    for request in requests {
-        // Job names are globally unique (load-time), so the first hit is the owner.
-        let mut owner: Option<(String, manifest::types::JobRoute)> = None;
-        {
-            let table = registry.read().await;
+    let mut response = db
+        .query("SELECT * FROM scheduled")
+        .await
+        .map_err(|error| Error::internal(format!("failed to read scheduled instances: {error}")))?;
+    let rows: Vec<serde_json::Value> = response
+        .take(0)
+        .map_err(|error| Error::internal(format!("failed to decode scheduled instances: {error}")))?;
+
+    for row in rows {
+        let Some(job) = row["job"].as_str() else {
+            tracing::warn!("ignoring scheduled row without a job name");
+            continue;
+        };
+        let Some(at_text) = row["at"].as_str() else {
+            tracing::warn!(job = %job, "ignoring scheduled row without an RFC3339 at value");
+            continue;
+        };
+        let Ok(at) = chrono::DateTime::parse_from_rfc3339(at_text) else {
+            tracing::warn!(job = %job, at = %at_text, "ignoring scheduled row with an invalid at value");
+            continue;
+        };
+        let Some(id) = row["id"]
+            .as_str()
+            .and_then(|id| id.split_once(':').map(|(_, key)| key.to_owned()))
+        else {
+            tracing::warn!(job = %job, "ignoring scheduled row without a record id");
+            continue;
+        };
+
+        let declared_system = row["system"].as_str().map(str::to_owned);
+        let table = registry.read().await;
+        let owner = if let Some(system) = declared_system {
+            let Some(handle) = table.get(&system) else {
+                tracing::warn!(system = %system, job = %job, "scheduled row refers to an unloaded system");
+                continue;
+            };
+            let state = handle.state.read().await;
+            if !state.api_routes.jobs.contains_key(job) {
+                tracing::warn!(system = %system, job = %job, "scheduled row refers to an undeclared API job");
+                continue;
+            }
+            system
+        } else {
+            // Rows created by older releases lacked a system field. Recover
+            // only when the template name resolves unambiguously.
+            let mut owners = Vec::new();
             for (system, handle) in table.iter() {
                 let state = handle.state.read().await;
-                if let Some(route) = state.routes.jobs.get(&request.job) {
-                    owner = Some((system.clone(), route.clone()));
-                    break;
+                if state.api_routes.jobs.contains_key(job) {
+                    owners.push(system.clone());
                 }
             }
-        }
-        let Some((system, route)) = owner else {
-            return Err(Error::job(
-                String::new(),
-                request.job.clone(),
-                format!("no job template named '{}'", request.job),
-                "declare it in a system's jobs.json -- a job without \"cron\" is a template",
-            ));
+            if owners.len() != 1 {
+                tracing::warn!(
+                    job = %job,
+                    matches = owners.len(),
+                    "legacy scheduled row has no unambiguous system owner; leaving it untouched"
+                );
+                continue;
+            }
+            owners.remove(0)
         };
-        if route.schedule.is_some() {
-            return Err(Error::job(
-                system.clone(),
-                request.job.clone(),
-                format!("job '{}' is recurring", request.job),
-                "only templates (jobs without \"cron\") accept scheduled instances",
-            ));
-        }
-        let at = chrono::DateTime::parse_from_rfc3339(&request.at).map_err(|e| {
-            Error::job(
-                system.clone(),
-                request.job.clone(),
-                format!("'at' is not an RFC3339 timestamp: {e}"),
-                "return a SurrealQL datetime, e.g. time::now() + 2h",
-            )
-        })?;
-        let now = chrono::Utc::now();
-        if at <= now {
-            return Err(Error::job(
-                system.clone(),
-                request.job.clone(),
-                format!("'at' ({}) is in the past", request.at),
-                "a past instant can never fire -- use a future time",
-            ));
-        }
-        let delay = (at.to_utc() - now)
+        let route = {
+            let handle = table.get(&owner).expect("owner was resolved from registry");
+            let state = handle.state.read().await;
+            state.api_routes.jobs.get(job).cloned()
+        };
+        drop(table);
+        let Some(route) = route else {
+            continue;
+        };
+
+        let raw_params = row.get("params").cloned().unwrap_or_else(|| json!({}));
+        let params = manifest::params::bind_declared_params(&owner, &route.params, &raw_params)?;
+        let delay = (at.to_utc() - chrono::Utc::now())
             .to_std()
             .unwrap_or(std::time::Duration::ZERO);
 
-        // Schema-checked now (fast feedback to whoever scheduled it), and
-        // re-bound at fire time (the template may hot-reload in between).
-        let params =
-            manifest::params::bind_declared_params(&system, &route.params, &request.params)?;
-
-        prepared.push((
-            system,
-            request.job.clone(),
-            request.at.clone(),
-            params,
-            delay,
-        ));
-    }
-
-    for (system, job, at, params, delay) in prepared {
-        let id = crate::render::mint_token();
-        let scoped = database::scoped(db, &system).await.map_err(|e| {
-            Error::job(
-                system.clone(),
-                job.clone(),
-                format!("failed to open database: {e}"),
-                "check the database path",
-            )
-        })?;
-
-        scoped
-            .query(
-                "CREATE type::record('scheduled', $id) \
-                 SET job = $job, at = <datetime>$at, params = $params, created_at = time::now()",
-            )
-            .bind(("id", id.clone()))
-            .bind(("job", job.clone()))
-            .bind(("at", at.clone()))
-            .bind(("params", params.clone()))
-            .await
-            .map_err(|e| {
-                Error::job(
-                    system.clone(),
-                    job.clone(),
-                    format!("failed to persist the schedule: {e}"),
-                    "check the database logs",
-                )
-            })?
-            .check()
-            .map_err(|e| {
-                Error::job(
-                    system.clone(),
-                    job.clone(),
-                    format!("failed to persist the schedule: {e}"),
-                    "check the database logs",
-                )
-            })?;
-
         scheduler
             .send(ScheduleMsg::Add {
-                system,
-                job: job.clone(),
+                system: owner.clone(),
+                job: job.to_owned(),
                 spec: Box::new(Spec::Once {
                     at: tokio::time::Instant::now() + delay,
                     params,
@@ -233,70 +209,6 @@ pub async fn register_instances(
             })
             .await
             .map_err(|_| scheduler_gone())?;
-
-        tracing::info!(job = %job, at = %at, "one-shot instance registered");
-    }
-    Ok(())
-}
-
-/// Re-arm every durable one-shot. Overdue instances fire immediately: the
-/// promise was made, downtime does not cancel it.
-pub async fn register_pending(
-    db: &database::Connection,
-    registry: &SystemsRegistry,
-    scheduler: &mpsc::Sender<ScheduleMsg>,
-) -> Result<()> {
-    let table = registry.read().await;
-    for (system, _) in table.iter() {
-        let scoped = database::scoped(db, system)
-            .await
-            .map_err(|e| Error::internal(format!("failed to open database for '{system}': {e}")))?;
-        scoped
-            .query("DEFINE TABLE IF NOT EXISTS scheduled SCHEMALESS")
-            .await
-            .map_err(|e| Error::internal(format!("failed to prepare scheduled: {e}")))?
-            .check()
-            .map_err(|e| Error::internal(format!("failed to prepare scheduled: {e}")))?;
-
-        let mut res = scoped
-            .query("SELECT * FROM scheduled")
-            .await
-            .map_err(|e| Error::internal(format!("failed to read scheduled: {e}")))?;
-        let rows: Vec<serde_json::Value> = res
-            .take(0)
-            .map_err(|e| Error::internal(format!("failed to read scheduled: {e}")))?;
-
-        for row in rows {
-            let Some(job) = row["job"].as_str() else {
-                continue;
-            };
-            let Some(at) = row["at"].as_str() else {
-                continue;
-            };
-            let Ok(at) = chrono::DateTime::parse_from_rfc3339(at) else {
-                continue;
-            };
-            let id = row["id"]
-                .as_str()
-                .and_then(|s| s.split_once(':').map(|(_, t)| t.to_string()));
-            let delay = (at.to_utc() - chrono::Utc::now())
-                .to_std()
-                .unwrap_or(std::time::Duration::ZERO);
-
-            scheduler
-                .send(ScheduleMsg::Add {
-                    system: system.clone(),
-                    job: job.to_string(),
-                    spec: Box::new(Spec::Once {
-                        at: tokio::time::Instant::now() + delay,
-                        params: row["params"].clone(),
-                        id,
-                    }),
-                })
-                .await
-                .map_err(|_| scheduler_gone())?;
-            tracing::info!(system = %system, job, "re-armed persisted one-shot");
-        }
     }
     Ok(())
 }
