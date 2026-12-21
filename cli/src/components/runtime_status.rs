@@ -1278,6 +1278,71 @@ mod tests {
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tail_stream_replays_history_and_delivers_live_entries() {
+        use super::super::log::LogBuffer;
+
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+        let logs = LogBuffer::new();
+        logs.push_line("runtime booted".into());
+
+        let control = super::RuntimeControl::begin_boot_at_with_logs(&root, logs.clone())
+            .expect("runtime control should start with an isolated log buffer");
+        let (history, mut tail) = super::open_tail_at(&socket, 10)
+            .await
+            .expect("tail should return initial history");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].line, "runtime booted");
+
+        logs.push_line("gateway connected".into());
+        let event = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            tail.next(),
+        )
+        .await
+        .expect("live log event should arrive")
+        .expect("tail event should be valid");
+        match event {
+            super::TailEvent::Entry(entry) => {
+                assert_eq!(entry.line, "gateway connected");
+            }
+            super::TailEvent::Gap { dropped } => {
+                panic!("unexpected log gap of {dropped} entries");
+            }
+        }
+
+        drop(tail);
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_shutdown_closes_tail_subscribers_before_releasing_the_lock() {
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+        let control = super::RuntimeControl::begin_boot_at(&root)
+            .expect("runtime control should start");
+        let (_history, mut tail) = super::open_tail_at(&socket, 10)
+            .await
+            .expect("tail connection should open");
+
+        control.shutdown().await;
+
+        let closed = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            tail.next(),
+        )
+        .await
+        .expect("tail stream should close during shutdown")
+        .expect("stream closure should not be a protocol error");
+        assert!(closed.is_none());
+
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
     #[test]
     fn runtime_lock_excludes_a_second_owner_and_releases_on_drop() {
         let nonce = SystemTime::now()
