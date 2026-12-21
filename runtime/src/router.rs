@@ -2,7 +2,7 @@ use database::Connection;
 use diagnostics::{Error, Result};
 use discord::interaction::Core;
 use kernel::{
-    outcome::{Outcome, Response, Verdict},
+    outcome::{Outcome, Verdict},
     registry::Lane,
 };
 use manifest::{params::bind_declared_params, types::CooldownMode};
@@ -318,32 +318,33 @@ async fn route_autocomplete(
     data: &Value,
 ) -> Result<()> {
     let (path, resolved_options) = resolve_command_path(data);
-    let (options, focused_name) = convert_options_json(&resolved_options);
-    let Some(focused_name) = focused_name else {
-        core.autocomplete(Vec::new())
+    let (_, focused_name) = convert_options_json(&resolved_options);
+    let choices = if let Some(focused_name) = focused_name {
+        let option_path = format!("{path}/{focused_name}");
+        if let Some(api) = system.state.api_routes.autocomplete.get(&option_path) {
+            match crate::autocomplete::run_autocomplete(
+                &system.services,
+                api,
+                payload,
+                &autocomplete_input(&resolved_options, &focused_name),
+            )
             .await
-            .map_err(|error| Error::outbound(system.name.clone(), "autocomplete callback", error))?;
-        return Ok(());
-    };
-    let option_path = format!("{path}/{focused_name}");
-    let choices = if let Some(api) = system.state.api_routes.autocomplete.get(&option_path) {
-        let input = autocomplete_input(&resolved_options, &focused_name);
-        let context = json!({
-            "kind": "autocomplete",
-            "input": input,
-            "user_id": payload.pointer("/member/user/id")
-                .or_else(|| payload.pointer("/user/id")),
-            "guild_id": payload.get("guild_id"),
-            "channel_id": payload.get("channel_id"),
-            "options": Value::Object(options),
-            "resolved": resolved_of(payload),
-        });
-        match invoke_api(system, Lane::Autocomplete, api, &context, payload).await {
-            Ok(outcome) => autocomplete_choices(outcome),
-            Err(error) => {
-                tracing::warn!(system = %system.name, error = %error, "autocomplete API failed; returning no choices");
-                Vec::new()
+            {
+                Ok(choices) => choices
+                    .into_iter()
+                    .map(|choice| json!({ "name": choice.name, "value": choice.value }))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(
+                        system = %system.name,
+                        error = %error,
+                        "autocomplete API failed; returning no choices"
+                    );
+                    Vec::new()
+                }
             }
+        } else {
+            Vec::new()
         }
     } else {
         Vec::new()
@@ -368,27 +369,7 @@ async fn invoke_api(
     crate::invoke::run(&system.services, lane, path, request).await
 }
 
-fn autocomplete_choices(outcome: Outcome) -> Vec<Value> {
-    let value = match outcome.response {
-        Response::Data(value) | Response::Reply(value) => value,
-        _ => return Vec::new(),
-    };
-    let rows = value
-        .get("choices")
-        .and_then(Value::as_array)
-        .cloned()
-        .or_else(|| value.as_array().cloned())
-        .unwrap_or_default();
-    rows.into_iter()
-        .filter(|row| {
-            row.get("name").and_then(Value::as_str).is_some()
-                && row
-                    .get("value")
-                    .is_some_and(|value| value.is_string() || value.is_number())
-        })
-        .take(25)
-        .collect()
-}
+
 
 fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String>) {
     let mut map = Map::new();
