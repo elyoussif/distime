@@ -538,6 +538,137 @@ async fn serve_connection(
     stream.get_mut().shutdown().await
 }
 
+#[cfg(unix)]
+async fn send_tail_frame(
+    stream: &mut tokio::net::UnixStream,
+    request_id: u64,
+    data: Value,
+) -> io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let response = Response {
+        protocol: CONTROL_PROTOCOL,
+        request_id,
+        ok: true,
+        data: Some(data),
+        error: None,
+    };
+    let mut body = serde_json::to_vec(&response)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if body.len() > CONTROL_MAX_RESPONSE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "tail event exceeds the management response frame limit",
+        ));
+    }
+    body.push(b'\n');
+    time::timeout(CONTROL_REQUEST_TIMEOUT, stream.write_all(&body))
+        .await
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "management tail client is too slow",
+            )
+        })??;
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn serve_tail(
+    stream: &mut tokio::net::UnixStream,
+    logs: super::log::LogBuffer,
+    request_id: u64,
+    lines: usize,
+) -> io::Result<()> {
+    let mut receiver = logs.subscribe();
+    let history = logs.snapshot(lines.clamp(1, 500));
+    let mut last_sequence = history
+        .last()
+        .map(|entry| entry.sequence)
+        .unwrap_or_default();
+
+    send_tail_frame(
+        stream,
+        request_id,
+        json!({
+            "kind": "history",
+            "entries": history,
+            "last_sequence": last_sequence,
+        }),
+    )
+    .await?;
+
+    loop {
+        match receiver.recv().await {
+            Ok(entry) => {
+                if entry.sequence <= last_sequence {
+                    continue;
+                }
+                if entry.sequence > last_sequence.saturating_add(1) {
+                    send_tail_frame(
+                        stream,
+                        request_id,
+                        json!({
+                            "kind": "gap",
+                            "dropped": entry.sequence - last_sequence - 1,
+                        }),
+                    )
+                    .await?;
+                }
+                last_sequence = entry.sequence;
+                send_tail_frame(
+                    stream,
+                    request_id,
+                    json!({ "kind": "entry", "entry": entry }),
+                )
+                .await?;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                // Recover from the bounded history ring before declaring a gap.
+                for entry in logs
+                    .snapshot(500)
+                    .into_iter()
+                    .filter(|entry| entry.sequence > last_sequence)
+                {
+                    if entry.sequence > last_sequence.saturating_add(1) {
+                        send_tail_frame(
+                            stream,
+                            request_id,
+                            json!({
+                                "kind": "gap",
+                                "dropped": entry.sequence - last_sequence - 1,
+                            }),
+                        )
+                        .await?;
+                    }
+                    last_sequence = entry.sequence;
+                    send_tail_frame(
+                        stream,
+                        request_id,
+                        json!({ "kind": "entry", "entry": entry }),
+                    )
+                    .await?;
+                }
+
+                let latest = logs.latest_sequence();
+                if latest > last_sequence {
+                    send_tail_frame(
+                        stream,
+                        request_id,
+                        json!({
+                            "kind": "gap",
+                            "dropped": latest - last_sequence,
+                        }),
+                    )
+                    .await?;
+                    last_sequence = latest;
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
+        }
+    }
+}
+
 /// Build the live status view from runtime-owned state.
 async fn snapshot(
     pid: u32,
