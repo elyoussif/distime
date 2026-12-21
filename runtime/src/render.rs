@@ -293,11 +293,12 @@ pub async fn commit_states(
             .unwrap_or_else(|| "NONE".into());
         let ttl = state.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS);
         sql.push_str(&format!(
-            "CREATE type::record('component_state', $t{i}) SET params = $p{i}, owner = $owner, \
+            "CREATE type::record('component_state', $t{i}) SET system = $s{i}, params = $p{i}, owner = $owner, \
              owner_only = {owner_only}, clicks = 0, limit = {limit}, \
              created_at = time::now(), expires_at = time::now() + {ttl}s;\n"
         ));
         binds.push((format!("t{i}"), json!(state.token)));
+        binds.push((format!("s{i}"), json!(state.system)));
         binds.push((format!("p{i}"), state.params.clone()));
     }
     let mut query = db.query(&sql);
