@@ -19,16 +19,27 @@ pub struct Cmd {
 pub const COMMANDS: &[Cmd] = &[
     Cmd {
         name: "status",
-        args: "[--json]",
+        args: "[--json] [--watch]",
         group: "operate",
         summary: "inspect the live runtime and bounded worker queues",
-        detail: r##"Reads the runtime heartbeat written by `distime run`. It reports whether the heartbeat is current, the last known Gateway state, loaded systems, Gateway event drops, and per-system queue depth, capacity, configured worker slots, and dropped work. It also reports scheduler heartbeat freshness, recurring and one-shot counts, and the next due interval.
+        detail: r##"Reads the latest runtime snapshot through the private local management socket. It reports the process phase, Gateway state, loaded systems, Gateway event drops, per-system queue depth and capacity, configured worker slots, dropped work, scheduler heartbeat freshness, and recurring and one-shot counts. It does not open the database or infer Discord state from a local process marker.
 
-The heartbeat is refreshed every few seconds. A current heartbeat is strong evidence that the runtime is alive; a stale heartbeat means the process stopped refreshing it and may have crashed or been terminated. `distime run` acquires an OS-level project lock before opening the database, and DB maintenance commands acquire the same lock for their entire operation. The lock coordinates Distime processes on filesystems that support advisory locking; it does not coordinate with external programs that ignore it. The status command does not pretend to report Discord or database state that the CLI cannot observe directly.
+The runtime acquires an OS-level project lock before opening the database and holds it for its lifetime. Database maintenance commands acquire the same lock for their complete operation. The lock coordinates Distime processes on filesystems that support advisory locking; it does not coordinate with external programs that ignore it.
 
-Use `--json` for monitoring scripts. The machine-readable response includes an `active` boolean, heartbeat age, `health` (`healthy`, `degraded`, or `unknown`), `gateway_ready`, and the total worker-event drops. A fresh process heartbeat is not enough to call the bot healthy: the Gateway must be ready, and the snapshot must not show dropped work or a stale scheduler."##,
-        examples: &["distime status", "distime status --json"],
-        related: &["run", "doctor", "db status"],
+Use `--json` for a machine-readable snapshot. Use `--watch` to refresh every two seconds until Ctrl-C. Combining `--json --watch` emits newline-delimited JSON, with one compact snapshot per line. A snapshot older than fifteen seconds is reported as stale and degrades health; a fresh process snapshot alone is not enough to call the bot healthy: the Gateway must be ready, and the snapshot must not show dropped work or a stale scheduler."##,
+        examples: &["distime status", "distime status --json", "distime status --watch", "distime status --watch --json"],
+        related: &["run", "doctor", "jobs list", "db status"],
+    },
+    Cmd {
+        name: "jobs",
+        args: "[list] [--json]",
+        group: "operate",
+        summary: "list jobs registered with the live scheduler",
+        detail: r##"Reads the scheduler's in-memory registrations from the runtime management snapshot. Each row identifies the owning system, job name, whether it is recurring or one-shot, and the number of seconds until it is due.
+
+The command requires a live management snapshot. It does not open the database, execute jobs, expose one-shot parameters, or show completed-job history. A stale snapshot is labelled as such because the list may reflect the last published scheduler state rather than the current one."##,
+        examples: &["distime jobs list", "distime jobs list --json"],
+        related: &["run", "status", "db status"],
     },
     Cmd {
         name: "db",
