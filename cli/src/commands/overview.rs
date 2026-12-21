@@ -86,7 +86,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
                 "jobs": u.api_routes.jobs.len(),
                 "components": u.routes.components.len(),
                 "modals": u.routes.modals.len(),
-                "autocomplete": u.routes.autocomplete.len(),
+                "autocomplete": u.api_routes.autocomplete.len(),
                 "assets": u.assets.len(),
             })).collect::<Vec<_>>(),
             "intents": bits,
@@ -129,7 +129,9 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
         "System".to_owned(),
         "Commands".to_owned(),
         "Views".to_owned(),
+        "API routes".to_owned(),
         "Events".to_owned(),
+        "Jobs".to_owned(),
         "Assets".to_owned(),
         "IDs".to_owned(),
     ]];
