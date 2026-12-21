@@ -9,6 +9,7 @@ use discord::{
     http::{Method, Upload},
     interaction::{Core, message_payload},
 };
+use kernel::outcome::{Outcome, Response};
 use manifest::{MAX_MESSAGE_BYTES, types::Asset};
 use serde_json::{Value, json};
 
@@ -124,6 +125,146 @@ pub async fn send_result(
         .await
         .map_err(|e| Error::outbound(system, "interaction reply", e))?;
     Ok(())
+}
+
+async fn respond_rendered(
+    system: &crate::system::System,
+    core: &Core,
+    view_name: &str,
+    rows: &[Value],
+    params: &Value,
+    owner: Option<&str>,
+) -> Result<()> {
+    match render_view(system, view_name, rows, params, owner).await? {
+        Rendered::Modal { definition } => {
+            core.modal(definition)
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "modal callback", error))?;
+        }
+        Rendered::Message {
+            payload: mut out,
+            assets,
+        } => {
+            let mut names = Vec::new();
+            for name in assets {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            let mut out = message_payload(out)
+                .map_err(|error| Error::outbound(system.name.clone(), "render payload", error))?;
+            let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
+            if !files.is_empty() {
+                out["attachments"] = attachment_metadata(&files);
+            }
+            core.reply_with_files(out, &files)
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "render reply", error))?;
+        }
+    }
+    Ok(())
+}
+
+fn rows_from_data(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::Array(rows) => rows.clone(),
+        other => vec![other.clone()],
+    }
+}
+
+/// Apply the typed API response to an interaction. HTTP status does not choose
+/// transaction commit/rollback and is retained for diagnostics only.
+pub async fn respond_api(
+    system: &crate::system::System,
+    core: &Core,
+    route_render: Option<&str>,
+    outcome: Outcome,
+    payload: &Value,
+) -> Result<()> {
+    tracing::debug!(
+        system = %system.name,
+        status = outcome.status,
+        request_id = outcome.request_id.as_deref().unwrap_or("none"),
+        "API route completed"
+    );
+
+    let owner = user_id_of(payload);
+    match outcome.response {
+        Response::None => {
+            core.complete_deferred()
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "empty interaction completion", error))?;
+        }
+        Response::Data(data) => {
+            if let Some(view) = route_render {
+                let rows = rows_from_data(&data);
+                respond_rendered(system, core, view, &rows, &Value::Null, owner.as_deref()).await?;
+            } else if data.is_null() {
+                core.complete_deferred()
+                    .await
+                    .map_err(|error| Error::outbound(system.name.clone(), "empty interaction completion", error))?;
+            } else {
+                let mut result = data;
+                let names = take_attachment_names(&mut result)?;
+                send_result(core, &system.name, &system.state.assets, result, names).await?;
+            }
+        }
+        Response::Reply(mut result) => {
+            if result.is_null() {
+                core.complete_deferred()
+                    .await
+                    .map_err(|error| Error::outbound(system.name.clone(), "empty interaction completion", error))?;
+            } else {
+                let names = take_attachment_names(&mut result)?;
+                send_result(core, &system.name, &system.state.assets, result, names).await?;
+            }
+        }
+        Response::Render { view, rows, params } => {
+            let rows = rows_from_data(&rows);
+            respond_rendered(system, core, &view, &rows, &params, owner.as_deref()).await?;
+        }
+        Response::Deny { message } => {
+            core.reply(json!({ "content": message, "ephemeral": true }))
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "deny reply", error))?;
+        }
+    }
+    Ok(())
+}
+
+/// Non-interaction lanes have no Discord interaction token. Their API result
+/// may describe outbound channel messages, but cannot render a modal or deny a
+/// user-facing interaction.
+pub async fn dispatch_api_outcome(
+    system: &crate::system::System,
+    outcome: Outcome,
+) -> Result<()> {
+    tracing::debug!(
+        system = %system.name,
+        status = outcome.status,
+        request_id = outcome.request_id.as_deref().unwrap_or("none"),
+        "API route completed"
+    );
+    match outcome.response {
+        Response::None => Ok(()),
+        Response::Data(result) | Response::Reply(result) => {
+            if result.is_null() {
+                Ok(())
+            } else {
+                send_outbound(system, result, &Value::Null).await
+            }
+        }
+        Response::Deny { message } => {
+            tracing::warn!(system = %system.name, %message, "non-interaction API returned a deny response");
+            Ok(())
+        }
+        Response::Render { .. } => Err(Error::outbound(
+            system.name.clone(),
+            "API render response",
+            "a view render response requires an interaction; return outbound channel messages from events and jobs",
+        )),
+    }
 }
 
 /// Splits distime's `attachments: ["name", ...]` sugar off a message object.
