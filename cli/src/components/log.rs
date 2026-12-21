@@ -293,4 +293,20 @@ mod buffer_tests {
         assert_eq!(entries[2].line, "entry 509");
         assert_eq!(entries[2].sequence, 510);
     }
+
+    #[test]
+    fn log_history_is_also_bounded_by_retained_bytes() {
+        let buffer = LogBuffer::new();
+        let line = "x".repeat(32 * 1024);
+        for _ in 0..10 {
+            buffer.push_line(line.clone());
+        }
+
+        let entries = buffer.snapshot(LOG_CAPACITY);
+        let retained_bytes: usize = entries.iter().map(|entry| entry.line.len()).sum();
+        assert_eq!(entries.len(), 8);
+        assert!(retained_bytes <= LOG_BYTES);
+        assert_eq!(entries.first().map(|entry| entry.sequence), Some(3));
+        assert_eq!(entries.last().map(|entry| entry.sequence), Some(10));
+    }
 }
