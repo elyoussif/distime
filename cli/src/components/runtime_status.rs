@@ -291,6 +291,207 @@ struct Response {
     error: Option<String>,
 }
 
+#[derive(Debug)]
+pub enum TailEvent {
+    Entry(super::log::LogEntry),
+    Gap { dropped: u64 },
+}
+
+#[cfg(unix)]
+pub struct TailStream {
+    reader: tokio::io::BufReader<tokio::net::UnixStream>,
+    request_id: u64,
+}
+
+#[cfg(unix)]
+impl TailStream {
+    pub async fn next(&mut self) -> io::Result<Option<TailEvent>> {
+        use tokio::io::AsyncReadExt;
+
+        let mut frame = Vec::with_capacity(256);
+        loop {
+            let byte = match self.reader.read_u8().await {
+                Ok(byte) => byte,
+                Err(error)
+                    if error.kind() == io::ErrorKind::UnexpectedEof && frame.is_empty() =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            };
+            if byte == b'\n' {
+                break;
+            }
+            if frame.len() >= CONTROL_MAX_RESPONSE {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "runtime tail event exceeds the frame limit",
+                ));
+            }
+            frame.push(byte);
+        }
+
+        let response: Response = serde_json::from_slice(&frame)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        if response.protocol != CONTROL_PROTOCOL || response.request_id != self.request_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "runtime returned an incompatible tail event",
+            ));
+        }
+        if !response.ok {
+            return Err(io::Error::other(
+                response
+                    .error
+                    .unwrap_or_else(|| "runtime rejected the tail request".into()),
+            ));
+        }
+        let data = response.data.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "runtime tail event did not contain data",
+            )
+        })?;
+        match data["kind"].as_str() {
+            Some("entry") => serde_json::from_value(data["entry"].clone())
+                .map(TailEvent::Entry)
+                .map(Some)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            Some("gap") => Ok(Some(TailEvent::Gap {
+                dropped: data["dropped"].as_u64().unwrap_or_default(),
+            })),
+            Some(kind) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unknown runtime tail event '{kind}'"),
+            )),
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "runtime tail event did not contain a kind",
+            )),
+        }
+    }
+}
+
+/// Open the runtime's bounded live log stream and receive its initial history.
+#[cfg(unix)]
+pub async fn open_tail(
+    lines: usize,
+) -> io::Result<(Vec<super::log::LogEntry>, TailStream)> {
+    open_tail_at(&socket_path(), lines).await
+}
+
+#[cfg(unix)]
+async fn open_tail_at(
+    path: &Path,
+    lines: usize,
+) -> io::Result<(Vec<super::log::LogEntry>, TailStream)> {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, BufReader},
+        net::UnixStream,
+    };
+
+    let request_id = 2;
+    let deadline = time::Instant::now() + CONTROL_REQUEST_TIMEOUT;
+    let mut stream = time::timeout_at(deadline, UnixStream::connect(path))
+        .await
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "runtime control connection timed out",
+            )
+        })??;
+    let request = serde_json::to_vec(&Request {
+        protocol: CONTROL_PROTOCOL,
+        request_id,
+        command: "tail".into(),
+        lines: Some(lines.clamp(1, 500)),
+    })
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    time::timeout_at(deadline, async {
+        stream.write_all(&request).await?;
+        stream.write_all(b"\n").await
+    })
+    .await
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "runtime tail request timed out",
+        )
+    })??;
+
+    let mut reader = BufReader::new(stream);
+    let mut frame = Vec::with_capacity(512);
+    loop {
+        let byte = time::timeout_at(deadline, reader.read_u8())
+            .await
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, "runtime tail response timed out")
+            })??;
+        if byte == b'\n' {
+            break;
+        }
+        if frame.len() >= CONTROL_MAX_RESPONSE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "runtime tail history exceeds the response frame limit",
+            ));
+        }
+        frame.push(byte);
+    }
+
+    let response: Response = serde_json::from_slice(&frame)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if response.protocol != CONTROL_PROTOCOL || response.request_id != request_id {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime returned an incompatible tail response",
+        ));
+    }
+    if !response.ok {
+        return Err(io::Error::other(
+            response
+                .error
+                .unwrap_or_else(|| "runtime rejected the tail request".into()),
+        ));
+    }
+    let data = response.data.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime tail response did not contain history",
+        )
+    })?;
+    if data["kind"] != "history" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "runtime tail response did not contain an initial history frame",
+        ));
+    }
+    let entries = serde_json::from_value(data["entries"].clone())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+    Ok((
+        entries,
+        TailStream {
+            reader,
+            request_id,
+        },
+    ))
+}
+
+#[cfg(not(unix))]
+pub async fn open_tail(
+    _lines: usize,
+) -> io::Result<(Vec<super::log::LogEntry>, UnsupportedTailStream)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "management log streaming is not implemented for this operating system yet",
+    ))
+}
+
+#[cfg(not(unix))]
+pub struct UnsupportedTailStream;
+
+
 /// Ask the runtime for one authoritative status snapshot. No database handle
 /// is opened by the CLI.
 #[cfg(unix)]
