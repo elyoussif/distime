@@ -21,6 +21,7 @@ pub struct Policy {
 
 #[derive(Clone, Debug)]
 pub struct CommandRoute {
+    pub system: String,
     /// None = render-only: no API, no transaction, no DB round-trip.
     pub api: Option<String>,
     pub render: Option<String>,
@@ -30,6 +31,7 @@ pub struct CommandRoute {
 
 #[derive(Clone, Debug)]
 pub struct EventRoute {
+    pub system: String,
     pub name: String,
     pub api: String,
     pub ignore_bots: bool,
@@ -38,6 +40,7 @@ pub struct EventRoute {
 
 #[derive(Clone, Debug)]
 pub struct JobRoute {
+    pub system: String,
     pub name: String,
     pub api: String,
     pub cron: Option<cron::Schedule>,
@@ -53,6 +56,63 @@ pub struct RouteTable {
     pub events: Vec<EventRoute>,
     pub jobs: HashMap<String, JobRoute>,
     pub intents: u64,
+}
+
+impl RouteTable {
+    /// Project-wide routes are resolved once; each worker system receives a
+    /// filtered immutable view of only its own API declarations.
+    pub fn for_system(&self, system: &str) -> Self {
+        let commands = self
+            .commands
+            .iter()
+            .filter(|(_, route)| route.system == system)
+            .map(|(name, route)| (name.clone(), route.clone()))
+            .collect();
+        let components = self
+            .components
+            .iter()
+            .filter(|(_, route)| route.system == system)
+            .map(|(name, route)| (name.clone(), route.clone()))
+            .collect();
+        let modals = self
+            .modals
+            .iter()
+            .filter(|(_, route)| route.system == system)
+            .map(|(name, route)| (name.clone(), route.clone()))
+            .collect();
+        let autocomplete = self
+            .autocomplete
+            .iter()
+            .filter(|(name, _)| name.starts_with(&format!("/{system}/")))
+            .map(|(name, api)| (name.clone(), api.clone()))
+            .collect();
+        let events: Vec<_> = self
+            .events
+            .iter()
+            .filter(|route| route.system == system)
+            .cloned()
+            .collect();
+        let jobs = self
+            .jobs
+            .values()
+            .filter(|route| route.system == system)
+            .map(|route| (route.name.clone(), route.clone()))
+            .collect();
+        let intents = events
+            .iter()
+            .filter_map(|route| crate::intents::event_intents(&route.name))
+            .fold(0, |bits, event| bits | event);
+
+        Self {
+            commands,
+            components,
+            modals,
+            autocomplete,
+            events,
+            jobs,
+            intents,
+        }
+    }
 }
 
 /// `systems/economy/commands/buy.json` → `/economy/commands/buy`
@@ -105,7 +165,10 @@ fn json_files(dir: &Path, errors: &mut Vec<Error>) -> Vec<PathBuf> {
 /// Discover route names from the existing Discord declaration transforms.
 /// The returned kind is one of commands, components, modals or autocomplete;
 /// execution itself is resolved separately against DEFINE API inventory.
-fn declared_routes(root: &Path, errors: &mut Vec<Error>) -> Vec<(String, String, String, PathBuf)> {
+fn declared_routes(
+    root: &Path,
+    errors: &mut Vec<Error>,
+) -> Vec<(String, String, String, PathBuf, Option<String>)> {
     let systems_dir = root.join("systems");
     let entries = match std::fs::read_dir(&systems_dir) {
         Ok(entries) => entries,
@@ -175,12 +238,13 @@ fn declared_routes(root: &Path, errors: &mut Vec<Error>) -> Vec<(String, String,
             let file = path.to_string_lossy().into_owned();
             match crate::commands::transform_command(name, &file, &source, system) {
                 Ok(transformed) => {
-                    declared.extend(transformed.routes.into_keys().map(|route| {
+                    declared.extend(transformed.routes.into_iter().map(|(route, metadata)| {
                         (
                             system.to_owned(),
                             "commands".to_owned(),
                             route,
                             path.clone(),
+                            metadata.render,
                         )
                     }));
                     declared.extend(transformed.autocomplete.into_keys().map(|route| {
@@ -189,6 +253,7 @@ fn declared_routes(root: &Path, errors: &mut Vec<Error>) -> Vec<(String, String,
                             "autocomplete".to_owned(),
                             route,
                             path.clone(),
+                            None,
                         )
                     }));
                 }
@@ -223,6 +288,7 @@ fn declared_routes(root: &Path, errors: &mut Vec<Error>) -> Vec<(String, String,
                             "components".to_owned(),
                             route,
                             path.clone(),
+                            None,
                         )
                     }));
                     if let Some((route, _)) = view.modal_route {
@@ -231,6 +297,7 @@ fn declared_routes(root: &Path, errors: &mut Vec<Error>) -> Vec<(String, String,
                             "modals".to_owned(),
                             route,
                             path.clone(),
+                            None,
                         ));
                     }
                 }
@@ -446,12 +513,33 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
 
     // 2. Declared kinds: commands, components, modals, autocomplete.
     //    `declared` comes from the existing JSON transforms, minus route harvesting.
-    for (system, kind, route, span_file) in declared_routes(root, &mut errors) {
+    for (system, kind, route, span_file, render) in declared_routes(root, &mut errors) {
         let expected = convention(&system, &kind, &route);
         let Some(api) = apis.get(&expected) else {
+            if kind == "commands" && render.is_some() {
+                let inserted = insert_declared(
+                    &mut table,
+                    &kind,
+                    route,
+                    CommandRoute {
+                        system,
+                        api: None,
+                        render,
+                        pinned: Map::new(),
+                        policy: Policy::default(),
+                    },
+                );
+                if !inserted {
+                    errors.push(Error::project(
+                        format!("duplicate {kind} route '{expected}'"),
+                        "Discord command names and route paths must be unique",
+                    ));
+                }
+                continue;
+            }
             errors.push(Error::project(
                 format!("no API defined at '{expected}'"),
-                format!("create systems/{system}/api/{kind}/{route}.surql with DEFINE API \"{expected}\" FOR post"),
+                format!("create systems/{system}/api/{kind}/{route}.surql with DEFINE API OVERWRITE \"{expected}\" FOR post"),
             ));
             continue;
         };
@@ -483,8 +571,9 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                     &kind,
                     route,
                     CommandRoute {
+                        system,
                         api: Some(expected),
-                        render: None,
+                        render,
                         pinned: Map::new(),
                         policy,
                     },
@@ -531,6 +620,7 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                     }
                 };
                 table.events.push(EventRoute {
+                    system: system.to_owned(),
                     name: rest.to_owned(),
                     api: path.clone(),
                     ignore_bots: meta["ignore_bots"].as_bool().unwrap_or(false),
@@ -558,6 +648,7 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                         table.jobs.insert(
                             format!("{system}/{rest}"),
                             JobRoute {
+                                system: system.to_owned(),
                                 name: rest.to_owned(),
                                 api: path.clone(),
                                 cron: job.0,
