@@ -44,11 +44,12 @@ fn enrich(mut marker: Value) -> Value {
         .get("running")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let health = if !gateway_ready || gateway_dropped > 0 || worker_dropped > 0 || !scheduler_running {
-        "degraded"
-    } else {
-        "healthy"
-    };
+    let health =
+        if !gateway_ready || gateway_dropped > 0 || worker_dropped > 0 || !scheduler_running {
+            "degraded"
+        } else {
+            "healthy"
+        };
 
     let phase = marker
         .get("phase")
@@ -68,10 +69,11 @@ fn enrich(mut marker: Value) -> Value {
 pub async fn run(json_output: bool) -> Result<()> {
     let snapshot = match runtime_status::request_status().await {
         Ok(snapshot) => enrich(snapshot),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound
-            || error.kind() == std::io::ErrorKind::ConnectionRefused
-            || error.kind() == std::io::ErrorKind::ConnectionReset
-            || error.kind() == std::io::ErrorKind::TimedOut =>
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.kind() == std::io::ErrorKind::ConnectionRefused
+                || error.kind() == std::io::ErrorKind::ConnectionReset
+                || error.kind() == std::io::ErrorKind::TimedOut =>
         {
             absent_status()
         }
@@ -84,7 +86,10 @@ pub async fn run(json_output: bool) -> Result<()> {
     };
 
     if json_output {
-        println!("{}", serde_json::to_string_pretty(&snapshot).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&snapshot).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -103,49 +108,115 @@ pub async fn run(json_output: bool) -> Result<()> {
     if health == "healthy" {
         ui::ok(&format!("runtime is healthy · Gateway ready · PID {pid}"));
     } else {
-        ui::warn(&format!("runtime is active but degraded · Gateway {gateway} · PID {pid}"));
+        ui::warn(&format!(
+            "runtime is active but degraded · Gateway {gateway} · PID {pid}"
+        ));
     }
 
-    let systems = snapshot["systems"].as_array().map(Vec::len).unwrap_or_default();
+    let systems = snapshot["systems"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or_default();
     ui::fields(&[
         ("phase", snapshot["phase"].as_str().unwrap_or("unknown")),
         ("health", health),
         ("gateway", gateway),
         ("systems", &systems.to_string()),
-        ("gateway events dropped", &snapshot["gateway_events_dropped"].as_u64().unwrap_or_default().to_string()),
-        ("worker events dropped", &snapshot["worker_events_dropped"].as_u64().unwrap_or_default().to_string()),
+        (
+            "gateway events dropped",
+            &snapshot["gateway_events_dropped"]
+                .as_u64()
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        (
+            "worker events dropped",
+            &snapshot["worker_events_dropped"]
+                .as_u64()
+                .unwrap_or_default()
+                .to_string(),
+        ),
     ]);
 
     let scheduler = &snapshot["scheduler"];
     ui::section("scheduler");
     ui::fields(&[
-        ("state", if scheduler["running"].as_bool() == Some(true) { "running" } else { "stopped" }),
-        ("scheduled", &scheduler["scheduled"].as_u64().unwrap_or_default().to_string()),
-        ("recurring", &scheduler["recurring"].as_u64().unwrap_or_default().to_string()),
-        ("one-shot", &scheduler["one_shot"].as_u64().unwrap_or_default().to_string()),
-        ("next due in", &scheduler["next_due_in_seconds"].as_u64().map(|v| format!("{v}s")).unwrap_or_else(|| "—".into())),
+        (
+            "state",
+            if scheduler["running"].as_bool() == Some(true) {
+                "running"
+            } else {
+                "stopped"
+            },
+        ),
+        (
+            "scheduled",
+            &scheduler["scheduled"]
+                .as_u64()
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        (
+            "recurring",
+            &scheduler["recurring"]
+                .as_u64()
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        (
+            "one-shot",
+            &scheduler["one_shot"]
+                .as_u64()
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        (
+            "next due in",
+            &scheduler["next_due_in_seconds"]
+                .as_u64()
+                .map(|v| format!("{v}s"))
+                .unwrap_or_else(|| "—".into()),
+        ),
     ]);
 
     if let Some(systems) = snapshot["systems"].as_array() {
         if !systems.is_empty() {
             ui::section("loaded systems");
-            ui::note(&systems.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" · "));
+            ui::note(
+                &systems
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            );
         }
     }
     if let Some(queues) = snapshot["queues"].as_object() {
         let mut rows = vec![vec![
-            "System".to_string(), "Lane".to_string(), "Queued".to_string(),
-            "Capacity".to_string(), "Worker slots".to_string(), "Dropped".to_string(),
+            "System".to_string(),
+            "Lane".to_string(),
+            "Queued".to_string(),
+            "Capacity".to_string(),
+            "Worker slots".to_string(),
+            "Dropped".to_string(),
         ]];
         for (system, lanes) in queues {
-            let Some(lanes) = lanes.as_object() else { continue };
+            let Some(lanes) = lanes.as_object() else {
+                continue;
+            };
             for (lane, counters) in lanes {
                 rows.push(vec![
                     system.clone(),
                     lane.clone(),
                     counters["queued"].as_u64().unwrap_or_default().to_string(),
-                    counters["capacity"].as_u64().unwrap_or_default().to_string(),
-                    counters["worker_slots"].as_u64().unwrap_or_default().to_string(),
+                    counters["capacity"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        .to_string(),
+                    counters["worker_slots"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        .to_string(),
                     counters["dropped"].as_u64().unwrap_or_default().to_string(),
                 ]);
             }

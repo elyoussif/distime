@@ -10,8 +10,12 @@ use crate::components;
 pub async fn run() -> diagnostics::Result<()> {
     // Publish the control socket and acquire exclusive project ownership
     // before touching the embedded database.
-    let runtime_control = components::runtime_status::RuntimeControl::begin_boot()
-        .map_err(|error| Error::internal(format!("could not start the runtime control plane: {error}")))?;
+    let runtime_control =
+        components::runtime_status::RuntimeControl::begin_boot().map_err(|error| {
+            Error::internal(format!(
+                "could not start the runtime control plane: {error}"
+            ))
+        })?;
     let config = components::config::load()?;
 
     if !sim::harness::receipt_is_fresh(std::path::Path::new(".")) {

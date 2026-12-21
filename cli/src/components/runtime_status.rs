@@ -173,7 +173,11 @@ impl RuntimeControl {
             "queues": {},
         });
         let (status, _) = watch::channel(booting);
-        Ok(Self { _lock: lock, status, started_at })
+        Ok(Self {
+            _lock: lock,
+            status,
+            started_at,
+        })
     }
 
     pub fn status_sender(&self) -> watch::Sender<Value> {
@@ -236,12 +240,14 @@ pub async fn request_status() -> io::Result<Value> {
         net::UnixStream,
     };
 
-    let mut stream = time::timeout(
-        CONTROL_REQUEST_TIMEOUT,
-        UnixStream::connect(CONTROL_SOCKET),
-    )
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime control connection timed out"))??;
+    let mut stream = time::timeout(CONTROL_REQUEST_TIMEOUT, UnixStream::connect(CONTROL_SOCKET))
+        .await
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "runtime control connection timed out",
+            )
+        })??;
 
     let request = serde_json::to_vec(&Request {
         protocol: CONTROL_PROTOCOL,
@@ -256,7 +262,9 @@ pub async fn request_status() -> io::Result<Value> {
     let mut line = String::new();
     time::timeout(CONTROL_REQUEST_TIMEOUT, reader.read_line(&mut line))
         .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime status response timed out"))??;
+        .map_err(|_| {
+            io::Error::new(io::ErrorKind::TimedOut, "runtime status response timed out")
+        })??;
     if line.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
@@ -274,7 +282,9 @@ pub async fn request_status() -> io::Result<Value> {
     }
     if !response.ok {
         return Err(io::Error::other(
-            response.error.unwrap_or_else(|| "runtime rejected the request".into()),
+            response
+                .error
+                .unwrap_or_else(|| "runtime rejected the request".into()),
         ));
     }
     response.data.ok_or_else(|| {
@@ -348,7 +358,9 @@ async fn serve_connection(
     loop {
         let byte = time::timeout_at(deadline, stream.read_u8())
             .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "management request timed out"))??;
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, "management request timed out")
+            })??;
         if byte == b'\n' {
             break;
         }
@@ -526,8 +538,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
-        let path: PathBuf = std::env::temp_dir()
-            .join(format!("distime-runtime-lock-{}-{nonce}", std::process::id()));
+        let path: PathBuf = std::env::temp_dir().join(format!(
+            "distime-runtime-lock-{}-{nonce}",
+            std::process::id()
+        ));
 
         let first = RuntimeLock::acquire_at(&path).expect("first lock should succeed");
         let second = RuntimeLock::acquire_at(&path);
