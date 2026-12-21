@@ -24,10 +24,26 @@ pub async fn load_systems(
     let mut receivers = Vec::new();
     let mut commands = Vec::new();
     let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+    let systems_root = std::path::Path::new("systems");
 
-    let (mut units, mut errors) = manifest::project::inspect(std::path::Path::new("systems"));
+    // Native schema and API definitions live in the single project database.
+    database::apply_project_schema(&services.database, systems_root)
+        .await
+        .map_err(|error| Error::internal(format!("project migrations failed: {error}")))?;
+    database::apis::apply_project_sources(&services.database, systems_root)
+        .await
+        .map_err(|error| Error::internal(format!("project API installation failed: {error}")))?;
+
+    let (mut units, mut errors) = manifest::project::inspect(systems_root);
     errors.extend(manifest::project::resolve(&mut units).await);
     errors.extend(manifest::project::check_all(&units));
+
+    let (api_routes, api_errors) =
+        manifest::resolve::resolve(systems_root, &services.database).await;
+    errors.extend(api_errors);
+    for unit in &mut units {
+        unit.api_routes = api_routes.for_system(&unit.name);
+    }
 
     if !errors.is_empty() {
         return Err(Error::batch(errors));
