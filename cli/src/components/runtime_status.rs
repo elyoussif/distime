@@ -75,6 +75,29 @@ pub fn maintenance_lock() -> io::Result<RuntimeLock> {
     RuntimeLock::acquire()
 }
 
+/// Check whether another Distime process currently owns the project lock.
+///
+/// This intentionally opens only the lock file; status inspection never opens
+/// the embedded database. A missing lock file means no process owns the project.
+fn lock_is_held_at(path: &Path) -> io::Result<bool> {
+    let file = match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+
+    let contended_kind = fs2::lock_contended_error().kind();
+    match file.try_lock_exclusive() {
+        Ok(()) => Ok(false),
+        Err(error) if error.kind() == contended_kind => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn project_lock_is_held() -> io::Result<bool> {
+    lock_is_held_at(&lock_path())
+}
+
 /// Owns both the process lock and the management socket. It is created before
 /// the database is opened, so status can observe the boot phase too.
 pub struct RuntimeControl {
@@ -543,7 +566,10 @@ mod tests {
             std::process::id()
         ));
 
+        assert!(!super::lock_is_held_at(&path).expect("missing lock should be free"));
+
         let first = RuntimeLock::acquire_at(&path).expect("first lock should succeed");
+        assert!(super::lock_is_held_at(&path).expect("held lock should be detectable"));
         let second = RuntimeLock::acquire_at(&path);
         assert_eq!(
             second.err().map(|error| error.kind()),
@@ -557,6 +583,7 @@ mod tests {
             "lock should be released when its owner drops"
         );
         drop(after_release);
+        assert!(!super::lock_is_held_at(&path).expect("released lock should be free"));
         let _ = fs::remove_file(path);
     }
 }
