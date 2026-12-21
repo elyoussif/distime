@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use crate::{
     registry::{SystemsRegistry, Work, enqueue},
@@ -40,6 +40,8 @@ pub enum ScheduleMsg {
     /// Removes the system's RECURRING entry for this job. One-shot
     /// instances are promises already made and survive reloads.
     RemoveRecurring { system: String, job: String },
+    /// A durable one-shot was retired from the database after successful work.
+    CompleteOnce { id: String },
 }
 
 struct Entry {
@@ -131,6 +133,7 @@ pub async fn scheduler_task(
     status: SchedulerStatus,
 ) {
     let mut entries: Vec<Entry> = Vec::new();
+    let mut in_flight_once = HashSet::new();
     publish_status(&status, &entries, true).await;
     loop {
         let now = Instant::now();
@@ -150,7 +153,7 @@ pub async fn scheduler_task(
         }
         msg = rx.recv() => match msg {
             Some(msg) => {
-                apply_msg(msg, &mut entries);
+                apply_msg(msg, &mut entries, &mut in_flight_once);
                 publish_status(&status, &entries, true).await;
             }
             None => {
@@ -165,6 +168,9 @@ pub async fn scheduler_task(
                 if entries[i].next > now { i += 1; continue; }
                 let entry = entries.swap_remove(i);
                 if fire(&registry, &entry).await {
+                    if let Spec::Once { id: Some(id), .. } = &entry.spec {
+                        in_flight_once.insert(id.clone());
+                    }
                     let next = match &entry.spec {
                         Spec::Recurring(schedule) => next_instant(schedule),
                         Spec::Once { .. } => None,
@@ -204,9 +210,25 @@ fn report_pending(entries: &[Entry]) {
     );
 }
 
-fn apply_msg(msg: ScheduleMsg, entries: &mut Vec<Entry>) {
+fn apply_msg(
+    msg: ScheduleMsg,
+    entries: &mut Vec<Entry>,
+    in_flight_once: &mut HashSet<String>,
+) {
     match msg {
         ScheduleMsg::Add { system, job, spec } => {
+            let duplicate_once = match &*spec {
+                Spec::Once { id: Some(id), .. } => {
+                    in_flight_once.contains(id)
+                        || entries.iter().any(|entry| {
+                            matches!(&entry.spec, Spec::Once { id: Some(existing), .. } if existing == id)
+                        })
+                }
+                _ => false,
+            };
+            if duplicate_once {
+                return;
+            }
             let next = match &*spec {
                 Spec::Recurring(schedule) => next_instant(schedule),
                 Spec::Once { at, .. } => Some(*at),
@@ -221,9 +243,14 @@ fn apply_msg(msg: ScheduleMsg, entries: &mut Vec<Entry>) {
             }
         }
         ScheduleMsg::RemoveRecurring { system, job } => {
-            entries.retain(|e| {
-                !(e.system == system && e.job == job && matches!(e.spec, Spec::Recurring(_)))
+            entries.retain(|entry| {
+                !(entry.system == system
+                    && entry.job == job
+                    && matches!(entry.spec, Spec::Recurring(_)))
             });
+        }
+        ScheduleMsg::CompleteOnce { id } => {
+            in_flight_once.remove(&id);
         }
     }
 }
@@ -258,9 +285,48 @@ async fn fire(registry: &SystemsRegistry, entry: &Entry) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, SchedulerSnapshot, Spec, publish_status};
+    use super::{Entry, ScheduleMsg, SchedulerSnapshot, Spec, apply_msg, publish_status};
+    use std::collections::HashSet;
     use std::{sync::Arc, time::Duration};
     use tokio::{sync::RwLock, time::Instant};
+
+
+    #[test]
+    fn persisted_once_instances_are_deduplicated_until_completion() {
+        let now = Instant::now();
+        let mut entries = Vec::new();
+        let mut in_flight = HashSet::new();
+        let message = || ScheduleMsg::Add {
+            system: "economy".into(),
+            job: "settle".into(),
+            spec: Box::new(Spec::Once {
+                at: now,
+                params: serde_json::json!({"account": "a"}),
+                id: Some("scheduled-1".into()),
+            }),
+        };
+
+        apply_msg(message(), &mut entries, &mut in_flight);
+        apply_msg(message(), &mut entries, &mut in_flight);
+        assert_eq!(entries.len(), 1);
+
+        let entry = entries.pop().expect("one-shot should be present");
+        if let Spec::Once { id: Some(id), .. } = entry.spec {
+            in_flight.insert(id);
+        }
+        apply_msg(message(), &mut entries, &mut in_flight);
+        assert!(entries.is_empty());
+
+        apply_msg(
+            ScheduleMsg::CompleteOnce {
+                id: "scheduled-1".into(),
+            },
+            &mut entries,
+            &mut in_flight,
+        );
+        apply_msg(message(), &mut entries, &mut in_flight);
+        assert_eq!(entries.len(), 1);
+    }
 
     #[tokio::test]
     async fn published_jobs_are_sorted_and_omit_one_shot_payloads() {
