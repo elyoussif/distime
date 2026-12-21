@@ -5,6 +5,8 @@
 #[derive(Clone, Debug)]
 pub struct ApiDef {
     pub path: String,
+    /// Whether the source uses DEFINE API OVERWRITE for safe reapplication.
+    pub overwrite: bool,
     /// Span of the path literal, including quotes.
     pub span: (usize, usize),
 }
@@ -87,15 +89,18 @@ pub fn api_definitions(src: &str) -> Vec<ApiDef> {
             let mut j = skip_trivia(src, i + 6);
             if boundary(src, j, 3) && at(src, j, "API") {
                 j = skip_trivia(src, j + 3);
-                for kw in ["OVERWRITE", "IF NOT EXISTS"] {
-                    if at(src, j, kw) {
-                        j = skip_trivia(src, j + kw.len());
-                    }
+                let mut overwrite = false;
+                if boundary(src, j, "OVERWRITE".len()) && at(src, j, "OVERWRITE") {
+                    overwrite = true;
+                    j = skip_trivia(src, j + "OVERWRITE".len());
+                } else if at(src, j, "IF NOT EXISTS") {
+                    j = skip_trivia(src, j + "IF NOT EXISTS".len());
                 }
                 if matches!(b.get(j), Some(b'\'' | b'"')) {
                     let end = skip_string(src, j);
                     out.push(ApiDef {
                         path: src[j + 1..end - 1].to_owned(),
+                        overwrite,
                         span: (j, end - j),
                     });
                     i = end;
@@ -106,4 +111,25 @@ pub fn api_definitions(src: &str) -> Vec<ApiDef> {
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::api_definitions;
+
+    #[test]
+    fn reads_api_paths_and_overwrite_modifier() {
+        let definitions = api_definitions(
+            r#"
+            -- DEFINE API "/ignored/path"
+            DEFINE API OVERWRITE "/economy/commands/buy" FOR post;
+            DEFINE API IF NOT EXISTS "/economy/events/ready" FOR post;
+            "#,
+        );
+        assert_eq!(definitions.len(), 2);
+        assert_eq!(definitions[0].path, "/economy/commands/buy");
+        assert!(definitions[0].overwrite);
+        assert_eq!(definitions[1].path, "/economy/events/ready");
+        assert!(!definitions[1].overwrite);
+    }
 }
