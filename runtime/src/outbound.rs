@@ -35,7 +35,7 @@ async fn render_view(
         )
     })?;
     if view.is_modal {
-        let (id, route) = view.modal_route.as_ref().ok_or_else(|| {
+        let (id, _legacy_route) = view.modal_route.as_ref().ok_or_else(|| {
             Error::render(
                 system.name.clone(),
                 view_name,
@@ -43,16 +43,28 @@ async fn render_view(
                 "add \"type\": \"modal\" and an \"id\"",
             )
         })?;
-        let bound = manifest::params::bind_declared_params(&system.name, &route.params, params)?;
+        let route = system.state.api_routes.modals.get(id).ok_or_else(|| {
+            Error::render(
+                system.name.clone(),
+                view_name,
+                format!("modal id '{id}' has no resolved API route"),
+                format!("define its API under systems/{}/api/modals/{id}.surql", system.name),
+            )
+        })?;
+        let bound = manifest::params::bind_declared_params(
+            &system.name,
+            &route.policy.params,
+            params,
+        )?;
         let token = render::mint_token();
         commit_states(
             &system.db,
             &[render::PendingState {
                 token: token.clone(),
                 params: bound,
-                owner_only: route.owner_only,
-                limit: route.limit,
-                ttl_secs: route.ttl_secs,
+                owner_only: route.policy.owner_only,
+                limit: route.policy.limit,
+                ttl_secs: route.policy.ttl_secs,
             }],
             owner,
         )
@@ -60,7 +72,8 @@ async fn render_view(
         let definition = render::render_modal(view, &format!("{id}:{token}"))?;
         return Ok(Rendered::Modal { definition });
     }
-    let (payload, pending) = render::render_message(view, rows).await?;
+    let (payload, pending) =
+        render::render_message(view, rows, &system.state.api_routes).await?;
     commit_states(&system.db, &pending, owner).await?;
     Ok(Rendered::Message {
         payload,
@@ -70,7 +83,12 @@ async fn render_view(
 
 /// Explicit `rows` win; otherwise the pipeline thread becomes the rows.
 fn rows_for(directive: &Value, thread: &Value) -> Result<Vec<Value>> {
-    kernel::outcome::view_rows(directive.get("rows").unwrap_or(&Value::Null), Some(thread))
+    let rows = directive.get("rows").unwrap_or(thread);
+    match rows {
+        Value::Null => Ok(Vec::new()),
+        Value::Array(items) => Ok(items.clone()),
+        value => Ok(vec![value.clone()]),
+    }
 }
 
 /// Message sugar the author wrote on the directive, carried onto the payload.
