@@ -66,11 +66,16 @@ async fn list(json_output: bool) -> Result<()> {
     if snapshot["scheduler_stale"] == true {
         ui::warn("the scheduler heartbeat is stale; the listed registrations may not be advancing");
     }
+    let heartbeat_age = snapshot["scheduler_heartbeat_age_seconds"]
+        .as_u64()
+        .map(|age| format!("{age}s ago"))
+        .unwrap_or_else(|| "unknown".into());
     ui::fields(&[
         (
             "scheduler",
             if scheduler_running { "running" } else { "stopped" },
         ),
+        ("heartbeat", heartbeat_age.as_str()),
         ("registered jobs", &jobs.len().to_string()),
     ]);
 
