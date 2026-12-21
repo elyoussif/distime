@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use diagnostics::{Error, Result};
 use kernel::registry::{SystemsRegistry, Work};
-use manifest::intents::{MESSAGE_CONTENT, PRIVILEGED, event_intents};
+use manifest::intents::{MESSAGE_CONTENT, PRIVILEGED};
 use serde_json::Value;
 use tokio::sync::{RwLock, mpsc};
 
@@ -38,7 +38,7 @@ pub async fn load_systems(
     errors.extend(manifest::project::check_collisions(&units));
 
     let (api_routes, api_errors) =
-        manifest::resolve::resolve(systems_root, &services.database).await;
+        manifest::resolve::resolve(std::path::Path::new("."), &services.database).await;
     errors.extend(api_errors);
     for unit in &mut units {
         unit.api_routes = api_routes.for_system(&unit.name);
@@ -82,7 +82,7 @@ pub async fn load_systems(
     }
 
     for system in &systems {
-        for route in &system.state.routes.events {
+        for route in &system.state.api_routes.events {
             intents |= event_intents(&route.name).unwrap_or(0);
         }
 
