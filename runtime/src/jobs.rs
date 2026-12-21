@@ -15,19 +15,29 @@ pub async fn handle_job(
     let result = run_job(system, job_name, raw_params).await;
     if result.is_ok()
         && let Some(id) = instance
-        && let Err(error) = system
-            .db
+    {
+        match system
+            .services
+            .database
             .query("DELETE FROM scheduled WHERE id = type::record('scheduled', $id)")
             .bind(("id", id.to_string()))
             .await
             .and_then(|response| response.check())
-    {
-        tracing::error!(
-            system = %system.name,
-            job = %job_name,
-            error = %error,
-            "failed to retire scheduled instance; it may fire again after restart"
-        );
+        {
+            Ok(_) => {
+                let _ = system
+                    .services
+                    .scheduler
+                    .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_string() })
+                    .await;
+            }
+            Err(error) => tracing::error!(
+                system = %system.name,
+                job = %job_name,
+                error = %error,
+                "failed to retire scheduled instance; it may fire again after restart"
+            ),
+        }
     }
     result
 }
