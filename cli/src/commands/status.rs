@@ -17,6 +17,32 @@ fn absent_status() -> Value {
     })
 }
 
+fn locked_status() -> Value {
+    json!({
+        "schema": 2,
+        "status": "control_unavailable",
+        "phase": "unknown",
+        "active": null,
+        "health": "unknown",
+        "gateway_ready": false,
+        "gateway_events_dropped": 0,
+        "worker_events_dropped": 0,
+        "message": "The project lock is held, but the management endpoint is unavailable. The runtime may be starting or stopping, or an offline Distime command may be using the project.",
+    })
+}
+
+fn endpoint_unavailable(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+    )
+}
+
 fn enrich(mut marker: Value) -> Value {
     let gateway = marker
         .get("gateway")
@@ -69,13 +95,19 @@ fn enrich(mut marker: Value) -> Value {
 pub async fn run(json_output: bool) -> Result<()> {
     let snapshot = match runtime_status::request_status().await {
         Ok(snapshot) => enrich(snapshot),
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                || error.kind() == std::io::ErrorKind::ConnectionRefused
-                || error.kind() == std::io::ErrorKind::ConnectionReset
-                || error.kind() == std::io::ErrorKind::TimedOut =>
-        {
-            absent_status()
+        Err(error) if endpoint_unavailable(&error) => {
+            match runtime_status::project_lock_is_held() {
+                Ok(true) => locked_status(),
+                Ok(false) => absent_status(),
+                Err(lock_error) => {
+                    return Err(Error::project(
+                        format!(
+                            "could not query the runtime control endpoint ({error}) or inspect the project lock ({lock_error})"
+                        ),
+                        "check that .distime is accessible, then restart Distime if its control endpoint is stale",
+                    ));
+                }
+            }
         }
         Err(error) => {
             return Err(Error::project(
@@ -89,6 +121,17 @@ pub async fn run(json_output: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&snapshot).unwrap_or_default()
+        );
+        return Ok(());
+    }
+
+    if snapshot["status"] == "control_unavailable" {
+        ui::rule("runtime status");
+        ui::warn("project is locked but the runtime control endpoint is unavailable");
+        ui::note(
+            snapshot["message"]
+                .as_str()
+                .unwrap_or("The project is currently locked by another Distime process."),
         );
         return Ok(());
     }
