@@ -133,10 +133,7 @@ impl RuntimeControl {
     }
 
     #[cfg(unix)]
-    fn begin_boot_at_with_logs(
-        root: &Path,
-        logs: super::log::LogBuffer,
-    ) -> io::Result<Self> {
+    fn begin_boot_at_with_logs(root: &Path, logs: super::log::LogBuffer) -> io::Result<Self> {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
         let directory = control_directory(root);
@@ -312,9 +309,7 @@ impl TailStream {
         loop {
             let byte = match self.reader.read_u8().await {
                 Ok(byte) => byte,
-                Err(error)
-                    if error.kind() == io::ErrorKind::UnexpectedEof && frame.is_empty() =>
-                {
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof && frame.is_empty() => {
                     return Ok(None);
                 }
                 Err(error) => return Err(error),
@@ -374,9 +369,7 @@ impl TailStream {
 
 /// Open the runtime's bounded live log stream and receive its initial history.
 #[cfg(unix)]
-pub async fn open_tail(
-    lines: usize,
-) -> io::Result<(Vec<super::log::LogEntry>, TailStream)> {
+pub async fn open_tail(lines: usize) -> io::Result<(Vec<super::log::LogEntry>, TailStream)> {
     open_tail_at(&socket_path(), lines).await
 }
 
@@ -412,12 +405,7 @@ async fn open_tail_at(
         stream.write_all(b"\n").await
     })
     .await
-    .map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            "runtime tail request timed out",
-        )
-    })??;
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime tail request timed out"))??;
 
     let mut reader = BufReader::new(stream);
     let mut frame = Vec::with_capacity(512);
@@ -469,13 +457,7 @@ async fn open_tail_at(
     let entries = serde_json::from_value(data["entries"].clone())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 
-    Ok((
-        entries,
-        TailStream {
-            reader,
-            request_id,
-        },
-    ))
+    Ok((entries, TailStream { reader, request_id }))
 }
 
 #[cfg(not(unix))]
@@ -1305,8 +1287,7 @@ mod tests {
             })),
             error: None,
         };
-        let frame = serde_json::to_vec(&response)
-            .expect("worst-case log history should serialize");
+        let frame = serde_json::to_vec(&response).expect("worst-case log history should serialize");
         assert!(
             frame.len() <= super::CONTROL_MAX_RESPONSE,
             "encoded history frame is {} bytes",
@@ -1333,13 +1314,10 @@ mod tests {
         assert_eq!(history[0].line, "runtime booted");
 
         logs.push_line("gateway connected".into());
-        let event = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            tail.next(),
-        )
-        .await
-        .expect("live log event should arrive")
-        .expect("tail event should be valid");
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), tail.next())
+            .await
+            .expect("live log event should arrive")
+            .expect("tail event should be valid");
         match event {
             Some(super::TailEvent::Entry(entry)) => {
                 assert_eq!(entry.line, "gateway connected");
@@ -1375,24 +1353,18 @@ mod tests {
             logs.push_line(format!("burst {index}"));
         }
 
-        let gap = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tail.next(),
-        )
-        .await
-        .expect("eviction gap should arrive")
-        .expect("gap event should be valid");
+        let gap = tokio::time::timeout(std::time::Duration::from_secs(5), tail.next())
+            .await
+            .expect("eviction gap should arrive")
+            .expect("gap event should be valid");
         assert!(matches!(gap, Some(super::TailEvent::Gap { dropped: 100 })));
 
         let mut sequences = Vec::with_capacity(500);
         for _ in 0..500 {
-            let event = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                tail.next(),
-            )
-            .await
-            .expect("buffered log event should arrive")
-            .expect("tail event should be valid");
+            let event = tokio::time::timeout(std::time::Duration::from_secs(5), tail.next())
+                .await
+                .expect("buffered log event should arrive")
+                .expect("tail event should be valid");
             match event {
                 Some(super::TailEvent::Entry(entry)) => sequences.push(entry.sequence),
                 Some(super::TailEvent::Gap { dropped }) => {
@@ -1415,21 +1387,18 @@ mod tests {
     async fn runtime_shutdown_closes_tail_subscribers_before_releasing_the_lock() {
         let root = temp_project();
         let socket = root.join(".distime/control.sock");
-        let control = super::RuntimeControl::begin_boot_at(&root)
-            .expect("runtime control should start");
+        let control =
+            super::RuntimeControl::begin_boot_at(&root).expect("runtime control should start");
         let (_history, mut tail) = super::open_tail_at(&socket, 10)
             .await
             .expect("tail connection should open");
 
         control.shutdown().await;
 
-        let closed = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            tail.next(),
-        )
-        .await
-        .expect("tail stream should close during shutdown")
-        .expect("stream closure should not be a protocol error");
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(1), tail.next())
+            .await
+            .expect("tail stream should close during shutdown")
+            .expect("stream closure should not be a protocol error");
         assert!(closed.is_none());
 
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
