@@ -62,6 +62,7 @@ pub async fn reload_system(
 
     *handle.state.write().await = Arc::new(SystemState {
         routes: unit.routes,
+        api_routes: unit.api_routes,
         functions: unit.functions,
         commands: unit.commands,
         assets: unit.assets,
@@ -84,6 +85,7 @@ async fn peer_units(registry: &SystemsRegistry, skip: &str) -> Vec<SystemUnit> {
             name: name.clone(),
             dir: PathBuf::from("systems").join(name),
             routes: state.routes.clone(),
+            api_routes: state.api_routes.clone(),
             functions: state.functions.clone(),
             commands: state.commands.clone(),
             assets: state.assets.clone(),
