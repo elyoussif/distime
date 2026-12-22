@@ -242,7 +242,10 @@ mod bootstrap_tests {
         .check()
         .expect("guard test API definitions should succeed");
 
-        let transaction = db.clone().begin().await
+        let transaction = db
+            .clone()
+            .begin()
+            .await
             .expect("any-permission transaction should begin");
         let any = crate::apis::invoke(
             &transaction,
@@ -257,10 +260,15 @@ mod bootstrap_tests {
             "none",
             "one matching bit should satisfy permissions_any"
         );
-        transaction.commit().await
+        transaction
+            .commit()
+            .await
             .expect("successful any-permission transaction should commit");
 
-        let transaction = db.clone().begin().await
+        let transaction = db
+            .clone()
+            .begin()
+            .await
             .expect("all-permission transaction should begin");
         let all = crate::apis::invoke(
             &transaction,
@@ -273,7 +281,9 @@ mod bootstrap_tests {
         assert_eq!(all.status, 403);
         assert_eq!(body["$distime"], "deny");
         assert_eq!(body["tx"], "rollback");
-        transaction.cancel().await
+        transaction
+            .cancel()
+            .await
             .expect("denied all-permission transaction should roll back");
     }
 
@@ -306,7 +316,10 @@ mod bootstrap_tests {
         .check()
         .expect("owner test API definition should succeed");
 
-        let transaction = db.clone().begin().await
+        let transaction = db
+            .clone()
+            .begin()
+            .await
             .expect("owner transaction should begin");
         let reply = crate::apis::invoke(
             &transaction,
@@ -324,7 +337,9 @@ mod bootstrap_tests {
         assert_eq!(reply.status, 403);
         assert_eq!(body["$distime"], "deny");
         assert_eq!(body["tx"], "rollback");
-        transaction.cancel().await
+        transaction
+            .cancel()
+            .await
             .expect("owner rejection should roll back");
     }
 
@@ -371,13 +386,18 @@ mod bootstrap_tests {
                 "user_id": null
             }
         });
-        let transaction = db.clone().begin().await
+        let transaction = db
+            .clone()
+            .begin()
+            .await
             .expect("audit commit transaction should begin");
         let reply = crate::apis::invoke(&transaction, "/test/audit_commit", request)
             .await
             .expect("audit middleware should accept absent optional IDs");
         assert_eq!(reply.status, 200);
-        transaction.commit().await
+        transaction
+            .commit()
+            .await
             .expect("audit row should commit with the handler transaction");
 
         let request = serde_json::json!({
@@ -387,24 +407,28 @@ mod bootstrap_tests {
                 "user_id": null
             }
         });
-        let transaction = db.clone().begin().await
+        let transaction = db
+            .clone()
+            .begin()
+            .await
             .expect("audit rollback transaction should begin");
         let reply = crate::apis::invoke(&transaction, "/test/audit_rollback", request)
             .await
             .expect("rollback audit middleware should execute");
         assert_eq!(reply.status, 409);
-        transaction.cancel().await
+        transaction
+            .cancel()
+            .await
             .expect("handler and transactional audit row should roll back");
 
-        let mut response = db.query("SELECT route FROM distime_audit")
+        let mut response = db
+            .query("SELECT route FROM distime_audit")
             .await
             .expect("audit table should be queryable")
             .check()
             .expect("audit query should succeed");
-        let rows: Vec<Value> = response.take(0)
-            .expect("audit records should decode");
+        let rows: Vec<Value> = response.take(0).expect("audit records should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["route"], "/test/audit_commit");
     }
-
 }
