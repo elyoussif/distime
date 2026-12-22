@@ -299,14 +299,11 @@ async fn schedule_job(
     let scheduled_at = chrono::DateTime::parse_from_rfc3339(at)
         .map_err(|error| DeliveryError::permanent(format!("invalid scheduled datetime: {error}")))?
         .to_utc();
-    let delay = (scheduled_at - Utc::now())
-        .to_std()
-        .unwrap_or(Duration::ZERO);
     let scheduled_id = instance.to_owned();
 
     let mut existing = services
         .database
-        .query("SELECT state FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
+        .query("SELECT state, available_at FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
         .bind(("id", scheduled_id.clone()))
         .await
         .map_err(|error| {
@@ -315,20 +312,30 @@ async fn schedule_job(
     let existing_rows: Vec<Value> = existing.take(0).map_err(|error| {
         DeliveryError::transient(format!("could not decode scheduled job: {error}"))
     })?;
-    if existing_rows
-        .first()
+    let existing_row = existing_rows.first();
+    let existing_state = existing_row
         .and_then(|row| row.get("state"))
-        .and_then(Value::as_str)
-        == Some("done")
-    {
+        .and_then(Value::as_str);
+    if matches!(existing_state, Some("done" | "dead")) {
         return Ok(());
     }
+
+    let available_at = existing_row
+        .and_then(|row| row.get("available_at"))
+        .and_then(Value::as_str)
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.to_utc())
+        .unwrap_or_else(Utc::now);
+    let due_at = scheduled_at.max(available_at);
+    let delay = (due_at - Utc::now())
+        .to_std()
+        .unwrap_or(Duration::ZERO);
 
     if existing_rows.is_empty() {
         services
             .database
             .query(
-                "CREATE type::record('scheduled', $id) SET system = $system, job = $job, at = type::datetime($at), params = $params, state = 'pending'",
+                "CREATE type::record('scheduled', $id) SET system = $system, job = $job, at = type::datetime($at), params = $params, state = 'pending', available_at = time::now()",
             )
             .bind(("id", scheduled_id.clone()))
             .bind(("system", system.to_owned()))
