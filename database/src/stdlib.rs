@@ -26,27 +26,27 @@ pub fn reserved_api(path: &str) -> bool {
     path.starts_with("/distime/")
 }
 
-async fn installed(db: &Connection) -> Result<String, String> {
+async fn installed(db: &Connection) -> String {
     // The first boot has no distime_meta record (and may not yet have the
     // schemaless table). Treat that as "not installed"; bootstrap's write
     // transaction will report any real database availability/schema failure.
     let Ok(mut response) = db.query("SELECT version FROM distime_meta:std").await else {
-        return Ok(String::new());
+        return String::new();
     };
     let Ok(rows) = response.take::<Vec<serde_json::Value>>(0) else {
         return Ok(String::new());
     };
-    Ok(rows
+    rows
         .first()
         .and_then(|row| row["version"].as_str())
         .unwrap_or("")
-        .to_owned())
+        .to_owned()
 }
 
 /// Idempotent. Release builds skip when the installed version matches the
 /// binary; debug builds always re-apply so std edits take effect immediately.
 pub async fn bootstrap(db: &Connection) -> Result<(), String> {
-    if !cfg!(debug_assertions) && installed(db).await? == VERSION {
+    if !cfg!(debug_assertions) && installed(db).await == VERSION {
         return Ok(());
     }
     let tx = db.clone().begin().await.map_err(|e| e.to_string())?;
@@ -106,9 +106,7 @@ mod bootstrap_tests {
             .expect("outbox should be queryable")
             .check()
             .expect("outbox query should succeed");
-        let effects: Vec<Value> = rows
-            .take(0)
-            .expect("outbox rows should decode");
+        let effects: Vec<Value> = rows.take(0).expect("outbox rows should decode");
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0]["kind"], "discord.message.create");
         assert_eq!(effects[0]["key"], "test-effect-1");
@@ -125,9 +123,7 @@ mod bootstrap_tests {
             .expect("outbox should remain queryable")
             .check()
             .expect("outbox query should succeed");
-        let effects: Vec<Value> = rows
-            .take(0)
-            .expect("outbox rows should remain readable");
+        let effects: Vec<Value> = rows.take(0).expect("outbox rows should remain readable");
         assert_eq!(effects.len(), 1);
     }
 }
