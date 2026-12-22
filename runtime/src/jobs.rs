@@ -21,7 +21,7 @@ pub(crate) async fn record_job_failure(
     let mut response = system
         .services
         .database
-        .query("SELECT state, attempts, available_at FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
+        .query("SELECT state, attempts, available_at FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id) LIMIT 1")
         .bind(("id", id.to_owned()))
         .await
         .map_err(|error| format!("could not read scheduled attempt count: {error}"))?;
@@ -67,7 +67,7 @@ pub(crate) async fn record_job_failure(
         .services
         .database
         .query(
-            "UPDATE type::record('scheduled', $id) \
+            "UPDATE type::record('distime_scheduled', $id) \
              SET attempts = $attempts, state = $state, \
                  available_at = type::datetime($available_at), last_error = $last_error RETURN AFTER",
         )
@@ -180,7 +180,7 @@ async fn run_job(
                 .services
                 .database
                 .query(
-                    "UPDATE type::record('scheduled', $id) SET state = 'done', completed_at = time::now()",
+                    "UPDATE type::record('distime_scheduled', $id) SET state = 'done', completed_at = time::now()",
                 )
                 .bind(("id", instance.to_owned()))
                 .await
