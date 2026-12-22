@@ -233,10 +233,19 @@ pub async fn apply_project_schema(
     db: &Connection,
     systems_dir: &std::path::Path,
 ) -> Result<(), String> {
-    let entries = fs::read_dir(systems_dir).map_err(|error| {
+    if systems_dir.join("migrations").is_dir() {
+        return apply_schema(db, systems_dir, "app").await;
+    }
+
+    let legacy_root = if systems_dir.join("systems").is_dir() {
+        systems_dir.join("systems")
+    } else {
+        systems_dir.to_path_buf()
+    };
+    let entries = fs::read_dir(&legacy_root).map_err(|error| {
         format!(
-            "failed to read systems directory '{}': {error}",
-            systems_dir.display()
+            "failed to read project source directory '{}': {error}",
+            legacy_root.display()
         )
     })?;
     let mut systems = entries
@@ -255,7 +264,7 @@ pub async fn apply_project_schema(
         };
         apply_schema(db, &system_dir, system)
             .await
-            .map_err(|error| format!("migrations for system '{system}' failed: {error}"))?;
+            .map_err(|error| format!("migrations for legacy project unit '{system}' failed: {error}"))?;
     }
     Ok(())
 }

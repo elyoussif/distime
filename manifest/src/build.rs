@@ -158,7 +158,7 @@ fn scan_commands(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<V
                     )
                 })?
                 .to_string();
-            let file = format!("systems/{system_name}/commands/{name}.json");
+            let file = path.to_string_lossy().into_owned();
 
             let src = fs::read_to_string(&path).map_err(|e| {
                 Error::internal(format!("failed to read commands/{name}.json: {e}"))
@@ -182,12 +182,12 @@ fn scan_commands(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<V
 }
 fn reject_legacy_trigger_files(dir: &Path, system_name: &str) -> Result<()> {
     for (file, replacement) in [
-        ("events.json", "systems/<system>/api/events/<event>.surql"),
-        ("jobs.json", "systems/<system>/api/jobs/<job>.surql"),
+        ("events.json", "api/events/<event>.surql"),
+        ("jobs.json", "api/jobs/<job>.surql"),
     ] {
         if dir.join(file).exists() {
             return Err(Error::project(
-                format!("systems/{system_name}/{file} uses the retired pipeline trigger format"),
+                format!("{file} uses the retired trigger format"),
                 format!("move the declaration to {replacement} and implement it with DEFINE API OVERWRITE"),
             ));
         }
@@ -223,7 +223,7 @@ fn scan_views(
                     )
                 })?
                 .to_string();
-            let file = format!("systems/{system_name}/views/{name}.json");
+            let file = path.to_string_lossy().into_owned();
             let src = fs::read_to_string(&path).map_err(|e| {
                 Error::project(
                     format!("failed to read views/{name}.json: {e}"),

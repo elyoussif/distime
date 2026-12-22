@@ -81,7 +81,11 @@ impl RouteTable {
             .filter(|(_, route)| route.system == system)
             .map(|(name, route)| (name.clone(), route.clone()))
             .collect();
-        let api_prefix = format!("/{system}/");
+        let api_prefix = if system == crate::project::APPLICATION_NAME {
+            "/autocomplete/".to_owned()
+        } else {
+            format!("/{system}/")
+        };
         let autocomplete = self
             .autocomplete
             .iter()
@@ -117,9 +121,13 @@ impl RouteTable {
     }
 }
 
-/// `systems/economy/commands/buy.json` → `/economy/commands/buy`
+/// Root projects use /<kind>/<route>; legacy units keep /<system>/<kind>/<route>.
 pub fn convention(system: &str, kind: &str, route: &str) -> String {
-    format!("/{system}/{kind}/{route}")
+    if system == crate::project::APPLICATION_NAME {
+        format!("/{kind}/{route}")
+    } else {
+        format!("/{system}/{kind}/{route}")
+    }
 }
 
 fn json_files(dir: &Path, errors: &mut Vec<Error>) -> Vec<PathBuf> {
@@ -171,47 +179,41 @@ fn declared_routes(
     root: &Path,
     errors: &mut Vec<Error>,
 ) -> Vec<(String, String, String, PathBuf, Option<String>)> {
-    let systems_dir = root.join("systems");
-    let entries = match std::fs::read_dir(&systems_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(error) => {
-            errors.push(Error::project(
-                format!("could not read systems/: {error}"),
-                "run Distime from the project root and check that systems/ is readable",
-            ));
-            return Vec::new();
-        }
-    };
-
-    let mut system_dirs = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) => {
-                system_dirs.push(entry.path());
+    let mut system_dirs: Vec<(String, PathBuf)> = Vec::new();
+    if root.join("systems").is_dir() {
+        let systems_dir = root.join("systems");
+        let entries = match std::fs::read_dir(&systems_dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                errors.push(Error::project(
+                    format!("could not read systems/: {error}"),
+                    "check that the project source directory is readable",
+                ));
+                return Vec::new();
             }
-            Ok(_) => {}
-            Err(error) => errors.push(Error::project(
-                format!("could not read a systems/ entry: {error}"),
-                "check that systems/ is readable",
-            )),
+        };
+        for entry in entries {
+            match entry {
+                Ok(entry) if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) => {
+                    if let Some(name) = entry.file_name().to_str() {
+                        system_dirs.push((name.to_owned(), entry.path()));
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => errors.push(Error::project(
+                    format!("could not read a systems/ entry: {error}"),
+                    "check that the project source directory is readable",
+                )),
+            }
         }
+        system_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    } else if root.join("commands").is_dir() || root.join("views").is_dir() {
+        system_dirs.push((crate::project::APPLICATION_NAME.to_owned(), root.to_path_buf()));
     }
-    system_dirs.sort();
 
     let mut declared = Vec::new();
-    for system_dir in system_dirs {
-        let Some(system) = system_dir.file_name().and_then(|name| name.to_str()) else {
-            errors.push(Error::project(
-                format!(
-                    "system directory '{}' is not valid UTF-8",
-                    system_dir.display()
-                ),
-                "rename the directory using a UTF-8 system identifier",
-            ));
-            continue;
-        };
-        let assets = match crate::build::scan_assets(&system_dir, system) {
+    for (system, system_dir) in system_dirs {
+        let assets = match crate::build::scan_assets(&system_dir, &system) {
             Ok(assets) => assets,
             Err(error) => {
                 errors.push(error);
@@ -242,7 +244,7 @@ fn declared_routes(
                 Ok(transformed) => {
                     declared.extend(transformed.routes.into_iter().map(|(route, metadata)| {
                         (
-                            system.to_owned(),
+                            system.clone(),
                             "commands".to_owned(),
                             route,
                             path.clone(),
@@ -251,7 +253,7 @@ fn declared_routes(
                     }));
                     declared.extend(transformed.autocomplete.into_keys().map(|route| {
                         (
-                            system.to_owned(),
+                            system.clone(),
                             "autocomplete".to_owned(),
                             route,
                             path.clone(),
@@ -286,7 +288,7 @@ fn declared_routes(
                 Ok(view) => {
                     declared.extend(view.component_routes.into_keys().map(|route| {
                         (
-                            system.to_owned(),
+                            system.clone(),
                             "components".to_owned(),
                             route,
                             path.clone(),
@@ -295,7 +297,7 @@ fn declared_routes(
                     }));
                     if let Some((route, _)) = view.modal_route {
                         declared.push((
-                            system.to_owned(),
+                            system.clone(),
                             "modals".to_owned(),
                             route,
                             path.clone(),
@@ -311,16 +313,24 @@ fn declared_routes(
     declared
 }
 
-/// Split an API path into (system, kind, rest). Reserved paths return None.
+/// Split either /<kind>/<route> or legacy /<system>/<kind>/<route>.
 fn parse_path(path: &str) -> Option<(&str, &str, &str)> {
-    let mut it = path.trim_start_matches('/').splitn(3, '/');
-    let system = it.next()?;
-    let kind = it.next()?;
-    let rest = it.next()?;
-    if system == "distime" || rest.is_empty() {
+    let path = path.trim_start_matches('/');
+    let (first, tail) = path.split_once('/')?;
+    if first == "distime" || tail.is_empty() {
         return None;
     }
-    Some((system, kind, rest))
+    const ROOT_KINDS: &[&str] = &[
+        "commands", "components", "modals", "autocomplete", "events", "jobs",
+    ];
+    if ROOT_KINDS.contains(&first) {
+        return Some((crate::project::APPLICATION_NAME, first, tail));
+    }
+    let (kind, rest) = tail.split_once('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some((first, kind, rest))
 }
 
 struct Sources {
@@ -334,11 +344,18 @@ fn scan_sources(root: &Path) -> Sources {
         loc: HashMap::new(),
         errors: Vec::new(),
     };
-    let Ok(systems) = std::fs::read_dir(root.join("systems")) else {
-        return src;
-    };
-    for system in systems.filter_map(|e| e.ok()) {
-        let dir = system.path().join("api");
+    let mut api_dirs = Vec::new();
+    if root.join("systems").is_dir() {
+        let Ok(systems) = std::fs::read_dir(root.join("systems")) else {
+            return src;
+        };
+        for system in systems.filter_map(|entry| entry.ok()) {
+            api_dirs.push(system.path().join("api"));
+        }
+    } else {
+        api_dirs.push(root.join("api"));
+    }
+    for dir in api_dirs {
         let mut files = Vec::new();
         walk_surql(&dir, &mut files);
         for file in files {
@@ -348,17 +365,11 @@ fn scan_sources(root: &Path) -> Sources {
             for def in database::surql_scan::api_definitions(&text) {
                 if let Some((prev, _, _)) = src.loc.get(&def.path) {
                     src.errors.push(Error::project(
-                        format!(
-                            "API '{}' is defined twice: {} and {}",
-                            def.path,
-                            prev.display(),
-                            file.display()
-                        ),
+                        format!("API '{}' is defined twice: {} and {}", def.path, prev.display(), file.display()),
                         "one path, one definition — remove or rename one",
                     ));
                 }
-                src.loc
-                    .insert(def.path, (file.clone(), def.span.0, def.span.1));
+                src.loc.insert(def.path, (file.clone(), def.span.0, def.span.1));
             }
         }
     }
@@ -657,7 +668,7 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
             }
             errors.push(Error::api_resolution(
                 format!("no API handler is defined at '{expected}'"),
-                format!("Create systems/{system}/api/{kind}/{route}.surql and define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE."),
+                format!("Create api/{kind}/{route}.surql and define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE."),
             ));
             continue;
         };

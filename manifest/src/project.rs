@@ -33,23 +33,41 @@ pub fn build_unit(name: &str, dir: &Path) -> Result<SystemUnit> {
     })
 }
 
-/// Parse every system directory, collecting per-system errors instead of
-/// stopping at the first.
-pub fn inspect(systems_dir: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
-    let mut units = Vec::new();
-    let mut errors = Vec::new();
+/// The canonical layout is one application at the project root. The old
+/// systems/<name>/ layout is read only as a compatibility path.
+pub const APPLICATION_NAME: &str = "app";
 
-    let entries = match fs::read_dir(systems_dir) {
+pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
+    let has_root_layout = [
+        "commands", "views", "api", "migrations", "assets", "tests",
+    ]
+    .iter()
+    .any(|name| project_root.join(name).is_dir());
+
+    if has_root_layout {
+        return match build_unit(APPLICATION_NAME, project_root) {
+            Ok(unit) => (vec![unit], Vec::new()),
+            Err(error) => (Vec::new(), vec![error]),
+        };
+    }
+
+    // Compatibility: accept callers passing systems/ directly, or projects
+    // containing systems/<name>/ from older Distime versions.
+    let legacy_root = if project_root.join("systems").is_dir() {
+        project_root.join("systems")
+    } else {
+        project_root.to_path_buf()
+    };
+    let entries = match fs::read_dir(&legacy_root) {
         Ok(entries) => entries,
         Err(error) => {
-            errors.push(Error::project(
-                format!(
-                    "failed to read systems/ at {}: {error}",
-                    systems_dir.display()
-                ),
-                "run Distime from the project root, or create systems/<name>/",
-            ));
-            return (units, errors);
+            return (
+                Vec::new(),
+                vec![Error::project(
+                    format!("no application resources found in '{}': {error}", project_root.display()),
+                    "create commands/, views/, api/, and migrations/ at the project root",
+                )],
+            );
         }
     };
 
@@ -61,16 +79,21 @@ pub fn inspect(systems_dir: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
     dirs.sort();
 
     if dirs.is_empty() {
-        errors.push(Error::project(
-            format!("no systems found in {}", systems_dir.display()),
-            "create systems/<name>/ with commands/, views/, and api/",
-        ));
+        return (
+            Vec::new(),
+            vec![Error::project(
+                format!("no project resources found in '{}'", project_root.display()),
+                "create commands/, views/, api/, and migrations/ at the project root",
+            )],
+        );
     }
 
+    let mut units = Vec::new();
+    let mut errors = Vec::new();
     for dir in dirs {
         let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
             errors.push(Error::project(
-                format!("system dir '{}' is not valid UTF-8", dir.display()),
+                format!("project directory '{}' is not valid UTF-8", dir.display()),
                 "rename the directory",
             ));
             continue;
@@ -88,7 +111,7 @@ pub fn inspect(systems_dir: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
 /// runtime. This keeps lint/doctor/overview from maintaining a second,
 /// pipeline-shaped approximation of the project.
 pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<Error> {
-    let systems_dir = project_root.join("systems");
+    let project_sources = project_root;
     let db = match database::connect_memory().await {
         Ok(db) => db,
         Err(error) => {
@@ -105,16 +128,16 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
         )];
     }
 
-    if let Err(error) = database::apply_project_schema(&db, &systems_dir).await {
+    if let Err(error) = database::apply_project_schema(&db, project_sources).await {
         return vec![Error::migration(
             format!("Project migrations failed validation: {error}"),
             "Fix the migration source reported above, then rerun distime lint.",
         )];
     }
-    if let Err(error) = database::apis::apply_project_sources(&db, &systems_dir).await {
+    if let Err(error) = database::apis::apply_project_sources(&db, project_sources).await {
         return vec![Error::api_source(
             format!("Project API definitions failed validation: {error}"),
-            "Check the DEFINE API syntax, OVERWRITE modifier, and owning system namespace.",
+            "Check the DEFINE API syntax, OVERWRITE modifier, and route path under api/.",
         )];
     }
 
