@@ -561,10 +561,11 @@ async fn migrate(apply: bool, json_output: bool) -> Result<()> {
         )));
     }
 
-    let refreshed = database::inspect_migrations(&database, Path::new("."), "app")
-        .await
-        .map_err(Error::internal)?;
-    database.shutdown().await.map_err(|error| {
+    let refreshed_result =
+        database::inspect_migrations(&database, Path::new("."), "app").await;
+    let shutdown_result = database.shutdown().await;
+    let refreshed = refreshed_result.map_err(Error::internal)?;
+    shutdown_result.map_err(|error| {
         Error::internal(format!("could not close database cleanly after migration: {error}"))
     })?;
 
