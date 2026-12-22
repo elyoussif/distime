@@ -74,7 +74,7 @@ pub async fn run(
     }
 
     let harness = Harness::new(Path::new(".")).await?;
-    let system = harness.application();
+    let application = harness.application();
 
     let user = fixture
         .get("user_id")
@@ -91,7 +91,7 @@ pub async fn run(
 
     let (steps, render, base_ctx, options_map, interaction) = match kind {
         "command" => {
-            let r = system.state.routes.commands.get(&route).ok_or_else(|| {
+            let r = application.state.routes.commands.get(&route).ok_or_else(|| {
                 Error::project(
                     format!("no command route '{route}' in the application"),
                     "run `distime disasm` to list routes",

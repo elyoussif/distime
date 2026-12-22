@@ -69,12 +69,8 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
         );
     } else {
         ui::rule("test");
-        let mut current = String::new();
+        ui::section("application");
         for outcome in &outcomes {
-            if current.is_empty() {
-                ui::section("application");
-                current = "application".to_owned();
-            }
             match &outcome.detail {
                 None => ui::ok(&outcome.label),
                 Some(detail) => {
