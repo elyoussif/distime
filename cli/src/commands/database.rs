@@ -1489,9 +1489,9 @@ mod tests {
             time::{SystemTime, UNIX_EPOCH},
         };
 
-        let nonce = ApplicationTime::now()
+        let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .expect("application clock should be after the Unix epoch")
+            .expect("system clock should be after the Unix epoch")
             .as_nanos();
         let root = std::env::temp_dir().join(format!("distime-dangling-database-{nonce}"));
         std::fs::create_dir_all(&root).expect("temporary directory should be created");
