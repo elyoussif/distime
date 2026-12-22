@@ -197,7 +197,7 @@ mod tests {
     async fn scheduled_state(services: &Services, id: &str) -> String {
         let mut response = services
             .database
-            .query("SELECT state FROM scheduled WHERE id = type::record('distime_scheduled', $id)")
+            .query("SELECT state FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id)")
             .bind(("id", id.to_owned()))
             .await
             .expect("scheduled row should be queryable")
