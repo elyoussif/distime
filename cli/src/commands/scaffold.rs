@@ -110,18 +110,13 @@ mod tests {
         run(&root, "lantern").expect("scaffolding should succeed");
 
         let project = root.join("lantern");
-        let command = fs::read_to_string(
-            project.join("systems/example/commands/example.json"),
-        )
-        .expect("the starter command should exist");
-        let migration = fs::read_to_string(
-            project.join("systems/example/migrations/R__functions.surql"),
-        )
-        .expect("the starter migration should exist");
-        let api = fs::read_to_string(
-            project.join("systems/example/api/commands/example.surql"),
-        )
-        .expect("the starter API should exist");
+        let command = fs::read_to_string(project.join("systems/example/commands/example.json"))
+            .expect("the starter command should exist");
+        let migration =
+            fs::read_to_string(project.join("systems/example/migrations/R__functions.surql"))
+                .expect("the starter migration should exist");
+        let api = fs::read_to_string(project.join("systems/example/api/commands/example.surql"))
+            .expect("the starter API should exist");
 
         assert!(
             !command.contains("steps"),
