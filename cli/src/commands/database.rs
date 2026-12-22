@@ -116,7 +116,7 @@ async fn open_unit_database(
     if is_root_application() && name == "app" {
         Ok(database.clone())
     } else {
-        open_unit_database(database, name).await
+        database::scoped(database, name).await
     }
 }
 
@@ -126,7 +126,7 @@ async fn existing_database_names(
     if is_root_application() {
         Ok(vec!["app".to_owned()])
     } else {
-        existing_database_names(database).await
+        database::namespace_databases(database).await
     }
 }
 
