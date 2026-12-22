@@ -13,20 +13,24 @@ pub struct AutocompleteChoice {
 /// The API can return either a direct array or { choices: [...] }.
 pub async fn run_autocomplete(
     services: &crate::Services,
+    system: &str,
     api_path: &str,
     interaction: &Value,
     input: &str,
 ) -> diagnostics::Result<Vec<AutocompleteChoice>> {
-    let context = json!({
-        "kind": "autocomplete",
-        "input": input,
-        "user_id": interaction
-            .pointer("/member/user/id")
-            .or_else(|| interaction.pointer("/user/id")),
-        "guild_id": interaction.get("guild_id"),
-        "channel_id": interaction.get("channel_id"),
-        "resolved": interaction.pointer("/data/resolved").cloned().unwrap_or_else(|| json!({})),
-    });
+    let context = crate::context::interaction(
+        json!({
+            "kind": "autocomplete",
+            "input": input,
+            "resolved": interaction
+                .pointer("/data/resolved")
+                .cloned()
+                .unwrap_or_else(|| json!({})),
+        }),
+        system,
+        api_path,
+        interaction,
+    );
     let outcome = crate::invoke::run(
         services,
         Lane::Autocomplete,

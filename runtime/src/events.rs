@@ -36,16 +36,16 @@ pub async fn handle_event(
         }
     }
 
-    let context = json!({
-        "kind": "event",
-        "event": event_name,
-        "user_id": payload.pointer("/author/id")
-            .or_else(|| payload.pointer("/user/id"))
-            .or_else(|| payload.pointer("/member/user/id")),
-        "guild_id": payload.get("guild_id"),
-        "channel_id": payload.get("channel_id"),
-        "payload": payload,
-    });
+    let context = crate::context::event(
+        json!({
+            "kind": "event",
+            "event": event_name,
+            "payload": payload,
+        }),
+        &system.name,
+        &route.api,
+        payload,
+    );
     let outcome = invoke::run(
         &system.services,
         Lane::Event,

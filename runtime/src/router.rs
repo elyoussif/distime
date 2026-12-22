@@ -324,6 +324,7 @@ async fn route_autocomplete(
         if let Some(api) = system.state.api_routes.autocomplete.get(&option_path) {
             match crate::autocomplete::run_autocomplete(
                 &system.services,
+                &system.name,
                 api,
                 payload,
                 &autocomplete_input(&resolved_options, &focused_name),
@@ -362,6 +363,7 @@ async fn invoke_api(
     context: &Value,
     interaction: &Value,
 ) -> Result<Outcome> {
+    let context = crate::context::interaction(context.clone(), &system.name, path, interaction);
     let request = json!({
         "ctx": context,
         "interaction": interaction,

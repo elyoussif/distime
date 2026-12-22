@@ -196,12 +196,17 @@ async fn run_job(
     };
 
     let params = manifest::params::bind_declared_params(&system.name, &route.params, &raw_params)?;
-    let context = json!({
-        "kind": "job",
-        "job": job_name,
-        "params": params,
-        "fired_at": chrono::Utc::now().to_rfc3339(),
-    });
+    let context = crate::context::job(
+        json!({
+            "kind": "job",
+            "job": job_name,
+            "params": params,
+            "fired_at": chrono::Utc::now().to_rfc3339(),
+        }),
+        &system.name,
+        &route.api,
+        &system.services.guild_id,
+    );
     // The API transaction is the job's unit of work. It may already be
     // committed when a convenience response is sent, so a Discord HTTP error
     // must never cause the API handler to run a second time. Durable actions

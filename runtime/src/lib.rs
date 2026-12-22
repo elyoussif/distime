@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 
 pub mod autocomplete;
 pub mod dispatch;
+pub mod context;
 pub mod events;
 pub mod effects;
 pub mod invoke;
