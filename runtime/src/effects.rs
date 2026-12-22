@@ -526,6 +526,56 @@ mod tests {
         assert_eq!(message_nonce("012345678901234567890123456789"), "0123456789012345678901234");
     }
 
+    #[tokio::test]
+    async fn outbox_claims_are_exclusive_until_the_lease_expires() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard library should install");
+        db.query(
+            "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: 'hello' }, 'lease-test')",
+        )
+        .await
+        .expect("outbox effect should be emitted")
+        .check()
+        .expect("outbox effect should persist");
+
+        let first = super::claim_next(&db, "worker-one")
+            .await
+            .expect("first worker should query the outbox")
+            .expect("first worker should claim the pending row");
+        assert_eq!(first["state"], "running");
+        assert_eq!(first["attempts"], 1);
+        assert_eq!(first["locked_by"], "worker-one");
+
+        assert!(
+            super::claim_next(&db, "worker-two")
+                .await
+                .expect("second worker should query the outbox")
+                .is_none(),
+            "a live lease must prevent a concurrent claim"
+        );
+
+        let id = super::record_id(&first).expect("claimed row should have an ID");
+        db.query(
+            "UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s",
+        )
+        .bind(("id", id))
+        .await
+        .expect("test lease should expire")
+        .check()
+        .expect("test lease should update");
+
+        let reclaimed = super::claim_next(&db, "worker-two")
+            .await
+            .expect("expired row should be queryable")
+            .expect("second worker should reclaim the expired row");
+        assert_eq!(reclaimed["attempts"], 2);
+        assert_eq!(reclaimed["locked_by"], "worker-two");
+    }
+
     #[test]
     fn retry_delay_is_exponential_and_capped() {
         assert_eq!(retry_delay(1), Duration::from_secs(5));
