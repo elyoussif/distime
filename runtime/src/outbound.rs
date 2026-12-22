@@ -22,7 +22,9 @@ enum Rendered {
 /// supplies an allowed_mentions policy in its message payload.
 pub(crate) fn ensure_safe_allowed_mentions(payload: &mut Value) {
     if let Some(object) = payload.as_object_mut() {
-        object.entry("allowed_mentions").or_insert_with(|| json!({ "parse": [] }));
+        object
+            .entry("allowed_mentions")
+            .or_insert_with(|| json!({ "parse": [] }));
     }
 }
 
@@ -57,14 +59,14 @@ async fn render_view(
                 system.name.clone(),
                 view_name,
                 format!("modal id '{id}' has no resolved API route"),
-                format!("define its API under systems/{}/api/modals/{id}.surql", system.name),
+                format!(
+                    "define its API under systems/{}/api/modals/{id}.surql",
+                    system.name
+                ),
             )
         })?;
-        let bound = manifest::params::bind_declared_params(
-            &system.name,
-            &route.policy.params,
-            params,
-        )?;
+        let bound =
+            manifest::params::bind_declared_params(&system.name, &route.policy.params, params)?;
         let token = render::mint_token();
         commit_states(
             &system.db,
@@ -203,18 +205,18 @@ pub async fn respond_api(
     let owner = user_id_of(payload);
     match outcome.response {
         Response::None => {
-            core.complete_deferred()
-                .await
-                .map_err(|error| Error::outbound(system.name.clone(), "empty interaction completion", error))?;
+            core.complete_deferred().await.map_err(|error| {
+                Error::outbound(system.name.clone(), "empty interaction completion", error)
+            })?;
         }
         Response::Data(data) => {
             if let Some(view) = route_render {
                 let rows = rows_from_data(&data);
                 respond_rendered(system, core, view, &rows, &Value::Null, owner.as_deref()).await?;
             } else if data.is_null() {
-                core.complete_deferred()
-                    .await
-                    .map_err(|error| Error::outbound(system.name.clone(), "empty interaction completion", error))?;
+                core.complete_deferred().await.map_err(|error| {
+                    Error::outbound(system.name.clone(), "empty interaction completion", error)
+                })?;
             } else {
                 let mut result = data;
                 let names = take_attachment_names(&mut result)?;
@@ -223,9 +225,9 @@ pub async fn respond_api(
         }
         Response::Reply(mut result) => {
             if result.is_null() {
-                core.complete_deferred()
-                    .await
-                    .map_err(|error| Error::outbound(system.name.clone(), "empty interaction completion", error))?;
+                core.complete_deferred().await.map_err(|error| {
+                    Error::outbound(system.name.clone(), "empty interaction completion", error)
+                })?;
             } else {
                 let names = take_attachment_names(&mut result)?;
                 send_result(core, &system.name, &system.state.assets, result, names).await?;
@@ -247,10 +249,7 @@ pub async fn respond_api(
 /// Non-interaction lanes have no Discord interaction token. Their API result
 /// may describe outbound channel messages, but cannot render a modal or deny a
 /// user-facing interaction.
-pub async fn dispatch_api_outcome(
-    system: &crate::system::System,
-    outcome: Outcome,
-) -> Result<()> {
+pub async fn dispatch_api_outcome(system: &crate::system::System, outcome: Outcome) -> Result<()> {
     tracing::debug!(
         system = %system.name,
         status = outcome.status,

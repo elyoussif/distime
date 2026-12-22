@@ -20,7 +20,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use crate::{outbound::ensure_safe_allowed_mentions, Services};
+use crate::{Services, outbound::ensure_safe_allowed_mentions};
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 const MAX_ATTEMPTS: u64 = 12;

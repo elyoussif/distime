@@ -91,9 +91,7 @@ async fn run_inner(
                         .map_err(|error| error.to_string())?
                         .check()
                         .map_err(|error| error.to_string())?;
-                    let rows: Vec<Value> = response
-                        .take(0)
-                        .map_err(|error| error.to_string())?;
+                    let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
                     if rows.is_empty() {
                         return Err("the scheduled instance record does not exist".to_owned());
                     }
@@ -126,10 +124,7 @@ async fn run_inner(
     Ok(outcome)
 }
 
-async fn complete_job_after_rollback(
-    db: &database::Connection,
-    instance: &str,
-) -> Result<()> {
+async fn complete_job_after_rollback(db: &database::Connection, instance: &str) -> Result<()> {
     let mut response = db
         .query(
             "UPDATE type::record('distime_scheduled', $id) \
@@ -137,18 +132,22 @@ async fn complete_job_after_rollback(
         )
         .bind(("id", instance.to_owned()))
         .await
-        .map_err(|error| Error::internal(format!(
-            "could not complete rolled-back scheduled job '{instance}': {error}"
-        )))?
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back scheduled job '{instance}': {error}"
+            ))
+        })?
         .check()
-        .map_err(|error| Error::internal(format!(
-            "could not complete rolled-back scheduled job '{instance}': {error}"
-        )))?;
-    let rows: Vec<Value> = response
-        .take(0)
-        .map_err(|error| Error::internal(format!(
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back scheduled job '{instance}': {error}"
+            ))
+        })?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
             "could not read rolled-back scheduled job '{instance}': {error}"
-        )))?;
+        ))
+    })?;
     if rows.is_empty() {
         return Err(Error::internal(format!(
             "scheduled job '{instance}' does not exist"
