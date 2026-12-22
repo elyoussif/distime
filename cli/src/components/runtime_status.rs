@@ -32,8 +32,45 @@ fn control_directory(root: &Path) -> PathBuf {
     root.join(".distime")
 }
 
+/// Resolve the project control directory without following symlinks. The
+/// optional create path handles the first-start race where two local Distime
+/// commands both attempt to create .distime.
+fn control_directory_at(root: &Path, create: bool) -> io::Result<Option<PathBuf>> {
+    let directory = control_directory(root);
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(Some(directory)),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            ".distime must be a real directory, not a file or symbolic link",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !create => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match fs::create_dir(&directory) {
+                Ok(()) => Ok(Some(directory)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    let metadata = fs::symlink_metadata(&directory)?;
+                    if metadata.file_type().is_dir() {
+                        Ok(Some(directory))
+                    } else {
+                        Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            ".distime must be a real directory, not a file or symbolic link",
+                        ))
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn lock_path_at(root: &Path) -> PathBuf {
+    control_directory(root).join("runtime.lock")
+}
+
 fn lock_path() -> PathBuf {
-    control_directory(Path::new(".")).join("runtime.lock")
+    lock_path_at(Path::new("."))
 }
 
 fn socket_path() -> PathBuf {
@@ -52,12 +89,22 @@ pub struct RuntimeLock {
 
 impl RuntimeLock {
     fn acquire() -> io::Result<Self> {
-        let path = lock_path();
-        fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")))?;
-        Self::acquire_at(&path)
+        maintenance_lock_at(Path::new("."))
     }
 
     fn acquire_at(path: &Path) -> io::Result<Self> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_file() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the project runtime lock must be a regular file, not a symbolic link",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -81,7 +128,13 @@ impl RuntimeLock {
 
 /// Acquire the project lock for the duration of an offline database operation.
 pub fn maintenance_lock() -> io::Result<RuntimeLock> {
-    RuntimeLock::acquire()
+    maintenance_lock_at(Path::new("."))
+}
+
+fn maintenance_lock_at(root: &Path) -> io::Result<RuntimeLock> {
+    let directory = control_directory_at(root, true)?
+        .expect("create=true always returns a control directory");
+    RuntimeLock::acquire_at(&directory.join("runtime.lock"))
 }
 
 /// Check whether another Distime process currently owns the project lock.
@@ -89,11 +142,19 @@ pub fn maintenance_lock() -> io::Result<RuntimeLock> {
 /// This intentionally opens only the lock file; status inspection never opens
 /// the embedded database. A missing lock file means no process owns the project.
 fn lock_is_held_at(path: &Path) -> io::Result<bool> {
-    let file = match OpenOptions::new().read(true).write(true).open(path) {
-        Ok(file) => file,
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the project runtime lock must be a regular file, not a symbolic link",
+            ));
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
-    };
+    }
+
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
 
     let contended_kind = fs2::lock_contended_error().kind();
     match file.try_lock_exclusive() {
@@ -104,7 +165,14 @@ fn lock_is_held_at(path: &Path) -> io::Result<bool> {
 }
 
 pub fn project_lock_is_held() -> io::Result<bool> {
-    lock_is_held_at(&lock_path())
+    project_lock_is_held_at(Path::new("."))
+}
+
+fn project_lock_is_held_at(root: &Path) -> io::Result<bool> {
+    let Some(directory) = control_directory_at(root, false)? else {
+        return Ok(false);
+    };
+    lock_is_held_at(&directory.join("runtime.lock"))
 }
 
 /// Owns both the process lock and the management socket. It is created before
@@ -136,32 +204,8 @@ impl RuntimeControl {
     fn begin_boot_at_with_logs(root: &Path, logs: super::log::LogBuffer) -> io::Result<Self> {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
-        let directory = control_directory(root);
-        match fs::symlink_metadata(&directory) {
-            Ok(metadata) if metadata.file_type().is_dir() => {}
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    ".distime must be a real directory, not a file or symbolic link",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match fs::create_dir(&directory) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                        let metadata = fs::symlink_metadata(&directory)?;
-                        if !metadata.file_type().is_dir() {
-                            return Err(io::Error::new(
-                                io::ErrorKind::InvalidInput,
-                                ".distime must be a real directory, not a file or symbolic link",
-                            ));
-                        }
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            Err(error) => return Err(error),
-        }
+        let directory = control_directory_at(root, true)?
+            .expect("create=true always returns a control directory");
 
         // The lock is acquired before stale socket cleanup. A live Distime
         // process therefore cannot have its endpoint unlinked by a second one.
