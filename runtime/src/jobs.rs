@@ -71,5 +71,5 @@ async fn run_job(
         json!({ "ctx": context, "params": raw_params }),
     )
     .await?;
-    crate::outbound::dispatch_api_outcome(system, outcome).await
+    dispatch_api_outcome(system, outcome).await
 }
