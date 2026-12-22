@@ -99,3 +99,50 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
         crate::failed()
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::selected;
+    use sim::harness::Kind;
+    use std::path::PathBuf;
+
+    fn case(kind: Kind, route: &str) -> Case {
+        Case {
+            kind,
+            route: route.to_owned(),
+            path: PathBuf::new(),
+            spec: serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn selects_root_level_routes() {
+        assert!(selected(&case(Kind::Command, "hello"), Some("commands/hello"), None));
+        assert!(selected(
+            &case(Kind::Event, "message_create"),
+            Some("events/message_create"),
+            None
+        ));
+        assert!(selected(
+            &case(Kind::Job, "daily-report"),
+            Some("jobs/daily-report"),
+            None
+        ));
+        assert!(selected(&case(Kind::Command, "hello"), Some("hello"), None));
+    }
+
+    #[test]
+    fn rejects_legacy_system_prefixed_routes() {
+        assert!(!selected(
+            &case(Kind::Command, "hello"),
+            Some("guild/command/hello"),
+            None
+        ));
+        assert!(!selected(
+            &case(Kind::Command, "hello"),
+            Some("app/commands/hello"),
+            None
+        ));
+    }
+}
