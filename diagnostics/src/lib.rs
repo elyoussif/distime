@@ -20,9 +20,18 @@ pub enum Error {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Internal(Box<internal::Error>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ApiResolution(Box<api_resolution::Error>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Contract(Box<contract::Error>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Migration(Box<migration::Error>),
 
     #[error("{} problem(s) found", .0.len())]
-    #[diagnostic(code(distime::project))]
+    #[diagnostic(code(distime::DTM_1000))]
     Batch(#[related] Vec<Error>),
 }
 
@@ -108,6 +117,37 @@ impl Error {
         }))
     }
 
+    pub fn api_resolution(message: impl Into<String>, help: impl Into<String>) -> Self {
+        Self::ApiResolution(Box::new(api_resolution::Error { message: message.into(), help: help.into() }))
+    }
+
+    pub fn contract_source(
+        file: &std::path::Path,
+        src: &str,
+        span: (usize, usize),
+        message: impl Into<String>,
+        help: impl Into<String>,
+    ) -> Self {
+        Self::Contract(Box::new(contract::Error {
+            src: miette::NamedSource::new(file.display().to_string(), src.to_owned()),
+            span: miette::SourceSpan::new(span.0.into(), span.1),
+            message: message.into(),
+            label: "here".into(),
+            help: help.into(),
+        }))
+    }
+
+    pub fn migration(message: impl Into<String>, help: impl Into<String>) -> Self {
+        let message = message.into();
+        let help = help.into();
+        let error = if message.contains("was edited after it ran") {
+            migration::Error::Edited { message, help }
+        } else {
+            migration::Error::Failed { message, help }
+        };
+        Self::Migration(Box::new(error))
+    }
+
     pub fn internal(message: impl Into<String>) -> Self {
         Self::Internal(Box::new(internal::Error {
             message: message.into(),
@@ -143,7 +183,7 @@ pub mod manifest {
     // classes of errors inside the enum would be very good
     #[derive(thiserror::Error, Debug, miette::Diagnostic)]
     #[error("{message}")]
-    #[diagnostic(code(distime::manifest))]
+    #[diagnostic(code(distime::DTM_4001))]
     pub struct Error {
         #[source_code]
         pub src: NamedSource<String>,
@@ -224,7 +264,7 @@ pub mod engine {
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
     pub enum Error {
         #[error("handler '{handler}' failed")]
-        #[diagnostic(code(distime::handler))]
+        #[diagnostic(code(distime::DTM_7001))]
         Handler {
             system: String,
             handler: String,
@@ -235,7 +275,7 @@ pub mod engine {
         },
         // `message` was previously never rendered.
         #[error("endpoint '{endpoint}' in system '{system}' failed: {message}")]
-        #[diagnostic(code(distime::endpoint), help("{help}"))]
+        #[diagnostic(code(distime::DTM_2001), help("{help}"))]
         Endpoint {
             system: String,
             endpoint: String,
@@ -243,7 +283,7 @@ pub mod engine {
             help: String,
         },
         #[error("job '{job}' in system '{system}' failed: {message}")]
-        #[diagnostic(code(distime::job), help("{help}"))]
+        #[diagnostic(code(distime::DTM_7002), help("{help}"))]
         Job {
             system: String,
             job: String,
@@ -257,7 +297,7 @@ pub mod discord {
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
     pub enum Error {
         #[error("view '{view}' failed: {message}")]
-        #[diagnostic(code(distime::render), help("{help}"))]
+        #[diagnostic(code(distime::DTM_4002), help("{help}"))]
         Render {
             system: String,
             view: String,
@@ -266,7 +306,7 @@ pub mod discord {
         },
         // `reason` was previously never rendered.
         #[error("outbound {what} failed in system '{system}': {reason}")]
-        #[diagnostic(code(distime::outbound))]
+        #[diagnostic(code(distime::DTM_7003))]
         Outbound {
             system: String,
             what: String,
@@ -278,7 +318,7 @@ pub mod discord {
 pub mod project {
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
     #[error("{message}")]
-    #[diagnostic(code(distime::project), help("{help}"))]
+    #[diagnostic(code(distime::DTM_1024), help("{help}"))]
     pub struct Error {
         pub message: String,
         pub help: String,
@@ -288,7 +328,7 @@ pub mod project {
 pub mod internal {
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
     #[error("{message}")]
-    #[diagnostic(code(distime::internal))]
+    #[diagnostic(code(distime::DTM_7099))]
     pub struct Error {
         pub message: String,
     }
@@ -398,4 +438,58 @@ fn edit_distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
+}
+
+pub mod api_resolution {
+    #[derive(Debug, thiserror::Error, miette::Diagnostic)]
+    #[error("{message}")]
+    #[diagnostic(code(distime::DTM_2024), help("{help}"))]
+    pub struct Error { pub message: String, pub help: String }
+}
+
+pub mod contract {
+    use miette::{NamedSource, SourceSpan};
+    #[derive(thiserror::Error, Debug, miette::Diagnostic)]
+    #[error("{message}")]
+    #[diagnostic(code(distime::DTM_3001), help("{help}"))]
+    pub struct Error {
+        #[source_code] pub src: NamedSource<String>,
+        #[label("{label}")] pub span: SourceSpan,
+        pub message: String,
+        pub label: String,
+        pub help: String,
+    }
+}
+
+pub mod migration {
+    #[derive(Debug, thiserror::Error, miette::Diagnostic)]
+    pub enum Error {
+        #[error("{message}")]
+        #[diagnostic(code(distime::DTM_5001), help("{help}"))]
+        Failed { message: String, help: String },
+        #[error("{message}")]
+        #[diagnostic(code(distime::DTM_5012), help("{help}"))]
+        Edited { message: String, help: String },
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_code_tests {
+    use super::{Diagnostic, Error};
+
+    #[test]
+    fn public_diagnostic_codes_are_stable() {
+        let cases = [
+            (Error::project("project check failed", "fix the project"), "distime::DTM_1024"),
+            (Error::api_resolution("route not found", "define an API"), "distime::DTM_2024"),
+            (Error::contract_source(std::path::Path::new("api.surql"), "DEFINE API \"/x\" FOR get;", (0, 10), "invalid contract", "use FOR post and PERMISSIONS NONE"), "distime::DTM_3001"),
+            (Error::migration("migration failed", "inspect the migration"), "distime::DTM_5001"),
+            (Error::migration("migration 'V1.surql' was edited after it ran", "write a new migration"), "distime::DTM_5012"),
+            (Error::endpoint("system", "/route", "invocation failed", "inspect the endpoint"), "distime::DTM_2001"),
+            (Error::internal("unexpected runtime failure"), "distime::DTM_7099"),
+        ];
+        for (error, expected) {
+            assert_eq!(error.code().map(|code| code.to_string()).as_deref(), Some(expected));
+        }
+    }
 }

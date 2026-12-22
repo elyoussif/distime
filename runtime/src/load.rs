@@ -49,10 +49,20 @@ pub async fn load_systems(
     // Only validated source is installed into the project's durable database.
     database::apply_project_schema(&services.database, systems_root)
         .await
-        .map_err(|error| Error::internal(format!("project migrations failed: {error}")))?;
+        .map_err(|error| {
+            Error::migration(
+                format!("Project migrations failed: {error}"),
+                "Inspect the named migration. Applied versioned migrations are immutable; create a new version or update a repeatable R__ migration.",
+            )
+        })?;
     database::apis::apply_project_sources(&services.database, systems_root)
         .await
-        .map_err(|error| Error::internal(format!("project API installation failed: {error}")))?;
+        .map_err(|error| {
+            Error::api_resolution(
+                format!("Project API installation failed: {error}"),
+                "Check DEFINE API syntax, OVERWRITE, and each API path's owning system namespace.",
+            )
+        })?;
 
     if units.is_empty() {
         return Err(Error::project(

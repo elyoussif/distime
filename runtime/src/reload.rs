@@ -36,12 +36,18 @@ pub async fn reload_system(
     database::apply_project_schema(&services.database, systems_root)
         .await
         .map_err(|error| {
-            Error::internal(format!("project migrations failed during reload: {error}"))
+            Error::migration(
+                format!("Project migrations failed during reload: {error}"),
+                "Inspect the named migration. Applied versioned migrations are immutable; create a new version or update a repeatable R__ migration.",
+            )
         })?;
     database::apis::apply_project_sources(&services.database, systems_root)
         .await
         .map_err(|error| {
-            Error::internal(format!("API installation failed during reload: {error}"))
+            Error::api_resolution(
+                format!("API installation failed during reload: {error}"),
+                "Check DEFINE API syntax, OVERWRITE, and each API path's owning system namespace.",
+            )
         })?;
 
     let boot_intents = handle.intents.load(std::sync::atomic::Ordering::Relaxed);

@@ -439,12 +439,12 @@ fn validate_invocation_contract(
 
     let source = read(file);
     for issue in issues {
-        errors.push(Error::source(
+        errors.push(Error::contract_source(
             file,
             &source,
             span,
             format!("API '{path}' {issue}"),
-            "every Distime API route must use FOR post and PERMISSIONS NONE",
+            "Every Distime API route must use FOR post and PERMISSIONS NONE.",
         ));
     }
     false
@@ -655,9 +655,9 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                 }
                 continue;
             }
-            errors.push(Error::project(
-                format!("no API defined at '{expected}'"),
-                format!("create systems/{system}/api/{kind}/{route}.surql with DEFINE API OVERWRITE \"{expected}\" FOR post"),
+            errors.push(Error::api_resolution(
+                format!("no API handler is defined at '{expected}'"),
+                format!("Create systems/{system}/api/{kind}/{route}.surql and define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE."),
             ));
             continue;
         };

@@ -103,15 +103,15 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
     }
 
     if let Err(error) = database::apply_project_schema(&db, &systems_dir).await {
-        return vec![Error::project(
-            format!("project migrations failed validation: {error}"),
-            "fix the migration source reported above, then rerun distime lint",
+        return vec![Error::migration(
+            format!("Project migrations failed validation: {error}"),
+            "Fix the migration source reported above, then rerun distime lint.",
         )];
     }
     if let Err(error) = database::apis::apply_project_sources(&db, &systems_dir).await {
-        return vec![Error::project(
-            format!("project API definitions failed validation: {error}"),
-            "use DEFINE API OVERWRITE under systems/<system>/api/ and ensure every route is namespaced",
+        return vec![Error::api_resolution(
+            format!("Project API definitions failed validation: {error}"),
+            "Use DEFINE API OVERWRITE under systems/<system>/api/ and ensure every route is namespaced.",
         )];
     }
 
