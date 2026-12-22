@@ -81,6 +81,7 @@ impl System {
                 params,
                 instance,
             } => {
+                let retry_instance = instance.clone();
                 match tokio::time::timeout(
                     budget,
                     crate::jobs::handle_job(self, &name, params, instance.as_deref()),
@@ -92,7 +93,33 @@ impl System {
                         tracing::error!(error = ?e, system = %self.name, job = %name, "job failed")
                     }
                     Err(_) => {
-                        tracing::error!(system = %self.name, job = %name, "job timed out after {budget:?}")
+                        tracing::error!(system = %self.name, job = %name, "job timed out after {budget:?}");
+                        if let Some(id) = retry_instance.as_deref() {
+                            let error = diagnostics::Error::job(
+                                self.name.clone(),
+                                name.clone(),
+                                format!("job timed out after {budget:?}"),
+                                "the durable one-shot will be retried with backoff unless its transaction already committed",
+                            );
+                            match crate::jobs::record_job_failure(self, &name, id, &error).await {
+                                Ok(()) => {
+                                    let _ = self
+                                        .services
+                                        .scheduler
+                                        .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
+                                            id: id.to_owned(),
+                                        })
+                                        .await;
+                                }
+                                Err(error) => tracing::error!(
+                                    system = %self.name,
+                                    job = %name,
+                                    instance = %id,
+                                    %error,
+                                    "could not recover timed-out durable job; keeping its in-flight marker"
+                                ),
+                            }
+                        }
                     }
                 }
                 return;
