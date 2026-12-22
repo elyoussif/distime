@@ -217,9 +217,7 @@ async fn dispatch(
                 Method::Delete
             };
             let path = reason_path(
-                &format!(
-                    "/guilds/{guild}/members/{member}/roles/{role}"
-                ),
+                &format!("/guilds/{guild}/members/{member}/roles/{role}"),
                 payload,
             );
             discord_call(services, method, &path, None).await
@@ -317,10 +315,12 @@ async fn schedule_job(
         .query("SELECT state FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
         .bind(("id", scheduled_id.clone()))
         .await
-        .map_err(|error| DeliveryError::transient(format!("could not inspect scheduled job: {error}")))?;
-    let existing_rows: Vec<Value> = existing
-        .take(0)
-        .map_err(|error| DeliveryError::transient(format!("could not decode scheduled job: {error}")))?;
+        .map_err(|error| {
+            DeliveryError::transient(format!("could not inspect scheduled job: {error}"))
+        })?;
+    let existing_rows: Vec<Value> = existing.take(0).map_err(|error| {
+        DeliveryError::transient(format!("could not decode scheduled job: {error}"))
+    })?;
     if existing_rows
         .first()
         .and_then(|row| row.get("state"))
@@ -388,7 +388,7 @@ async fn claim_next(db: &database::Connection, worker: &str) -> Result<Option<Va
 
     let mut response = db
         .query(
-            "UPDATE type::record('distime_outbox', $id)              SET state = 'running', attempts += 1, locked_by = $worker,                  lease_until = time::now() + 60s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              RETURN AFTER",
+            "UPDATE type::record('distime_outbox', $id)              SET state = 'running', attempts += 1, locked_by = $worker,                  lease_until = time::now() + 180s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              RETURN AFTER",
         )
         .bind(("id", id))
         .bind(("worker", worker.to_owned()))
