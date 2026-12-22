@@ -312,7 +312,7 @@ Expectations can inspect replies, outbound messages, scheduled instances, reques
 
 A successful, unfiltered suite writes a project fingerprint receipt. `distime run` checks that receipt and warns when it is missing or stale."##,
 
-        examples: &["distime test", "distime test moderation/command/warn"],
+        examples: &["distime test", "distime test commands/hello"],
         related: &["trace", "lint", "run"],
     },
     Cmd {
