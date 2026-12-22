@@ -11,7 +11,9 @@ DEFINE FUNCTION OVERWRITE fn::distime::audit($req: object, $next: function) -> o
     CREATE distime_audit SET
         route = $ctx.route,
         status = $res.status,
-        request_id = $ctx.request_id,
-        user_id = $ctx.user_id;
+        request_id = IF $ctx.request_id IS NONE OR $ctx.request_id IS NULL
+            THEN NONE ELSE $ctx.request_id END,
+        user_id = IF $ctx.user_id IS NONE OR $ctx.user_id IS NULL
+            THEN NONE ELSE $ctx.user_id END;
     RETURN $res;
 } COMMENT "Transactional business audit. The row commits or rolls back with the API invocation; it does not record failures outside the middleware response.";
