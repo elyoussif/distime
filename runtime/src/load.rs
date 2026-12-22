@@ -32,27 +32,23 @@ pub async fn load_systems(
         .await
         .map_err(|error| Error::internal(format!("Distime standard library bootstrap failed: {error}")))?;
 
-    // Native schema and API definitions live in the single project database.
+    // Compile the entire project against an isolated database before touching
+    // the live database. Lint, doctor, boot, and reload now share this path.
+    let (mut units, mut errors) = manifest::project::inspect(systems_root);
+    errors.extend(manifest::project::check_collisions(&units));
+    errors.extend(manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await);
+
+    if !errors.is_empty() {
+        return Err(Error::batch(errors));
+    }
+
+    // Only validated source is installed into the project's durable database.
     database::apply_project_schema(&services.database, systems_root)
         .await
         .map_err(|error| Error::internal(format!("project migrations failed: {error}")))?;
     database::apis::apply_project_sources(&services.database, systems_root)
         .await
         .map_err(|error| Error::internal(format!("project API installation failed: {error}")))?;
-
-    let (mut units, mut errors) = manifest::project::inspect(systems_root);
-    errors.extend(manifest::project::check_collisions(&units));
-
-    let (api_routes, api_errors) =
-        manifest::resolve::resolve(std::path::Path::new("."), &services.database).await;
-    errors.extend(api_errors);
-    for unit in &mut units {
-        unit.api_routes = api_routes.for_system(&unit.name);
-    }
-
-    if !errors.is_empty() {
-        return Err(Error::batch(errors));
-    }
 
     if units.is_empty() {
         return Err(Error::project(

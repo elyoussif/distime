@@ -1,8 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use diagnostics::Error;
 use kernel::registry::{SystemState, SystemsRegistry};
-use manifest::project::SystemUnit;
 
 pub async fn reload_system(
     name: &str,
@@ -17,28 +16,30 @@ pub async fn reload_system(
         .cloned()
         .ok_or_else(|| Error::internal("system disappeared"))?;
 
-    let mut unit = manifest::project::build_unit(name, dir)?;
+    let systems_root = std::path::Path::new("systems");
+    let (mut units, mut errors) = manifest::project::inspect(systems_root);
+    errors.extend(manifest::project::check_collisions(&units));
+    errors.extend(
+        manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await,
+    );
+    if !errors.is_empty() {
+        return Err(Error::batch(errors));
+    }
 
-    // Migrations and API declarations share the one selected project database.
+    let index = units
+        .iter()
+        .position(|unit| unit.name == name)
+        .ok_or_else(|| Error::internal(format!("system '{name}' disappeared from project sources")))?;
+    let unit = units.swap_remove(index);
+
+    // Compilation succeeded without mutating production state. Now apply this
+    // system's migrations and install the complete, validated API source set.
     database::apply_schema(&services.database, dir, name)
         .await
         .map_err(|error| Error::internal(format!("schema/migrations failed for '{name}': {error}")))?;
-    database::apis::apply_project_sources(
-        &services.database,
-        std::path::Path::new("systems"),
-    )
-    .await
-    .map_err(|error| Error::internal(format!("API installation failed during reload: {error}")))?;
-
-    let (resolved, mut errors) =
-        manifest::resolve::resolve(std::path::Path::new("."), &services.database).await;
-    unit.api_routes = resolved.for_system(name);
-    let mut peers = peer_units(registry, name).await;
-    peers.push(unit.clone());
-    errors.extend(manifest::project::check_collisions(&peers));
-    if !errors.is_empty() {
-        return Err(diagnostics::Error::batch(errors));
-    }
+    database::apis::apply_project_sources(&services.database, systems_root)
+        .await
+        .map_err(|error| Error::internal(format!("API installation failed during reload: {error}")))?;
 
     let boot_intents = handle.intents.load(std::sync::atomic::Ordering::Relaxed);
     for route in &unit.api_routes.events {
@@ -75,26 +76,4 @@ pub async fn reload_system(
     });
     tracing::info!("system '{name}' hot-reloaded successfully");
     Ok(())
-}
-
-/// Live peers as units. The registry's state snapshots ARE the same shape
-/// boot validated, so the contract checker cannot tell them apart.
-async fn peer_units(registry: &SystemsRegistry, skip: &str) -> Vec<SystemUnit> {
-    let table = registry.read().await;
-    let mut out = Vec::new();
-    for (name, handle) in table.iter() {
-        if name == skip {
-            continue;
-        }
-        let state = handle.state.read().await;
-        out.push(SystemUnit {
-            name: name.clone(),
-            dir: PathBuf::from("systems").join(name),
-            routes: state.routes.clone(),
-            api_routes: state.api_routes.clone(),
-            commands: state.commands.clone(),
-            assets: state.assets.clone(),
-        });
-    }
-    out
 }

@@ -238,7 +238,9 @@ pub async fn respond_api(
             respond_rendered(system, core, &view, &rows, &params, owner.as_deref()).await?;
         }
         Response::Deny { message } => {
-            core.reply(json!({ "content": message, "ephemeral": true }))
+            let mut reply = json!({ "content": message, "ephemeral": true });
+            ensure_safe_allowed_mentions(&mut reply);
+            core.reply(reply)
                 .await
                 .map_err(|error| Error::outbound(system.name.clone(), "deny reply", error))?;
         }

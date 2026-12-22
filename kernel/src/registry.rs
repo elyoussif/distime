@@ -108,7 +108,9 @@ impl SystemHandle {
             rxs.push(rx);
         }
         let handle = Self {
-            lanes: txs.try_into().expect("four lanes"),
+            lanes: txs
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("exactly four lane handles were created")),
             state: Arc::new(RwLock::new(state)),
             intents: Arc::new(AtomicU64::new(0)),
         };
