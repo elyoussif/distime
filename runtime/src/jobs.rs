@@ -12,7 +12,7 @@ fn retry_delay(attempt: u64) -> u64 {
     5_u64.saturating_mul(1_u64 << exponent).min(3_600)
 }
 
-async fn record_job_failure(
+pub(crate) async fn record_job_failure(
     system: &crate::system::System,
     job: &str,
     id: &str,
@@ -21,7 +21,7 @@ async fn record_job_failure(
     let mut response = system
         .services
         .database
-        .query("SELECT state, attempts FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
+        .query("SELECT state, attempts, available_at FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
         .bind(("id", id.to_owned()))
         .await
         .map_err(|error| format!("could not read scheduled attempt count: {error}"))?;
@@ -35,6 +35,16 @@ async fn record_job_failure(
     if matches!(state, Some("done" | "dead")) {
         // A commit may have succeeded even if its acknowledgement was lost.
         // Never turn a terminal record back into a retry.
+        return Ok(());
+    }
+    if let Some(available_at) = row
+        .get("available_at")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        && available_at > chrono::Utc::now()
+    {
+        // Another failure handler already persisted this retry deadline.
+        // Avoid counting the same timed-out work twice.
         return Ok(());
     }
     let previous = row
