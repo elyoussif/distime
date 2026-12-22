@@ -13,31 +13,35 @@ pub async fn handle_job(
     instance: Option<&str>,
 ) -> diagnostics::Result<()> {
     let result = run_job(system, job_name, raw_params).await;
-    if result.is_ok()
-        && let Some(id) = instance
-    {
-        match system
-            .services
-            .database
-            .query("DELETE FROM scheduled WHERE id = type::record('scheduled', $id)")
-            .bind(("id", id.to_string()))
-            .await
-            .and_then(|response| response.check())
-        {
-            Ok(_) => {
-                let _ = system
-                    .services
-                    .scheduler
-                    .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_string() })
-                    .await;
+    if let Some(id) = instance {
+        if result.is_ok() {
+            match system
+                .services
+                .database
+                .query(
+                    "UPDATE type::record('scheduled', $id) SET state = 'done', completed_at = time::now()",
+                )
+                .bind(("id", id.to_string()))
+                .await
+                .and_then(|response| response.check())
+            {
+                Ok(_) => {}
+                Err(error) => tracing::error!(
+                    system = %system.name,
+                    job = %job_name,
+                    error = %error,
+                    "failed to mark scheduled instance complete; it may run again after restart"
+                ),
             }
-            Err(error) => tracing::error!(
-                system = %system.name,
-                job = %job_name,
-                error = %error,
-                "failed to retire scheduled instance; it may fire again after restart"
-            ),
         }
+
+        // Release the scheduler's in-flight dedupe entry. On failure the
+        // durable row remains non-done and the reconciler can re-arm it.
+        let _ = system
+            .services
+            .scheduler
+            .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_string() })
+            .await;
     }
     result
 }
