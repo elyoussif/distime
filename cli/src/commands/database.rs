@@ -171,7 +171,10 @@ async fn status(json_output: bool) -> Result<()> {
     }
 
     if json_output {
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -180,14 +183,28 @@ async fn status(json_output: bool) -> Result<()> {
         ("path", &path),
         ("namespace", "distime"),
         ("application", "app"),
-        ("database", if initialized { "present" } else { "not created" }),
+        (
+            "database",
+            if initialized {
+                "present"
+            } else {
+                "not created"
+            },
+        ),
         (
             "tables",
-            &schema.as_ref().map_or(0, |schema| schema.tables.len()).to_string(),
+            &schema
+                .as_ref()
+                .map_or(0, |schema| schema.tables.len())
+                .to_string(),
         ),
         (
             "pending migrations",
-            &migrations.iter().filter(|migration| migration.state == "pending").count().to_string(),
+            &migrations
+                .iter()
+                .filter(|migration| migration.state == "pending")
+                .count()
+                .to_string(),
         ),
     ]);
     if !initialized {
@@ -212,7 +229,9 @@ async fn status(json_output: bool) -> Result<()> {
         ui::table(&rows);
     }
     if !initialized {
-        ui::note("Run distime database migrate to review the plan, then distime database migrate --apply --yes to apply it.");
+        ui::note(
+            "Run distime database migrate to review the plan, then distime database migrate --apply --yes to apply it.",
+        );
     }
     Ok(())
 }
@@ -321,12 +340,18 @@ fn migration_file_names() -> Result<Vec<String>> {
             .map_err(|error| Error::internal(format!("could not read migration entry: {error}")))?
             .path();
         if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
-            let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| {
-                Error::project(
-                    format!("migration filename in '{}' is not valid UTF-8", directory.display()),
-                    "rename the migration file using a UTF-8 filename",
-                )
-            })?;
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| {
+                    Error::project(
+                        format!(
+                            "migration filename in '{}' is not valid UTF-8",
+                            directory.display()
+                        ),
+                        "rename the migration file using a UTF-8 filename",
+                    )
+                })?;
             files.push(name.to_owned());
         }
     }
@@ -377,7 +402,10 @@ async fn migrations(json_output: bool) -> Result<()> {
         "migrations": migrations,
     });
     if json_output {
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -408,12 +436,7 @@ async fn migrations(json_output: bool) -> Result<()> {
     Ok(())
 }
 
-fn render_migration_report(
-    path: &str,
-    mode: &str,
-    application: &Value,
-    json_output: bool,
-) {
+fn render_migration_report(path: &str, mode: &str, application: &Value, json_output: bool) {
     let migrations = application["migrations"]
         .as_array()
         .cloned()
@@ -472,14 +495,21 @@ fn render_migration_report(
 
     match mode {
         "noop" => ui::ok("no migration files need applying; the database store was left unchanged"),
-        "applied" => ui::ok(&format!("migration pass finished · {} file(s) verified", rows.len() - 1)),
+        "applied" => ui::ok(&format!(
+            "migration pass finished · {} file(s) verified",
+            rows.len() - 1
+        )),
         _ if drifted > 0 => {
-            ui::warn(&format!("{drifted} applied versioned migration(s) have changed on disk"));
+            ui::warn(&format!(
+                "{drifted} applied versioned migration(s) have changed on disk"
+            ));
             ui::note("Do not edit an applied versioned migration. Add a new migration instead.");
         }
         _ if pending == 0 => ui::ok("all local migrations are current"),
         _ => {
-            ui::note(&format!("{pending} migration file(s) need applying or re-applying"));
+            ui::note(&format!(
+                "{pending} migration file(s) need applying or re-applying"
+            ));
             ui::note("Review the plan, then run distime database migrate --apply --yes.");
         }
     }
@@ -519,7 +549,10 @@ async fn migrate(apply: bool, json_output: bool) -> Result<()> {
             })?;
         }
         return Err(Error::project(
-            format!("refusing to apply migrations because versioned files have drifted: {}", drifted.join(", ")),
+            format!(
+                "refusing to apply migrations because versioned files have drifted: {}",
+                drifted.join(", ")
+            ),
             "never edit an applied versioned migration; add a new versioned file, or update a repeatable R__ migration",
         ));
     }
@@ -543,7 +576,10 @@ async fn migrate(apply: bool, json_output: bool) -> Result<()> {
             {
                 fs::create_dir_all(parent).map_err(|error| {
                     Error::project(
-                        format!("could not create database parent '{}': {error}", parent.display()),
+                        format!(
+                            "could not create database parent '{}': {error}",
+                            parent.display()
+                        ),
                         "choose a writable database path with distime set database",
                     )
                 })?;
@@ -561,12 +597,13 @@ async fn migrate(apply: bool, json_output: bool) -> Result<()> {
         )));
     }
 
-    let refreshed_result =
-        database::inspect_migrations(&database, Path::new("."), "app").await;
+    let refreshed_result = database::inspect_migrations(&database, Path::new("."), "app").await;
     let shutdown_result = database.shutdown().await;
     let refreshed = refreshed_result.map_err(Error::internal)?;
     shutdown_result.map_err(|error| {
-        Error::internal(format!("could not close database cleanly after migration: {error}"))
+        Error::internal(format!(
+            "could not close database cleanly after migration: {error}"
+        ))
     })?;
 
     let unresolved: Vec<&str> = refreshed
@@ -596,20 +633,27 @@ async fn schema(json_output: bool) -> Result<()> {
     let schema = database::schema::introspect(&database)
         .await
         .map_err(Error::internal)?;
-    database.shutdown().await.map_err(|error| {
-        Error::internal(format!("could not close database cleanly: {error}"))
-    })?;
+    database
+        .shutdown()
+        .await
+        .map_err(|error| Error::internal(format!("could not close database cleanly: {error}")))?;
 
-    let tables: Vec<Value> = schema.tables.iter().map(|table| json!({
-        "name": table.name,
-        "fields": table.fields.iter().map(|field| json!({
-            "name": field.name,
-            "type": field.kind,
-            "default": field.default,
-            "readonly": field.readonly,
-        })).collect::<Vec<_>>(),
-        "indexes": table.indexes,
-    })).collect();
+    let tables: Vec<Value> = schema
+        .tables
+        .iter()
+        .map(|table| {
+            json!({
+                "name": table.name,
+                "fields": table.fields.iter().map(|field| json!({
+                    "name": field.name,
+                    "type": field.kind,
+                    "default": field.default,
+                    "readonly": field.readonly,
+                })).collect::<Vec<_>>(),
+                "indexes": table.indexes,
+            })
+        })
+        .collect();
     if json_output {
         println!(
             "{}",
@@ -672,7 +716,10 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     let (database, source_path, _runtime_lock) = connect_existing().await?;
     if path_entry_exists(directory) {
         return Err(Error::project(
-            format!("backup destination '{}' already exists", directory.display()),
+            format!(
+                "backup destination '{}' already exists",
+                directory.display()
+            ),
             "choose a new directory so an existing backup is never overwritten",
         ));
     }
@@ -685,7 +732,10 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     })?;
     let destination_absolute = resolved_path(directory).map_err(|error| {
         Error::project(
-            format!("could not resolve backup destination '{}': {error}", directory.display()),
+            format!(
+                "could not resolve backup destination '{}': {error}",
+                directory.display()
+            ),
             "choose a destination beneath a directory that exists and is writable",
         )
     })?;
@@ -700,7 +750,10 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     let created_absolute = fs::canonicalize(directory).map_err(|error| {
         let _ = fs::remove_dir_all(directory);
         Error::project(
-            format!("could not resolve newly created backup directory '{}': {error}", directory.display()),
+            format!(
+                "could not resolve newly created backup directory '{}': {error}",
+                directory.display()
+            ),
             "choose a local writable destination path",
         )
     })?;
@@ -715,7 +768,9 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     let file = "application.surql".to_owned();
     if let Err(error) = database.export(&directory.join(&file)).await {
         let _ = fs::remove_dir_all(directory);
-        return Err(Error::internal(format!("failed to export application database: {error}")));
+        return Err(Error::internal(format!(
+            "failed to export application database: {error}"
+        )));
     }
 
     let manifest = BackupManifest {
@@ -729,7 +784,9 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     };
     database.shutdown().await.map_err(|error| {
         let _ = fs::remove_dir_all(directory);
-        Error::internal(format!("could not close database cleanly after backup: {error}"))
+        Error::internal(format!(
+            "could not close database cleanly after backup: {error}"
+        ))
     })?;
 
     let body = serde_json::to_vec_pretty(&manifest).map_err(|error| {
@@ -738,7 +795,9 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     })?;
     if let Err(error) = fs::write(directory.join("backup.json"), body) {
         let _ = fs::remove_dir_all(directory);
-        return Err(Error::internal(format!("could not write backup manifest: {error}")));
+        return Err(Error::internal(format!(
+            "could not write backup manifest: {error}"
+        )));
     }
 
     if json_output {
@@ -815,7 +874,10 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     let manifest_path = directory.join("backup.json");
     let source = fs::read_to_string(&manifest_path).map_err(|error| {
         Error::project(
-            format!("could not read backup manifest '{}': {error}", manifest_path.display()),
+            format!(
+                "could not read backup manifest '{}': {error}",
+                manifest_path.display()
+            ),
             "choose a Distime backup directory containing backup.json",
         )
     })?;
@@ -853,13 +915,19 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     let configured = PathBuf::from(database_path()?);
     let restore_absolute = resolved_path(into).map_err(|error| {
         Error::project(
-            format!("could not resolve restore destination '{}': {error}", into.display()),
+            format!(
+                "could not resolve restore destination '{}': {error}",
+                into.display()
+            ),
             "choose a destination beneath a directory that exists and is writable",
         )
     })?;
     let configured_absolute = resolved_path(&configured).map_err(|error| {
         Error::project(
-            format!("could not resolve configured database path '{}': {error}", configured.display()),
+            format!(
+                "could not resolve configured database path '{}': {error}",
+                configured.display()
+            ),
             "check the configured database path before restoring",
         )
     })?;
@@ -872,7 +940,10 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
 
     let backup_absolute = fs::canonicalize(directory).map_err(|error| {
         Error::project(
-            format!("could not resolve backup directory '{}': {error}", directory.display()),
+            format!(
+                "could not resolve backup directory '{}': {error}",
+                directory.display()
+            ),
             "choose a readable backup directory",
         )
     })?;
@@ -898,7 +969,10 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     }
     let resolved_dump = fs::canonicalize(&dump).map_err(|error| {
         Error::project(
-            format!("could not resolve backup file '{}': {error}", dump.display()),
+            format!(
+                "could not resolve backup file '{}': {error}",
+                dump.display()
+            ),
             "check that the application dump is readable",
         )
     })?;
@@ -912,7 +986,10 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     create_new_directory(into, "restore")?;
     let created_absolute = fs::canonicalize(into).map_err(|error| {
         Error::project(
-            format!("could not resolve newly created restore destination '{}': {error}", into.display()),
+            format!(
+                "could not resolve newly created restore destination '{}': {error}",
+                into.display()
+            ),
             "choose a local writable destination path",
         )
     })?;
@@ -941,7 +1018,9 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
         )));
     }
     database.shutdown().await.map_err(|error| {
-        Error::internal(format!("could not close restored database cleanly: {error}"))
+        Error::internal(format!(
+            "could not close restored database cleanly: {error}"
+        ))
     })?;
 
     if json_output {
@@ -958,8 +1037,14 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     } else {
         ui::ok("restored the application database into a new store");
         ui::note(&format!("destination: {}", into.display()));
-        ui::note(&format!("current database remains unchanged: {}", configured.display()));
-        ui::note(&format!("switch after inspection: distime set database {}", into.display()));
+        ui::note(&format!(
+            "current database remains unchanged: {}",
+            configured.display()
+        ));
+        ui::note(&format!(
+            "switch after inspection: distime set database {}",
+            into.display()
+        ));
     }
     Ok(())
 }
