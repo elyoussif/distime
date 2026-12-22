@@ -370,7 +370,7 @@ fn record_id(row: &Value) -> Result<String, String> {
 async fn claim_next(db: &database::Connection, worker: &str) -> Result<Option<Value>, String> {
     let mut response = db
         .query(
-            "SELECT * FROM distime_outbox              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              ORDER BY created_at LIMIT 1",
+            "SELECT * FROM distime_outbox              WHERE ((state IN ['pending', 'retry_wait'] AND (available_at IS NONE OR available_at <= time::now()))                  OR (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now())))              ORDER BY created_at LIMIT 1",
         )
         .await
         .map_err(|error| format!("could not read outbox: {error}"))?;
@@ -384,7 +384,7 @@ async fn claim_next(db: &database::Connection, worker: &str) -> Result<Option<Va
 
     let mut response = db
         .query(
-            "UPDATE type::record('distime_outbox', $id)              SET state = 'running', attempts += 1, locked_by = $worker,                  lease_until = time::now() + 180s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              RETURN AFTER",
+            "UPDATE type::record('distime_outbox', $id)              SET state = 'running', attempts += 1, locked_by = $worker,                  lease_until = time::now() + 180s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait'] AND (available_at IS NONE OR available_at <= time::now()))                  OR (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now())))              RETURN AFTER",
         )
         .bind(("id", id))
         .bind(("worker", worker.to_owned()))
