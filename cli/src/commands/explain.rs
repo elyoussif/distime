@@ -40,7 +40,7 @@ Use `--json` for a machine-readable snapshot. Use `--watch` to refresh every two
         args: "[list] [--json]",
         group: "operate",
         summary: "list jobs registered with the live scheduler",
-        detail: r##"Reads the scheduler's in-memory registrations from the runtime management snapshot. Each row identifies the owning system, job name, whether it is recurring or one-shot, and the number of seconds until it is due.
+        detail: r##"Reads the scheduler's in-memory registrations from the runtime management snapshot. Each row identifies the owning system, job name, whether it is recurring or one-shot, and the number of seconds until it is due. The management snapshot includes at most 500 sorted job summaries and reports the total count plus a truncation flag, keeping status responses bounded even when many one-shot jobs are registered.
 
 The command requires a live management snapshot. It does not open the database, execute jobs, expose one-shot parameters, or show completed-job history. A stale snapshot is labelled as such because the list may reflect the last published scheduler state rather than the current one."##,
         examples: &["distime jobs list", "distime jobs list --json"],
