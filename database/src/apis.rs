@@ -89,7 +89,11 @@ fn collect_api_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         }
     };
     let mut paths = entries
-        .map(|entry| entry.map(|entry| entry.path()).map_err(|error| error.to_string()))
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| error.to_string())
+        })
         .collect::<Result<Vec<_>, _>>()?;
     paths.sort();
     for path in paths {
@@ -129,8 +133,9 @@ pub async fn apply_project_sources(db: &Connection, systems_dir: &Path) -> Resul
         let mut files = Vec::new();
         collect_api_files(&api_dir, &mut files)?;
         for file in files {
-            let source = fs::read_to_string(&file)
-                .map_err(|error| format!("could not read API source '{}': {error}", file.display()))?;
+            let source = fs::read_to_string(&file).map_err(|error| {
+                format!("could not read API source '{}': {error}", file.display())
+            })?;
             let definitions = crate::surql_scan::api_definitions(&source);
             if definitions.is_empty() {
                 return Err(format!(
@@ -158,7 +163,9 @@ pub async fn apply_project_sources(db: &Connection, systems_dir: &Path) -> Resul
 
             db.query(&source)
                 .await
-                .map_err(|error| format!("API source '{}' transport failed: {error}", file.display()))?
+                .map_err(|error| {
+                    format!("API source '{}' transport failed: {error}", file.display())
+                })?
                 .check()
                 .map_err(|error| format!("API source '{}' failed: {error}", file.display()))?;
         }
@@ -194,21 +201,27 @@ mod api_ref_tests {
 
     #[test]
     fn post_and_any_methods_are_case_insensitive() {
-        assert!(ApiRef {
-            methods: vec!["POST".into()],
-            ..Default::default()
-        }
-        .accepts_post());
-        assert!(ApiRef {
-            methods: vec!["ANY".into()],
-            ..Default::default()
-        }
-        .accepts_post());
-        assert!(!ApiRef {
-            methods: vec!["GET".into()],
-            ..Default::default()
-        }
-        .accepts_post());
+        assert!(
+            ApiRef {
+                methods: vec!["POST".into()],
+                ..Default::default()
+            }
+            .accepts_post()
+        );
+        assert!(
+            ApiRef {
+                methods: vec!["ANY".into()],
+                ..Default::default()
+            }
+            .accepts_post()
+        );
+        assert!(
+            !ApiRef {
+                methods: vec!["GET".into()],
+                ..Default::default()
+            }
+            .accepts_post()
+        );
     }
 
     #[test]
@@ -341,7 +354,11 @@ mod invoke_tests {
             .await
             .expect("transaction should commit");
 
-        let transaction = db.clone().begin().await.expect("second transaction should begin");
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("second transaction should begin");
         let rejected = invoke(&transaction, "/test/rollback", json!({"attempt": 1}))
             .await
             .expect("non-2xx API response should remain an ordinary reply");
