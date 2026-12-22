@@ -201,6 +201,7 @@ impl RateLimiter {
 /// and webhook (id + token) identify a bucket on their own; every other
 /// numeric segment is a resource inside it.
 fn bucket_key(method: Method, path: &str) -> String {
+    let path = path.split('?').next().unwrap_or(path);
     let segs: Vec<&str> = path.split('/').collect();
     let major: &[usize] = match segs.as_slice() {
         ["", "channels", ..] | ["", "guilds", ..] => &[2],
@@ -379,5 +380,22 @@ impl DiscordClient {
             });
         }
         unreachable!("the loop returns on its second attempt")
+    }
+}
+
+
+#[cfg(test)]
+mod bucket_key_tests {
+    use super::{Method, bucket_key};
+
+    #[test]
+    fn audit_reason_query_does_not_change_the_rate_limit_bucket() {
+        assert_eq!(
+            bucket_key(Method::Delete, "/guilds/12345678901234567/members/23456789012345678"),
+            bucket_key(
+                Method::Delete,
+                "/guilds/12345678901234567/members/23456789012345678?reason=moderation"
+            )
+        );
     }
 }
