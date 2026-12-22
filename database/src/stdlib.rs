@@ -27,13 +27,18 @@ pub fn reserved_api(path: &str) -> bool {
 }
 
 async fn installed(db: &Connection) -> Result<String, String> {
-    let mut r = db
-        .query("SELECT version FROM distime_meta:std")
-        .await
-        .map_err(|e| e.to_string())?;
-    let v: Vec<serde_json::Value> = r.take(0).map_err(|e| e.to_string())?;
-    Ok(v.first()
-        .and_then(|r| r["version"].as_str())
+    // The first boot has no distime_meta record (and may not yet have the
+    // schemaless table). Treat that as "not installed"; bootstrap's write
+    // transaction will report any real database availability/schema failure.
+    let Ok(mut response) = db.query("SELECT version FROM distime_meta:std").await else {
+        return Ok(String::new());
+    };
+    let Ok(rows) = response.take::<Vec<serde_json::Value>>(0) else {
+        return Ok(String::new());
+    };
+    Ok(rows
+        .first()
+        .and_then(|row| row["version"].as_str())
         .unwrap_or("")
         .to_owned())
 }
