@@ -1,8 +1,8 @@
 //! `distime search` — one needle, every surface distime knows about.
 //!
 //! Four domains: the manual, the language, the command table, and the
-//! operator's own project. Project search walks `systems/` only, so the
-//! credentials in `.distime/` are structurally out of reach.
+//! operator's own project. It walks only application source folders, keeping
+//! credentials, caches, and build output structurally out of reach.
 
 use std::{
     fs,
@@ -278,7 +278,9 @@ fn explain_hits(n: &str) -> Vec<Hit> {
 
 fn project_hits(n: &str) -> Vec<Hit> {
     let mut files = Vec::new();
-    walk(Path::new("systems"), &mut files);
+    for directory in ["commands", "views", "api", "migrations"] {
+        walk(Path::new(directory), &mut files);
+    }
     let mut out = Vec::new();
     for path in files {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");

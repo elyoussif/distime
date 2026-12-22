@@ -168,16 +168,16 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let items = match &kind {
-            DocKind::Migration { system } => {
+            DocKind::Surql => {
                 let text = self.buffer(uri);
                 let offset = position_to_offset(&text, params.text_document_position.position);
                 let chain = surql::chain_before(&text, offset);
                 let statement = surql::statement_before(&text, offset);
-                let schema = self.schema_for(system).await;
+                let schema = self.schema_for().await;
                 match surql::function_at(&text, offset) {
                     Some(f) if f.public => surql::param_completions(&chain, &f),
                     Some(f) => {
-                        let kinds = self.kinds_for(system, &f.name);
+                        let kinds = self.kinds_for(&f.name);
                         surql::completions(&chain, &statement, schema.as_deref(), &kinds)
                     }
                     None => surql::completions(&chain, &statement, schema.as_deref(), &[]),
@@ -191,7 +191,7 @@ impl LanguageServer for Backend {
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
         let pos = params.text_document_position_params;
         let uri = &pos.text_document.uri;
-        let Some(DocKind::Migration { system }) = classify_uri(uri) else {
+        let Some(DocKind::Surql) = classify_uri(uri) else {
             return Ok(None);
         };
         let text = self.buffer(uri);
@@ -201,14 +201,14 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let statement = surql::statement_before(&text, offset);
-        let schema = self.schema_for(&system).await;
+        let schema = self.schema_for().await;
         let scope = surql::function_at(&text, offset);
 
         let markdown = match &scope {
             Some(f) if f.public => surql::hover_param(&chain, f)
                 .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), &[])),
             Some(f) => {
-                let kinds = self.kinds_for(&system, &f.name);
+                let kinds = self.kinds_for(&f.name);
                 surql::hover(&chain, &statement, schema.as_deref(), &kinds)
             }
             None => surql::hover(&chain, &statement, schema.as_deref(), &[]),
@@ -224,8 +224,8 @@ impl LanguageServer for Backend {
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
         self.kinds.clear();
-        if let Some(DocKind::Migration { system }) = classify_uri(&params.text_document.uri) {
-            self.schemas.remove(&system);
+        if matches!(classify_uri(&params.text_document.uri), Some(DocKind::Surql)) {
+            self.schemas.remove(manifest::project::APPLICATION_NAME);
         }
     }
 }
@@ -236,19 +236,19 @@ impl Backend {
             return;
         };
         let diagnostics = match &kind {
-            DocKind::Migration { system } => {
+            DocKind::Surql => {
                 let mut out = Vec::new();
                 for scope in surql::functions(src) {
                     if scope.public {
                         continue;
-                    } // endpoints have no $ctx
-                    let kinds = self.kinds_for(system, &scope.name);
+                    }
+                    let kinds = self.kinds_for(&scope.name);
                     let body = &src[scope.body_start..scope.body_end.min(src.len())];
-                    for (s, e, message) in surql::ctx_diagnostics(body, &kinds) {
+                    for (start, end, message) in surql::ctx_diagnostics(body, &kinds) {
                         out.push(Diagnostic {
                             range: Range::new(
-                                offset_to_position(src, scope.body_start + s),
-                                offset_to_position(src, scope.body_start + e),
+                                offset_to_position(src, scope.body_start + start),
+                                offset_to_position(src, scope.body_start + end),
                             ),
                             severity: Some(DiagnosticSeverity::WARNING),
                             source: Some("distime".to_string()),
@@ -269,24 +269,23 @@ impl Backend {
             .await;
     }
 
-    async fn schema_for(&self, system: &str) -> Option<Arc<Schema>> {
-        if let Some(hit) = self.schemas.get(system) {
+    async fn schema_for(&self) -> Option<Arc<Schema>> {
+        let application = manifest::project::APPLICATION_NAME;
+        if let Some(hit) = self.schemas.get(application) {
             return Some(hit.clone());
         }
-        let dir = Path::new("systems").join(system);
-        let schema = database::schema::for_system(&dir).await.ok()?;
-        let arc = Arc::new(schema);
-        self.schemas.insert(system.to_string(), arc.clone());
-        Some(arc)
+        let schema = database::schema::for_application(Path::new(".")).await.ok()?;
+        let schema = Arc::new(schema);
+        self.schemas.insert(application.to_owned(), schema.clone());
+        Some(schema)
     }
 
-    fn kinds_for(&self, system: &str, handler: &str) -> Vec<&'static str> {
-        let key = format!("{system}/{handler}");
-        if let Some(hit) = self.kinds.get(&key) {
+    fn kinds_for(&self, handler: &str) -> Vec<&'static str> {
+        if let Some(hit) = self.kinds.get(handler) {
             return hit.clone();
         }
-        let kinds = surql::kinds_for(system, handler);
-        self.kinds.insert(key, kinds.clone());
+        let kinds = surql::kinds_for(handler);
+        self.kinds.insert(handler.to_owned(), kinds.clone());
         kinds
     }
 
@@ -302,9 +301,7 @@ fn spec_completions(kind: &DocKind) -> Vec<CompletionItem> {
     let topics: &[&str] = match kind {
         DocKind::Command { .. } => &["command", "option"],
         DocKind::View { .. } => &["view", "component"],
-        DocKind::Events { .. } => &["event"],
-        DocKind::Jobs { .. } => &["job"],
-        DocKind::Migration { .. } => unreachable!(),
+        DocKind::Surql => unreachable!(),
     };
     let mut seen = std::collections::HashSet::new();
     let mut items = Vec::new();

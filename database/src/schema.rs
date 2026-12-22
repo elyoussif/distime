@@ -87,14 +87,11 @@ pub async fn introspect(db: &Connection) -> Result<Schema, String> {
     Ok(Schema { tables })
 }
 
-/// A system's schema, derived only from its migrations on a fresh Mem db.
-pub async fn for_system(system_dir: &Path) -> Result<Schema, String> {
+/// Build the application's schema from its migrations in an isolated database.
+pub async fn for_application(project_root: &Path) -> Result<Schema, String> {
     let db = crate::connect_memory().await.map_err(|e| e.to_string())?;
-    let scoped = crate::scoped(&db, "schema")
-        .await
-        .map_err(|e| e.to_string())?;
-    crate::apply_schema(&scoped, system_dir, "schema").await?;
-    introspect(&scoped).await
+    crate::apply_schema(&db, project_root, manifest::project::APPLICATION_NAME).await?;
+    introspect(&db).await
 }
 
 fn table_from(name: &str, detail: &Value) -> Table {

@@ -1,78 +1,33 @@
 use diagnostics::Error;
 use manifest::{
     commands::transform_command,
-    parsers::{parse_event, parse_job, parse_steps},
     views::transform_view,
 };
-use serde_json::{Map, Value};
+use std::path::Path;
 use tower_lsp_server::ls_types::*;
 
 use crate::lsp::{classify::DocKind, offset_to_position};
 
 pub fn validate_source(kind: &DocKind, src: &str) -> diagnostics::Result<()> {
     match kind {
-        DocKind::Command { system, name } => {
-            let file = format!("systems/{system}/commands/{name}.json");
-            transform_command(name, &file, src, system).map(|_| ())
+        DocKind::Command { name } => {
+            let file = format!("commands/{name}.json");
+            transform_command(
+                name,
+                &file,
+                src,
+                manifest::project::APPLICATION_NAME,
+            )
+            .map(|_| ())
         }
-        DocKind::View { system, name } => {
-            let file = format!("systems/{system}/views/{name}.json");
-            let dir = std::path::Path::new("systems").join(system);
-            let assets = manifest::build::scan_assets(&dir, system).unwrap_or_default();
-            transform_view(name, &file, src, system, &assets).map(|_| ())
+        DocKind::View { name } => {
+            let file = format!("views/{name}.json");
+            let application = manifest::project::APPLICATION_NAME;
+            let assets = manifest::build::scan_assets(Path::new("."), application)
+                .unwrap_or_default();
+            transform_view(name, &file, src, application, &assets).map(|_| ())
         }
-        DocKind::Events { system } => {
-            let file = format!("systems/{system}/events.json");
-
-            let events: Map<String, Value> = serde_json::from_str(src).map_err(|e| {
-                Error::manifest(&file, src)
-                    .at(&[])
-                    .message(format!("failed to read events.json for '{system}': {e}"))
-                    .label("parsing error")
-                    .build()
-            })?;
-
-            for (event_name, val) in events {
-                let steps = parse_steps(
-                    system,
-                    val.get("steps"),
-                    &file,
-                    src,
-                    std::slice::from_ref(&event_name),
-                )?;
-                parse_event(&event_name, steps, &file, src)?;
-            }
-            Ok(())
-        }
-        DocKind::Jobs { system } => {
-            let file = format!("systems/{system}/jobs.json");
-            let jobs: Map<String, Value> = serde_json::from_str(src).map_err(|e| {
-                Error::manifest(&file, src)
-                    .at(&[])
-                    .message(format!("failed to read jobs.json for '{system}': {e}"))
-                    .label("parsing error")
-                    .build()
-            })?;
-
-            for (job_name, val) in jobs {
-                let steps = parse_steps(
-                    system,
-                    val.get("steps"),
-                    &file,
-                    src,
-                    std::slice::from_ref(&job_name),
-                )?;
-                let obj = val.as_object().ok_or_else(|| {
-                    Error::manifest(&file, src)
-                        .at(&[&job_name])
-                        .message("job entry must be an object")
-                        .build()
-                })?;
-                parse_job(&job_name, steps, &file, src, obj)?;
-            }
-            Ok(())
-        }
-        DocKind::Migration { .. } => Ok(()),
+        DocKind::Surql => Ok(()),
     }
 }
 
@@ -103,7 +58,6 @@ pub fn error_to_diagnostic(error: &diagnostics::Error, src: &str) -> Diagnostic 
             }
         }
         _ => {
-            // Fallback for raw serde_json syntax errors
             let msg = error.to_string();
             let range = super::extract_serde_line_col(&msg)
                 .map(|(line, col)| {

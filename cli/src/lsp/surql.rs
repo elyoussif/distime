@@ -158,9 +158,12 @@ pub fn hover_param(chain: &str, f: &FnScope) -> Option<String> {
 
 /// Which pipeline kinds can invoke this handler. A handler reached by both a
 /// command and a job legitimately sees both shapes.
-pub fn kinds_for(system: &str, handler: &str) -> Vec<&'static str> {
-    let (units, _) = manifest::project::inspect(Path::new("systems"));
-    let Some(unit) = units.iter().find(|u| u.name == system) else {
+pub fn kinds_for(handler: &str) -> Vec<&'static str> {
+    let (units, _) = manifest::project::inspect(Path::new("."));
+    let Some(unit) = units
+        .iter()
+        .find(|unit| unit.name == manifest::project::APPLICATION_NAME)
+    else {
         return Vec::new();
     };
     let mut kinds = BTreeSet::new();
