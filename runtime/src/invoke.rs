@@ -163,16 +163,17 @@ mod tests {
         let db = database::connect_memory()
             .await
             .expect("in-memory database should start");
-        db.query("DEFINE TABLE scheduled SCHEMALESS")
+        database::stdlib::bootstrap(&db)
             .await
-            .expect("scheduled table should be defined")
-            .check()
-            .expect("scheduled table definition should succeed");
-        db.query("CREATE type::record('scheduled', 'job-one') SET state = 'pending'")
-            .await
-            .expect("test job row should be created")
-            .check()
-            .expect("test job row should exist");
+            .expect("Distime's standard schema should install");
+        db.query(
+            "CREATE type::record('distime_scheduled', 'job-one') \
+             SET system = 'test', job = 'run', at = time::now(), state = 'pending'",
+        )
+        .await
+        .expect("test job row should be created")
+        .check()
+        .expect("test job row should exist");
 
         let client = Arc::new(
             discord::http::DiscordClient::with_base(
