@@ -22,17 +22,19 @@ pub enum Domain {
     Guide,
     Spec,
     Cli,
+    Explain,
     Project,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 4] = [Domain::Guide, Domain::Spec, Domain::Cli, Domain::Project];
+    pub const ALL: [Domain; 5] = [Domain::Guide, Domain::Spec, Domain::Cli, Domain::Explain, Domain::Project];
 
     fn parse(s: &str) -> Option<Domain> {
         Some(match s {
             "guide" => Domain::Guide,
             "spec" => Domain::Spec,
             "cli" => Domain::Cli,
+            "explain" => Domain::Explain,
             "project" => Domain::Project,
             _ => return None,
         })
@@ -43,6 +45,7 @@ impl Domain {
             Domain::Guide => "guide",
             Domain::Spec => "spec",
             Domain::Cli => "cli",
+            Domain::Explain => "explain",
             Domain::Project => "project",
         }
     }
@@ -52,6 +55,7 @@ impl Domain {
             Domain::Guide => "the manual",
             Domain::Spec => "the language",
             Domain::Cli => "the commands",
+            Domain::Explain => "concepts and diagnostics",
             Domain::Project => "your project",
         }
     }
@@ -205,6 +209,37 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+
+fn explain_hits(n: &str) -> Vec<Hit> {
+    let mut out = Vec::new();
+    for topic in explain::library::TOPICS {
+        let heading = format!("{} {}", topic.namespace, topic.slug);
+        if topic.title.to_lowercase().contains(n) || topic.summary.to_lowercase().contains(n) {
+            out.push(hit(Domain::Explain, heading.clone(), "summary", 0, topic.summary));
+        }
+        for (i, line) in topic.body.lines().enumerate() {
+            if line.to_lowercase().contains(n) {
+                out.push(hit(Domain::Explain, heading.clone(), format!("L{}", i + 1), i + 1, line));
+            }
+        }
+    }
+    for diagnostic in explain::library::DIAGNOSTICS {
+        if diagnostic.code.to_lowercase().contains(n)
+            || diagnostic.title.to_lowercase().contains(n)
+            || diagnostic.summary.to_lowercase().contains(n)
+            || diagnostic.family.to_lowercase().contains(n)
+        {
+            out.push(hit(Domain::Explain, diagnostic.code, diagnostic.family, 0, diagnostic.summary));
+        }
+        for (i, line) in diagnostic.body.lines().enumerate() {
+            if line.to_lowercase().contains(n) {
+                out.push(hit(Domain::Explain, diagnostic.code, format!("L{}", i + 1), i + 1, line));
+            }
+        }
+    }
+    out
+}
+
 fn project_hits(n: &str) -> Vec<Hit> {
     let mut files = Vec::new();
     walk(Path::new("systems"), &mut files);
@@ -268,6 +303,7 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
             Domain::Guide => guide_hits(&needle),
             Domain::Spec => spec_hits(&needle),
             Domain::Cli => cli_hits(&needle),
+            Domain::Explain => explain_hits(&needle),
             Domain::Project => project_hits(&needle),
         };
         found.sort_by(|a, b| a.at.cmp(&b.at).then(a.line.cmp(&b.line)));

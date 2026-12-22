@@ -69,7 +69,8 @@ pub enum Command {
     },
     /// One command in depth
     Explain {
-        command: String,
+        /// A CLI command, concept, standard-library topic, or DTM diagnostic code
+        topic: Vec<String>,
         #[arg(long)]
         json: bool,
     },
@@ -244,7 +245,7 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Login => commands::login::run(None, None).await,
         Command::Set { key, value } => commands::set::run(&key, &value),
         Command::Colors { palette, json } => commands::colors::run(palette.as_deref(), json),
-        Command::Explain { command, json } => commands::explain::one(&command, json),
+        Command::Explain { topic, json } => commands::explain::one(&topic, json),
         Command::Spec { topic, json } => commands::spec::run(&topic, json),
         Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
         Command::Search { args, json } => commands::search::run(&args, json),

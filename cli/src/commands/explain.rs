@@ -6,6 +6,8 @@ use crate::components::ui;
 use anstyle::Style;
 use diagnostics::{Error, Result};
 
+pub mod library;
+
 pub struct Cmd {
     pub name: &'static str,
     pub args: &'static str,
@@ -165,15 +167,16 @@ This command is a reference and preview tool; it does not change the active them
         name: "explain",
         args: "<command>",
         group: "understand",
-        summary: "one command in depth",
-        detail: r##"Looks up one entry from Distime's command reference. Each page provides the command's purpose, usage, behavior, examples, and related commands or topics.
+        summary: "the knowledge library: concepts, stdlib topics, and diagnostic codes",
+        detail: r##"Looks up a CLI command, a Distime concept, a standard-library topic, or a stable DTM diagnostic code. Concept pages explain behavior and design; standard-library pages document signatures and edge cases; diagnostic pages explain why a failure occurred and how to fix it.
 
-The command catalog is shared with the bare `distime` overview and the CLI search index, so the displayed command names and summaries come from one source. Add `--json` to retrieve the structured documentation instead of terminal formatting."##,
+The code families are stable and versioned with Distime. Add --json to retrieve structured entries for editors and tooling."##,
 
         examples: &[
-            "distime explain run",
-            "distime explain set",
-            "distime explain spec --json",
+            "distime explain api",
+            "distime explain std pagination",
+            "distime explain DTM-1024",
+            "distime explain DTM-5012 --json",
         ],
         related: &["spec", "guide", "search"],
     },
@@ -401,21 +404,17 @@ pub fn surface() {
     ui::note(&format!("Distime {}", env!("CARGO_PKG_VERSION")));
 }
 
-/// Explain one command as a compact documentation page, not as a raw detail
-/// string. The same command table still drives the top-level command index
-/// and CLI search, keeping names and summaries in sync.
-pub fn one(name: &str, json: bool) -> Result<()> {
-    let Some(c) = COMMANDS.iter().find(|c| c.name == name) else {
-        let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
-        let hint = diagnostics::suggest(name, &names)
-            .map(|s| format!(" — did you mean '{s}'?"))
-            .unwrap_or_default();
-        return Err(Error::project(
-            format!("unknown command '{name}'{hint}"),
-            "run `distime` to browse commands, or `distime search cli <phrase>` to find one",
-        ));
-    };
+/// Resolve CLI commands, concepts, stdlib pages, and DTM diagnostics.
+pub fn one(args: &[String], json: bool) -> Result<()> {
+    if args.len() == 1
+        && let Some(command) = COMMANDS.iter().find(|entry| entry.name == args[0])
+    {
+        return command_page(command, json);
+    }
+    library::run(args, json)
+}
 
+fn command_page(c: &Cmd, json: bool) -> Result<()> {
     let usage = if c.args.is_empty() {
         vec![format!("distime {}", c.name)]
     } else {
@@ -423,6 +422,7 @@ pub fn one(name: &str, json: bool) -> Result<()> {
     };
     if json {
         let body = serde_json::json!({
+            "kind": "cli-command",
             "name": c.name,
             "group": c.group,
             "summary": c.summary,
@@ -431,53 +431,28 @@ pub fn one(name: &str, json: bool) -> Result<()> {
             "examples": c.examples,
             "related": c.related,
         });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&body).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
         return Ok(());
     }
-
     let title = if c.args.is_empty() {
         format!("distime {}", c.name)
     } else {
         format!("distime {} {}", c.name, c.args)
     };
     ui::header("command reference", &title, c.summary);
-
     ui::section("usage");
-    let usage = if c.args.is_empty() {
-        format!("distime {}", c.name)
-    } else {
-        format!("distime {} {}", c.name, c.args)
-    };
-    ui::code_block(&usage);
-
+    ui::code_block(&usage[0]);
     ui::section("behavior");
     crate::commands::guide::render::markdown(c.detail);
-
     if !c.examples.is_empty() {
         ui::section("examples");
-        for sample in c.examples {
-            ui::code_block(sample);
-        }
+        for sample in c.examples { ui::code_block(sample); }
     }
-
     if !c.related.is_empty() {
         ui::section("related commands and topics");
-        ui::prose(
-            &c.related
-                .iter()
-                .map(|v| format!("`distime {v}`"))
-                .collect::<Vec<_>>()
-                .join("  ·  "),
-        );
+        ui::prose(&c.related.iter().map(|v| format!("distime {v}")).collect::<Vec<_>>().join("  ·  "));
     }
-
     ui::blank();
-    ui::callout(
-        "info",
-        "Use `distime explain <command> --json` to consume this documentation from scripts and tooling.",
-    );
+    ui::callout("info", "Use distime explain <command> --json to consume this documentation from scripts and tooling.");
     Ok(())
 }
