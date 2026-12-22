@@ -229,9 +229,12 @@ fn declared_routes(
 
 /// Parse the only supported API shape: /<kind>/<route>.
 fn parse_path(path: &str) -> Option<(&str, &str, &str)> {
-    let path = path.trim_start_matches('/');
+    let path = path.strip_prefix('/')?;
+    if path.starts_with('/') {
+        return None;
+    }
     let (kind, route) = path.split_once('/')?;
-    if route.is_empty() || kind == "distime" {
+    if route.is_empty() || route.ends_with('/') || route.contains("//") {
         return None;
     }
     const KINDS: &[&str] = &[
@@ -814,6 +817,8 @@ mod api_path_tests {
             parse_path("/events/message_create"),
             Some(("app", "events", "message_create"))
         );
+        assert_eq!(parse_path("//jobs/daily-report"), None);
+        assert_eq!(parse_path("/jobs/daily-report/"), None);
     }
 
     #[test]

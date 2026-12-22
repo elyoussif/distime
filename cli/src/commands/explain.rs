@@ -243,10 +243,7 @@ The overview is a static project inspection, not a live runtime monitor; it does
 
 The human-readable report is designed to be useful when debugging or asking for help. Add `--json` for a redacted machine-readable summary; the bot token is represented only as a configured/not-configured state."##,
 
-        examples: &[
-            "distime overview",
-            "distime overview --json",
-        ],
+        examples: &["distime overview", "distime overview --json"],
         related: &["lint", "doctor", "graph", "disasm"],
     },
     Cmd {
@@ -260,11 +257,7 @@ Inspect command payloads to understand the Discord registration body, or inspect
 
 Use it when a declaration looks correct but you want to verify what Distime actually understood. Add `--json` for machine-readable output."##,
 
-        examples: &[
-            "distime disasm",
-            
-            "distime disasm commands/hello",
-        ],
+        examples: &["distime disasm", "distime disasm commands/hello"],
         related: &["overview", "trace", "lint"],
     },
     Cmd {

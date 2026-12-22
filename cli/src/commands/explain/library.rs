@@ -152,7 +152,7 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-2xxx · API and function resolution",
         title: "A route has no matching API handler",
         summary: "A Discord declaration or project API source resolved to a path without an executable API definition.",
-        body: "Distime derives conventional paths such as /commands/balance, /components/abc, /events/message_create, and /jobs/daily-report. Each executable route must have a matching DEFINE API OVERWRITE definition under the owning system's api directory. Create the matching .surql file, use the exact path, and declare FOR post plus PERMISSIONS NONE. Run distime lint again. Invalid or un-installable API source is reported separately as DTM-2025.",
+        body: "Distime derives conventional paths such as /commands/balance, /components/abc, /events/message_create, and /jobs/daily-report. Each executable route must have a matching DEFINE API OVERWRITE definition under its matching api/<kind>/ folder. Create the matching .surql file, use the exact path, and declare FOR post plus PERMISSIONS NONE. Run distime lint again. Invalid or un-installable API source is reported separately as DTM-2025.",
     },
     Diagnostic {
         code: "DTM-2025",

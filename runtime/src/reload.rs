@@ -27,7 +27,9 @@ pub async fn reload_system(
         .iter()
         .position(|unit| unit.name == name)
         .ok_or_else(|| {
-            Error::internal(format!("application '{name}' disappeared from project sources"))
+            Error::internal(format!(
+                "application '{name}' disappeared from project sources"
+            ))
         })?;
     let unit = units.swap_remove(index);
 
