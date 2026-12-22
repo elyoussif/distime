@@ -73,13 +73,33 @@ async fn run_inner(
     let outcome = decode(reply);
     match outcome.verdict {
         Verdict::Commit => {
-            if let Some(instance) = job_instance
-                && let Err(error) = complete_job_in_transaction(&tx, instance).await
-            {
-                let _ = tx.cancel().await;
-                return Err(Error::internal(format!(
-                    "could not atomically complete scheduled job '{instance}': {error}"
-                )));
+            if let Some(instance) = job_instance {
+                let completion = async {
+                    let mut response = tx
+                        .query(
+                            "UPDATE type::record('scheduled', $id) \
+                             SET state = 'done', completed_at = time::now() RETURN AFTER",
+                        )
+                        .bind(("id", instance.to_owned()))
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .check()
+                        .map_err(|error| error.to_string())?;
+                    let rows: Vec<Value> = response
+                        .take(0)
+                        .map_err(|error| error.to_string())?;
+                    if rows.is_empty() {
+                        return Err("the scheduled instance record does not exist".to_owned());
+                    }
+                    Ok::<(), String>(())
+                }
+                .await;
+                if let Err(error) = completion {
+                    let _ = tx.cancel().await;
+                    return Err(Error::internal(format!(
+                        "could not atomically complete scheduled job '{instance}': {error}"
+                    )));
+                }
             }
             tx.commit()
                 .await
@@ -98,27 +118,6 @@ async fn run_inner(
         }
     }
     Ok(outcome)
-}
-
-async fn complete_job_in_transaction(
-    tx: &surrealdb::method::Transaction<surrealdb::engine::local::Db>,
-    instance: &str,
-) -> std::result::Result<(), String> {
-    let mut response = tx
-        .query(
-            "UPDATE type::record('scheduled', $id) \
-             SET state = 'done', completed_at = time::now() RETURN AFTER",
-        )
-        .bind(("id", instance.to_owned()))
-        .await
-        .map_err(|error| error.to_string())?
-        .check()
-        .map_err(|error| error.to_string())?;
-    let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
-    if rows.is_empty() {
-        return Err("the scheduled instance record does not exist".into());
-    }
-    Ok(())
 }
 
 async fn complete_job_after_rollback(
@@ -156,20 +155,14 @@ async fn complete_job_after_rollback(
 mod tests {
     use super::run_job;
     use crate::Services;
-    use kernel::registry::Lane;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::sync::Arc;
-    use surrealdb::{Surreal, engine::local::Mem, opt::Config};
     use tokio::sync::mpsc;
 
     async fn services() -> (Services, String) {
-        let db = Surreal::new::<Mem>(Config::default())
+        let db = database::connect_memory()
             .await
             .expect("in-memory database should start");
-        db.use_ns("distime")
-            .use_db("distime")
-            .await
-            .expect("test namespace and database should be selected");
         db.query("DEFINE TABLE scheduled SCHEMALESS")
             .await
             .expect("scheduled table should be defined")
