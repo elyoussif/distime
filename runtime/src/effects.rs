@@ -93,7 +93,7 @@ fn checked_snowflake<'a>(value: &'a str, field: &str) -> Result<&'a str, Deliver
     Ok(value)
 }
 
-fn snowflake(payload: &Value, field: &str) -> Result<&str, DeliveryError> {
+fn snowflake<'a>(payload: &'a Value, field: &str) -> Result<&'a str, DeliveryError> {
     checked_snowflake(required_string(payload, field)?, field)
 }
 
