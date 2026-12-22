@@ -26,9 +26,21 @@ DEFINE API OVERWRITE "/guild/jobs/daily-report"
 
 Distime expects exactly five cron fields: minute, hour, day, month, and weekday. The scheduler interprets them in UTC. A recurring job's parameters must have defaults because no user is present to supply them when it fires.
 
-A job request includes ctx and params. Its ctx identifies the job and configured guild, but there is no initiating user or interaction token. Return a non-interaction response or enqueue durable effects.
+A job request contains ctx and params. Its ctx identifies the job and configured guild, but there is no initiating user or interaction token. Return a non-interaction response or enqueue durable effects.
 
-For a one-shot job template, define a separate job API without a cron field. A SurrealQL function can enqueue it:
+For a one-shot reminder, define a separate job API without a cron field. Declare its parameter contract in the JSON COMMENT:
+
+~~~surql
+DEFINE API OVERWRITE "/guild/jobs/reminder"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::none()
+    }
+    COMMENT '{"params": {"member_id": {"type": "string"}}}';
+~~~
+
+A SurrealQL function can enqueue a future run:
 
 ~~~surql
 LET $scheduled = fn::distime::schedule_in(
@@ -41,7 +53,7 @@ LET $scheduled = fn::distime::schedule_in(
 RETURN $scheduled;
 ~~~
 
-The reminder API must exist at /guild/jobs/reminder and declare its parameter contract if the supplied parameters require validation. The schedule call records an effect; it does not execute the job immediately.
+The job parameter schema is used when Distime binds the scheduled input. The scheduling function records an effect; it does not execute the job immediately.
 
 Inspect the live scheduler with:
 

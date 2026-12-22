@@ -1,16 +1,21 @@
 # fn::distime::page
 
-fn::distime::page($rows, $cursor, $size) returns an offset-pagination object for an array already loaded by the caller.
-
 ~~~surql
-LET $page = fn::distime::page($rows, $cursor, $size);
-RETURN $page;
+fn::distime::page($rows: array, $cursor: option<int>, $size: int) -> object
 ~~~
 
-The result contains rows (the current slice), cursor (the offset used), next (the next offset or NONE), prev (the previous offset or NONE), and total (the length of the supplied array).
+The helper slices an array already loaded by the caller. Its result contains rows, cursor, next, prev, and total.
 
-The helper uses an offset, not an opaque cursor token. Feed next or prev into the next call. It does not query the database, sort records, or choose a stable ordering for you; perform those operations before calling it.
+| Field | Meaning |
+|---|---|
+| rows | The slice for this page. |
+| cursor | The offset used for this page. |
+| next | The next offset, or NONE when there is no next page. |
+| prev | The previous offset, or NONE on the first page. |
+| total | The total number of supplied rows. |
 
-Use a non-negative offset and a positive page size. The current helper is intentionally small and does not enforce application-specific maximum page sizes, permissions, or stable ordering.
+It uses offset pagination, not an opaque cursor token. Feed next or prev into the next call. It does not query the database, sort records, or choose a stable ordering for you; do those operations before calling it.
 
-Related: distime explain render and distime explain std guards.
+The current helper does not enforce an application-specific maximum page size. Use a non-negative offset and a positive size, and bound the size in your own API contract.
+
+Related: distime explain std data and distime explain render.

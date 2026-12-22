@@ -169,7 +169,7 @@ This command is a reference and preview tool; it does not change the active them
     },
     Cmd {
         name: "explain",
-        args: "<command>",
+        args: "[topic...]",
         group: "understand",
         summary: "the knowledge library: concepts, stdlib topics, and diagnostic codes",
         detail: r##"Looks up a CLI command, a Distime concept, a standard-library topic, or a stable DTM diagnostic code. Concept pages explain behavior and design; standard-library pages document signatures and edge cases; diagnostic pages explain why a failure occurred and how to fix it.

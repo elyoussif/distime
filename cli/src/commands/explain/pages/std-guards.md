@@ -1,24 +1,26 @@
 # Guard and middleware helpers
 
-The standard library includes API middleware for common authorization and request-shaping rules. A guard either calls the next middleware/handler or returns a Distime denial envelope.
+The standard library includes API middleware for authorization and request shaping. A guard either calls the next middleware/handler or returns a Distime denial envelope.
 
 ## Permission and role checks
 
-- permissions_any(bits) allows a request when at least one requested permission bit is present.
-- permissions_all(bits) requires every requested bit.
-- permissions(bits) is a compatibility alias for permissions_any.
-- roles_any(ids) requires at least one matching role.
-- roles_all(ids) requires every listed role.
-- roles(ids) is a compatibility alias for roles_any.
+| Helper | Behavior |
+|---|---|
+| permissions_any($bits: string) | Requires at least one requested permission bit. |
+| permissions_all($bits: string) | Requires every requested permission bit. |
+| permissions($bits: string) | Compatibility alias for permissions_any. |
+| roles_any($ids: array<string>) | Requires at least one matching role. |
+| roles_all($ids: array<string>) | Requires every listed role. |
+| roles($ids: array<string>) | Compatibility alias for roles_any. |
 
-Permission bitfields are passed as strings because Discord serializes them that way. Do not confuse the any-bit and all-bits variants.
+Each API middleware function receives $req and $next before its configured arguments. Permission bitfields are passed as strings because Discord serializes them that way. Do not confuse the any-bit and all-bits variants.
 
 ## Ownership, cooldown, and one-time use
 
 owner_only() compares the actor in the request context with an explicit owner in ctx.params.owner or ctx.options.owner. It fails closed if either value is missing.
 
-cooldown(scope, window) supports user, channel, and guild scopes and stores expiry in the database. The requested scope must exist on the current route; for example, a DM interaction cannot use a guild-scoped cooldown.
+cooldown($scope: distime_cooldown_scope, $window: duration) supports user, channel, and guild scopes and stores expiry in the database. The selected subject must exist on the current request; a DM interaction cannot use a guild-scoped cooldown.
 
-once(key) uses a unique database index to reject a duplicate key. Its keys are permanent in the current implementation: there is no automatic expiry or cleanup. Choose keys that represent a one-time business operation, not a temporary rate limit.
+once($key: string) inserts a durable key protected by a unique index. Its keys are permanent in the current implementation: there is no automatic expiry or cleanup. A duplicate key fails the middleware and rolls back the handler's database writes.
 
-Middleware definitions belong on the executable API route. See distime explain api and distime explain DTM-3001.
+Middleware belongs on the executable API route. See distime explain api and distime explain std audit.

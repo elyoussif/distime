@@ -67,7 +67,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// One command in depth
+    /// Explain Distime concepts, standard-library topics, diagnostics, or CLI commands
     Explain {
         /// A CLI command, concept, standard-library topic, or DTM diagnostic code
         topic: Vec<String>,

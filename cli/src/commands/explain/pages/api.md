@@ -15,10 +15,10 @@ DEFINE API OVERWRITE "/guild/commands/balance"
     FOR post
     PERMISSIONS NONE
     THEN {
-        RETURN fn::distime::reply({
+        fn::distime::reply({
             content: "The guild ledger is open.",
             ephemeral: true
-        });
+        })
     };
 ~~~
 

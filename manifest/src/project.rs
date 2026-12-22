@@ -43,7 +43,10 @@ pub fn inspect(systems_dir: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
         Ok(entries) => entries,
         Err(error) => {
             errors.push(Error::project(
-                format!("failed to read systems/ at {}: {error}", systems_dir.display()),
+                format!(
+                    "failed to read systems/ at {}: {error}",
+                    systems_dir.display()
+                ),
                 "run Distime from the project root, or create systems/<name>/",
             ));
             return (units, errors);
