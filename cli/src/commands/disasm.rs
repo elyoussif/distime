@@ -7,25 +7,12 @@ use crate::components::ui;
 
 fn route_groups(unit: &project::SystemUnit) -> serde_json::Value {
     serde_json::json!({
-        "commands": unit.api_routes.commands.iter().map(|(name, route)| serde_json::json!({
-            "name": name, "api": route.api, "render": route.render,
-        })).collect::<Vec<_>>(),
-        "components": unit.api_routes.components.iter().map(|(id, route)| serde_json::json!({
-            "id": id, "api": route.api,
-        })).collect::<Vec<_>>(),
-        "modals": unit.api_routes.modals.iter().map(|(id, route)| serde_json::json!({
-            "id": id, "api": route.api,
-        })).collect::<Vec<_>>(),
-        "autocomplete": unit.api_routes.autocomplete.iter().map(|(name, api)| serde_json::json!({
-            "name": name, "api": api,
-        })).collect::<Vec<_>>(),
-        "events": unit.api_routes.events.iter().map(|route| serde_json::json!({
-            "name": route.name, "api": route.api, "ignore_bots": route.ignore_bots,
-        })).collect::<Vec<_>>(),
-        "jobs": unit.api_routes.jobs.values().map(|route| serde_json::json!({
-            "name": route.name, "api": route.api, "recurring": route.cron.is_some(),
-            "params": route.params.keys().collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
+        "commands": unit.api_routes.commands.iter().map(|(name, route)| serde_json::json!({"name": name, "api": route.api, "render": route.render})).collect::<Vec<_>>(),
+        "components": unit.api_routes.components.iter().map(|(id, route)| serde_json::json!({"id": id, "api": route.api})).collect::<Vec<_>>(),
+        "modals": unit.api_routes.modals.iter().map(|(id, route)| serde_json::json!({"id": id, "api": route.api})).collect::<Vec<_>>(),
+        "autocomplete": unit.api_routes.autocomplete.iter().map(|(name, api)| serde_json::json!({"name": name, "api": api})).collect::<Vec<_>>(),
+        "events": unit.api_routes.events.iter().map(|route| serde_json::json!({"name": route.name, "api": route.api, "ignore_bots": route.ignore_bots})).collect::<Vec<_>>(),
+        "jobs": unit.api_routes.jobs.values().map(|route| serde_json::json!({"name": route.name, "api": route.api, "recurring": route.cron.is_some(), "params": route.params.keys().collect::<Vec<_>>()})).collect::<Vec<_>>(),
     })
 }
 
@@ -43,12 +30,8 @@ pub async fn run(target: Option<&str>, json: bool) -> Result<()> {
         return Err(Error::batch(errors));
     }
     let Some(unit) = units.first() else {
-        return Err(Error::project(
-            "no application resources were found",
-            "create commands/, views/, api/, and migrations/ at the project root",
-        ));
+        return Err(Error::project("no application resources were found", "create commands/, views/, api/, and migrations/ at the project root"));
     };
-
     let routes = route_groups(unit);
     if let Some(target) = target {
         let route = target.trim_start_matches('/');
@@ -60,24 +43,14 @@ pub async fn run(target: Option<&str>, json: bool) -> Result<()> {
             "autocomplete" => "autocomplete",
             "events" | "event" => "events",
             "jobs" | "job" => "jobs",
-            _ => return Err(Error::project(
-                format!("unknown route kind '{kind}'"),
-                "use commands, components, modals, autocomplete, events, or jobs",
-            )),
+            _ => return Err(Error::project(format!("unknown route kind '{kind}'"), "use commands, components, modals, autocomplete, events, or jobs")),
         };
-        let entry = routes[section].as_array().and_then(|entries| entries.iter().find(|entry| {
-            entry["name"].as_str() == Some(name) || entry["id"].as_str() == Some(name)
-        }));
+        let entry = routes[section].as_array().and_then(|entries| entries.iter().find(|entry| entry["name"].as_str() == Some(name) || entry["id"].as_str() == Some(name)));
         let Some(entry) = entry else {
-            return Err(Error::project(
-                format!("no resolved API route '{kind}/{name}'"),
-                "run distime disasm to list all executable routes",
-            ));
+            return Err(Error::project(format!("no resolved API route '{kind}/{name}'"), "run distime disasm to list all executable routes"));
         };
         if json {
-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                "application": "app", "route": format!("{kind}/{name}"), "entry": entry,
-            })).unwrap_or_default());
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({"application":"app","route":format!("{kind}/{name}"),"entry":entry})).unwrap_or_default());
             return Ok(());
         }
         ui::rule(&format!("application · {kind}/{name}"));
@@ -96,11 +69,7 @@ pub async fn run(target: Option<&str>, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    ui::header(
-        "resolved application",
-        "distime disasm",
-        "The executable API routes resolved from the project root.",
-    );
+    ui::header("resolved application", "distime disasm", "The executable API routes resolved from the project root.");
     for kind in ["commands", "components", "modals", "autocomplete", "events", "jobs"] {
         let entries = routes[kind].as_array().cloned().unwrap_or_default();
         ui::section(kind);
@@ -115,9 +84,6 @@ pub async fn run(target: Option<&str>, json: bool) -> Result<()> {
         }
     }
     ui::section("runtime");
-    ui::fields(&[
-        ("intents", &format!("{:#x}", unit.api_routes.intents)),
-        ("assets", &unit.assets.len().to_string()),
-    ]);
+    ui::fields(&[("intents", &format!("{:#x}", unit.api_routes.intents)), ("assets", &unit.assets.len().to_string())]);
     Ok(())
 }
