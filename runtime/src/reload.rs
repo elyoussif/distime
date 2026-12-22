@@ -15,8 +15,8 @@ pub async fn reload_system(
         .cloned()
         .ok_or_else(|| Error::internal("system disappeared"))?;
 
-    let systems_root = std::path::Path::new("systems");
-    let (mut units, mut errors) = manifest::project::inspect(systems_root);
+    let project_root = std::path::Path::new(".");
+    let (mut units, mut errors) = manifest::project::inspect(project_root);
     errors.extend(manifest::project::check_collisions(&units));
     errors.extend(manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await);
     if !errors.is_empty() {
@@ -27,13 +27,13 @@ pub async fn reload_system(
         .iter()
         .position(|unit| unit.name == name)
         .ok_or_else(|| {
-            Error::internal(format!("system '{name}' disappeared from project sources"))
+            Error::internal(format!("application '{name}' disappeared from project sources"))
         })?;
     let unit = units.swap_remove(index);
 
     // Compilation succeeded without mutating production state. Apply the
     // same project-wide migration set and API sources that were just compiled.
-    database::apply_project_schema(&services.database, systems_root)
+    database::apply_project_schema(&services.database, project_root)
         .await
         .map_err(|error| {
             Error::migration(
@@ -41,7 +41,7 @@ pub async fn reload_system(
                 "Inspect the named migration. Applied versioned migrations are immutable; create a new version or update a repeatable R__ migration.",
             )
         })?;
-    database::apis::apply_project_sources(&services.database, systems_root)
+    database::apis::apply_project_sources(&services.database, project_root)
         .await
         .map_err(|error| {
             Error::api_source(
@@ -65,7 +65,7 @@ pub async fn reload_system(
     let old_state = handle.state.read().await.clone();
     if old_state.commands != unit.commands {
         tracing::warn!(
-            "system '{name}' changed its slash command definition -- restart distime to re-register it with Discord"
+            "application '{name}' changed its slash command definition -- restart distime to re-register it with Discord"
         );
     }
 
@@ -83,6 +83,6 @@ pub async fn reload_system(
         commands: unit.commands,
         assets: unit.assets,
     });
-    tracing::info!("system '{name}' hot-reloaded successfully");
+    tracing::info!("application '{name}' hot-reloaded successfully");
     Ok(())
 }

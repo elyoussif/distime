@@ -19,11 +19,11 @@ pub async fn run(json: bool) -> Result<()> {
     };
 
     // 1. project root
-    match std::fs::read_dir("systems") {
-        Ok(_) => push(Level::Ok, "systems/ is readable".into(), ""),
+    match std::fs::read_dir(".") {
+        Ok(_) => push(Level::Ok, "project root is readable".into(), ""),
         Err(e) => push(
             Level::Fail,
-            format!("cannot read systems/: {e}"),
+            format!("cannot read project root: {e}"),
             "run distime from the project root",
         ),
     }
@@ -107,13 +107,13 @@ pub async fn run(json: bool) -> Result<()> {
     }
 
     // 5. manifests
-    let (mut units, mut errors) = project::inspect(Path::new("systems"));
+    let (mut units, mut errors) = project::inspect(Path::new("."));
     errors.extend(project::resolve_apis(&mut units, Path::new(".")).await);
     errors.extend(project::check_collisions(&units));
     if errors.is_empty() {
         push(
             Level::Ok,
-            format!("{} system(s) parse clean", units.len()),
+            format!("{} application resource set(s) parse clean", units.len()),
             "",
         );
     } else {

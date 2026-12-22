@@ -3,7 +3,7 @@ use manifest::project;
 pub async fn run(json: bool) -> diagnostics::Result<()> {
     let mut units;
     let mut errors;
-    (units, errors) = project::inspect(std::path::Path::new("systems"));
+    (units, errors) = project::inspect(std::path::Path::new("."));
     errors.extend(project::resolve_apis(&mut units, std::path::Path::new(".")).await);
     errors.extend(project::check_collisions(&units));
 
@@ -21,7 +21,7 @@ pub async fn run(json: bool) -> diagnostics::Result<()> {
 
     if json {
         let body = serde_json::json!({
-            "systems": units.iter().map(|unit| &unit.name).collect::<Vec<_>>(),
+            "applications": units.len(),
             "api_routes": route_count,
             "errors": errors.iter().map(|error| error.to_string()).collect::<Vec<_>>(),
         });
@@ -31,7 +31,7 @@ pub async fn run(json: bool) -> diagnostics::Result<()> {
         );
     } else if errors.is_empty() {
         println!(
-            "lint passed: {} system(s), {} API route(s)",
+            "lint passed: {} application(s), {} API route(s)",
             units.len(),
             route_count
         );

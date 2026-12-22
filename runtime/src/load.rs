@@ -24,7 +24,7 @@ pub async fn load_systems(
     let mut receivers = Vec::new();
     let mut commands = Vec::new();
     let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
-    let systems_root = std::path::Path::new("systems");
+    let project_root = std::path::Path::new(".");
 
     // Install Distime's own native functions, types, and durable effect
     // tables before any project migration or API definition can reference them.
@@ -38,7 +38,7 @@ pub async fn load_systems(
 
     // Compile the entire project against an isolated database before touching
     // the live database. Lint, doctor, boot, and reload now share this path.
-    let (mut units, mut errors) = manifest::project::inspect(systems_root);
+    let (mut units, mut errors) = manifest::project::inspect(project_root);
     errors.extend(manifest::project::check_collisions(&units));
     errors.extend(manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await);
 
@@ -47,7 +47,7 @@ pub async fn load_systems(
     }
 
     // Only validated source is installed into the project's durable database.
-    database::apply_project_schema(&services.database, systems_root)
+    database::apply_project_schema(&services.database, project_root)
         .await
         .map_err(|error| {
             Error::migration(
@@ -55,7 +55,7 @@ pub async fn load_systems(
                 "Inspect the named migration. Applied versioned migrations are immutable; create a new version or update a repeatable R__ migration.",
             )
         })?;
-    database::apis::apply_project_sources(&services.database, systems_root)
+    database::apis::apply_project_sources(&services.database, project_root)
         .await
         .map_err(|error| {
             Error::api_source(
@@ -66,8 +66,8 @@ pub async fn load_systems(
 
     if units.is_empty() {
         return Err(Error::project(
-            "no systems loaded -- refusing to register an empty command list",
-            "create systems/<name>/ or run from the project root",
+            "no application routes loaded -- refusing to register an empty command list",
+            "create commands/, views/, or api/ routes at the project root",
         ));
     }
 
@@ -79,7 +79,7 @@ pub async fn load_systems(
     for unit in units {
         let (system, rxs) = build_system(&env, &unit).await?;
 
-        tracing::debug!("system '{}' is valid", &unit.name);
+        tracing::debug!("application '{}' is valid", &unit.name);
         commands.extend(unit.commands.clone());
 
         registry
@@ -110,7 +110,7 @@ pub async fn load_systems(
             .any(|e| e.name == "message_create" || e.name == "message_update");
         if listens && !config.message_content {
             tracing::debug!(
-                "system '{}' listens to message events but `MESSAGE_CONTENT` is off in .env -- $ctx.payload.content will be empty; set message_content = true and enable the intent in the developer portal",
+                "application '{}' listens to message events but `MESSAGE_CONTENT` is off in .env -- $ctx.payload.content will be empty; set message_content = true and enable the intent in the developer portal",
                 system.name
             );
         }
@@ -119,7 +119,7 @@ pub async fn load_systems(
     for (bit, name) in PRIVILEGED {
         if intents & bit != 0 {
             tracing::debug!(
-                "a system declares events that need the privileged '{name}' intent -- enable it in the developer portal or the gateway will close with 4014"
+                "the application declares events that need the privileged '{name}' intent -- enable it in the developer portal or the gateway will close with 4014"
             );
         }
     }
