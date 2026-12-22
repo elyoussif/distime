@@ -159,6 +159,23 @@ async fn run_job(
             job = %job_name,
             "scheduled job template no longer exists; dropping instance"
         );
+        if let Some(instance) = instance {
+            system
+                .services
+                .database
+                .query(
+                    "UPDATE type::record('scheduled', $id) SET state = 'done', completed_at = time::now()",
+                )
+                .bind(("id", instance.to_owned()))
+                .await
+                .map_err(|error| diagnostics::Error::internal(format!(
+                    "could not retire scheduled instance '{instance}' with a missing template: {error}"
+                )))?
+                .check()
+                .map_err(|error| diagnostics::Error::internal(format!(
+                    "could not retire scheduled instance '{instance}' with a missing template: {error}"
+                )))?;
+        }
         return Ok(());
     };
 
