@@ -316,7 +316,7 @@ Use `distime login` to configure a bot token and serving guild, then run doctor 
         summary: "run simulator cases",
         detail: r##"Runs the project's simulator cases without sending real Discord traffic. Each case gets a fresh harness with an in-memory database and a mock Discord client, so writes from one case do not leak into another.
 
-Expectations can inspect replies, outbound messages, scheduled instances, request paths, database tables, and expected load or runtime errors. Run the full suite or narrow it to a system, route kind, or individual route.
+Expectations can inspect replies, outbound messages, scheduled instances, request paths, database tables, and expected load or runtime errors. Run the full suite or narrow it to the application, route kind, or individual route.
 
 A successful, unfiltered suite writes a project fingerprint receipt. `distime run` checks that receipt and warns when it is missing or stale."##,
 

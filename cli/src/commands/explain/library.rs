@@ -159,7 +159,7 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-2xxx · API and function resolution",
         title: "API definitions could not be installed",
         summary: "A project API source contains an invalid definition or violates source installation rules.",
-        body: "Distime validates every API source before it is installed into the project's database. Check the SurrealQL syntax, DEFINE API OVERWRITE modifier, API path, and owning system namespace. Each API source must contain at least one DEFINE API statement, and each API path must belong to its directory's system. Run distime lint to validate against an isolated in-memory database before changing the live project.",
+        body: "Distime validates every API source before it is installed into the project's database. Check the SurrealQL syntax, DEFINE API OVERWRITE modifier, API path, and matching api/<kind>/ source folder. Each API source must contain at least one DEFINE API statement, and each API path must match its folder kind. Run distime lint to validate against an isolated in-memory database before changing the live project.",
     },
     Diagnostic {
         code: "DTM-3001",

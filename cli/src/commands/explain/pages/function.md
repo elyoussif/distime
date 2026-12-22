@@ -11,7 +11,7 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: string) -> int {
 
 The function name is namespaced. Its parameters, types, and return type form its contract. OVERWRITE is especially useful in repeatable migrations while developing a definition.
 
-A system's local functions are an implementation detail of that system. Published functions use the fn::pub:: namespace and can form explicit cross-system interfaces. Prefer a published function when another system needs a capability; do not make the caller reach into another system's tables.
+Local functions are implementation details of the application. Published functions use the fn::pub:: namespace and provide an explicit typed boundary between handlers. Prefer a published function when a handler needs a well-defined function contract; handlers share the same application database.
 
 Function signatures are authoritative. A caller must supply the required arguments and values accepted by their declared types. Optional arguments should be represented explicitly with SurrealDB option types.
 

@@ -46,7 +46,7 @@ pub async fn reload_system(
         .map_err(|error| {
             Error::api_source(
                 format!("API installation failed during reload: {error}"),
-                "Check DEFINE API syntax, OVERWRITE, and each API path's owning system namespace.",
+                "Check DEFINE API syntax, OVERWRITE, and that every API path matches its api/<kind>/ folder.",
             )
         })?;
 

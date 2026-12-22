@@ -213,8 +213,8 @@ mod api_job_meta_tests {
         let result = parse_job_meta(
             "refresh_prices",
             &meta,
-            std::path::Path::new("systems/economy/api/jobs/refresh_prices.surql"),
-            "DEFINE API \"/economy/jobs/refresh_prices\";",
+            std::path::Path::new("api/jobs/refresh_prices.surql"),
+            "DEFINE API \"/jobs/refresh_prices\";",
             (0, 1),
         );
         let (schedule, params) = result.expect("one-shot job metadata should parse");
@@ -234,8 +234,8 @@ mod api_job_meta_tests {
             parse_job_meta(
                 "refresh_prices",
                 &meta,
-                std::path::Path::new("systems/economy/api/jobs/refresh_prices.surql"),
-                "DEFINE API \"/economy/jobs/refresh_prices\";",
+                std::path::Path::new("api/jobs/refresh_prices.surql"),
+                "DEFINE API \"/jobs/refresh_prices\";",
                 (0, 1),
             )
             .is_err()

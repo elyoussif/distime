@@ -399,7 +399,7 @@ DEFINE API OVERWRITE "/jobs/reminder"
             Key {
                 name: "fn::pub::<name>",
                 kind: "endpoint",
-                summary: "published; typed arguments; target of a remote step; cannot be a local step",
+                summary: "published; typed arguments; invoked explicitly by local handlers; cannot be a local step",
             },
             Key {
                 name: "OVERWRITE",
