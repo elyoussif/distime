@@ -24,7 +24,7 @@ impl ApiRef {
     pub fn accepts_post(&self) -> bool {
         self.methods
             .iter()
-            .any(|m| m.eq_ignore_ascii_case("post") || m == "any")
+            .any(|method| method.eq_ignore_ascii_case("post") || method.eq_ignore_ascii_case("any"))
     }
 }
 
@@ -187,6 +187,41 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
     Ok(out)
 }
 
+#[cfg(test)]
+mod api_ref_tests {
+    use super::ApiRef;
+    use serde_json::json;
+
+    #[test]
+    fn post_and_any_methods_are_case_insensitive() {
+        assert!(ApiRef {
+            methods: vec!["POST".into()],
+            ..Default::default()
+        }
+        .accepts_post());
+        assert!(ApiRef {
+            methods: vec!["ANY".into()],
+            ..Default::default()
+        }
+        .accepts_post());
+        assert!(!ApiRef {
+            methods: vec!["GET".into()],
+            ..Default::default()
+        }
+        .accepts_post());
+    }
+
+    #[test]
+    fn structured_security_values_are_case_insensitive() {
+        let api = super::from_value(
+            "/economy/commands/buy",
+            &json!({ "permissions": "none", "security": "invoker" }),
+        );
+        assert!(api.permissions_none);
+        assert!(api.security_invoker);
+    }
+}
+
 fn from_value(path: &str, def: &Value) -> ApiRef {
     let mut api = ApiRef {
         path: path.to_owned(),
@@ -201,8 +236,14 @@ fn from_value(path: &str, def: &Value) -> ApiRef {
                 .map(str::to_owned)
                 .collect();
         }
-        api.permissions_none = obj.get("permissions").and_then(Value::as_str) == Some("NONE");
-        api.security_invoker = obj.get("security").and_then(Value::as_str) == Some("INVOKER");
+        api.permissions_none = obj
+            .get("permissions")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.eq_ignore_ascii_case("NONE"));
+        api.security_invoker = obj
+            .get("security")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.eq_ignore_ascii_case("INVOKER"));
         return api;
     }
     // DEFINE-string fallback. Best-effort; STRUCTURE is the supported path.
