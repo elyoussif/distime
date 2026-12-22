@@ -187,6 +187,47 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
     Ok(out)
 }
 
+fn from_value(path: &str, def: &Value) -> ApiRef {
+    let mut api = ApiRef {
+        path: path.to_owned(),
+        ..Default::default()
+    };
+    if let Some(obj) = def.as_object() {
+        api.comment = obj.get("comment").and_then(Value::as_str).map(String::from);
+        if let Some(Value::Array(ms)) = obj.get("methods").or_else(|| obj.get("for")) {
+            api.methods = ms
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+        }
+        api.permissions_none = obj.get("permissions").and_then(Value::as_str) == Some("NONE");
+        api.security_invoker = obj.get("security").and_then(Value::as_str) == Some("INVOKER");
+        return api;
+    }
+    // DEFINE-string fallback. Best-effort; STRUCTURE is the supported path.
+    let text = def.as_str().unwrap_or_default();
+    let up = text.to_ascii_uppercase();
+    if let Some(at) = up.find(" FOR ") {
+        let end = ["MIDDLEWARE", "THEN", "PERMISSIONS", "SECURITY", "COMMENT"]
+            .iter()
+            .filter_map(|k| up[at + 5..].find(k).map(|i| at + 5 + i))
+            .min()
+            .unwrap_or(text.len());
+        api.methods = text[at + 5..end]
+            .split(',')
+            .map(|s| s.trim().trim_end_matches(';').to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    api.permissions_none = up.contains("PERMISSIONS NONE");
+    api.security_invoker = up.contains("SECURITY INVOKER");
+    if let Some(at) = up.find("COMMENT ") {
+        api.comment = crate::surql_scan::first_string(&text[at + 8..]);
+    }
+    api
+}
+
 #[cfg(test)]
 mod invoke_tests {
     use super::invoke;
@@ -301,45 +342,4 @@ mod invoke_tests {
             .await
             .expect("transaction should cancel");
     }
-}
-
-fn from_value(path: &str, def: &Value) -> ApiRef {
-    let mut api = ApiRef {
-        path: path.to_owned(),
-        ..Default::default()
-    };
-    if let Some(obj) = def.as_object() {
-        api.comment = obj.get("comment").and_then(Value::as_str).map(String::from);
-        if let Some(Value::Array(ms)) = obj.get("methods").or_else(|| obj.get("for")) {
-            api.methods = ms
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-        }
-        api.permissions_none = obj.get("permissions").and_then(Value::as_str) == Some("NONE");
-        api.security_invoker = obj.get("security").and_then(Value::as_str) == Some("INVOKER");
-        return api;
-    }
-    // DEFINE-string fallback. Best-effort; STRUCTURE is the supported path.
-    let text = def.as_str().unwrap_or_default();
-    let up = text.to_ascii_uppercase();
-    if let Some(at) = up.find(" FOR ") {
-        let end = ["MIDDLEWARE", "THEN", "PERMISSIONS", "SECURITY", "COMMENT"]
-            .iter()
-            .filter_map(|k| up[at + 5..].find(k).map(|i| at + 5 + i))
-            .min()
-            .unwrap_or(text.len());
-        api.methods = text[at + 5..end]
-            .split(',')
-            .map(|s| s.trim().trim_end_matches(';').to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect();
-    }
-    api.permissions_none = up.contains("PERMISSIONS NONE");
-    api.security_invoker = up.contains("SECURITY INVOKER");
-    if let Some(at) = up.find("COMMENT ") {
-        api.comment = crate::surql_scan::first_string(&text[at + 8..]);
-    }
-    api
 }
