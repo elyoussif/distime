@@ -37,30 +37,50 @@ fn control_directory(root: &Path) -> PathBuf {
 /// commands both attempt to create .distime.
 fn control_directory_at(root: &Path, create: bool) -> io::Result<Option<PathBuf>> {
     let directory = control_directory(root);
-    match fs::symlink_metadata(&directory) {
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(Some(directory)),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            ".distime must be a real directory, not a file or symbolic link",
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !create => Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::create_dir(&directory) {
-            Ok(()) => Ok(Some(directory)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(&directory)?;
-                if metadata.file_type().is_dir() {
-                    Ok(Some(directory))
-                } else {
-                    Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        ".distime must be a real directory, not a file or symbolic link",
-                    ))
+    let resolved = match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.file_type().is_dir() => Some(directory),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                ".distime must be a real directory, not a file or symbolic link",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !create => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match fs::create_dir(&directory) {
+                Ok(()) => Some(directory),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    let metadata = fs::symlink_metadata(&directory)?;
+                    if metadata.file_type().is_dir() {
+                        Some(directory)
+                    } else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            ".distime must be a real directory, not a file or symbolic link",
+                        ));
+                    }
                 }
+                Err(error) => return Err(error),
             }
-            Err(error) => Err(error),
-        },
-        Err(error) => Err(error),
+        }
+        Err(error) => return Err(error),
+    };
+
+    if create && let Some(path) = &resolved {
+        set_private_control_directory(path)?;
     }
+    Ok(resolved)
+}
+
+fn set_private_control_directory(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 fn socket_path() -> PathBuf {
@@ -108,6 +128,11 @@ impl RuntimeLock {
                 error
             }
         })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         Ok(Self { _file: file })
     }
 }
@@ -1182,6 +1207,32 @@ mod tests {
         fs::remove_file(root.join(".distime")).expect("symlink should be removed");
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
         fs::remove_dir_all(target).expect("temporary target should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn maintenance_lock_creates_private_control_directory_and_lock_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_project();
+        let lock = super::maintenance_lock_at(&root)
+            .expect("maintenance should create a private control directory and lock");
+        let directory_mode = fs::metadata(root.join(".distime"))
+            .expect("control directory should exist")
+            .permissions()
+            .mode()
+            & 0o777;
+        let lock_mode = fs::metadata(root.join(".distime/runtime.lock"))
+            .expect("runtime lock should exist")
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert_eq!(directory_mode, 0o700);
+        assert_eq!(lock_mode, 0o600);
+
+        drop(lock);
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
     }
 
     #[cfg(unix)]
