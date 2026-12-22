@@ -16,6 +16,7 @@ const REEVALUATE_EVERY: Duration = Duration::from_secs(60);
 
 const RETRY_EVERY: Duration = Duration::from_secs(5);
 const STATUS_HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
+const MAX_PUBLISHED_JOB_SUMMARIES: usize = 500;
 
 /// One scheduled thing. Recurring entries re-arm after every fire;
 /// one-shots remove themselves.
@@ -69,6 +70,7 @@ pub struct SchedulerSnapshot {
     pub one_shot: usize,
     pub next_due_in_seconds: Option<u64>,
     pub last_heartbeat: Option<Instant>,
+    pub jobs_truncated: bool,
     pub jobs: Vec<ScheduledJobSnapshot>,
 }
 
@@ -85,8 +87,27 @@ async fn publish_status(status: &SchedulerStatus, entries: &[Entry], running: bo
         .iter()
         .map(|entry| entry.next.saturating_duration_since(now).as_secs())
         .min();
-    let mut jobs: Vec<_> = entries
-        .iter()
+    let mut ordered_entries: Vec<_> = entries.iter().collect();
+    ordered_entries.sort_by(|left, right| {
+        let left_kind = if matches!(&left.spec, Spec::Recurring(_)) {
+            "recurring"
+        } else {
+            "one_shot"
+        };
+        let right_kind = if matches!(&right.spec, Spec::Recurring(_)) {
+            "recurring"
+        } else {
+            "one_shot"
+        };
+        left.system
+            .cmp(&right.system)
+            .then_with(|| left.job.cmp(&right.job))
+            .then_with(|| left_kind.cmp(right_kind))
+    });
+    let jobs_truncated = ordered_entries.len() > MAX_PUBLISHED_JOB_SUMMARIES;
+    let jobs = ordered_entries
+        .into_iter()
+        .take(MAX_PUBLISHED_JOB_SUMMARIES)
         .map(|entry| ScheduledJobSnapshot {
             system: entry.system.clone(),
             job: entry.job.clone(),
@@ -98,12 +119,6 @@ async fn publish_status(status: &SchedulerStatus, entries: &[Entry], running: bo
             next_due_in_seconds: entry.next.saturating_duration_since(now).as_secs(),
         })
         .collect();
-    jobs.sort_by(|left, right| {
-        left.system
-            .cmp(&right.system)
-            .then_with(|| left.job.cmp(&right.job))
-            .then_with(|| left.kind.cmp(right.kind))
-    });
     *status.write().await = SchedulerSnapshot {
         running,
         scheduled: entries.len(),
@@ -111,6 +126,7 @@ async fn publish_status(status: &SchedulerStatus, entries: &[Entry], running: bo
         one_shot,
         next_due_in_seconds,
         last_heartbeat: Some(now),
+        jobs_truncated,
         jobs,
     };
 }
@@ -326,6 +342,34 @@ mod tests {
         );
         apply_msg(message(), &mut entries, &mut in_flight);
         assert_eq!(entries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn published_job_summaries_are_bounded_with_an_explicit_total() {
+        let now = Instant::now();
+        let entries: Vec<_> = (0..510)
+            .map(|index| Entry {
+                system: "economy".into(),
+                job: format!("job-{index:04}"),
+                spec: Spec::Once {
+                    at: now,
+                    params: serde_json::json!({"private": "not published"}),
+                    id: Some(format!("instance-{index}")),
+                },
+                next: now,
+            })
+            .collect();
+        let status = Arc::new(RwLock::new(SchedulerSnapshot::default()));
+
+        publish_status(&status, &entries, true).await;
+
+        let snapshot = status.read().await;
+        assert_eq!(snapshot.scheduled, 510);
+        assert!(snapshot.jobs_truncated);
+        assert_eq!(snapshot.jobs.len(), 500);
+        assert_eq!(snapshot.jobs.first().map(|job| job.job.as_str()), Some("job-0000"));
+        assert_eq!(snapshot.jobs.last().map(|job| job.job.as_str()), Some("job-0499"));
+        assert!(snapshot.jobs.iter().all(|job| job.kind == "one_shot"));
     }
 
     #[tokio::test]
