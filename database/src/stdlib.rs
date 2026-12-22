@@ -4,6 +4,7 @@
 use crate::Connection;
 
 pub const MODULES: &[(&str, &str)] = &[
+    ("types", include_str!("../std/types.surql")),
     ("core", include_str!("../std/core.surql")),
     ("fmt", include_str!("../std/fmt.surql")),
     ("data", include_str!("../std/data.surql")),
