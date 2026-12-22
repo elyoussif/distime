@@ -123,7 +123,7 @@ pub async fn register_pending(
         .map_err(|error| Error::internal(format!("failed to prepare scheduled table: {error}")))?;
 
     let mut response = db
-        .query("SELECT * FROM scheduled")
+        .query("SELECT * FROM scheduled WHERE state IS NONE OR state != 'done'")
         .await
         .map_err(|error| Error::internal(format!("failed to read scheduled instances: {error}")))?;
     let rows: Vec<serde_json::Value> = response
