@@ -61,3 +61,68 @@ pub async fn bootstrap(db: &Connection) -> Result<(), String> {
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(())
 }
+
+#[cfg(test)]
+mod bootstrap_tests {
+    use super::bootstrap;
+    use serde_json::Value;
+    use surrealdb::{Surreal, engine::local::Mem, opt::Config};
+
+    #[tokio::test]
+    async fn bootstrap_installs_types_functions_and_transactional_outbox() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+
+        let mut emitted = db
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '123', content: 'hello' }, 'test-effect-1')",
+            )
+            .await
+            .expect("the outbox helper should execute")
+            .check()
+            .expect("the outbox helper should succeed");
+        let _: Value = emitted
+            .take::<surrealdb::types::Value>(0)
+            .expect("the outbox helper should return its record")
+            .into_json_value();
+
+        let mut rows = db
+            .query("SELECT kind, payload, key, state FROM distime_outbox")
+            .await
+            .expect("outbox should be queryable")
+            .check()
+            .expect("outbox query should succeed");
+        let effects: Vec<Value> = rows
+            .take(0)
+            .expect("outbox rows should decode");
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0]["kind"], "discord.message.create");
+        assert_eq!(effects[0]["key"], "test-effect-1");
+        assert_eq!(effects[0]["state"], "pending");
+
+        // Reapplying the installed definitions must not erase durable outbox
+        // work. Debug builds deliberately bootstrap on every invocation.
+        bootstrap(&db)
+            .await
+            .expect("reapplying the standard library should succeed");
+        let mut rows = db
+            .query("SELECT key FROM distime_outbox")
+            .await
+            .expect("outbox should remain queryable")
+            .check()
+            .expect("outbox query should succeed");
+        let effects: Vec<Value> = rows
+            .take(0)
+            .expect("outbox rows should remain readable");
+        assert_eq!(effects.len(), 1);
+    }
+}
