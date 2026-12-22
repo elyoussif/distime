@@ -439,8 +439,8 @@ async fn inspect_database(root: &database::Connection, name: &str) -> Result<Val
 fn migration_file_names(application: &str) -> Result<Vec<String>> {
     let Some(application_dir) = application_directory(application) else {
         return Err(Error::project(
-            format!("'{application}' is not a safe application directory name"),
-            "use a single application project name from `the application name 'app'`",
+            format!("the application name is fixed to 'app'"),
+            "the application name is fixed to 'app'",
         ));
     };
     let dir = application_dir.join("migrations");
@@ -1462,7 +1462,6 @@ pub async fn run(action: Option<Action>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::application_directory;
     use clap::Parser;
 
     #[test]
@@ -1487,7 +1486,7 @@ mod tests {
         use super::store_has_entries;
         use std::{
             os::unix::fs::symlink,
-            time::{ApplicationTime, UNIX_EPOCH},
+            time::{SystemTime, UNIX_EPOCH},
         };
 
         let nonce = ApplicationTime::now()
