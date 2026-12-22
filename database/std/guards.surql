@@ -13,7 +13,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::guard::cooldown(
     LET $subject = IF $scope = "channel" THEN $ctx.channel_id
                    ELSE IF $scope = "guild" THEN $ctx.guild_id
                    ELSE $ctx.user_id END;
-    IF $subject = NONE OR $subject = NULL {
+    IF $subject IS NONE OR $subject IS NULL {
         RETURN fn::distime::deny(400, "This cooldown scope is unavailable for this request.");
     };
     LET $key = $ctx.route + ":" + $scope + ":" + $subject;
@@ -31,7 +31,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::guard::owner_only($req: object, $next: fu
     LET $ctx = $req.body.ctx;
     LET $owner = $ctx.params.owner ?? $ctx.options.owner;
     LET $actor = $ctx.user_id;
-    IF $owner = NONE OR $owner = NULL OR $actor = NONE OR $actor = NULL OR $actor != $owner {
+    IF $owner IS NONE OR $owner IS NULL OR $actor IS NONE OR $actor IS NULL OR $actor != $owner {
         RETURN fn::distime::deny(403, "Only the person who started this can use it.");
     };
     RETURN $next($req);

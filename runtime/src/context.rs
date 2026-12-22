@@ -119,7 +119,7 @@ pub fn job(context: Value, system: &str, route: &str, guild_id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{event, interaction, job};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn interaction_context_preserves_route_data_and_adds_common_identity() {
