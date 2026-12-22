@@ -36,8 +36,7 @@ async fn installed(db: &Connection) -> String {
     let Ok(rows) = response.take::<Vec<serde_json::Value>>(0) else {
         return String::new();
     };
-    rows
-        .first()
+    rows.first()
         .and_then(|row| row["version"].as_str())
         .unwrap_or("")
         .to_owned()
