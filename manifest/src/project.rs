@@ -95,6 +95,13 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
         }
     };
 
+    if let Err(error) = database::stdlib::bootstrap(&db).await {
+        return vec![Error::project(
+            format!("Distime standard library failed validation: {error}"),
+            "this is an engine/runtime compatibility issue; check the installed Distime standard library",
+        )];
+    }
+
     if let Err(error) = database::apply_project_schema(&db, &systems_dir).await {
         return vec![Error::project(
             format!("project migrations failed validation: {error}"),
