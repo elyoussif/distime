@@ -7,26 +7,22 @@ use crate::components::ui;
 
 fn selected(case: &Case, target: Option<&str>, filter: Option<&str>) -> bool {
     if let Some(target) = target {
-        let target = target.trim_start_matches('/');
-        let (kind, route) = if let Some((first, rest)) = target.split_once('/') {
-            if matches!(first, "commands" | "events" | "jobs" | "views" | "functions") {
-                (first.trim_end_matches('s'), rest)
-            } else {
-                let Some((legacy_kind, legacy_route)) = rest.split_once('/') else { return false };
-                if first != case.system { return false; }
-                (legacy_kind.trim_end_matches('s'), legacy_route)
-            }
-        } else {
-            ("command", target)
+        let target = target.strip_prefix('/').unwrap_or(target);
+        let (kind, route) = match target.split_once('/') {
+            Some(("commands", route)) => ("command", route),
+            Some(("events", route)) => ("event", route),
+            Some(("jobs", route)) => ("job", route),
+            Some(("views", route)) => ("view", route),
+            Some(("functions", route)) => ("function", route),
+            Some(_) => return false,
+            None => ("command", target),
         };
         if case.kind.as_str() != kind || case.route != route.replace('.', "/") {
             return false;
         }
     }
-    match filter {
-        Some(needle) => case.label().contains(needle),
-        None => true,
-    }
+
+    filter.is_none_or(|needle| case.label().contains(needle))
 }
 
 pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Result<()> {
@@ -75,10 +71,9 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
         ui::rule("test");
         let mut current = String::new();
         for outcome in &outcomes {
-            let system = outcome.label.split(' ').next().unwrap_or("").to_owned();
-            if system != current {
-                ui::section(&system);
-                current = system;
+            if current.is_empty() {
+                ui::section("application");
+                current = "application".to_owned();
             }
             match &outcome.detail {
                 None => ui::ok(&outcome.label),

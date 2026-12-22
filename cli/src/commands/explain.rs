@@ -206,7 +206,7 @@ Use `distime spec ctx <kind>` for the context shape supplied to a route, and `di
         args: "[chapter]",
         group: "understand",
         summary: "the narrative manual",
-        detail: r##"Opens the narrative documentation bundled with the CLI. The guide explains the project model and walks through building a bot, organizing systems, writing functions, defining routes, scheduling jobs, and operating the runtime.
+        detail: r##"Opens the narrative documentation bundled with the CLI. The guide explains the project model and walks through building a bot, organizing application resources, writing functions, defining routes, scheduling jobs, and operating the runtime.
 
 Run `distime guide` to browse the chapter index, or pass a chapter slug to read it. The terminal renderer supports headings, lists, tables, links, quotations, task lists, and labelled code blocks."##,
 

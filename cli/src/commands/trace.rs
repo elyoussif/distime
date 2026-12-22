@@ -74,7 +74,7 @@ pub async fn run(
     }
 
     let harness = Harness::new(Path::new(".")).await?;
-    let system = harness.system(application_name)?;
+    let system = harness.application();
 
     let user = fixture
         .get("user_id")

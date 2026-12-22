@@ -21,7 +21,7 @@ use crate::{Mock, Recorded, client, mock, table_rows};
 
 pub struct Harness {
     pub services: Arc<Services>,
-    pub systems: HashMap<String, System>,
+    pub application: System,
     pub mock: Mock,
     scheduler: Mutex<mpsc::Receiver<ScheduleMsg>>,
     _lanes: Vec<[mpsc::Receiver<Work>; 4]>,
@@ -63,34 +63,29 @@ impl Harness {
             registry: &registry,
         };
 
-        let mut systems = HashMap::new();
-        let mut lanes = Vec::new();
-        for unit in &units {
-            let (system, rxs) = build_system(&env, unit).await?;
-            registry
-                .write()
-                .await
-                .insert(unit.name.clone(), system.handle.clone());
-            systems.insert(unit.name.clone(), system);
-            lanes.push(rxs);
-        }
+        let unit = units.into_iter().next().ok_or_else(|| {
+            Error::project(
+                "the application has no loadable resources",
+                "create commands/, views/, api/, or migrations/ at the project root",
+            )
+        })?;
+        let (application, lanes) = build_system(&env, &unit).await?;
+        registry
+            .write()
+            .await
+            .insert(unit.name, application.handle.clone());
 
         Ok(Self {
             services,
-            systems,
+            application,
             mock,
             scheduler: Mutex::new(rx),
-            _lanes: lanes,
+            _lanes: vec![lanes],
         })
     }
 
-    pub fn system(&self, name: &str) -> Result<&System> {
-        self.systems.get(name).ok_or_else(|| {
-            Error::project(
-                format!("no system named '{name}'"),
-                "place test fixtures under tests/",
-            )
-        })
+    pub fn application(&self) -> &System {
+        &self.application
     }
 
     pub async fn requests(&self) -> Vec<Recorded> {
@@ -106,13 +101,13 @@ impl Harness {
             if let ScheduleMsg::Add { system, job, spec } = msg
                 && let Spec::Once { params, .. } = *spec
             {
-                out.push(json!({ "system": system, "job": job, "params": params }));
+                out.push(json!({ "application": system, "job": job, "params": params }));
             }
         }
         out
     }
 
-    pub async fn rows(&self, _application: &str, table: &str) -> Vec<Value> {
+    pub async fn rows(&self, table: &str) -> Vec<Value> {
         table_rows(&self.services.database, table).await
     }
 }
@@ -152,7 +147,6 @@ impl Kind {
 }
 
 pub struct Case {
-    pub system: String,
     pub kind: Kind,
     /// `admin.close.json` addresses the route `admin/close`.
     pub route: String,
@@ -162,15 +156,11 @@ pub struct Case {
 
 impl Case {
     pub fn label(&self) -> String {
-        if self.system == "app" {
-            format!("{} {}", self.kind.as_str(), self.route)
-        } else {
-            format!("{} · {} {}", self.system, self.kind.as_str(), self.route)
-        }
+        format!("{} {}", self.kind.as_str(), self.route)
     }
 }
 
-fn discover_directory(tests: &Path, application: &str, out: &mut Vec<Case>) {
+fn discover_directory(tests: &Path, out: &mut Vec<Case>) {
     let Ok(kinds) = fs::read_dir(tests) else {
         return;
     };
@@ -196,7 +186,6 @@ fn discover_directory(tests: &Path, application: &str, out: &mut Vec<Case>) {
             };
             let spec = serde_json::from_str(&source).unwrap_or(Value::Null);
             out.push(Case {
-                system: application.to_owned(),
                 kind: kind_enum,
                 route: stem.replace('.', "/"),
                 path,
@@ -208,11 +197,7 @@ fn discover_directory(tests: &Path, application: &str, out: &mut Vec<Case>) {
 
 pub fn discover(root: &Path) -> Vec<Case> {
     let mut out = Vec::new();
-    discover_directory(
-        &root.join("tests"),
-        manifest::project::APPLICATION_NAME,
-        &mut out,
-    );
+    discover_directory(&root.join("tests"), &mut out);
     out
 }
 
@@ -445,26 +430,23 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
         Ok(h) => h,
         Err(e) => return bad(case, format!("project did not load: {e}")),
     };
-    let system = match harness.system(&case.system) {
-        Ok(s) => s,
-        Err(e) => return bad(case, e.to_string()),
-    };
+    let application = harness.application();
 
     let mut actual = Map::new();
     let run: Result<()> = async {
         match case.kind {
             Kind::Command => {
-                runtime::router::route(system, &command_payload(case)).await?;
+                runtime::router::route(application, &command_payload(case)).await?;
             }
             Kind::Event => {
-                runtime::events::handle_event(system, &case.route, &event_payload(case)).await?;
+                runtime::events::handle_event(application, &case.route, &event_payload(case)).await?;
             }
             Kind::Job => {
                 let params = case.spec.get("params").cloned().unwrap_or(json!({}));
-                runtime::jobs::handle_job(system, &case.route, params, None).await?;
+                runtime::jobs::handle_job(application, &case.route, params, None).await?;
             }
             Kind::View => {
-                let view = system.state.routes.views.get(&case.route).ok_or_else(|| {
+                let view = application.state.routes.views.get(&case.route).ok_or_else(|| {
                     Error::project(
                         format!("no view named '{}'", case.route),
                         "the file name addresses the view",
@@ -480,7 +462,7 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 actual.insert("render".into(), payload);
             }
             Kind::Function => {
-                if !system.state.functions.contains_key(&case.route) {
+                if !application.state.functions.contains_key(&case.route) {
                     return Err(Error::project(
                         format!("no function named '{}'", case.route),
                         "the file name addresses fn::<name>",
@@ -488,7 +470,7 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 }
                 let ctx = case.spec.get("ctx").cloned().unwrap_or(json!({}));
                 let value =
-                    database::call_function(&system.db, &case.system, &case.route, ctx).await?;
+                    database::call_function(&application.db, manifest::project::APPLICATION_NAME, &case.route, ctx).await?;
                 actual.insert("return".into(), value);
             }
         }
@@ -522,7 +504,7 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
         for table in tables.keys() {
             db.insert(
                 table.clone(),
-                Value::Array(harness.rows(&case.system, table).await),
+                Value::Array(harness.rows(table).await),
             );
         }
         actual.insert("db".into(), Value::Object(db));
