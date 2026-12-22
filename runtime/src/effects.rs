@@ -209,7 +209,6 @@ async fn dispatch(
         }
         "discord.member.role.add" | "discord.member.role.remove" => {
             let guild = checked_snowflake(&services.guild_id, "guild_id")?;
-            let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
             let role = snowflake(payload, "role")?;
             let method = if kind.ends_with(".add") {
@@ -236,7 +235,7 @@ async fn dispatch(
                     DeliveryError::permanent("timeout effect requires datetime 'until'")
                 })?;
             let path = reason_path(
-                &format!("/guilds/{}/members/{member}", services.guild_id),
+                &format!("/guilds/{guild}/members/{member}"),
                 payload,
             );
             discord_call(
@@ -248,17 +247,19 @@ async fn dispatch(
             .await
         }
         "discord.member.kick" => {
+            let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
             let path = reason_path(
-                &format!("/guilds/{}/members/{member}", services.guild_id),
+                &format!("/guilds/{guild}/members/{member}"),
                 payload,
             );
             discord_call(services, Method::Delete, &path, None).await
         }
         "discord.member.ban" => {
+            let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
             let path = reason_path(
-                &format!("/guilds/{}/bans/{member}", services.guild_id),
+                &format!("/guilds/{guild}/bans/{member}"),
                 payload,
             );
             discord_call(services, Method::Put, &path, Some(&json!({}))).await
