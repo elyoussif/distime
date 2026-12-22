@@ -238,7 +238,7 @@ mod invoke_tests {
         .check()
         .expect("test API definition should succeed");
 
-        let transaction = db.begin().await.expect("transaction should begin");
+        let transaction = db.clone().begin().await.expect("transaction should begin");
         let reply = invoke(&transaction, "/test/echo", json!({"message": "hello"}))
             .await
             .expect("defined API should be invoked");
@@ -259,7 +259,7 @@ mod invoke_tests {
             .await
             .expect("transaction should commit");
 
-        let transaction = db.begin().await.expect("second transaction should begin");
+        let transaction = db.clone().begin().await.expect("second transaction should begin");
         let rejected = invoke(&transaction, "/test/rollback", json!({"attempt": 1}))
             .await
             .expect("non-2xx API response should remain an ordinary reply");
@@ -325,7 +325,6 @@ fn from_value(path: &str, def: &Value) -> ApiRef {
     let text = def.as_str().unwrap_or_default();
     let up = text.to_ascii_uppercase();
     if let Some(at) = up.find(" FOR ") {
-        let rest = &text[at + 5..];
         let end = ["MIDDLEWARE", "THEN", "PERMISSIONS", "SECURITY", "COMMENT"]
             .iter()
             .filter_map(|k| up[at + 5..].find(k).map(|i| at + 5 + i))
