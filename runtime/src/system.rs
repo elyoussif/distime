@@ -173,6 +173,18 @@ const DRAIN_BUDGET: Duration = Duration::from_secs(10);
 
 async fn run_one(system: &mut System, work: Work) {
     use futures_util::FutureExt;
+
+    // Preserve the durable one-shot identity before moving the work into the
+    // handler. A panic must not strand its scheduler in-flight key forever.
+    let durable_job = match &work {
+        Work::Job {
+            name,
+            instance: Some(instance),
+            ..
+        } => Some((name.clone(), instance.clone())),
+        _ => None,
+    };
+
     if std::panic::AssertUnwindSafe(system.do_work(work))
         .catch_unwind()
         .await
@@ -182,6 +194,31 @@ async fn run_one(system: &mut System, work: Work) {
             system = %system.name,
             "worker survived a panic while handling a work item -- this is an engine bug"
         );
+
+        if let Some((job, instance)) = durable_job {
+            let error = diagnostics::Error::job(
+                system.name.clone(),
+                job.clone(),
+                "job handler panicked",
+                "the runtime will retry the durable one-shot unless its API transaction already committed",
+            );
+            match crate::jobs::record_job_failure(system, &job, &instance, &error).await {
+                Ok(()) => {
+                    let _ = system
+                        .services
+                        .scheduler
+                        .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: instance })
+                        .await;
+                }
+                Err(error) => tracing::error!(
+                    system = %system.name,
+                    job = %job,
+                    instance = %instance,
+                    %error,
+                    "could not recover durable job after worker panic; leaving it in-flight until restart"
+                ),
+            }
+        }
     }
 }
 
