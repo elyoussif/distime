@@ -116,15 +116,9 @@ pub async fn register_pending(
     registry: &SystemsRegistry,
     scheduler: &mpsc::Sender<ScheduleMsg>,
 ) -> Result<()> {
-    db.query("DEFINE TABLE IF NOT EXISTS scheduled SCHEMALESS")
-        .await
-        .map_err(|error| Error::internal(format!("failed to prepare scheduled table: {error}")))?
-        .check()
-        .map_err(|error| Error::internal(format!("failed to prepare scheduled table: {error}")))?;
-
     let mut response = db
         .query(
-            "SELECT * FROM scheduled \
+            "SELECT * FROM distime_scheduled \
              WHERE (state IS NONE OR state = 'pending') \
                AND (available_at IS NONE OR available_at <= time::now())",
         )
