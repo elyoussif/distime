@@ -387,10 +387,10 @@ pub async fn inspect_migrations(
             .map_err(|e| format!("failed to read {}: {e}", migration_dir.display()))?
         {
             let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().and_then(|v| v.to_str()) == Some("surql") {
-                if let Some(name) = path.file_name().and_then(|v| v.to_str()) {
-                    files.push(name.to_string());
-                }
+            if path.extension().and_then(|v| v.to_str()) == Some("surql")
+                && let Some(name) = path.file_name().and_then(|v| v.to_str())
+            {
+                files.push(name.to_string());
             }
         }
     }
