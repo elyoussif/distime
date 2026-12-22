@@ -1,6 +1,6 @@
 # Distime
 
-A small, declarative Rust runtime for single-guild Discord bots. Define commands, views, events, and jobs in JSON; write behavior and data operations in SurrealQL; let Distime validate, connect, and run the application.
+A declarative Rust runtime for single-guild Discord bots. Define Discord commands and views in JSON; implement executable command, event, and job routes with SurrealDB APIs and functions; let Distime validate, connect, and run the application.
 
 > **Status: prototype.** Distime is evolving and is not production-ready yet.
 

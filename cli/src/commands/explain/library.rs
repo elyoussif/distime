@@ -275,7 +275,9 @@ fn index(json: bool) -> Result<()> {
         .collect();
     ui::rows(&codes);
     ui::blank();
-    ui::note("Examples: distime explain api · distime explain std effects · distime explain DTM-5012");
+    ui::note(
+        "Examples: distime explain api · distime explain std effects · distime explain DTM-5012",
+    );
     Ok(())
 }
 
@@ -482,9 +484,11 @@ mod tests {
             );
         }
         for (i, diagnostic) in DIAGNOSTICS.iter().enumerate() {
-            assert!(!DIAGNOSTICS[..i]
-                .iter()
-                .any(|other| other.code == diagnostic.code));
+            assert!(
+                !DIAGNOSTICS[..i]
+                    .iter()
+                    .any(|other| other.code == diagnostic.code)
+            );
             assert!(diagnostic.code.starts_with("DTM-"));
             assert!(!diagnostic.body.trim().is_empty());
         }
@@ -492,14 +496,8 @@ mod tests {
 
     #[test]
     fn code_input_accepts_public_and_miette_spellings() {
-        assert_eq!(
-            normalize_code("DTM-1024").as_deref(),
-            Some("DTM-1024")
-        );
-        assert_eq!(
-            normalize_code("dtm_5012").as_deref(),
-            Some("DTM-5012")
-        );
+        assert_eq!(normalize_code("DTM-1024").as_deref(), Some("DTM-1024"));
+        assert_eq!(normalize_code("dtm_5012").as_deref(), Some("DTM-5012"));
         assert_eq!(
             normalize_code("distime::DTM_2024").as_deref(),
             Some("DTM-2024")

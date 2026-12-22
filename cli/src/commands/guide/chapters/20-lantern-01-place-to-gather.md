@@ -8,7 +8,7 @@ The guild does not need a grand system yet. It needs a place where its members c
 
 ## Objective
 
-Create a Distime project, connect one Discord application to the guild's Discord server, and verify that the local setup is ready.
+Create a Distime project, connect one Discord application to the guild's Discord server, and verify that the generated starter application is valid.
 
 ## Workshop
 
@@ -19,13 +19,14 @@ distime new lantern-guild
 cd lantern-guild
 ~~~
 
-Distime scaffolds a starter system under systems/example/, with a sample command and a repeatable migration for its function. Rename that system directory to guild when you are ready to make the project yours.
+The scaffold creates a starter system under systems/example/: a slash-command declaration, a matching executable API route, and a repeatable migration that defines the greeting function. The generated command is API-first and should pass the project validator without any manual edits.
 
 Create a Discord application in the Developer Portal, add its bot to the server with the bot and applications.commands scopes, then connect the project:
 
 ~~~sh
 distime login
 distime doctor
+distime lint
 ~~~
 
 The bot token is stored in the project-local .distime/ directory. Keep that directory out of version control and never paste the token into a guide, issue, or chat.
@@ -34,17 +35,17 @@ A Distime project serves one Discord guild at a time. Systems organize related b
 
 ## Working result
 
-The guild now has a project directory, a selected bot and server, and a local environment that passes the doctor's checks. The starter files are ordinary JSON declarations and SurrealQL migrations you can inspect and change.
-
-Run the initial validator:
-
-~~~sh
-distime lint
-~~~
+The new project contains a working /example command. Its JSON file describes the Discord command, its API file handles the request, and its SurrealQL function provides reusable behavior. Lint validates the project against an isolated in-memory database; it does not modify your live database.
 
 ## Challenge
 
-Rename the starter system directory from example to guild. Update its references, then run distime lint again. Give the project and system names that make sense for the application you intend to build.
+Make the sample system belong to the Lantern Guild:
+
+1. Rename systems/example/ to systems/guild/.
+2. Rename the function namespace from fn::example::greet to fn::guild::greet in R__functions.surql and the API file.
+3. Change the API path from /example/commands/example to /guild/commands/example.
+
+Run distime lint again. The system directory, function namespace, and route path should all tell the same story.
 
 ## Next chapter
 

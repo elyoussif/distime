@@ -20,17 +20,30 @@ pub fn run(root: &Path, name: &str) -> Result<()> {
         fs::create_dir_all(sys.join("commands")),
         "create commands directory",
     )?;
+    io(
+        fs::create_dir_all(sys.join("api").join("commands")),
+        "create API commands directory",
+    )?;
 
     write_file(
         &sys.join("migrations").join("R__functions.surql"),
-        "DEFINE FUNCTION OVERWRITE fn::example($ctx: object) {\n    \
-             RETURN { reply: { content: \"Hello from Distime!\", ephemeral: true } };\n};\n",
+        "DEFINE FUNCTION OVERWRITE fn::example::greet($name: string) -> string {\n    \
+             RETURN \"Hello from Distime, \" + $name + \"!\";\n};\n",
         "write the example function",
     )?;
     write_file(
         &sys.join("commands").join("example.json"),
-        "{\n  \"description\": \"Say hello\",\n  \"steps\": [{ \"name\": \"example\" }]\n}\n",
+        "{\n  \"description\": \"Say hello\"\n}\n",
         "write the command file",
+    )?;
+    write_file(
+        &sys.join("api").join("commands").join("example.surql"),
+        "DEFINE API OVERWRITE \"/example/commands/example\"\n    \
+             FOR post\n    PERMISSIONS NONE\n    THEN {\n        \
+             fn::distime::reply({\n            \
+             content: fn::example::greet(\"adventurer\"),\n            \
+             ephemeral: true\n        })\n    };\n",
+        "write the example API route",
     )?;
     crate::components::config::write(
         &dir,
