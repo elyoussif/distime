@@ -108,11 +108,11 @@ impl SystemHandle {
             rxs.push(rx);
         }
         let handle = Self {
-            lanes: txs.try_into().ok().expect("four lanes"),
+            lanes: txs.try_into().expect("four lanes"),
             state: Arc::new(RwLock::new(state)),
             intents: Arc::new(AtomicU64::new(0)),
         };
-        (handle, rxs.try_into().ok().expect("four receivers"))
+        (handle, rxs.try_into().expect("four receivers"))
     }
 }
 
