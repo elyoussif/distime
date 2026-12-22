@@ -145,6 +145,20 @@ async fn discord_call(
         .map_err(discord_failure)
 }
 
+/// DELETE-style effects are idempotent: a 404 means the desired
+/// absence already holds, including when the first request succeeded but its
+/// acknowledgement was lost.
+async fn discord_delete_absent_is_success(
+    services: &Services,
+    path: &str,
+) -> Result<(), DeliveryError> {
+    match services.client.call(Method::Delete, path, None, true).await {
+        Ok(_) => Ok(()),
+        Err(DiscordError::Api { status: 404, .. }) => Ok(()),
+        Err(error) => Err(discord_failure(error)),
+    }
+}
+
 async fn dispatch(
     services: &Arc<Services>,
     registry: &SystemsRegistry,
@@ -184,11 +198,9 @@ async fn dispatch(
         "discord.message.delete" => {
             let channel = snowflake(payload, "channel")?;
             let message = snowflake(payload, "message")?;
-            discord_call(
+            discord_delete_absent_is_success(
                 services,
-                Method::Delete,
                 &format!("/channels/{channel}/messages/{message}"),
-                None,
             )
             .await
         }
@@ -220,7 +232,11 @@ async fn dispatch(
                 &format!("/guilds/{guild}/members/{member}/roles/{role}"),
                 payload,
             );
-            discord_call(services, method, &path, None).await
+            if method == Method::Delete {
+                discord_delete_absent_is_success(services, &path).await
+            } else {
+                discord_call(services, method, &path, None).await
+            }
         }
         "discord.member.timeout" => {
             let guild = checked_snowflake(&services.guild_id, "guild_id")?;
@@ -245,7 +261,7 @@ async fn dispatch(
             let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
             let path = reason_path(&format!("/guilds/{guild}/members/{member}"), payload);
-            discord_call(services, Method::Delete, &path, None).await
+            discord_delete_absent_is_success(services, &path).await
         }
         "discord.member.ban" => {
             let guild = checked_snowflake(&services.guild_id, "guild_id")?;
