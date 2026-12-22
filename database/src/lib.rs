@@ -233,8 +233,16 @@ pub async fn apply_project_schema(
     db: &Connection,
     systems_dir: &std::path::Path,
 ) -> Result<(), String> {
-    if systems_dir.join("migrations").is_dir() {
-        return apply_schema(db, systems_dir, "app").await;
+    let is_root_project = [
+        "commands", "views", "api", "migrations", "assets", "tests",
+    ]
+    .iter()
+    .any(|name| systems_dir.join(name).is_dir());
+    if is_root_project {
+        if systems_dir.join("migrations").is_dir() {
+            return apply_schema(db, systems_dir, "app").await;
+        }
+        return Ok(());
     }
 
     let legacy_root = if systems_dir.join("systems").is_dir() {

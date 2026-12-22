@@ -207,7 +207,7 @@ fn declared_routes(
             }
         }
         system_dirs.sort_by(|a, b| a.0.cmp(&b.0));
-    } else if root.join("commands").is_dir() || root.join("views").is_dir() {
+    } else if root.join("commands").is_dir() || root.join("views").is_dir() || root.join("api").is_dir() {
         system_dirs.push((crate::project::APPLICATION_NAME.to_owned(), root.to_path_buf()));
     }
 
@@ -240,7 +240,7 @@ fn declared_routes(
                 }
             };
             let file = path.to_string_lossy().into_owned();
-            match crate::commands::transform_command(name, &file, &source, system) {
+            match crate::commands::transform_command(name, &file, &source, &system) {
                 Ok(transformed) => {
                     declared.extend(transformed.routes.into_iter().map(|(route, metadata)| {
                         (
@@ -284,7 +284,7 @@ fn declared_routes(
                 }
             };
             let file = path.to_string_lossy().into_owned();
-            match crate::views::transform_view(name, &file, &source, system, &assets) {
+            match crate::views::transform_view(name, &file, &source, &system, &assets) {
                 Ok(view) => {
                     declared.extend(view.component_routes.into_keys().map(|route| {
                         (
