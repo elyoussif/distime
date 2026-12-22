@@ -213,7 +213,7 @@ async fn status(json_output: bool) -> Result<()> {
         return Ok(());
     };
 
-    let names = existing_database_names(&database)
+    let names = application_database_names(&database)
         .await
         .map_err(Error::internal)?;
     let mut databases = Vec::new();
@@ -272,7 +272,7 @@ async fn status(json_output: bool) -> Result<()> {
                 let counts = &item["migration_counts"];
                 rows.push(vec![
                     item["name"].as_str().unwrap_or("?").to_string(),
-                    if item["local_system_directory"].as_bool().unwrap_or(false) {
+                    if item["project_directory"].as_bool().unwrap_or(false) {
                         "present"
                     } else {
                         "missing"
@@ -398,7 +398,7 @@ fn state_counts(migrations: &[database::MigrationStatus]) -> Value {
 }
 
 async fn inspect_database(root: &database::Connection, name: &str) -> Result<Value> {
-    let scoped = open_unit_database(root, name).await.map_err(|error| {
+    let scoped = open_application_database(root, name).await.map_err(|error| {
         Error::internal(format!("could not open the application database: {error}"))
     })?;
     let schema = database::schema::introspect(&scoped)
@@ -406,10 +406,10 @@ async fn inspect_database(root: &database::Connection, name: &str) -> Result<Val
         .map_err(|error| {
             Error::internal(format!("could not inspect schema for '{name}': {error}"))
         })?;
-    let local_system_dir = system_directory(name);
+    let local_application_dir = application_directory(name);
     let migrations = database::inspect_migrations(
         &scoped,
-        local_system_dir
+        local_application_dir
             .as_deref()
             .unwrap_or_else(|| Path::new(".distime/no-local-application-directory")),
         name,
@@ -428,14 +428,14 @@ async fn inspect_database(root: &database::Connection, name: &str) -> Result<Val
             "indexes": table.indexes.len(),
         })).collect::<Vec<_>>(),
         "table_count": schema.tables.len(),
-        "local_system_directory": local_system_dir.as_deref().is_some_and(Path::is_dir),
+        "local_application_directory": local_system_dir.as_deref().is_some_and(Path::is_dir),
         "migration_counts": state_counts(&migrations),
         "migrations": migrations,
     }))
 }
 
 fn migration_file_names(application: &str) -> Result<Vec<String>> {
-    let Some(system_dir) = system_directory(application) else {
+    let Some(system_dir) = application_directory(application) else {
         return Err(Error::project(
             format!("'{application}' is not a safe application directory name"),
             "use a single application project name from `applications/`",
@@ -466,7 +466,7 @@ fn migration_file_names(application: &str) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn local_systems(application: Option<&str>) -> Result<Vec<(String, PathBuf)>> {
+fn local_applications(application: Option<&str>) -> Result<Vec<(String, PathBuf)>> {
     if let Some(name) = application
         && name != manifest::project::APPLICATION_NAME
     {
@@ -493,7 +493,7 @@ async fn migration_status_for(
     system_dir: &Path,
 ) -> Result<Vec<database::MigrationStatus>> {
     if let Some(database) = database.filter(|_| existing.iter().any(|name| name == application)) {
-        let scoped = open_unit_database(database, application)
+        let scoped = open_application_database(database, application)
             .await
             .map_err(|error| {
                 Error::internal(format!("could not open the application database: {error}"))
@@ -547,7 +547,7 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
     let path = database_path()?;
     let database = connect_optional(&path).await?;
     let existing = if let Some(database) = database.as_ref() {
-        existing_database_names(database)
+        application_database_names(database)
             .await
             .map_err(Error::internal)?
     } else {
@@ -556,7 +556,7 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
 
     let mut names = BTreeSet::new();
     if let Some(application) = application {
-        let local_dir = system_directory(application);
+        let local_dir = application_directory(application);
         let local_exists = local_dir.as_deref().is_some_and(Path::is_dir);
         let database_exists = existing.iter().any(|name| name == application);
         if !local_exists && !database_exists {
@@ -573,12 +573,12 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
         names.insert(application.to_string());
     } else {
         names.extend(existing.iter().cloned());
-        names.extend(local_systems(None)?.into_iter().map(|(name, _)| name));
+        names.extend(local_applications(None)?.into_iter().map(|(name, _)| name));
     }
 
     let mut result = Vec::new();
     for name in names {
-        let dir = system_directory(&name)
+        let dir = application_directory(&name)
             .unwrap_or_else(|| PathBuf::from(".distime/no-local-application-directory"));
         let entries = if dir.is_dir() {
             migration_status_for(database.as_ref(), &existing, &name, &dir).await?
@@ -586,7 +586,7 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
             .as_ref()
             .filter(|_| existing.iter().any(|item| item == &name))
         {
-            let scoped = open_unit_database(database, &name).await.map_err(|error| {
+            let scoped = open_application_database(database, &name).await.map_err(|error| {
                 Error::internal(format!("could not open application database '{name}': {error}"))
             })?;
             database::inspect_migrations(&scoped, &dir, &name)
@@ -628,7 +628,7 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
             let name = application["application"].as_str().unwrap_or("?");
             ui::section(name);
             if application["database"] == "not_created" {
-                ui::warn("database scope has not been created; local migration files are pending");
+                ui::warn("application database has not been created; local migration files are pending");
             }
             let entries = application["migrations"].as_array().cloned().unwrap_or_default();
             if entries.is_empty() {
@@ -698,7 +698,7 @@ fn render_migration_report(path: &str, mode: &str, applications: &[Value], json_
         let name = application["application"].as_str().unwrap_or("?");
         ui::section(name);
         let state = application["database"].as_str().unwrap_or("unknown");
-        ui::note(&format!("database scope: {state}"));
+        ui::note(&format!("application database: {state}"));
         let entries = application["migrations"].as_array().cloned().unwrap_or_default();
         if entries.is_empty() {
             ui::note("No migration files or ledger entries.");
@@ -749,7 +749,7 @@ fn render_migration_report(path: &str, mode: &str, applications: &[Value], json_
 
 async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> Result<()> {
     let _runtime_lock = ensure_runtime_stopped()?;
-    let applications = local_systems(application)?;
+    let applications = local_applications(application)?;
     if applications.is_empty() {
         return Err(Error::project(
             "no local application directory were found",
@@ -759,7 +759,7 @@ async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> R
     let path = database_path()?;
     let existing_database = connect_optional(&path).await?;
     let existing_names = if let Some(database) = existing_database.as_ref() {
-        existing_database_names(database)
+        application_database_names(database)
             .await
             .map_err(Error::internal)?
     } else {
@@ -812,7 +812,7 @@ async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> R
         ));
     }
 
-    let mut files_by_system = Vec::with_capacity(applications.len());
+    let mut files_by_application = Vec::with_capacity(applications.len());
     for (name, directory) in &applications {
         files_by_system.push((name.clone(), directory.clone(), migration_file_names(name)?));
     }
@@ -852,17 +852,17 @@ async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> R
         }
     };
 
-    let mut applied_systems = Vec::new();
+    let mut applied_applications = Vec::new();
     for (name, directory, files) in &files_by_system {
         if files.is_empty() {
             continue;
         }
-        let scoped = match open_unit_database(&database, name).await {
+        let scoped = match open_application_database(&database, name).await {
             Ok(scoped) => scoped,
             Err(error) => {
                 let _ = database.shutdown().await;
                 return Err(Error::internal(format!(
-                    "could not open database scope '{name}': {error}; previously processed applications: {}",
+                    "could not open application database '{name}': {error}; previously processed applications: {}",
                     applied_systems.join(", ")
                 )));
             }
@@ -887,7 +887,7 @@ async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> R
     // fails. A successful apply is only reported after the ledger is checked
     // again, so a partially completed migration can never look green.
     let refreshed_result: Result<Vec<Value>> = async {
-        let refreshed_names = existing_database_names(&database)
+        let refreshed_names = application_database_names(&database)
             .await
             .map_err(Error::internal)?;
         let mut refreshed = Vec::with_capacity(applications.len());
@@ -936,19 +936,19 @@ async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> R
 
 async fn schema(application: &str, json_output: bool) -> Result<()> {
     let (database, path, _runtime_lock) = connect_existing().await?;
-    let names = existing_database_names(&database)
+    let names = application_database_names(&database)
         .await
         .map_err(Error::internal)?;
     if !names.iter().any(|name| name == application) {
         return Err(Error::project(
-            format!("no database scope named '{application}' exists"),
+            format!("no application database named '{application}' exists"),
             "run `distime database status` to see the application database status",
         ));
     }
-    let scoped = open_unit_database(&database, application)
+    let scoped = open_application_database(&database, application)
         .await
         .map_err(|error| {
-            Error::internal(format!("could not open database scope '{application}': {error}"))
+            Error::internal(format!("could not open application database '{application}': {error}"))
         })?;
     let schema = database::schema::introspect(&scoped)
         .await
@@ -1057,7 +1057,7 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
             "write backups outside the configured database directory so exports cannot interfere with the store",
         ));
     }
-    let names = existing_database_names(&database)
+    let names = application_database_names(&database)
         .await
         .map_err(Error::internal)?;
     if names.is_empty() {
@@ -1087,12 +1087,12 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
 
     let mut entries = Vec::new();
     for (index, name) in names.iter().enumerate() {
-        let scoped = match open_unit_database(&database, name).await {
+        let scoped = match open_application_database(&database, name).await {
             Ok(scoped) => scoped,
             Err(error) => {
                 let _ = fs::remove_dir_all(directory);
                 return Err(Error::internal(format!(
-                    "could not open database scope '{name}': {error}"
+                    "could not open application database '{name}': {error}"
                 )));
             }
         };
@@ -1367,10 +1367,10 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
         )))?;
 
     for entry in &manifest.databases {
-        let scoped = open_unit_database(&database, &entry.name)
+        let scoped = open_application_database(&database, &entry.name)
             .await
             .map_err(|error| Error::internal(format!(
-                "could not create database scope '{}': {error}; the destination may be partially restored at '{}' and must be removed before retrying",
+                "could not create application database '{}': {error}; the destination may be partially restored at '{}' and must be removed before retrying",
                 entry.name,
                 into.display()
             )))?;
