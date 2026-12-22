@@ -74,6 +74,10 @@ async fn run_job(
         "params": params,
         "fired_at": chrono::Utc::now().to_rfc3339(),
     });
+    // The API transaction is the job's unit of work. It may already be
+    // committed when a convenience response is sent, so a Discord HTTP error
+    // must never cause the API handler to run a second time. Durable actions
+    // belong in fn::distime::discord::* and are retried by the outbox worker.
     let outcome = invoke::run(
         &system.services,
         Lane::Job,
@@ -81,5 +85,13 @@ async fn run_job(
         json!({ "ctx": context, "params": raw_params }),
     )
     .await?;
-    dispatch_api_outcome(system, outcome).await
+    if let Err(error) = dispatch_api_outcome(system, outcome).await {
+        tracing::error!(
+            system = %system.name,
+            job = %job_name,
+            error = %error,
+            "job transaction completed, but its immediate Discord response failed; use the transactional outbox for durable effects"
+        );
+    }
+    Ok(())
 }
