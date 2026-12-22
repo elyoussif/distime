@@ -23,7 +23,6 @@ use tokio::{
 use crate::Services;
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
-const LEASE_FOR: &str = "60s";
 const MAX_ATTEMPTS: u64 = 12;
 const MAX_ERROR_CHARS: usize = 2048;
 
@@ -340,11 +339,10 @@ fn record_id(row: &Value) -> Result<String, String> {
 }
 
 async fn claim_next(
-    services: &Services,
+    db: &database::Connection,
     worker: &str,
 ) -> Result<Option<Value>, String> {
-    let mut response = services
-        .database
+    let mut response = db
         .query(
             "SELECT * FROM distime_outbox              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              ORDER BY created_at LIMIT 1",
         )
@@ -358,14 +356,12 @@ async fn claim_next(
     };
     let id = record_id(&candidate)?;
 
-    let mut response = services
-        .database
+    let mut response = db
         .query(
-            "UPDATE type::record('distime_outbox', $id)              SET state = 'running', attempts += 1, locked_by = $worker,                  lease_until = time::now() + ${lease}, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              RETURN AFTER",
+            "UPDATE type::record('distime_outbox', $id)              SET state = 'running', attempts += 1, locked_by = $worker,                  lease_until = time::now() + 60s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              RETURN AFTER",
         )
         .bind(("id", id))
         .bind(("worker", worker.to_owned()))
-        .bind(("lease", LEASE_FOR))
         .await
         .map_err(|error| format!("could not claim outbox row: {error}"))?
         .check()
@@ -445,7 +441,7 @@ async fn process_one(
     registry: &SystemsRegistry,
     worker: &str,
 ) -> Result<bool, String> {
-    let Some(row) = claim_next(services, worker).await? else {
+    let Some(row) = claim_next(&services.database, worker).await? else {
         return Ok(false);
     };
     let id = record_id(&row)?;
