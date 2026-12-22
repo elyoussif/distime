@@ -70,7 +70,13 @@ async fn run_inner(
         }
     };
 
-    let outcome = decode(reply);
+    let outcome = match decode(reply) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::internal(format!("invalid API response: {error}")));
+        }
+    };
     match outcome.verdict {
         Verdict::Commit => {
             if let Some(instance) = job_instance {

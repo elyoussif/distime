@@ -18,6 +18,14 @@ enum Rendered {
     Modal { definition: Value },
 }
 
+/// Suppress user, role, and everyone mentions unless the application explicitly
+/// supplies an allowed_mentions policy in its message payload.
+pub(crate) fn ensure_safe_allowed_mentions(payload: &mut Value) {
+    if let Some(object) = payload.as_object_mut() {
+        object.entry("allowed_mentions").or_insert_with(|| json!({ "parse": [] }));
+    }
+}
+
 /// Renders a view and commits its state BEFORE anything goes out: a button
 /// whose token was never stored is a dead button.
 async fn render_view(
@@ -118,6 +126,7 @@ pub async fn send_result(
     }
     let mut payload =
         message_payload(result).map_err(|e| Error::outbound(system, "message payload", e))?;
+    ensure_safe_allowed_mentions(&mut payload);
     let files = resolve_assets(system, assets, &names).await?;
     if !files.is_empty() {
         payload["attachments"] = attachment_metadata(&files);
@@ -154,6 +163,7 @@ async fn respond_rendered(
             }
             let mut out = message_payload(out)
                 .map_err(|error| Error::outbound(system.name.clone(), "render payload", error))?;
+            ensure_safe_allowed_mentions(&mut out);
             let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
             if !files.is_empty() {
                 out["attachments"] = attachment_metadata(&files);
@@ -412,6 +422,7 @@ pub async fn send_outbound(
         apply_sugar(&mut payload, &msg);
         let mut payload = message_payload(payload)
             .map_err(|e| Error::outbound(system.name.clone(), "outbound payload", e))?;
+        ensure_safe_allowed_mentions(&mut payload);
         let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
         if !files.is_empty() {
             payload["attachments"] = attachment_metadata(&files);
@@ -439,4 +450,25 @@ pub async fn send_outbound(
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod allowed_mentions_tests {
+    use super::ensure_safe_allowed_mentions;
+    use serde_json::json;
+
+    #[test]
+    fn outbound_messages_suppress_mentions_by_default() {
+        let mut payload = json!({ "content": "hello @everyone <@123>" });
+        ensure_safe_allowed_mentions(&mut payload);
+        assert_eq!(payload["allowed_mentions"], json!({ "parse": [] }));
+    }
+
+    #[test]
+    fn explicit_allowed_mentions_policy_is_preserved() {
+        let policy = json!({ "parse": ["users"], "users": ["123"] });
+        let mut payload = json!({ "content": "hello", "allowed_mentions": policy.clone() });
+        ensure_safe_allowed_mentions(&mut payload);
+        assert_eq!(payload["allowed_mentions"], policy);
+    }
 }

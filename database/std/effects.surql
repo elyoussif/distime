@@ -28,7 +28,7 @@ DEFINE INDEX OVERWRITE distime_outbox_key ON distime_outbox FIELDS key UNIQUE;
 DEFINE INDEX OVERWRITE distime_outbox_due ON distime_outbox FIELDS state, available_at;
 DEFINE INDEX OVERWRITE distime_outbox_lease ON distime_outbox FIELDS state, lease_until;
 
-DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: string, $payload: object, $key: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: distime_effect_kind, $payload: object, $key: option<string>) -> record<distime_outbox> {
     LET $row = CREATE distime_outbox SET kind = $kind, payload = $payload, key = $key ?? rand::uuid::v4();
     RETURN $row.id;
 } COMMENT "Record an effect inside the caller's transaction. Returns a record id, NOT a result.";

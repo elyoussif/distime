@@ -20,7 +20,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use crate::Services;
+use crate::{outbound::ensure_safe_allowed_mentions, Services};
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 const MAX_ATTEMPTS: u64 = 12;
@@ -170,11 +170,12 @@ async fn dispatch(
         "discord.message.create" => {
             let channel = snowflake(payload, "channel")?;
             let content = required_string(payload, "content")?;
-            let body = json!({
+            let mut body = json!({
                 "content": content,
                 "nonce": message_nonce(id),
                 "enforce_nonce": true
             });
+            ensure_safe_allowed_mentions(&mut body);
             discord_call(
                 services,
                 Method::Post,
@@ -187,11 +188,13 @@ async fn dispatch(
             let channel = snowflake(payload, "channel")?;
             let message = snowflake(payload, "message")?;
             let content = required_string(payload, "content")?;
+            let mut body = json!({ "content": content });
+            ensure_safe_allowed_mentions(&mut body);
             discord_call(
                 services,
                 Method::Patch,
                 &format!("/channels/{channel}/messages/{message}"),
-                Some(&json!({ "content": content })),
+                Some(&body),
             )
             .await
         }

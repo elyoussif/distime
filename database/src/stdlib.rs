@@ -143,4 +143,47 @@ mod bootstrap_tests {
         let effects: Vec<Value> = rows.take(0).expect("outbox rows should remain readable");
         assert_eq!(effects.len(), 2);
     }
+
+    #[tokio::test]
+    async fn bootstrap_overwrites_scalar_type_definitions() {
+        let db = Surreal::new::<Mem>(Config::default()).await
+            .expect("in-memory database should start");
+        db.use_ns("distime").use_db("distime").await
+            .expect("test namespace and database should be selected");
+
+        bootstrap(&db).await.expect("initial bootstrap should succeed");
+        db.query("DEFINE TYPE OVERWRITE distime_message_content AS string CONSTRAINT temporary_test_limit ASSERT string::len($value) <= 3")
+            .await.expect("test type override should execute")
+            .check().expect("test type override should succeed");
+        bootstrap(&db).await.expect("bootstrap should reapply type definitions");
+
+        db.query("RETURN fn::distime::discord::send('12345678901234567', 'hello')")
+            .await.expect("message helper should execute after type restoration")
+            .check().expect("the original type constraint should be restored");
+    }
+
+    #[tokio::test]
+    async fn counter_creates_missing_records_and_increments_existing_ones() {
+        let db = Surreal::new::<Mem>(Config::default()).await
+            .expect("in-memory database should start");
+        db.use_ns("distime").use_db("distime").await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db).await.expect("standard library should install");
+
+        db.query("DEFINE TABLE OVERWRITE counter_test SCHEMALESS")
+            .await.expect("counter table should be defined")
+            .check().expect("counter table should be usable");
+
+        for (by, expected) in [(2, 2), (3, 5)] {
+            let mut response = db
+                .query("RETURN fn::distime::counter('counter_test', 'one', 'count', $by)")
+                .bind(("by", by))
+                .await.expect("counter should execute")
+                .check().expect("counter should upsert the target row");
+            let actual: surrealdb::types::Value =
+                response.take(0).expect("counter result should decode");
+            assert_eq!(actual.into_json_value(), serde_json::json!(expected));
+        }
+    }
+
 }
