@@ -5,10 +5,10 @@ use manifest::project;
 
 use crate::components::ui;
 
-/// Show the project's native API route map. There are no cross-system
-/// handler-call edges: APIs address the global database directly.
+/// Show the project's native API route map. Every handler addresses the one
+/// application database directly.
 pub async fn run(json: bool) -> Result<()> {
-    let (mut units, mut errors) = project::inspect(std::path::Path::new("systems"));
+    let (mut units, mut errors) = project::inspect(std::path::Path::new("."));
     errors.extend(project::resolve_apis(&mut units, std::path::Path::new(".")).await);
     errors.extend(project::check_collisions(&units));
 
@@ -37,8 +37,8 @@ pub async fn run(json: bool) -> Result<()> {
         );
     } else {
         ui::rule("API route map");
-        for (system, paths) in &routes {
-            ui::section(system);
+        for (application, paths) in &routes {
+            ui::section(if application == "app" { "application" } else { application });
             if paths.is_empty() {
                 ui::note("No API endpoints are currently declared.");
             } else {

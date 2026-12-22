@@ -3,7 +3,7 @@ use manifest::{intents, project};
 use crate::components::ui;
 
 pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
-    let (mut units, mut errors) = project::inspect(std::path::Path::new("systems"));
+    let (mut units, mut errors) = project::inspect(std::path::Path::new("."));
     errors.extend(project::resolve_apis(&mut units, std::path::Path::new(".")).await);
     errors.extend(project::check_collisions(&units));
     let shown: Vec<&project::SystemUnit> = match system {
@@ -71,7 +71,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
 
     if json {
         let body = serde_json::json!({
-            "systems": shown.iter().map(|u| serde_json::json!({
+            "application": shown.first().map(|u| serde_json::json!({
                 "name": u.name,
                 "commands": u.commands.len(),
                 "command_routes": u.routes.commands.len(),
@@ -121,12 +121,12 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
     ui::header(
         "project inspection",
         if let Some(name) = system { name } else { "Project overview" },
-        "A structured view of the systems, routes, interactive namespace, runtime requirements, and local configuration Distime discovered.",
+        "A structured view of the application routes and interactive namespace, runtime requirements, and local configuration Distime discovered.",
     );
 
-    ui::section("systems");
+    ui::section("application");
     let mut system_rows = vec![vec![
-        "System".to_owned(),
+        "Application".to_owned(),
         "Commands".to_owned(),
         "Views".to_owned(),
         "API routes".to_owned(),
@@ -154,7 +154,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
         ]);
     }
     if system_rows.len() == 1 {
-        ui::note("No systems were discovered under systems/.");
+        ui::note("No application resources were found at the project root.");
     } else {
         ui::table(&system_rows);
     }
@@ -164,7 +164,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
     if component_ids.is_empty() {
         ui::note("No interactive component or modal IDs are declared.");
     } else {
-        let mut id_rows = vec![vec!["ID".to_owned(), "System".to_owned(), "Route kind".to_owned()]];
+        let mut id_rows = vec![vec!["ID".to_owned(), "Application".to_owned(), "Route kind".to_owned()]];
         id_rows.extend(component_ids.iter().map(|(id, owner, kind)| {
             vec![id.clone(), owner.clone(), kind.clone()]
         }));
@@ -205,7 +205,7 @@ pub async fn run(system: Option<&str>, json: bool) -> diagnostics::Result<()> {
 
     ui::section("project health");
     if errors.is_empty() {
-        ui::callout("success", &format!("{} system(s) passed manifest and cross-system validation.", shown.len()));
+        ui::callout("success", &format!("{} application resource set(s) passed project validation.", shown.len()));
     } else {
         ui::callout("error", &format!("{} issue(s) found. Run `distime lint` for source spans and suggested fixes.", errors.len()));
         for error in &errors {

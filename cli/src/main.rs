@@ -12,7 +12,7 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[derive(clap::Parser)]
 #[command(
     name = "distime",
-    about = "A Discord bot runtime — declare systems, distime runs them",
+    about = "A Discord bot runtime — declare one application, Distime runs it",
     disable_help_flag = true,
     disable_version_flag = true,
     disable_help_subcommand = true,
@@ -50,7 +50,7 @@ pub enum Command {
         #[arg(long)]
         no_follow: bool,
     },
-    /// Inspect, migrate, back up, and restore local system databases
+    /// Inspect, migrate, back up, and restore the application database
     Database {
         #[command(subcommand)]
         action: Option<commands::database::Action>,
@@ -92,7 +92,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The project at a glance
+    /// The application at a glance
     Overview {
         system: Option<String>,
         #[arg(long)]
@@ -104,12 +104,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Cross-system pub calls
+    /// Published function dependencies
     Graph {
         #[arg(long)]
         json: bool,
     },
-    /// Validate every system
+    /// Validate the application
     Lint {
         #[arg(long)]
         json: bool,
