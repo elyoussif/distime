@@ -44,27 +44,24 @@ fn control_directory_at(root: &Path, create: bool) -> io::Result<Option<PathBuf>
             ".distime must be a real directory, not a file or symbolic link",
         )),
         Err(error) if error.kind() == io::ErrorKind::NotFound && !create => Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            match fs::create_dir(&directory) {
-                Ok(()) => Ok(Some(directory)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    let metadata = fs::symlink_metadata(&directory)?;
-                    if metadata.file_type().is_dir() {
-                        Ok(Some(directory))
-                    } else {
-                        Err(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            ".distime must be a real directory, not a file or symbolic link",
-                        ))
-                    }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::create_dir(&directory) {
+            Ok(()) => Ok(Some(directory)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let metadata = fs::symlink_metadata(&directory)?;
+                if metadata.file_type().is_dir() {
+                    Ok(Some(directory))
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        ".distime must be a real directory, not a file or symbolic link",
+                    ))
                 }
-                Err(error) => Err(error),
             }
-        }
+            Err(error) => Err(error),
+        },
         Err(error) => Err(error),
     }
 }
-
 
 fn socket_path() -> PathBuf {
     PathBuf::from(CONTROL_SOCKET)
@@ -121,8 +118,8 @@ pub fn maintenance_lock() -> io::Result<RuntimeLock> {
 }
 
 fn maintenance_lock_at(root: &Path) -> io::Result<RuntimeLock> {
-    let directory = control_directory_at(root, true)?
-        .expect("create=true always returns a control directory");
+    let directory =
+        control_directory_at(root, true)?.expect("create=true always returns a control directory");
     RuntimeLock::acquire_at(&directory.join("runtime.lock"))
 }
 
