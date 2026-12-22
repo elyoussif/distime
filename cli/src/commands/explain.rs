@@ -56,7 +56,11 @@ The command requires a live management snapshot. It does not open the database, 
         detail: r##"Reads the latest formatted log entries from the running process. By default, it prints the last fifty retained lines and follows new entries until Ctrl-C. Use `--lines N` to choose the initial history size (the buffer retains at most 500 lines), or `--no-follow` to print the initial history and exit.
 
 The runtime keeps a bounded in-memory history (at most 500 entries and 128 KiB) and a bounded live stream. Logs are not persisted and are lost when the runtime exits. If a client cannot keep up with the stream, Distime replays entries still in the ring and explicitly reports any gap it cannot recover. The command does not read log files or open the database."##,
-        examples: &["distime tail", "distime tail --lines 100", "distime tail --no-follow"],
+        examples: &[
+            "distime tail",
+            "distime tail --lines 100",
+            "distime tail --no-follow",
+        ],
         related: &["run", "status", "jobs list"],
     },
     Cmd {
@@ -431,7 +435,10 @@ fn command_page(c: &Cmd, json: bool) -> Result<()> {
             "examples": c.examples,
             "related": c.related,
         });
-        println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        );
         return Ok(());
     }
     let title = if c.args.is_empty() {
@@ -446,13 +453,24 @@ fn command_page(c: &Cmd, json: bool) -> Result<()> {
     crate::commands::guide::render::markdown(c.detail);
     if !c.examples.is_empty() {
         ui::section("examples");
-        for sample in c.examples { ui::code_block(sample); }
+        for sample in c.examples {
+            ui::code_block(sample);
+        }
     }
     if !c.related.is_empty() {
         ui::section("related commands and topics");
-        ui::prose(&c.related.iter().map(|v| format!("distime {v}")).collect::<Vec<_>>().join("  ·  "));
+        ui::prose(
+            &c.related
+                .iter()
+                .map(|v| format!("distime {v}"))
+                .collect::<Vec<_>>()
+                .join("  ·  "),
+        );
     }
     ui::blank();
-    ui::callout("info", "Use distime explain <command> --json to consume this documentation from scripts and tooling.");
+    ui::callout(
+        "info",
+        "Use distime explain <command> --json to consume this documentation from scripts and tooling.",
+    );
     Ok(())
 }

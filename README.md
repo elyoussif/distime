@@ -37,11 +37,11 @@ distime run
 
 Distime includes three complementary documentation surfaces:
 
-- `distime guide` walks through concepts and complete workflows, from the first bot to operations and troubleshooting.
+- `distime guide` is the narrative manual. **The Lantern Guild** follows one fictional guild through nine connected chapters while building a real Distime application.
 - `distime spec` is the language reference for declarations, functions, `$ctx`, and return controls.
-- `distime explain <command>` documents the CLI with usage, behavior, examples, and related commands.
+- `distime explain` is the knowledge library: concepts, standard-library topics, CLI commands, and stable `DTM-xxxx` diagnostic explanations.
 
-Use `distime search <phrase>` to search the guide, language reference, CLI documentation, and project declarations. `distime overview` summarizes systems, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` help inspect the compiled project and its cross-system dependencies.
+Use `distime explain api`, `distime explain std effects`, or `distime explain DTM-5012` to open a reference. Use `distime search explain <phrase>` to search concepts and diagnostics; `distime search <phrase>` searches every documentation surface and the project. `distime overview` summarizes systems, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` help inspect the compiled project and its cross-system dependencies.
 
 Documentation code fences support syntax highlighting for JSON, SurrealQL/SQL, shell, and other common languages. Diagnostics and source excerpts use the same semantic theme as the rest of the CLI. `distime set theme.mode light` switches the CLI's palette scheme; `distime colors` shows the available color scales.
 

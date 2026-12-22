@@ -37,38 +37,46 @@ fn index(json: bool) -> Result<()> {
     }
 
     if CHAPTERS.is_empty() {
-        ui::header("manual", "Distime guide", "A practical guide to building and operating a Distime application.");
-        ui::callout("note", "No chapters have been bundled. Add Markdown files under cli/src/commands/guide/chapters/ and rebuild.");
+        ui::header(
+            "manual",
+            "Distime guide",
+            "A practical guide to building and operating a Distime application.",
+        );
+        ui::callout(
+            "note",
+            "No chapters have been bundled. Add Markdown files under cli/src/commands/guide/chapters/ and rebuild.",
+        );
         return Ok(());
     }
 
     ui::header(
         "manual",
-        "Distime guide",
-        "A practical path from your first command to a bot you can understand, test, and operate.",
+        "The Lantern Guild",
+        "A nine-chapter story that guides you through building a real Distime application.",
     );
 
     let groups: &[(&str, &[&str])] = &[
-        ("Getting started", &["start-here", "first-bot", "project-layout"]),
         (
-            "Build behavior",
+            "The Lantern Guild · build the application",
             &[
-                "systems-and-functions",
-                "pipelines",
-                "commands",
-                "views",
-                "events",
-                "jobs",
-                "cross-system",
-                "data-and-assets",
+                "lantern-01-place-to-gather",
+                "lantern-02-the-guild-ledger",
+                "lantern-03-the-first-requests",
+                "lantern-04-the-guilds-treasury",
+                "lantern-05-the-marketplace",
+                "lantern-06-the-town-watch",
+                "lantern-07-the-adventurers-desk",
+                "lantern-08-a-guild-that-remembers",
+                "lantern-09-preparing-for-the-festival",
             ],
         ),
         (
-            "Tooling and operations",
+            "Reference notes",
             &[
+                "cross-system",
+                "data-and-assets",
                 "testing-and-debugging",
                 "cli-and-editor",
-                "ai-assisted-development",
                 "operational-checklist",
                 "troubleshooting",
             ],
@@ -90,9 +98,11 @@ fn index(json: bool) -> Result<()> {
     ui::blank();
     ui::callout(
         "info",
-        "Read a chapter with `distime guide <slug>`. Search the manual with `distime search guide <phrase>`.",
+        "Read a chapter with distime guide <slug>. Search the manual with distime search guide <phrase>.",
     );
-    ui::note("Language reference: `distime spec` · CLI reference: `distime explain <command>`");
+    ui::note(
+        "Concepts and diagnostics: distime explain · Language reference: distime spec · Project inspection: distime overview",
+    );
     Ok(())
 }
 
@@ -104,7 +114,7 @@ fn show(slug: &str, json: bool) -> Result<()> {
             .unwrap_or_default();
         return Err(Error::project(
             format!("unknown guide chapter '{slug}'{hint}"),
-            "run `distime guide` to list every chapter",
+            "run distime guide to list every chapter",
         ));
     };
 
@@ -129,7 +139,9 @@ fn show(slug: &str, json: bool) -> Result<()> {
 
     render::markdown(chapter.body);
     ui::blank();
-    ui::note("command details: `distime explain <command>` · language reference: `distime spec` · other chapters: `distime guide`");
+    ui::note(
+        "Concepts and diagnostic codes: distime explain · language reference: distime spec · other chapters: distime guide",
+    );
     Ok(())
 }
 
@@ -170,4 +182,45 @@ fn find(needle: &str, json: bool) -> Result<()> {
         ui::note(line);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lantern_guild_tests {
+    use super::CHAPTERS;
+
+    const STORY: &[&str] = &[
+        "lantern-01-place-to-gather",
+        "lantern-02-the-guild-ledger",
+        "lantern-03-the-first-requests",
+        "lantern-04-the-guilds-treasury",
+        "lantern-05-the-marketplace",
+        "lantern-06-the-town-watch",
+        "lantern-07-the-adventurers-desk",
+        "lantern-08-a-guild-that-remembers",
+        "lantern-09-preparing-for-the-festival",
+    ];
+
+    #[test]
+    fn lantern_guild_has_nine_chapters_with_a_shared_learning_arc() {
+        assert_eq!(STORY.len(), 9);
+        for slug in STORY {
+            let chapter = CHAPTERS
+                .iter()
+                .find(|chapter| chapter.slug == *slug)
+                .unwrap_or_else(|| panic!("missing Lantern Guild chapter: {slug}"));
+            for section in [
+                "## The story",
+                "## Objective",
+                "## Workshop",
+                "## Working result",
+                "## Challenge",
+                "## Next chapter",
+            ] {
+                assert!(
+                    chapter.body.contains(section),
+                    "{slug} is missing '{section}'"
+                );
+            }
+        }
+    }
 }
