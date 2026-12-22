@@ -5,7 +5,6 @@ use kernel::registry::{SystemState, SystemsRegistry};
 
 pub async fn reload_system(
     name: &str,
-    dir: &std::path::Path,
     services: Arc<crate::Services>,
     registry: &SystemsRegistry,
 ) -> diagnostics::Result<()> {
@@ -19,9 +18,7 @@ pub async fn reload_system(
     let systems_root = std::path::Path::new("systems");
     let (mut units, mut errors) = manifest::project::inspect(systems_root);
     errors.extend(manifest::project::check_collisions(&units));
-    errors.extend(
-        manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await,
-    );
+    errors.extend(manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await);
     if !errors.is_empty() {
         return Err(Error::batch(errors));
     }
@@ -29,17 +26,23 @@ pub async fn reload_system(
     let index = units
         .iter()
         .position(|unit| unit.name == name)
-        .ok_or_else(|| Error::internal(format!("system '{name}' disappeared from project sources")))?;
+        .ok_or_else(|| {
+            Error::internal(format!("system '{name}' disappeared from project sources"))
+        })?;
     let unit = units.swap_remove(index);
 
-    // Compilation succeeded without mutating production state. Now apply this
-    // system's migrations and install the complete, validated API source set.
-    database::apply_schema(&services.database, dir, name)
+    // Compilation succeeded without mutating production state. Apply the
+    // same project-wide migration set and API sources that were just compiled.
+    database::apply_project_schema(&services.database, systems_root)
         .await
-        .map_err(|error| Error::internal(format!("schema/migrations failed for '{name}': {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("project migrations failed during reload: {error}"))
+        })?;
     database::apis::apply_project_sources(&services.database, systems_root)
         .await
-        .map_err(|error| Error::internal(format!("API installation failed during reload: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("API installation failed during reload: {error}"))
+        })?;
 
     let boot_intents = handle.intents.load(std::sync::atomic::Ordering::Relaxed);
     for route in &unit.api_routes.events {

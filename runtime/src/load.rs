@@ -30,7 +30,11 @@ pub async fn load_systems(
     // tables before any project migration or API definition can reference them.
     database::stdlib::bootstrap(&services.database)
         .await
-        .map_err(|error| Error::internal(format!("Distime standard library bootstrap failed: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!(
+                "Distime standard library bootstrap failed: {error}"
+            ))
+        })?;
 
     // Compile the entire project against an isolated database before touching
     // the live database. Lint, doctor, boot, and reload now share this path.

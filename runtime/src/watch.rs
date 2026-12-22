@@ -147,8 +147,7 @@ pub async fn watch_systems(
                 if registry.read().await.contains_key(&name) {
                     tracing::info!("changes detected in system '{name}', attempting hot-reload...");
                     if let Err(e) =
-                        crate::reload::reload_system(&name, &path, services.clone(), &registry)
-                            .await
+                        crate::reload::reload_system(&name, services.clone(), &registry).await
                     {
                         tracing::error!(
                             "hot-reload for '{name}' failed, keeping old version alive: {e}"
