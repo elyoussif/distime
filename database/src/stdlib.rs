@@ -34,7 +34,7 @@ async fn installed(db: &Connection) -> String {
         return String::new();
     };
     let Ok(rows) = response.take::<Vec<serde_json::Value>>(0) else {
-        return Ok(String::new());
+        return String::new();
     };
     rows
         .first()
