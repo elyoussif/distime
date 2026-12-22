@@ -143,7 +143,7 @@ async fn respond_rendered(
                 .map_err(|error| Error::outbound(system.name.clone(), "modal callback", error))?;
         }
         Rendered::Message {
-            payload: mut out,
+            payload: out,
             assets,
         } => {
             let mut names = Vec::new();
