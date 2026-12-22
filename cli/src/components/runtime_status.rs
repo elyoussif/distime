@@ -46,7 +46,7 @@ fn control_directory_at(root: &Path, create: bool) -> io::Result<Option<PathBuf>
             ));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound && !create => None,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::create_dir(&directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match create_private_control_directory(&directory) {
             Ok(()) => Some(directory),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let metadata = fs::symlink_metadata(&directory)?;
@@ -81,6 +81,22 @@ fn set_private_control_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Create .distime with restrictive permissions from its first filesystem
+/// operation, then verify/tighten the mode for pre-existing directories.
+fn create_private_control_directory(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder.create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(path)
+    }
+}
+
 fn socket_path() -> PathBuf {
     PathBuf::from(CONTROL_SOCKET)
 }
@@ -109,12 +125,18 @@ impl RuntimeLock {
             Err(error) => return Err(error),
         }
 
-        let file = OpenOptions::new()
+        let mut options = OpenOptions::new();
+        options
             .create(true)
             .truncate(false)
             .read(true)
-            .write(true)
-            .open(path)?;
+            .write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(path)?;
         let contended_kind = fs2::lock_contended_error().kind();
         file.try_lock_exclusive().map_err(|error| {
             if error.kind() == contended_kind {
