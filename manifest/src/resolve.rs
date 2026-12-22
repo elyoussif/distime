@@ -754,3 +754,31 @@ fn insert_declared(
         _ => false,
     }
 }
+
+
+#[cfg(test)]
+mod api_path_tests {
+    use super::parse_path;
+
+    #[test]
+    fn api_paths_are_rooted_at_the_route_kind() {
+        assert_eq!(
+            parse_path("/autocomplete/something"),
+            Some(("app", "autocomplete", "something"))
+        );
+        assert_eq!(
+            parse_path("/jobs/daily-report"),
+            Some(("app", "jobs", "daily-report"))
+        );
+        assert_eq!(
+            parse_path("/events/message_create"),
+            Some(("app", "events", "message_create"))
+        );
+    }
+
+    #[test]
+    fn application_and_system_prefixes_are_not_route_segments() {
+        assert_eq!(parse_path("/guild/autocomplete/something"), None);
+        assert_eq!(parse_path("/app/jobs/daily-report"), None);
+    }
+}

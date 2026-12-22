@@ -90,7 +90,7 @@ pub async fn introspect(db: &Connection) -> Result<Schema, String> {
 /// Build the application's schema from its migrations in an isolated database.
 pub async fn for_application(project_root: &Path) -> Result<Schema, String> {
     let db = crate::connect_memory().await.map_err(|e| e.to_string())?;
-    crate::apply_schema(&db, project_root, manifest::project::APPLICATION_NAME).await?;
+    crate::apply_schema(&db, project_root, "app").await?;
     introspect(&db).await
 }
 

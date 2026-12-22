@@ -32,8 +32,7 @@ pub fn build_unit(name: &str, dir: &Path) -> Result<SystemUnit> {
     })
 }
 
-/// The canonical layout is one application at the project root. The old
-/// systems/<name>/ layout is read only as a compatibility path.
+/// Every project is one application rooted at the project directory.
 pub const APPLICATION_NAME: &str = "app";
 
 pub fn has_root_layout(project_root: &Path) -> bool {
