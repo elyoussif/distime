@@ -412,6 +412,44 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// Every executable route is invoked with POST and must be private to the
+/// in-process runtime. Keep this contract common across all Discord route kinds.
+fn invocation_contract_issues(api: &ApiRef) -> Vec<&'static str> {
+    let mut issues = Vec::new();
+    if !api.accepts_post() {
+        issues.push("must accept POST");
+    }
+    if !api.permissions_none {
+        issues.push("must declare PERMISSIONS NONE");
+    }
+    issues
+}
+
+fn validate_invocation_contract(
+    path: &str,
+    api: &ApiRef,
+    file: &Path,
+    span: (usize, usize),
+    errors: &mut Vec<Error>,
+) -> bool {
+    let issues = invocation_contract_issues(api);
+    if issues.is_empty() {
+        return true;
+    }
+
+    let source = read(file);
+    for issue in issues {
+        errors.push(Error::source(
+            file,
+            &source,
+            span,
+            format!("API '{path}' {issue}"),
+            "every Distime API route must use FOR post and PERMISSIONS NONE",
+        ));
+    }
+    false
+}
+
 /// Parse the policy subset shared by command, component, modal and API routes.
 /// Event/job-specific COMMENT keys are left in the metadata object for their
 /// respective resolvers.
@@ -558,26 +596,13 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
             ));
             continue;
         };
-        if !api.accepts_post() {
-            errors.push(Error::project(
-                format!(
-                    "'{expected}' does not accept POST (defines: {})",
-                    api.methods.join(", ")
-                ),
-                "distime invokes every route with POST",
-            ));
-            continue;
-        }
-        if !api.permissions_none {
-            errors.push(Error::project(
-                format!("'{expected}' is reachable without PERMISSIONS NONE"),
-                "add PERMISSIONS NONE so only the in-process runtime can call it",
-            ));
-        }
         let loc = sources.loc.get(&expected);
         let (file, span) = loc
             .map(|(f, o, l)| (f.clone(), (*o, *l)))
             .unwrap_or((span_file.clone(), (0, 0)));
+        if !validate_invocation_contract(&expected, api, &file, span, &mut errors) {
+            continue;
+        }
         match policy_of(api, &file, span) {
             Ok((policy, _)) => {
                 let duplicate = route.clone();
@@ -626,6 +651,9 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                     ));
                     continue;
                 };
+                if !validate_invocation_contract(path, api, file, span, &mut errors) {
+                    continue;
+                }
                 table.intents |= bits;
                 let (_, meta) = match policy_of(api, file, span) {
                     Ok(value) => value,
@@ -651,6 +679,9 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                 });
             }
             "jobs" => {
+                if !validate_invocation_contract(path, api, file, span, &mut errors) {
+                    continue;
+                }
                 let (_, meta) = match policy_of(api, file, span) {
                     Ok(v) => v,
                     Err(e) => {
@@ -683,6 +714,49 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
 
 /// Insert a declaration into the route table selected by its source kind.
 /// Autocomplete has no route policy of its own; it maps directly to the API.
+#[cfg(test)]
+mod invocation_contract_tests {
+    use super::invocation_contract_issues;
+    use database::apis::ApiRef;
+
+    #[test]
+    fn executable_api_routes_require_post_and_private_permissions() {
+        let api = ApiRef {
+            methods: vec!["get".into()],
+            permissions_none: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            invocation_contract_issues(&api),
+            vec!["must accept POST", "must declare PERMISSIONS NONE"]
+        );
+
+        let post_without_private_permissions = ApiRef {
+            methods: vec!["post".into()],
+            permissions_none: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            invocation_contract_issues(&post_without_private_permissions),
+            vec!["must declare PERMISSIONS NONE"]
+        );
+
+        let private_post = ApiRef {
+            methods: vec!["post".into()],
+            permissions_none: true,
+            ..Default::default()
+        };
+        assert!(invocation_contract_issues(&private_post).is_empty());
+
+        let private_any = ApiRef {
+            methods: vec!["any".into()],
+            permissions_none: true,
+            ..Default::default()
+        };
+        assert!(invocation_contract_issues(&private_any).is_empty());
+    }
+}
+
 fn insert_declared(
     table: &mut RouteTable,
     kind: &str,
