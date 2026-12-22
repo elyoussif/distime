@@ -93,7 +93,6 @@ pub fn transform_view(
         walk_and_transform(
             components,
             &mut component_routes,
-            system_name,
             file,
             src,
             view_name,
@@ -183,7 +182,6 @@ pub fn transform_view(
 fn walk_and_transform(
     node: &mut Value,
     routes: &mut HashMap<String, ComponentRoute>,
-    system_name: &str,
     file: &str,
     src: &str,
     view_name: &str,
@@ -315,7 +313,6 @@ fn walk_and_transform(
                 walk_and_transform(
                     components,
                     routes,
-                    system_name,
                     file,
                     src,
                     view_name,
@@ -326,7 +323,6 @@ fn walk_and_transform(
                 walk_and_transform(
                     accessory,
                     routes,
-                    system_name,
                     file,
                     src,
                     view_name,
@@ -339,7 +335,6 @@ fn walk_and_transform(
                 walk_and_transform(
                     item,
                     routes,
-                    system_name,
                     file,
                     src,
                     view_name,
