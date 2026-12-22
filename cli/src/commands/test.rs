@@ -100,7 +100,6 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::selected;
@@ -118,7 +117,11 @@ mod tests {
 
     #[test]
     fn selects_root_level_routes() {
-        assert!(selected(&case(Kind::Command, "hello"), Some("commands/hello"), None));
+        assert!(selected(
+            &case(Kind::Command, "hello"),
+            Some("commands/hello"),
+            None
+        ));
         assert!(selected(
             &case(Kind::Event, "message_create"),
             Some("events/message_create"),

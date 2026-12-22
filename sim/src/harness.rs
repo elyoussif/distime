@@ -45,10 +45,20 @@ impl Harness {
             .map_err(|error| Error::internal(format!("standard-library bootstrap: {error}")))?;
         database::apply_project_schema(&database, root)
             .await
-            .map_err(|error| Error::migration(format!("project migrations failed: {error}"), "fix the migration source and rerun distime test"))?;
+            .map_err(|error| {
+                Error::migration(
+                    format!("project migrations failed: {error}"),
+                    "fix the migration source and rerun distime test",
+                )
+            })?;
         database::apis::apply_project_sources(&database, root)
             .await
-            .map_err(|error| Error::api_source(format!("project API sources failed: {error}"), "fix the API definitions and rerun distime test"))?;
+            .map_err(|error| {
+                Error::api_source(
+                    format!("project API sources failed: {error}"),
+                    "fix the API definitions and rerun distime test",
+                )
+            })?;
         let mock = mock(Vec::new()).await;
         let (tx, rx) = mpsc::channel(64);
         let services = Arc::new(Services {
@@ -438,19 +448,25 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 runtime::router::route(application, &command_payload(case)).await?;
             }
             Kind::Event => {
-                runtime::events::handle_event(application, &case.route, &event_payload(case)).await?;
+                runtime::events::handle_event(application, &case.route, &event_payload(case))
+                    .await?;
             }
             Kind::Job => {
                 let params = case.spec.get("params").cloned().unwrap_or(json!({}));
                 runtime::jobs::handle_job(application, &case.route, params, None).await?;
             }
             Kind::View => {
-                let view = application.state.routes.views.get(&case.route).ok_or_else(|| {
-                    Error::project(
-                        format!("no view named '{}'", case.route),
-                        "the file name addresses the view",
-                    )
-                })?;
+                let view = application
+                    .state
+                    .routes
+                    .views
+                    .get(&case.route)
+                    .ok_or_else(|| {
+                        Error::project(
+                            format!("no view named '{}'", case.route),
+                            "the file name addresses the view",
+                        )
+                    })?;
                 let rows = case
                     .spec
                     .get("rows")
@@ -468,8 +484,13 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                     ));
                 }
                 let ctx = case.spec.get("ctx").cloned().unwrap_or(json!({}));
-                let value =
-                    database::call_function(&application.db, manifest::project::APPLICATION_NAME, &case.route, ctx).await?;
+                let value = database::call_function(
+                    &application.db,
+                    manifest::project::APPLICATION_NAME,
+                    &case.route,
+                    ctx,
+                )
+                .await?;
                 actual.insert("return".into(), value);
             }
         }
@@ -501,10 +522,7 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     if let Some(tables) = expect.get("db").and_then(Value::as_object) {
         let mut db = Map::new();
         for table in tables.keys() {
-            db.insert(
-                table.clone(),
-                Value::Array(harness.rows(table).await),
-            );
+            db.insert(table.clone(), Value::Array(harness.rows(table).await));
         }
         actual.insert("db".into(), Value::Object(db));
     }
