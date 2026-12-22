@@ -89,6 +89,7 @@ pub enum Action {
     },
     /// Inspect tables, fields, and indexes in the application database
     Schema {
+        #[arg(default_value = "app")]
         system: String,
         #[arg(long)]
         json: bool,

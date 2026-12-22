@@ -7,19 +7,19 @@ use crate::components::ui;
 
 fn selected(case: &Case, target: Option<&str>, filter: Option<&str>) -> bool {
     if let Some(target) = target {
-        let mut parts = target.splitn(3, '/');
-        let system = parts.next().unwrap_or_default();
-        if case.system != system {
-            return false;
-        }
-        if let Some(kind) = parts.next()
-            && case.kind.as_str() != kind.trim_end_matches('s')
-        {
-            return false;
-        }
-        if let Some(route) = parts.next()
-            && case.route != route.replace('.', "/")
-        {
+        let target = target.trim_start_matches('/');
+        let (kind, route) = if let Some((first, rest)) = target.split_once('/') {
+            if matches!(first, "commands" | "events" | "jobs" | "views" | "functions") {
+                (first.trim_end_matches('s'), rest)
+            } else {
+                let Some((legacy_kind, legacy_route)) = rest.split_once('/') else { return false };
+                if first != case.system { return false; }
+                (legacy_kind.trim_end_matches('s'), legacy_route)
+            }
+        } else {
+            ("command", target)
+        };
+        if case.kind.as_str() != kind || case.route != route.replace('.', "/") {
             return false;
         }
     }
@@ -45,7 +45,7 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
             return Ok(());
         }
         ui::rule("test");
-        ui::note("no test cases found — add systems/<system>/tests/commands/<name>.json");
+        ui::note("no test cases found — add tests/commands/<name>.json at the project root");
         return Ok(());
     }
 
