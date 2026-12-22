@@ -2,7 +2,7 @@ use database::Connection;
 use diagnostics::{Error, Result};
 use discord::interaction::Core;
 use kernel::{
-    outcome::{Outcome, Verdict},
+    outcome::{Outcome, Response, Verdict},
     registry::Lane,
 };
 use manifest::{params::bind_declared_params, types::CooldownMode};
