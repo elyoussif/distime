@@ -123,7 +123,11 @@ pub async fn register_pending(
         .map_err(|error| Error::internal(format!("failed to prepare scheduled table: {error}")))?;
 
     let mut response = db
-        .query("SELECT * FROM scheduled WHERE state IS NONE OR state != 'done'")
+        .query(
+            "SELECT * FROM scheduled \
+             WHERE (state IS NONE OR state = 'pending') \
+               AND (available_at IS NONE OR available_at <= time::now())",
+        )
         .await
         .map_err(|error| Error::internal(format!("failed to read scheduled instances: {error}")))?;
     let rows: Vec<serde_json::Value> = response
@@ -196,7 +200,14 @@ pub async fn register_pending(
 
         let raw_params = row.get("params").cloned().unwrap_or_else(|| json!({}));
         let params = manifest::params::bind_declared_params(&owner, &route.params, &raw_params)?;
-        let delay = (at.to_utc() - chrono::Utc::now())
+        let available_at = row
+            .get("available_at")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.to_utc())
+            .unwrap_or_else(|| at.to_utc());
+        let due_at = at.to_utc().max(available_at);
+        let delay = (due_at - chrono::Utc::now())
             .to_std()
             .unwrap_or(std::time::Duration::ZERO);
 
