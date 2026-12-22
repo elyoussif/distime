@@ -76,7 +76,6 @@ pub async fn invoke(
     })
 }
 
-
 fn collect_api_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
