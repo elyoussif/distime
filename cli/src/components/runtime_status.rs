@@ -1383,6 +1383,55 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn tail_reports_prefix_evicted_from_the_byte_bounded_history_ring() {
+        use super::super::log::LogBuffer;
+
+        let root = temp_project();
+        let socket = root.join(".distime/control.sock");
+        let logs = LogBuffer::new();
+        let control = super::RuntimeControl::begin_boot_at_with_logs(&root, logs.clone())
+            .expect("runtime control should start with an isolated log buffer");
+        let (history, mut tail) = super::open_tail_at(&socket, 50)
+            .await
+            .expect("tail connection should open");
+        assert!(history.is_empty());
+
+        // The log byte budget retains only the newest few 32 KiB entries.
+        // 300 writes also overflow the independent broadcast channel.
+        for index in 0..300 {
+            logs.push_line(format!("{index:03}: {}", "x".repeat(32 * 1024)));
+        }
+
+        match tokio::time::timeout(std::time::Duration::from_secs(5), tail.next())
+            .await
+            .expect("eviction gap should arrive")
+            .expect("gap frame should be valid")
+        {
+            Some(super::TailEvent::Gap { dropped }) => assert_eq!(dropped, 296),
+            other => panic!("expected a 296-entry eviction gap, got {other:?}"),
+        }
+
+        for expected in 296..300 {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), tail.next())
+                .await
+                .expect("retained log entry should arrive")
+                .expect("tail entry should be valid")
+            {
+                Some(super::TailEvent::Entry(entry)) => {
+                    assert!(entry.line.starts_with(&format!("{expected:03}:")));
+                    assert_eq!(entry.sequence, expected + 1);
+                }
+                other => panic!("expected retained entry {expected}, got {other:?}"),
+            }
+        }
+
+        drop(tail);
+        control.shutdown().await;
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn runtime_shutdown_closes_tail_subscribers_before_releasing_the_lock() {
         let root = temp_project();
         let socket = root.join(".distime/control.sock");
