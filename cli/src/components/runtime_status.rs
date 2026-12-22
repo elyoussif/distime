@@ -1398,8 +1398,9 @@ mod tests {
 
         // The log byte budget retains only the newest few 32 KiB entries.
         // 300 writes also overflow the independent broadcast channel.
+        let body = "x".repeat(32 * 1024 - 5);
         for index in 0..300 {
-            logs.push_line(format!("{index:03}: {}", "x".repeat(32 * 1024)));
+            logs.push_line(format!("{index:03}: {body}"));
         }
 
         match tokio::time::timeout(std::time::Duration::from_secs(5), tail.next())
