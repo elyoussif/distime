@@ -6,14 +6,14 @@ A bell rings after midnight. The watch finds a trail of suspicious messages and 
 
 ## Objective
 
-Declare a Gateway event API, understand how event metadata and intents are resolved, and use middleware for transactional business auditing and access control.
+Declare a Gateway event API, understand event metadata and intents, and use middleware for access control and transactional business auditing.
 
 ## Workshop
 
-Events are discovered from API definitions under systems/guild/api/events/. A message-create handler uses the conventional path /guild/events/message_create.
+Events are discovered from API definitions under api/events/. A message-create handler uses the conventional path /events/message_create.
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/events/message_create"
+DEFINE API OVERWRITE "/events/message_create"
     FOR post
     MIDDLEWARE fn::distime::audit()
     PERMISSIONS NONE
@@ -23,13 +23,13 @@ DEFINE API OVERWRITE "/guild/events/message_create"
     COMMENT '{"ignore_bots": true}';
 ~~~
 
-The JSON COMMENT metadata tells the resolver to ignore bot-authored messages. Event APIs receive ctx and event in the request body. The common ctx also contains route, system, user_id when the payload supplies an actor, roles, and permissions.
+The JSON COMMENT metadata tells the resolver to ignore bot-authored messages. Event API requests contain ctx and event data. The common ctx includes route, user_id when a payload supplies an actor, roles, and permissions.
 
 Distime derives Gateway intents from the event routes. Some intents are privileged and must also be enabled in the Discord Developer Portal. Message content additionally depends on the project's message_content setting.
 
 The standard library provides permissions_any, permissions_all, roles_any, roles_all, owner_only, cooldown, and once middleware. Use permissions_any when one requested permission bit is enough and permissions_all when every bit is required. Missing actor or owner context must never be treated as authorization.
 
-The audit middleware writes a business audit row inside the API transaction. If the handler transaction rolls back, that row rolls back too. It is not a separate, rollback-surviving invocation log.
+The audit middleware writes a business audit row inside the API transaction. If the handler transaction rolls back, that audit row rolls back too. It is not a separate, rollback-surviving invocation log.
 
 ## Working result
 
@@ -37,7 +37,7 @@ Run distime lint. The resolver recognizes the event API and its metadata, and th
 
 ## Challenge
 
-Add a moderator-only API route using permissions_all. Decide which permission bits are necessary, and record successful business decisions through the transactional audit middleware. Test that a rejected operation leaves no business write behind.
+Add a moderator-only API route using permissions_all. Decide which permission bits are necessary, and record successful business decisions through the transactional audit middleware.
 
 ## Next chapter
 

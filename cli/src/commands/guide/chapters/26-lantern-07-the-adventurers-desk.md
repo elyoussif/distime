@@ -12,10 +12,10 @@ Declare a recurring job through API metadata and learn how a one-shot scheduled 
 
 ## Workshop
 
-Jobs are discovered from API definitions under systems/guild/api/jobs/. A recurring job uses a conventional API path such as /guild/jobs/daily-report and supplies cron metadata in its COMMENT:
+Jobs are discovered from API definitions under api/jobs/. A recurring job uses a conventional API path such as /jobs/daily-report and supplies cron metadata in its COMMENT:
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/jobs/daily-report"
+DEFINE API OVERWRITE "/jobs/daily-report"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -31,7 +31,7 @@ A job request contains ctx and params. Its ctx identifies the job and configured
 For a one-shot reminder, define a separate job API without a cron field. Declare its parameter contract in the JSON COMMENT:
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/jobs/reminder"
+DEFINE API OVERWRITE "/jobs/reminder"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -44,7 +44,7 @@ A SurrealQL function can enqueue a future run:
 
 ~~~surql
 LET $scheduled = fn::distime::schedule_in(
-    "guild",
+    "app",
     "reminder",
     1h,
     { member_id: "12345678901234567" },
@@ -53,7 +53,7 @@ LET $scheduled = fn::distime::schedule_in(
 RETURN $scheduled;
 ~~~
 
-The job parameter schema is used when Distime binds the scheduled input. The scheduling function records an effect; it does not execute the job immediately.
+The job name is global within the application route table. The scheduling helper records an effect; it does not execute the job immediately. The target API must exist before the scheduling effect is delivered.
 
 Inspect the live scheduler with:
 

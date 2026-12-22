@@ -2,17 +2,17 @@
 
 ## The story
 
-The treasurer has discovered that several adventurers were charged twice for the same sword. A courier retried a request after a slow connection, and the ledger was updated again.
+The treasurer discovers that several adventurers were charged twice for the same sword. A courier retried a request after a slow connection, and the ledger was updated again.
 
-The guild cannot treat a network retry as a second purchase. It needs a clear boundary for its business operations and a plan for idempotency.
+The guild cannot treat a network retry as a second purchase. It needs reusable operations, clear transaction boundaries, and a plan for idempotency.
 
 ## Objective
 
-Move database logic into a SurrealQL function, call it from an API handler, and understand why a function call is transactional while a multi-route workflow is not one giant transaction.
+Move business logic into a SurrealQL function, call it from an API handler, and understand how the shared database transaction works.
 
 ## Workshop
 
-Keep the balance operation in R__functions.surql:
+Add a balance function to migrations/R__functions.surql:
 
 ~~~surql
 DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
@@ -21,12 +21,12 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
 };
 ~~~
 
-The function accepts a typed user ID and returns an integer. It does not need to know whether the caller is a slash command, event, or job. That makes it useful as a reusable business operation.
+The function accepts a typed user ID and returns an integer. It does not need to know whether its caller is a slash command, event, or job.
 
-Update the command API:
+Update api/commands/balance.surql:
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/commands/balance"
+DEFINE API OVERWRITE "/commands/balance"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -38,11 +38,11 @@ DEFINE API OVERWRITE "/guild/commands/balance"
     };
 ~~~
 
-The interaction request body contains ctx and interaction. The common ctx includes user_id, guild_id, channel_id, route, roles, and permissions. Route-specific data is nested under ctx.options, ctx.params, ctx.fields, or the corresponding event/job fields.
+There is one project database. Member records, function definitions, migration history, and outbox effects all belong to that database. The API invocation defines the transaction boundary.
 
-A normal function return commits that function call. A thrown error rolls it back. The API invocation's tagged response determines whether the invocation transaction commits or rolls back. A later Discord network failure cannot undo a database commit.
+A thrown database error rolls back the call. A tagged Distime response determines whether the API invocation commits or rolls back. A later Discord network failure cannot undo a database commit.
 
-Idempotency is a separate business rule. Use stable operation identities and unique database constraints or stable outbox keys where retries must not repeat a side effect. Do not assume every new interaction is automatically the same logical operation as a previous one.
+Idempotency is a business rule. Use stable operation identities and unique database constraints where retries must not repeat a purchase. Do not assume every new interaction is the same logical operation as a previous one.
 
 ## Working result
 
@@ -50,8 +50,8 @@ Run distime lint, then invoke /balance. The API now calls a reusable typed funct
 
 ## Challenge
 
-Design a purchase record with a unique business operation key. Work out which writes must happen together when a member buys an item, and what a repeated request with the same key should do. Do not use an arbitrary user-supplied string as proof that a request is trusted.
+Design a purchase record with a unique operation key. Work out which writes must happen together when a member buys an item, and what a repeated request with the same key should do.
 
 ## Next chapter
 
-The treasury's operations are clearer, but a number in a reply is not a marketplace. The guild commissions a board that turns data into a readable view.
+The treasury's operations are clearer, but a number in a reply is not a marketplace. The guild commissions a board that turns its data into a readable view.

@@ -8,7 +8,7 @@ A working bot is not yet a reliable service. The guild must know what it is runn
 
 ## Objective
 
-Run the complete validation workflow, inspect the project and live runtime, and prepare a database backup and deployment checklist.
+Run the validation workflow, inspect the live application, and prepare a database backup and deployment checklist.
 
 ## Workshop
 
@@ -22,12 +22,12 @@ distime overview
 distime disasm
 ~~~
 
-Lint validates declarations, migrations, API definitions, and route resolution using an isolated in-memory database. Test runs simulator cases without sending real Discord traffic. Doctor checks local configuration and setup. Overview summarizes the project, and disasm shows the transformed representation Distime compiled.
+Lint validates declarations, migrations, API definitions, and route resolution using an isolated in-memory database. Test runs simulator cases without sending real Discord traffic. Doctor checks local configuration and setup. Overview summarizes the application, and disasm shows the resolved routes and executable APIs.
 
 Before database maintenance, stop the runtime. Then create a portable backup:
 
 ~~~sh
-distime db backup backups/before-festival
+distime database backup backups/before-festival
 ~~~
 
 Keep the bot token and .distime/ configuration private. Confirm required Discord intents in the Developer Portal. Make sure the host has persistent storage for the configured database path and a restart policy appropriate for your deployment.
@@ -40,11 +40,11 @@ distime run
 
 While it is running, use distime status, distime jobs list, and distime tail to inspect health, scheduling, and recent logs.
 
-**Artifact boundary:** this Distime version does not yet provide immutable application-artifact packaging or promotion commands. The validation and database backup workflow above is real and usable today; artifact creation and deployment promotion remain future product capabilities rather than something this guide pretends already exists.
+**Artifact boundary:** this Distime version does not yet provide immutable application-artifact packaging or promotion commands. The validation and database backup workflow above is real and usable today; artifact creation and deployment promotion remain future capabilities rather than something this guide pretends already exists.
 
 ## Working result
 
-The Lantern Guild has a validated project, simulator checks, a known configuration, a portable database backup, and an operator checklist for watching the live runtime.
+The Lantern Guild has a validated application, simulator checks, a known configuration, a portable database backup, and an operator checklist for watching the live runtime.
 
 ## Challenge
 

@@ -4,7 +4,7 @@
 
 The guild's marketplace opens with a handwritten list taped to a barrel. Members can read it, but they cannot compare wares at a glance, and the smallest potion is hidden beneath a stack of notices.
 
-The steward asks for a proper board: one layout, many rows, and interactive controls that lead back to real handlers.
+The steward asks for a proper board: one layout, many rows, and interactive controls that lead back to executable handlers.
 
 ## Objective
 
@@ -12,7 +12,7 @@ Create a Discord view, return data for it from an API route, and learn how compo
 
 ## Workshop
 
-Create systems/guild/views/marketplace.json:
+Create views/marketplace.json:
 
 ~~~json
 {
@@ -26,12 +26,21 @@ Create systems/guild/views/marketplace.json:
 }
 ~~~
 
-The view describes presentation. Its each component is repeated for every returned row. Keep query results and business calculations in SurrealQL; keep the component tree in JSON.
+A view is presentation. Its each component is repeated for every returned row. Keep query results and business calculations in SurrealQL; keep the component tree in JSON.
 
-The API route can return a render response:
+Create commands/marketplace.json:
+
+~~~json
+{
+  "description": "Browse the guild marketplace",
+  "render": "marketplace"
+}
+~~~
+
+Create api/commands/marketplace.surql:
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/commands/marketplace"
+DEFINE API OVERWRITE "/commands/marketplace"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -43,9 +52,7 @@ DEFINE API OVERWRITE "/guild/commands/marketplace"
     };
 ~~~
 
-Add systems/guild/commands/marketplace.json with a description of the marketplace. The filename becomes /marketplace and the API path must match the conventional route.
-
-Buttons and selects can carry three-grapheme component IDs. Distime resolves those IDs to component API routes and stores the state required to bind parameters when the control is rendered. IDs occupy a project-wide namespace, so inspect them with distime overview.
+Buttons and selects use component IDs to resolve follow-up API routes. IDs occupy one application-wide namespace; they are not partitioned by feature folder. Inspect them with distime overview.
 
 A modal is an interaction response. It cannot be posted as an ordinary channel message.
 
@@ -55,7 +62,7 @@ Run distime lint, start the runtime, and invoke /marketplace. The guild sees one
 
 ## Challenge
 
-Add an interactive component with a unique ID and define its matching API route under api/components/. Make the component refresh the marketplace. Then consider what should happen when an old message contains a component whose stored state has expired.
+Add an interactive component with a unique ID and define its matching route in api/components/. Make it refresh the marketplace. Then consider what should happen when an old message contains a component whose stored state has expired.
 
 ## Next chapter
 

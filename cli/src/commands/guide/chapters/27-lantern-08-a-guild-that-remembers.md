@@ -12,7 +12,7 @@ Use the transactional outbox to record durable effects and understand why delive
 
 ## Workshop
 
-The standard library function fn::distime::emit(kind, payload, key) creates a distime_outbox row in the caller's transaction. Convenience functions such as fn::distime::discord::send() build common message effects for you, but emit() is the helper that accepts an explicit idempotency key.
+The standard library function fn::distime::emit(kind, payload, key) creates a distime_outbox row in the application's database transaction. Convenience functions such as fn::distime::discord::send() create common message effects, while emit() allows an explicit idempotency key.
 
 ~~~surql
 LET $announcement = fn::distime::emit(
@@ -40,7 +40,7 @@ After the handler transaction commits, the outbox contains a pending effect. The
 
 ## Challenge
 
-Create a purchase confirmation effect using a stable key derived from the purchase record's ID. Trigger the same business operation twice and verify that your application does not create two purchase records or two distinct announcement rows.
+Create a purchase confirmation effect using a stable key derived from the purchase record's ID. Trigger the same business operation twice and verify that the application does not create two purchase records or two distinct announcement rows.
 
 ## Next chapter
 

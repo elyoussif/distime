@@ -12,7 +12,7 @@ Declare a slash command and connect it to its executable API route.
 
 ## Workshop
 
-Create systems/guild/commands/balance.json:
+Create commands/balance.json:
 
 ~~~json
 {
@@ -20,12 +20,12 @@ Create systems/guild/commands/balance.json:
 }
 ~~~
 
-The filename becomes the slash-command name: /balance. JSON describes the Discord-facing command. The executable behavior is a SurrealDB API definition under the system's api/ directory.
+The filename becomes the slash-command name: /balance. JSON describes the Discord-facing command. Its executable behavior lives in a SurrealDB API definition.
 
-Create systems/guild/api/commands/balance.surql:
+Create api/commands/balance.surql:
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/commands/balance"
+DEFINE API OVERWRITE "/commands/balance"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -38,22 +38,23 @@ DEFINE API OVERWRITE "/guild/commands/balance"
 
 Every Distime executable API route uses POST and PERMISSIONS NONE. Distime calls the API internally in a database transaction; it is not an arbitrary public HTTP endpoint.
 
-Run the validator and start the runtime:
+Validate and start the application:
 
 ~~~sh
 distime lint
-distime doctor
 distime run
 ~~~
 
+The runtime registers slash commands with the selected Discord guild.
+
 ## Working result
 
-After the runtime registers the command with Discord, invoking /balance produces the guild's first private response. The request travels through a Discord command declaration, a resolved API path, a database transaction, and a typed Distime reply.
+Invoking /balance produces the guild's first private response. The request travels through a Discord command declaration, a resolved API path, the shared database transaction, and a typed Distime reply.
 
 ## Challenge
 
-Add a required string option called note to the command definition. Inspect distime spec command and distime spec option for accepted fields. Then update the API handler to use the option from $request.body.ctx.options.note.
+Add a required string option called note to commands/balance.json. Inspect distime spec command and distime spec option for accepted fields. Then include ctx.options.note in the API response.
 
 ## Next chapter
 
-The balance command works, but the treasurer still changes totals by hand. The guild needs a reusable operation that reads the ledger, validates its result, and makes the database transaction boundary clear.
+The balance command works, but the treasurer still changes totals by hand. The guild needs reusable business logic and a clear transaction boundary.
