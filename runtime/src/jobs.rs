@@ -4,6 +4,84 @@ use kernel::registry::Lane;
 
 use crate::{invoke, outbound::dispatch_api_outcome};
 
+const MAX_JOB_ATTEMPTS: u64 = 12;
+const MAX_JOB_ERROR_CHARS: usize = 2048;
+
+fn retry_delay(attempt: u64) -> u64 {
+    let exponent = attempt.saturating_sub(1).min(10) as u32;
+    5_u64.saturating_mul(1_u64 << exponent).min(3_600)
+}
+
+async fn record_job_failure(
+    system: &crate::system::System,
+    job: &str,
+    id: &str,
+    error: &diagnostics::Error,
+) -> Result<(), String> {
+    let mut response = system
+        .services
+        .database
+        .query("SELECT attempts FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
+        .bind(("id", id.to_owned()))
+        .await
+        .map_err(|error| format!("could not read scheduled attempt count: {error}"))?;
+    let rows: Vec<serde_json::Value> = response
+        .take(0)
+        .map_err(|error| format!("could not decode scheduled attempt count: {error}"))?;
+    let previous = rows
+        .first()
+        .and_then(|row| row.get("attempts"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let attempt = previous.saturating_add(1);
+    let dead = attempt >= MAX_JOB_ATTEMPTS;
+    let state = if dead { "dead" } else { "pending" };
+    let available_at = (chrono::Utc::now()
+        + chrono::Duration::seconds(retry_delay(attempt) as i64))
+    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let message: String = error.to_string().chars().take(MAX_JOB_ERROR_CHARS).collect();
+
+    system
+        .services
+        .database
+        .query(
+            "UPDATE type::record('scheduled', $id) \
+             SET attempts = $attempts, state = $state, \
+                 available_at = type::datetime($available_at), last_error = $last_error",
+        )
+        .bind(("id", id.to_owned()))
+        .bind(("attempts", attempt))
+        .bind(("state", state))
+        .bind(("available_at", available_at))
+        .bind(("last_error", message.clone()))
+        .await
+        .map_err(|error| format!("could not persist scheduled retry: {error}"))?
+        .check()
+        .map_err(|error| format!("could not persist scheduled retry: {error}"))?;
+
+    if dead {
+        tracing::error!(
+            system = %system.name,
+            job,
+            effect_id = %id,
+            attempts = attempt,
+            error = %message,
+            "scheduled job moved to dead state"
+        );
+    } else {
+        tracing::warn!(
+            system = %system.name,
+            job,
+            effect_id = %id,
+            attempts = attempt,
+            retry_after_secs = retry_delay(attempt),
+            error = %message,
+            "scheduled job will be retried"
+        );
+    }
+    Ok(())
+}
+
 /// The worker side of Work::Job. The durable instance is retired only after
 /// the API transaction and all declared outbound effects complete successfully.
 pub async fn handle_job(
@@ -37,8 +115,17 @@ pub async fn handle_job(
                 }
             }
         } else {
-            // The API transaction rolled back or delivery failed. Keep the
-            // durable row pending so the reconciler can retry it.
+            if let Err(error) = record_job_failure(system, job_name, id, result.as_ref().unwrap_err()).await {
+                tracing::error!(
+                    system = %system.name,
+                    job = %job_name,
+                    instance = %id,
+                    error = %error,
+                    "could not persist scheduled job retry metadata"
+                );
+            }
+            // Release the in-flight marker. The reconciler will only re-arm
+            // the durable row once its persisted available_at deadline passes.
             true
         };
 
@@ -51,6 +138,19 @@ pub async fn handle_job(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_JOB_ATTEMPTS, retry_delay};
+
+    #[test]
+    fn job_retry_backoff_is_exponential_and_capped() {
+        assert_eq!(retry_delay(1), 5);
+        assert_eq!(retry_delay(2), 10);
+        assert_eq!(retry_delay(12), 3_600);
+        assert_eq!(MAX_JOB_ATTEMPTS, 12);
+    }
 }
 
 async fn run_job(
