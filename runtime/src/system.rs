@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use diagnostics::{Error, Result};
+use diagnostics::Result;
 use kernel::registry::{SystemHandle, SystemState, SystemsRegistry, Work};
 use manifest::project::SystemUnit;
 use serde_json::{Value, json};
