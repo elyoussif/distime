@@ -23,8 +23,8 @@ fn route_groups(unit: &project::SystemUnit) -> serde_json::Value {
             "name": route.name, "api": route.api, "ignore_bots": route.ignore_bots,
         })).collect::<Vec<_>>(),
         "jobs": unit.api_routes.jobs.values().map(|route| serde_json::json!({
-            "name": route.name, "api": route.api,
-            "recurring": route.cron.is_some(), "params": route.params.keys().collect::<Vec<_>>(),
+            "name": route.name, "api": route.api, "recurring": route.cron.is_some(),
+            "params": route.params.keys().collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
 }
@@ -52,11 +52,7 @@ pub async fn run(target: Option<&str>, json: bool) -> Result<()> {
     let routes = route_groups(unit);
     if let Some(target) = target {
         let route = target.trim_start_matches('/');
-        let (kind, name) = if let Some((kind, name)) = route.split_once('/') {
-            (kind, name)
-        } else {
-            ("commands", route)
-        };
+        let (kind, name) = route.split_once('/').unwrap_or(("commands", route));
         let section = match kind {
             "commands" | "command" => "commands",
             "components" | "component" => "components",
