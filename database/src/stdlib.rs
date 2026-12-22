@@ -99,6 +99,17 @@ mod bootstrap_tests {
             .expect("the outbox helper should return its record")
             .into_json_value();
 
+        let mut helper = db
+            .query("RETURN fn::distime::discord::send('12345678901234567', 'hello from the typed helper')")
+            .await
+            .expect("the typed Discord helper should execute")
+            .check()
+            .expect("the typed Discord helper should succeed");
+        let _: Value = helper
+            .take::<surrealdb::types::Value>(0)
+            .expect("the typed helper should return its outbox record")
+            .into_json_value();
+
         let mut rows = db
             .query("SELECT kind, payload, key, state FROM distime_outbox")
             .await
@@ -106,10 +117,17 @@ mod bootstrap_tests {
             .check()
             .expect("outbox query should succeed");
         let effects: Vec<Value> = rows.take(0).expect("outbox rows should decode");
-        assert_eq!(effects.len(), 1);
-        assert_eq!(effects[0]["kind"], "discord.message.create");
-        assert_eq!(effects[0]["key"], "test-effect-1");
-        assert_eq!(effects[0]["state"], "pending");
+        assert_eq!(effects.len(), 2);
+        assert!(effects.iter().any(|effect| {
+            effect["kind"] == "discord.message.create"
+                && effect["key"] == "test-effect-1"
+                && effect["state"] == "pending"
+        }));
+        assert!(effects.iter().any(|effect| {
+            effect["kind"] == "discord.message.create"
+                && effect["payload"]["channel"] == "12345678901234567"
+                && effect["payload"]["content"] == "hello from the typed helper"
+        }));
 
         // Reapplying the installed definitions must not erase durable outbox
         // work. Debug builds deliberately bootstrap on every invocation.
@@ -123,6 +141,6 @@ mod bootstrap_tests {
             .check()
             .expect("outbox query should succeed");
         let effects: Vec<Value> = rows.take(0).expect("outbox rows should remain readable");
-        assert_eq!(effects.len(), 1);
+        assert_eq!(effects.len(), 2);
     }
 }
