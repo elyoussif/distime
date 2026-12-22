@@ -69,7 +69,7 @@ pub(crate) async fn record_job_failure(
         .query(
             "UPDATE type::record('scheduled', $id) \
              SET attempts = $attempts, state = $state, \
-                 available_at = type::datetime($available_at), last_error = $last_error",
+                 available_at = type::datetime($available_at), last_error = $last_error RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .bind(("attempts", attempt))
@@ -80,6 +80,12 @@ pub(crate) async fn record_job_failure(
         .map_err(|error| format!("could not persist scheduled retry: {error}"))?
         .check()
         .map_err(|error| format!("could not persist scheduled retry: {error}"))?;
+    let updated: Vec<serde_json::Value> = response
+        .take(0)
+        .map_err(|error| format!("could not decode scheduled retry update: {error}"))?;
+    if updated.is_empty() {
+        return Err(format!("scheduled instance '{id}' no longer exists"));
+    }
 
     if dead {
         tracing::error!(
