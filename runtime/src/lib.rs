@@ -24,6 +24,7 @@ pub struct Services {
     pub database: database::Connection,
     pub client: std::sync::Arc<discord::http::DiscordClient>,
     pub scheduler: mpsc::Sender<ScheduleMsg>,
+    pub guild_id: String,
 }
 
 #[derive(serde::Deserialize, Debug)]
