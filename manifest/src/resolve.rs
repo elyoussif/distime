@@ -465,7 +465,7 @@ fn parse_event_options(meta: &Value) -> std::result::Result<(bool, Vec<String>),
         Some(_) => return Err("ignore_bots must be a boolean".into()),
     };
 
-    let mut channels = Vec::new();
+    let mut channels: Vec<String> = Vec::new();
     if let Some(value) = object.get("channels") {
         let Some(values) = value.as_array() else {
             return Err("channels must be an array of channel ID strings".into());
@@ -478,7 +478,7 @@ fn parse_event_options(meta: &Value) -> std::result::Result<(bool, Vec<String>),
             if channel.is_empty() {
                 return Err(format!("channels[{index}] must not be empty"));
             }
-            if !channels.iter().any(|existing| existing == channel) {
+            if !channels.iter().any(|existing| existing.as_str() == channel) {
                 channels.push(channel.to_owned());
             }
         }
