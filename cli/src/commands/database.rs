@@ -31,9 +31,21 @@ fn ensure_runtime_stopped() -> Result<crate::components::runtime_status::Runtime
     })
 }
 
-/// System names are also used as local directory names. Never allow a name
-/// obtained from the database or CLI to escape `systems/` during inspection.
+/// The canonical project has one application directory (the project root).
+/// Legacy projects may still use a systems/ tree while migrating.
+fn is_root_application() -> bool {
+    ["commands", "views", "api", "migrations", "assets", "tests"]
+        .iter()
+        .any(|directory| Path::new(directory).is_dir())
+}
+
 fn system_directory(name: &str) -> Option<PathBuf> {
+    if is_root_application() {
+        return (name == "app").then(|| PathBuf::from("."));
+    }
+    if is_root_application() {
+        return (name == "app").then(|| PathBuf::from("."));
+    }
     let path = Path::new(name);
     let safe = !name.is_empty()
         && name != "."
@@ -55,6 +67,7 @@ fn system_directory(name: &str) -> Option<PathBuf> {
 pub enum Action {
     /// Plan system migrations, or explicitly apply them to the configured store
     Migrate {
+        /// Optional legacy unit name; root applications use the single name "app".
         system: Option<String>,
         #[arg(long, requires = "yes")]
         apply: bool,
@@ -63,7 +76,7 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect the configured database and all system scopes
+    /// Inspect the one application database (or legacy scopes during migration)
     Status {
         #[arg(long)]
         json: bool,
@@ -74,13 +87,13 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect tables, fields, and indexes in one system database
+    /// Inspect tables, fields, and indexes in the application database
     Schema {
         system: String,
         #[arg(long)]
         json: bool,
     },
-    /// Export every database in the Distime namespace to a portable backup
+    /// Export the application database to a portable backup
     Backup {
         directory: PathBuf,
         #[arg(long)]
@@ -94,6 +107,27 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
+}
+
+async fn open_unit_database(
+    database: &database::Connection,
+    name: &str,
+) -> Result<database::Connection, surrealdb::Error> {
+    if is_root_application() && name == "app" {
+        Ok(database.clone())
+    } else {
+        open_unit_database(database, name).await
+    }
+}
+
+async fn existing_database_names(
+    database: &database::Connection,
+) -> Result<Vec<String>, String> {
+    if is_root_application() {
+        Ok(vec!["app".to_owned()])
+    } else {
+        existing_database_names(database).await
+    }
 }
 
 fn database_path() -> Result<String> {
@@ -214,7 +248,7 @@ async fn status(json_output: bool) -> Result<()> {
         return Ok(());
     };
 
-    let names = database::namespace_databases(&database)
+    let names = existing_database_names(&database)
         .await
         .map_err(Error::internal)?;
     let mut databases = Vec::new();
@@ -399,7 +433,7 @@ fn state_counts(migrations: &[database::MigrationStatus]) -> Value {
 }
 
 async fn inspect_database(root: &database::Connection, name: &str) -> Result<Value> {
-    let scoped = database::scoped(root, name).await.map_err(|error| {
+    let scoped = open_unit_database(root, name).await.map_err(|error| {
         Error::internal(format!("could not open database scope '{name}': {error}"))
     })?;
     let schema = database::schema::introspect(&scoped)
@@ -468,6 +502,18 @@ fn migration_file_names(system: &str) -> Result<Vec<String>> {
 }
 
 fn local_systems(system: Option<&str>) -> Result<Vec<(String, PathBuf)>> {
+    if is_root_application() {
+        if let Some(system) = system
+            && system != "app"
+        {
+            return Err(Error::project(
+                format!("no application unit named '{system}'"),
+                "this project has one application named 'app'",
+            ));
+        }
+        return Ok(vec![("app".to_owned(), PathBuf::from("."))]);
+    }
+
     if let Some(system) = system {
         let dir = system_directory(system).ok_or_else(|| {
             Error::project(
@@ -532,7 +578,7 @@ async fn migration_status_for(
     system_dir: &Path,
 ) -> Result<Vec<database::MigrationStatus>> {
     if let Some(database) = database.filter(|_| existing.iter().any(|name| name == system)) {
-        let scoped = database::scoped(database, system).await.map_err(|error| {
+        let scoped = open_unit_database(database, system).await.map_err(|error| {
             Error::internal(format!("could not open database scope '{system}': {error}"))
         })?;
         return database::inspect_migrations(&scoped, system_dir, system)
@@ -584,7 +630,7 @@ async fn migrations(system: Option<&str>, json_output: bool) -> Result<()> {
     let path = database_path()?;
     let database = connect_optional(&path).await?;
     let existing = if let Some(database) = database.as_ref() {
-        database::namespace_databases(database)
+        existing_database_names(database)
             .await
             .map_err(Error::internal)?
     } else {
@@ -623,7 +669,7 @@ async fn migrations(system: Option<&str>, json_output: bool) -> Result<()> {
             .as_ref()
             .filter(|_| existing.iter().any(|item| item == &name))
         {
-            let scoped = database::scoped(database, &name).await.map_err(|error| {
+            let scoped = open_unit_database(database, &name).await.map_err(|error| {
                 Error::internal(format!("could not open database scope '{name}': {error}"))
             })?;
             database::inspect_migrations(&scoped, &dir, &name)
@@ -796,7 +842,7 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
     let path = database_path()?;
     let existing_database = connect_optional(&path).await?;
     let existing_names = if let Some(database) = existing_database.as_ref() {
-        database::namespace_databases(database)
+        existing_database_names(database)
             .await
             .map_err(Error::internal)?
     } else {
@@ -894,7 +940,7 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
         if files.is_empty() {
             continue;
         }
-        let scoped = match database::scoped(&database, name).await {
+        let scoped = match open_unit_database(&database, name).await {
             Ok(scoped) => scoped,
             Err(error) => {
                 let _ = database.shutdown().await;
@@ -924,7 +970,7 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
     // fails. A successful apply is only reported after the ledger is checked
     // again, so a partially completed migration can never look green.
     let refreshed_result: Result<Vec<Value>> = async {
-        let refreshed_names = database::namespace_databases(&database)
+        let refreshed_names = existing_database_names(&database)
             .await
             .map_err(Error::internal)?;
         let mut refreshed = Vec::with_capacity(systems.len());
@@ -973,7 +1019,7 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
 
 async fn schema(system: &str, json_output: bool) -> Result<()> {
     let (database, path, _runtime_lock) = connect_existing().await?;
-    let names = database::namespace_databases(&database)
+    let names = existing_database_names(&database)
         .await
         .map_err(Error::internal)?;
     if !names.iter().any(|name| name == system) {
@@ -982,7 +1028,7 @@ async fn schema(system: &str, json_output: bool) -> Result<()> {
             "run `distime database status` to see the available scopes",
         ));
     }
-    let scoped = database::scoped(&database, system).await.map_err(|error| {
+    let scoped = open_unit_database(&database, system).await.map_err(|error| {
         Error::internal(format!("could not open database scope '{system}': {error}"))
     })?;
     let schema = database::schema::introspect(&scoped)
@@ -1092,7 +1138,7 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
             "write backups outside the configured database directory so exports cannot interfere with the store",
         ));
     }
-    let names = database::namespace_databases(&database)
+    let names = existing_database_names(&database)
         .await
         .map_err(Error::internal)?;
     if names.is_empty() {
@@ -1122,7 +1168,7 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
 
     let mut entries = Vec::new();
     for (index, name) in names.iter().enumerate() {
-        let scoped = match database::scoped(&database, name).await {
+        let scoped = match open_unit_database(&database, name).await {
             Ok(scoped) => scoped,
             Err(error) => {
                 let _ = fs::remove_dir_all(directory);
@@ -1394,7 +1440,7 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
         )))?;
 
     for entry in &manifest.databases {
-        let scoped = database::scoped(&database, &entry.name)
+        let scoped = open_unit_database(&database, &entry.name)
             .await
             .map_err(|error| Error::internal(format!(
                 "could not create database scope '{}': {error}; the destination may be partially restored at '{}' and must be removed before retrying",
