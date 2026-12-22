@@ -332,6 +332,20 @@ mod invoke_tests {
         .check()
         .expect("test API definition should succeed");
 
+        let apis = super::inventory(&db)
+            .await
+            .expect("API inventory should read structured database metadata");
+        let echo = apis
+            .get("/test/echo")
+            .expect("the echo API should be present in the inventory");
+        assert!(echo.accepts_post());
+        assert!(echo.permissions_none);
+        let rollback = apis
+            .get("/test/rollback")
+            .expect("the rollback API should be present in the inventory");
+        assert!(rollback.accepts_post());
+        assert!(rollback.permissions_none);
+
         let transaction = db.clone().begin().await.expect("transaction should begin");
         let reply = invoke(&transaction, "/test/echo", json!({"message": "hello"}))
             .await
