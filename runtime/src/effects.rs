@@ -399,7 +399,7 @@ async fn claim_next(db: &database::Connection, worker: &str) -> Result<Option<Va
 }
 
 async fn mark_done(services: &Services, id: &str, worker: &str) -> Result<(), String> {
-    services
+    let mut response = services
         .database
         .query(
             "UPDATE type::record('distime_outbox', $id)              SET state = 'done', delivered_at = time::now(), lease_until = NONE,                  locked_by = NONE, last_error = NONE              WHERE state = 'running' AND locked_by = $worker RETURN AFTER",
@@ -434,10 +434,10 @@ async fn mark_failed(
     .to_rfc3339_opts(SecondsFormat::Millis, true);
     let message: String = error.message().chars().take(MAX_ERROR_CHARS).collect();
 
-    services
+    let mut response = services
         .database
         .query(
-            "UPDATE type::record('distime_outbox', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, locked_by = NONE, last_error = $message              WHERE state = 'running' AND locked_by = $worker",
+            "UPDATE type::record('distime_outbox', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, locked_by = NONE, last_error = $message              WHERE state = 'running' AND locked_by = $worker RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .bind(("worker", worker.to_owned()))
