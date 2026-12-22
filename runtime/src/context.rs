@@ -33,7 +33,10 @@ fn base(
     fields.insert("guild_id".into(), guild_id.unwrap_or(Value::Null));
     fields.insert("channel_id".into(), channel_id.unwrap_or(Value::Null));
     fields.insert("roles".into(), roles.unwrap_or_else(|| json!([])));
-    fields.insert("permissions".into(), permissions.unwrap_or_else(|| json!("0")));
+    fields.insert(
+        "permissions".into(),
+        permissions.unwrap_or_else(|| json!("0")),
+    );
     fields.insert(
         "app_permissions".into(),
         app_permissions.unwrap_or_else(|| json!("0")),
