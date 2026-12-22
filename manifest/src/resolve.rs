@@ -59,7 +59,6 @@ pub struct RouteTable {
     pub intents: u64,
 }
 
-
 /// API paths are global to the single application: /<kind>/<route>.
 pub fn convention(_application: &str, kind: &str, route: &str) -> String {
     format!("/{kind}/{route}")
@@ -238,7 +237,12 @@ fn parse_path(path: &str) -> Option<(&str, &str, &str)> {
         return None;
     }
     const KINDS: &[&str] = &[
-        "commands", "components", "modals", "autocomplete", "events", "jobs",
+        "commands",
+        "components",
+        "modals",
+        "autocomplete",
+        "events",
+        "jobs",
     ];
     KINDS
         .contains(&kind)
@@ -798,7 +802,6 @@ fn insert_declared(
     }
 }
 
-
 #[cfg(test)]
 mod api_path_tests {
     use super::parse_path;
@@ -827,7 +830,6 @@ mod api_path_tests {
         assert_eq!(parse_path("/app/jobs/daily-report"), None);
     }
 }
-
 
 #[cfg(test)]
 mod api_source_path_tests {

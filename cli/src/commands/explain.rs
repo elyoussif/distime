@@ -80,7 +80,6 @@ Stop the bot before `db status`, `migrations`, `schema`, `migrate`, or `backup`,
             "distime db status",
             "distime db migrations",
             "distime db migrate",
-            
             "distime db schema",
             "distime db backup backups/before-migration",
             "distime db restore backups/before-migration --into data-restored",
