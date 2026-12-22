@@ -14,7 +14,7 @@ pub async fn handle_job(
 ) -> diagnostics::Result<()> {
     let result = run_job(system, job_name, raw_params).await;
     if let Some(id) = instance {
-        if result.is_ok() {
+        let release = if result.is_ok() {
             match system
                 .services
                 .database
@@ -25,23 +25,30 @@ pub async fn handle_job(
                 .await
                 .and_then(|response| response.check())
             {
-                Ok(_) => {}
-                Err(error) => tracing::error!(
-                    system = %system.name,
-                    job = %job_name,
-                    error = %error,
-                    "failed to mark scheduled instance complete; it may run again after restart"
-                ),
+                Ok(_) => true,
+                Err(error) => {
+                    tracing::error!(
+                        system = %system.name,
+                        job = %job_name,
+                        error = %error,
+                        "failed to mark scheduled instance complete; keeping it in-flight until restart"
+                    );
+                    false
+                }
             }
-        }
+        } else {
+            // The API transaction rolled back or delivery failed. Keep the
+            // durable row pending so the reconciler can retry it.
+            true
+        };
 
-        // Release the scheduler's in-flight dedupe entry. On failure the
-        // durable row remains non-done and the reconciler can re-arm it.
-        let _ = system
-            .services
-            .scheduler
-            .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_string() })
-            .await;
+        if release {
+            let _ = system
+                .services
+                .scheduler
+                .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_string() })
+                .await;
+        }
     }
     result
 }
@@ -60,8 +67,7 @@ async fn run_job(
         return Ok(());
     };
 
-    let params =
-        manifest::params::bind_declared_params(&system.name, &route.params, &raw_params)?;
+    let params = manifest::params::bind_declared_params(&system.name, &route.params, &raw_params)?;
     let context = json!({
         "kind": "job",
         "job": job_name,
