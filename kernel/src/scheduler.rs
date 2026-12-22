@@ -303,7 +303,7 @@ async fn fire(registry: &SystemsRegistry, entry: &Entry) -> bool {
 mod tests {
     use super::{Entry, ScheduleMsg, SchedulerSnapshot, Spec, apply_msg, publish_status};
     use std::collections::HashSet;
-    use std::{sync::Arc, time::Duration};
+    use std::sync::Arc;
     use tokio::{sync::RwLock, time::Instant};
 
 
