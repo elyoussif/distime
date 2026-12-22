@@ -65,13 +65,6 @@ fn control_directory_at(root: &Path, create: bool) -> io::Result<Option<PathBuf>
     }
 }
 
-fn lock_path_at(root: &Path) -> PathBuf {
-    control_directory(root).join("runtime.lock")
-}
-
-fn lock_path() -> PathBuf {
-    lock_path_at(Path::new("."))
-}
 
 fn socket_path() -> PathBuf {
     PathBuf::from(CONTROL_SOCKET)
@@ -88,10 +81,6 @@ pub struct RuntimeLock {
 }
 
 impl RuntimeLock {
-    fn acquire() -> io::Result<Self> {
-        maintenance_lock_at(Path::new("."))
-    }
-
     fn acquire_at(path: &Path) -> io::Result<Self> {
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_file() => {}
@@ -258,7 +247,7 @@ impl RuntimeControl {
 
     #[cfg(not(unix))]
     pub fn begin_boot() -> io::Result<Self> {
-        let lock = RuntimeLock::acquire()?;
+        let lock = maintenance_lock()?;
         let started_at = now();
         let booting = json!({
             "schema": 2,
@@ -1178,6 +1167,16 @@ mod tests {
             result.err().map(|error| error.kind()),
             Some(std::io::ErrorKind::InvalidInput)
         );
+        let maintenance = super::maintenance_lock_at(&root);
+        assert_eq!(
+            maintenance.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+        let inspection = super::project_lock_is_held_at(&root);
+        assert_eq!(
+            inspection.err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
         assert!(
             !target.join("runtime.lock").exists(),
             "a symlink target must not receive the project lock"
@@ -1186,6 +1185,35 @@ mod tests {
         fs::remove_file(root.join(".distime")).expect("symlink should be removed");
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
         fs::remove_dir_all(target).expect("temporary target should be cleaned up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_lock_symlinks_are_rejected_for_acquisition_and_inspection() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_project();
+        let directory = root.join(".distime");
+        fs::create_dir(&directory).expect("control directory should be created");
+        let external_lock = root.join("external.lock");
+        fs::File::create(&external_lock).expect("external file should be created");
+        let lock = directory.join("runtime.lock");
+        symlink(&external_lock, &lock).expect("runtime lock symlink should be created");
+
+        assert_eq!(
+            RuntimeLock::acquire_at(&lock)
+                .err()
+                .map(|error| error.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+        assert_eq!(
+            super::lock_is_held_at(&lock)
+                .err()
+                .map(|error| error.kind()),
+            Some(std::io::ErrorKind::InvalidInput)
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
     }
 
     #[cfg(unix)]
