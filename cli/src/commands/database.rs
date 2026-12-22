@@ -31,41 +31,19 @@ fn ensure_runtime_stopped() -> Result<crate::components::runtime_status::Runtime
     })
 }
 
-/// The canonical project has one application directory (the project root).
-/// Legacy projects may still use a systems/ tree while migrating.
+/// A Distime project has one application rooted at the current directory.
 fn is_root_application() -> bool {
-    ["commands", "views", "api", "migrations", "assets", "tests"]
-        .iter()
-        .any(|directory| Path::new(directory).is_dir())
+    manifest::project::has_root_layout(Path::new("."))
 }
 
 fn system_directory(name: &str) -> Option<PathBuf> {
-    if is_root_application() {
-        return (name == "app").then(|| PathBuf::from("."));
-    }
-    let path = Path::new(name);
-    let safe = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.ends_with('.')
-        && !name.ends_with(' ')
-        && !name.chars().any(|character| {
-            matches!(
-                character,
-                '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\0'
-            )
-        })
-        && path.components().count() == 1
-        && matches!(path.components().next(), Some(Component::Normal(_)));
-    safe.then(|| Path::new("systems").join(name))
+    (name == manifest::project::APPLICATION_NAME).then(|| PathBuf::from("."))
 }
 
 #[derive(clap::Subcommand)]
 pub enum Action {
-    /// Plan system migrations, or explicitly apply them to the configured store
+    /// Plan application migrations, or explicitly apply them to the configured store
     Migrate {
-        /// Optional legacy unit name; root applications use the single name "app".
-        system: Option<String>,
         #[arg(long, requires = "yes")]
         apply: bool,
         #[arg(long, requires = "apply")]
@@ -73,21 +51,18 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect the one application database (or legacy scopes during migration)
+    /// Inspect the application database
     Status {
         #[arg(long)]
         json: bool,
     },
-    /// Compare migration files with the recorded migration ledger
+    /// Compare application migration files with the recorded ledger
     Migrations {
-        system: Option<String>,
         #[arg(long)]
         json: bool,
     },
     /// Inspect tables, fields, and indexes in the application database
     Schema {
-        #[arg(default_value = "app")]
-        system: String,
         #[arg(long)]
         json: bool,
     },
@@ -109,21 +84,15 @@ pub enum Action {
 
 async fn open_unit_database(
     database: &database::Connection,
-    name: &str,
+    _application: &str,
 ) -> Result<database::Connection, surrealdb::Error> {
-    if is_root_application() && name == "app" {
-        Ok(database.clone())
-    } else {
-        database::scoped(database, name).await
-    }
+    Ok(database.clone())
 }
 
-async fn existing_database_names(database: &database::Connection) -> Result<Vec<String>, String> {
-    if is_root_application() {
-        Ok(vec!["app".to_owned()])
-    } else {
-        database::namespace_databases(database).await
-    }
+async fn existing_database_names(
+    _database: &database::Connection,
+) -> Result<Vec<String>, String> {
+    Ok(vec![manifest::project::APPLICATION_NAME.to_owned()])
 }
 
 fn database_path() -> Result<String> {
@@ -199,7 +168,7 @@ async fn status(json_output: bool) -> Result<()> {
             "initialized": false,
             "database_count": 0,
             "databases": [],
-            "local_systems": systems,
+            "application": systems.first(),
             "pending_migration_count": pending_count,
         });
         if json_output {
@@ -213,15 +182,15 @@ async fn status(json_output: bool) -> Result<()> {
             ui::fields(&[
                 ("path", &path),
                 ("namespace", "distime"),
-                ("local systems", &local.len().to_string()),
+                ("application", &local.len().to_string()),
                 ("pending migrations", &pending_count.to_string()),
             ]);
             if local.is_empty() {
-                ui::note("No system folders were found under systems/.");
+                ui::note("No application source folders were found.");
             } else {
                 ui::section("local systems");
                 let mut rows = vec![vec![
-                    "System".to_string(),
+                    "Application".to_string(),
                     "Migration files".to_string(),
                     "Database".to_string(),
                 ]];
@@ -267,7 +236,7 @@ async fn status(json_output: bool) -> Result<()> {
         "initialized": true,
         "database_count": names.len(),
         "databases": databases,
-        "local_systems_not_created": uncreated,
+        "application_not_created": uncreated.first(),
     });
     database
         .shutdown()
@@ -286,12 +255,12 @@ async fn status(json_output: bool) -> Result<()> {
             ("databases", &names.len().to_string()),
         ]);
         if names.is_empty() {
-            ui::note("No database scopes exist in the Distime namespace yet.");
+            ui::note("The application database has not been initialized.");
         } else {
-            ui::section("system databases");
+            ui::section("application database");
             let mut rows = vec![vec![
                 "Database".to_string(),
-                "System folder".to_string(),
+                "Project directory".to_string(),
                 "Tables".to_string(),
                 "Applied".to_string(),
                 "Pending".to_string(),
@@ -320,7 +289,7 @@ async fn status(json_output: bool) -> Result<()> {
             ui::table(&rows);
         }
         if !uncreated.is_empty() {
-            ui::section("local systems without a database scope");
+            ui::section("application source without a database");
             let mut rows = vec![vec!["System".to_string(), "Pending files".to_string()]];
             for item in &uncreated {
                 rows.push(vec![
@@ -335,7 +304,7 @@ async fn status(json_output: bool) -> Result<()> {
             ui::table(&rows);
         }
         ui::note(
-            "Use `distime database migrations` for file-level status or `distime database schema <system>` for table details.",
+            "Use `distime database migrations` for file-level status or `distime database schema` for table details.",
         );
     }
     Ok(())
@@ -430,7 +399,7 @@ fn state_counts(migrations: &[database::MigrationStatus]) -> Value {
 
 async fn inspect_database(root: &database::Connection, name: &str) -> Result<Value> {
     let scoped = open_unit_database(root, name).await.map_err(|error| {
-        Error::internal(format!("could not open database scope '{name}': {error}"))
+        Error::internal(format!("could not open the application database: {error}"))
     })?;
     let schema = database::schema::introspect(&scoped)
         .await
@@ -468,8 +437,8 @@ async fn inspect_database(root: &database::Connection, name: &str) -> Result<Val
 fn migration_file_names(system: &str) -> Result<Vec<String>> {
     let Some(system_dir) = system_directory(system) else {
         return Err(Error::project(
-            format!("'{system}' is not a safe system directory name"),
-            "use a single system folder name from `systems/`",
+            format!("'{system}' is not a safe application directory name"),
+            "use a single application project name from `systems/`",
         ));
     };
     let dir = system_dir.join("migrations");
@@ -497,74 +466,24 @@ fn migration_file_names(system: &str) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn local_systems(system: Option<&str>) -> Result<Vec<(String, PathBuf)>> {
+fn local_systems(application: Option<&str>) -> Result<Vec<(String, PathBuf)>> {
+    if let Some(name) = application
+        && name != manifest::project::APPLICATION_NAME
+    {
+        return Err(Error::project(
+            format!("unknown application '{name}'"),
+            "Distime projects contain one application; run this command from the project root",
+        ));
+    }
+
     if is_root_application() {
-        if let Some(system) = system
-            && system != "app"
-        {
-            return Err(Error::project(
-                format!("no application unit named '{system}'"),
-                "this project has one application named 'app'",
-            ));
-        }
-        return Ok(vec![("app".to_owned(), PathBuf::from("."))]);
+        Ok(vec![(
+            manifest::project::APPLICATION_NAME.to_owned(),
+            PathBuf::from("."),
+        )])
+    } else {
+        Ok(Vec::new())
     }
-
-    if let Some(system) = system {
-        let dir = system_directory(system).ok_or_else(|| {
-            Error::project(
-                format!("'{system}' is not a safe system directory name"),
-                "use a single system folder name from `systems/`",
-            )
-        })?;
-        if !dir.is_dir() {
-            return Err(Error::project(
-                format!("system directory '{}' does not exist", dir.display()),
-                "choose a system folder from `systems/`",
-            ));
-        }
-        return Ok(vec![(system.to_string(), dir)]);
-    }
-
-    let root = Path::new("systems");
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(Error::project(
-                format!("could not read systems directory: {error}"),
-                "check that `systems/` is readable",
-            ));
-        }
-    };
-    let mut systems = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            Error::project(
-                format!("could not read an entry in systems/: {error}"),
-                "check that `systems/` is readable",
-            )
-        })?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(name) = entry.file_name().into_string().ok() else {
-            return Err(Error::project(
-                "a system directory has a non-UTF-8 name",
-                "rename the folder using a UTF-8 system identifier",
-            ));
-        };
-        if system_directory(&name).is_none() {
-            return Err(Error::project(
-                format!("system directory '{name}' is not a valid Distime system name"),
-                "rename the folder to a simple system identifier",
-            ));
-        }
-        systems.push((name, path));
-    }
-    systems.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(systems)
 }
 
 async fn migration_status_for(
@@ -577,7 +496,7 @@ async fn migration_status_for(
         let scoped = open_unit_database(database, system)
             .await
             .map_err(|error| {
-                Error::internal(format!("could not open database scope '{system}': {error}"))
+                Error::internal(format!("could not open the application database: {error}"))
             })?;
         return database::inspect_migrations(&scoped, system_dir, system)
             .await
@@ -647,8 +566,8 @@ async fn migrations(system: Option<&str>, json_output: bool) -> Result<()> {
                 })?;
             }
             return Err(Error::project(
-                format!("no local system directory or database scope named '{system}' exists"),
-                "use a system folder from `systems/` or a scope shown by `distime database status`",
+                format!("the application directory or database does not exist"),
+                "run this command from the application project root",
             ));
         }
         names.insert(system.to_string());
@@ -682,7 +601,7 @@ async fn migrations(system: Option<&str>, json_output: bool) -> Result<()> {
             "not_created"
         };
         result.push(json!({
-            "system": name,
+            "application": name,
             "database": database_state,
             "migrations": entries,
         }));
@@ -751,9 +670,9 @@ fn render_migration_report(path: &str, mode: &str, systems: &[Value], json_outpu
                 "path": path,
                 "namespace": "distime",
                 "mode": mode,
-                "system_count": systems.len(),
+                "application_count": systems.len(),
                 "migration_count": migration_count,
-                "systems": systems,
+                "application": systems.first(),
             }))
             .unwrap_or_default()
         );
@@ -767,7 +686,7 @@ fn render_migration_report(path: &str, mode: &str, systems: &[Value], json_outpu
     });
     ui::note(&format!("database: {path}"));
     if systems.is_empty() {
-        ui::note("No local system directories were found.");
+        ui::note("No application source directory was found.");
         return;
     }
     if mode == "noop" {
@@ -823,7 +742,7 @@ fn render_migration_report(path: &str, mode: &str, systems: &[Value], json_outpu
             "{pending_total} migration file(s) need applying or re-applying"
         ));
         ui::note(
-            "Review the plan, then run `distime database migrate --apply --yes` to apply all local systems.",
+            "Review the plan, then run `distime database migrate --apply --yes` to apply the application migrations.",
         );
     }
 }
@@ -833,8 +752,8 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
     let systems = local_systems(system)?;
     if systems.is_empty() {
         return Err(Error::project(
-            "no local system directories were found",
-            "create a system under `systems/` before managing its migrations",
+            "no local application directory were found",
+            "create the application source folders before managing migrations",
         ));
     }
     let path = database_path()?;
@@ -1037,7 +956,7 @@ async fn schema(system: &str, json_output: bool) -> Result<()> {
 
     let body = json!({
         "path": path,
-        "system": system,
+        "application": system,
         "tables": schema.tables.iter().map(|table| json!({
             "name": table.name,
             "fields": table.fields.iter().map(|field| json!({
@@ -1495,14 +1414,13 @@ pub async fn run(action: Option<Action>) -> Result<()> {
     match action {
         None => status(false).await,
         Some(Action::Migrate {
-            system,
             apply,
             yes: _,
             json,
-        }) => migrate(system.as_deref(), apply, json).await,
+        }) => migrate(None, apply, json).await,
         Some(Action::Status { json }) => status(json).await,
-        Some(Action::Migrations { system, json }) => migrations(system.as_deref(), json).await,
-        Some(Action::Schema { system, json }) => schema(&system, json).await,
+        Some(Action::Migrations { json }) => migrations(None, json).await,
+        Some(Action::Schema { json }) => schema("app", json).await,
         Some(Action::Backup { directory, json }) => backup(&directory, json).await,
         Some(Action::Restore {
             directory,
@@ -1518,13 +1436,25 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn system_directory_rejects_path_traversal_and_platform_specials() {
-        assert!(system_directory("economy").is_some());
-        assert!(system_directory("economy-v2").is_some());
-        assert!(system_directory("../secrets").is_none());
-        assert!(system_directory("a/b").is_none());
-        assert!(system_directory(r"a\b").is_none());
-        assert!(system_directory("C:store").is_none());
+    fn database_commands_no_longer_accept_application_selectors() {
+        assert!(
+            crate::Cli::try_parse_from([
+                "distime", "database", "migrate", "--apply", "--yes"
+            ])
+            .is_ok()
+        );
+        assert!(
+            crate::Cli::try_parse_from([
+                "distime", "database", "migrate", "economy", "--apply", "--yes"
+            ])
+            .is_err()
+        );
+        assert!(
+            crate::Cli::try_parse_from(["distime", "database", "schema"]).is_ok()
+        );
+        assert!(
+            crate::Cli::try_parse_from(["distime", "database", "schema", "economy"]).is_err()
+        );
     }
 
     #[cfg(unix)]
@@ -1560,7 +1490,7 @@ mod tests {
         );
         assert!(
             crate::Cli::try_parse_from([
-                "distime", "database", "migrate", "economy", "--apply", "--yes", "--json"
+                "distime", "database", "migrate", "--apply", "--yes", "--json"
             ])
             .is_ok()
         );
