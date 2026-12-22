@@ -402,7 +402,7 @@ async fn mark_done(services: &Services, id: &str, worker: &str) -> Result<(), St
     services
         .database
         .query(
-            "UPDATE type::record('distime_outbox', $id)              SET state = 'done', delivered_at = time::now(), lease_until = NONE,                  locked_by = NONE, last_error = NONE              WHERE state = 'running' AND locked_by = $worker",
+            "UPDATE type::record('distime_outbox', $id)              SET state = 'done', delivered_at = time::now(), lease_until = NONE,                  locked_by = NONE, last_error = NONE              WHERE state = 'running' AND locked_by = $worker RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .bind(("worker", worker.to_owned()))
@@ -410,6 +410,12 @@ async fn mark_done(services: &Services, id: &str, worker: &str) -> Result<(), St
         .map_err(|error| format!("could not mark outbox row delivered: {error}"))?
         .check()
         .map_err(|error| format!("could not mark outbox row delivered: {error}"))?;
+    let rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| format!("could not decode outbox completion: {error}"))?;
+    if rows.is_empty() {
+        return Err("outbox completion lost its worker lease".into());
+    }
     Ok(())
 }
 
@@ -442,6 +448,12 @@ async fn mark_failed(
         .map_err(|error| format!("could not record outbox failure: {error}"))?
         .check()
         .map_err(|error| format!("could not record outbox failure: {error}"))?;
+    let rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| format!("could not decode outbox failure update: {error}"))?;
+    if rows.is_empty() {
+        return Err("outbox failure update lost its worker lease".into());
+    }
 
     if dead {
         tracing::error!(
