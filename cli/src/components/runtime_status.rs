@@ -46,21 +46,23 @@ fn control_directory_at(root: &Path, create: bool) -> io::Result<Option<PathBuf>
             ));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound && !create => None,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => match create_private_control_directory(&directory) {
-            Ok(()) => Some(directory),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(&directory)?;
-                if metadata.file_type().is_dir() {
-                    Some(directory)
-                } else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        ".distime must be a real directory, not a file or symbolic link",
-                    ));
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match create_private_control_directory(&directory) {
+                Ok(()) => Some(directory),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    let metadata = fs::symlink_metadata(&directory)?;
+                    if metadata.file_type().is_dir() {
+                        Some(directory)
+                    } else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            ".distime must be a real directory, not a file or symbolic link",
+                        ));
+                    }
                 }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        },
+        }
         Err(error) => return Err(error),
     };
 
@@ -126,11 +128,7 @@ impl RuntimeLock {
         }
 
         let mut options = OpenOptions::new();
-        options
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true);
+        options.create(true).truncate(false).read(true).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
