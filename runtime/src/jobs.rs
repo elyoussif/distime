@@ -21,16 +21,24 @@ async fn record_job_failure(
     let mut response = system
         .services
         .database
-        .query("SELECT attempts FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
+        .query("SELECT state, attempts FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
         .bind(("id", id.to_owned()))
         .await
         .map_err(|error| format!("could not read scheduled attempt count: {error}"))?;
     let rows: Vec<serde_json::Value> = response
         .take(0)
         .map_err(|error| format!("could not decode scheduled attempt count: {error}"))?;
-    let previous = rows
-        .first()
-        .and_then(|row| row.get("attempts"))
+    let Some(row) = rows.first() else {
+        return Err(format!("scheduled instance '{id}' no longer exists"));
+    };
+    let state = row.get("state").and_then(serde_json::Value::as_str);
+    if matches!(state, Some("done" | "dead")) {
+        // A commit may have succeeded even if its acknowledgement was lost.
+        // Never turn a terminal record back into a retry.
+        return Ok(());
+    }
+    let previous = row
+        .get("attempts")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
     let attempt = previous.saturating_add(1);
@@ -82,51 +90,33 @@ async fn record_job_failure(
     Ok(())
 }
 
-/// The worker side of Work::Job. The durable instance is retired only after
-/// the API transaction and all declared outbound effects complete successfully.
+/// The worker side of Work::Job. A durable one-shot is completed atomically
+/// with the API transaction in invoke::run_job; failed invocations get a
+/// persisted retry deadline before the scheduler releases its in-flight key.
 pub async fn handle_job(
     system: &crate::system::System,
     job_name: &str,
     raw_params: serde_json::Value,
     instance: Option<&str>,
 ) -> diagnostics::Result<()> {
-    let result = run_job(system, job_name, raw_params).await;
+    let result = run_job(system, job_name, raw_params, instance).await;
     if let Some(id) = instance {
         let release = if result.is_ok() {
-            match system
-                .services
-                .database
-                .query(
-                    "UPDATE type::record('scheduled', $id) SET state = 'done', completed_at = time::now()",
-                )
-                .bind(("id", id.to_string()))
-                .await
-                .and_then(|response| response.check())
-            {
-                Ok(_) => true,
+            true
+        } else {
+            match record_job_failure(system, job_name, id, result.as_ref().unwrap_err()).await {
+                Ok(()) => true,
                 Err(error) => {
                     tracing::error!(
                         system = %system.name,
                         job = %job_name,
+                        instance = %id,
                         error = %error,
-                        "failed to mark scheduled instance complete; keeping it in-flight until restart"
+                        "could not persist scheduled job retry metadata; leaving it in-flight until restart"
                     );
                     false
                 }
             }
-        } else {
-            if let Err(error) = record_job_failure(system, job_name, id, result.as_ref().unwrap_err()).await {
-                tracing::error!(
-                    system = %system.name,
-                    job = %job_name,
-                    instance = %id,
-                    error = %error,
-                    "could not persist scheduled job retry metadata"
-                );
-            }
-            // Release the in-flight marker. The reconciler will only re-arm
-            // the durable row once its persisted available_at deadline passes.
-            true
         };
 
         if release {
@@ -157,6 +147,7 @@ async fn run_job(
     system: &crate::system::System,
     job_name: &str,
     raw_params: serde_json::Value,
+    instance: Option<&str>,
 ) -> diagnostics::Result<()> {
     let Some(route) = system.state.api_routes.jobs.get(job_name) else {
         tracing::warn!(
@@ -178,13 +169,12 @@ async fn run_job(
     // committed when a convenience response is sent, so a Discord HTTP error
     // must never cause the API handler to run a second time. Durable actions
     // belong in fn::distime::discord::* and are retried by the outbox worker.
-    let outcome = invoke::run(
-        &system.services,
-        Lane::Job,
-        &route.api,
-        json!({ "ctx": context, "params": raw_params }),
-    )
-    .await?;
+    let request = json!({ "ctx": context, "params": raw_params });
+    let outcome = if let Some(instance) = instance {
+        invoke::run_job(&system.services, &route.api, request, instance).await?
+    } else {
+        invoke::run(&system.services, Lane::Job, &route.api, request).await?
+    };
     if let Err(error) = dispatch_api_outcome(system, outcome).await {
         tracing::error!(
             system = %system.name,
