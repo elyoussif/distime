@@ -31,17 +31,19 @@ pub async fn run(
     options: Option<&str>,
     json: bool,
 ) -> Result<()> {
-    let parts: Vec<&str> = target.split('/').filter(|s| !s.is_empty()).collect();
-    let (system_name, kind, route) = match parts.len() {
-        2 => (parts[0], "command", parts[1].to_string()),
-        n if n >= 3 => (parts[0], parts[1], parts[2..].join("/")),
+    let parts: Vec<&str> = target.split('/').collect();
+    let (kind, display_kind, route) = match parts.as_slice() {
+        ["commands", route] if !route.is_empty() => ("command", "commands", (*route).to_owned()),
+        ["events", route] if !route.is_empty() => ("event", "events", (*route).to_owned()),
+        ["jobs", route] if !route.is_empty() => ("job", "jobs", (*route).to_owned()),
         _ => {
             return Err(Error::project(
-                "trace needs <system>/<kind>/<route>",
-                "e.g. distime trace audit/command/remind",
+                "trace needs <kind>/<route>",
+                "use commands/<name>, events/<name>, or jobs/<name>",
             ));
         }
     };
+    let application_name = manifest::project::APPLICATION_NAME;
 
     let mut fixture: Value = match input {
         Some(path) => {
@@ -72,7 +74,7 @@ pub async fn run(
     }
 
     let harness = Harness::new(Path::new(".")).await?;
-    let system = harness.system(system_name)?;
+    let system = harness.system(application_name)?;
 
     let user = fixture
         .get("user_id")
@@ -91,7 +93,7 @@ pub async fn run(
         "command" => {
             let r = system.state.routes.commands.get(&route).ok_or_else(|| {
                 Error::project(
-                    format!("no command route '{route}' in '{system_name}'"),
+                    format!("no command route '{route}' in the application"),
                     "run `distime disasm` to list routes",
                 )
             })?;
@@ -125,7 +127,7 @@ pub async fn run(
                 .find(|e| e.name == route)
                 .ok_or_else(|| {
                     Error::project(
-                        format!("no event route '{route}' in '{system_name}'"),
+                        format!("no event route '{route}' in the application"),
                         "check api/events/<name>.surql",
                     )
                 })?;
@@ -144,12 +146,12 @@ pub async fn run(
         "job" => {
             let r = system.state.routes.jobs.get(&route).ok_or_else(|| {
                 Error::project(
-                    format!("no job '{route}' in '{system_name}'"),
+                    format!("no job '{route}' in the application"),
                     "check api/jobs/<name>.surql",
                 )
             })?;
             let raw = fixture.get("params").cloned().unwrap_or(json!({}));
-            let params = manifest::params::bind_declared_params(system_name, &r.params, &raw)?;
+            let params = manifest::params::bind_declared_params(application_name, &r.params, &raw)?;
             (
                 r.steps.clone(),
                 None,
@@ -171,7 +173,7 @@ pub async fn run(
 
     let trace = Trace::new();
     let outcome = run_pipeline_traced(
-        system_name,
+        application_name,
         kind,
         &steps,
         &base_ctx,
@@ -187,7 +189,7 @@ pub async fn run(
 
     if json {
         let body = serde_json::json!({
-            "system": system_name, "kind": kind, "route": route,
+            "application": application_name, "kind": display_kind, "route": route,
             "events": events.iter().map(|e| serde_json::json!({
                 "step": e.step, "target": e.target, "finally": e.finally,
                 "control": e.control, "data": e.data,
@@ -208,7 +210,7 @@ pub async fn run(
         return Ok(());
     }
 
-    ui::rule(&format!("trace · {system_name}/{kind}/{route}"));
+    ui::rule(&format!("trace · {display_kind}/{route}"));
     if events.is_empty() {
         ui::note("no steps ran");
     }
