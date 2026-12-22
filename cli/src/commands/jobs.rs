@@ -28,6 +28,12 @@ async fn list(json_output: bool) -> Result<()> {
     let scheduler_running = snapshot["scheduler"]["running"]
         .as_bool()
         .unwrap_or(false);
+    let jobs_total = snapshot["scheduler"]["jobs_total"]
+        .as_u64()
+        .unwrap_or(jobs.len() as u64);
+    let jobs_truncated = snapshot["scheduler"]["jobs_truncated"]
+        .as_bool()
+        .unwrap_or(false);
 
     let report = json!({
         "status": runtime_status,
@@ -35,6 +41,8 @@ async fn list(json_output: bool) -> Result<()> {
         "snapshot_stale": snapshot["snapshot_stale"].as_bool(),
         "scheduler_stale": snapshot["scheduler_stale"].as_bool(),
         "scheduler_heartbeat_age_seconds": snapshot["scheduler_heartbeat_age_seconds"].as_u64(),
+        "jobs_total": jobs_total,
+        "jobs_truncated": jobs_truncated,
         "jobs": jobs,
     });
     if json_output {
@@ -70,13 +78,20 @@ async fn list(json_output: bool) -> Result<()> {
         .as_u64()
         .map(|age| format!("{age}s ago"))
         .unwrap_or_else(|| "unknown".into());
+    if jobs_truncated {
+        ui::warn(&format!(
+            "showing {} of {jobs_total} registered jobs; the status snapshot is capped at 500 summaries",
+            jobs.len()
+        ));
+    }
     ui::fields(&[
         (
             "scheduler",
             if scheduler_running { "running" } else { "stopped" },
         ),
         ("heartbeat", heartbeat_age.as_str()),
-        ("registered jobs", &jobs.len().to_string()),
+        ("registered jobs", &jobs_total.to_string()),
+        ("summaries shown", &jobs.len().to_string()),
     ]);
 
     if jobs.is_empty() {
