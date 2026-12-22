@@ -28,13 +28,12 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Every system in the project, built into ONE registry so remote pub
-    /// calls resolve exactly as they do in production.
+    /// Build the single application against one in-memory database, matching
+    /// the production loader and its migration/API installation order.
     pub async fn new(root: &Path) -> Result<Self> {
-        let (mut units, mut errors) = manifest::project::inspect(&root.join("systems"));
-        errors.extend(manifest::project::resolve(&mut units).await);
-        errors.extend(manifest::project::check_all(&units));
-
+        let (mut units, mut errors) = manifest::project::inspect(root);
+        errors.extend(manifest::project::check_collisions(&units));
+        errors.extend(manifest::project::resolve_apis(&mut units, root).await);
         if !errors.is_empty() {
             return Err(Error::batch(errors));
         }
@@ -42,6 +41,15 @@ impl Harness {
         let database = database::connect_memory()
             .await
             .map_err(|e| Error::internal(format!("memory database: {e}")))?;
+        database::stdlib::bootstrap(&database)
+            .await
+            .map_err(|error| Error::internal(format!("standard-library bootstrap: {error}")))?;
+        database::apply_project_schema(&database, root)
+            .await
+            .map_err(|error| Error::migration(format!("project migrations failed: {error}"), "fix the migration source and rerun distime test"))?;
+        database::apis::apply_project_sources(&database, root)
+            .await
+            .map_err(|error| Error::api_source(format!("project API sources failed: {error}"), "fix the API definitions and rerun distime test"))?;
         let mock = mock(Vec::new()).await;
         let (tx, rx) = mpsc::channel(64);
         let services = Arc::new(Services {
@@ -89,8 +97,8 @@ impl Harness {
         self.mock.requests().await
     }
 
-    /// One-shot instances the pipeline asked for, drained from the control
-    /// channel. Nothing fires: a test observes the promise, not the clock.
+    /// One-shot schedules enqueued by the application. Nothing fires: a test
+    /// observes the scheduling request, not the clock.
     pub async fn schedules(&self) -> Vec<Value> {
         let mut rx = self.scheduler.lock().await;
         let mut out = Vec::new();
@@ -104,11 +112,8 @@ impl Harness {
         out
     }
 
-    pub async fn rows(&self, system: &str, table: &str) -> Vec<Value> {
-        match database::scoped(&self.services.database, system).await {
-            Ok(db) => table_rows(&db, table).await,
-            Err(_) => Vec::new(),
-        }
+    pub async fn rows(&self, _application: &str, table: &str) -> Vec<Value> {
+        table_rows(&self.services.database, table).await
     }
 }
 
@@ -157,53 +162,70 @@ pub struct Case {
 
 impl Case {
     pub fn label(&self) -> String {
-        format!("{} · {} {}", self.system, self.kind.as_str(), self.route)
+        if self.system == "app" {
+            format!("{} {}", self.kind.as_str(), self.route)
+        } else {
+            format!("{} · {} {}", self.system, self.kind.as_str(), self.route)
+        }
+    }
+}
+
+fn discover_directory(tests: &Path, application: &str, out: &mut Vec<Case>) {
+    let Ok(kinds) = fs::read_dir(tests) else {
+        return;
+    };
+    for kind in kinds.filter_map(|entry| entry.ok()) {
+        let Some(kind_enum) = kind.file_name().to_str().and_then(Kind::from_dir) else {
+            continue;
+        };
+        let Ok(files) = fs::read_dir(kind.path()) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = files
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+            .collect();
+        files.sort();
+        for path in files {
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Ok(source) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let spec = serde_json::from_str(&source).unwrap_or(Value::Null);
+            out.push(Case {
+                system: application.to_owned(),
+                kind: kind_enum,
+                route: stem.replace('.', "/"),
+                path,
+                spec,
+            });
+        }
     }
 }
 
 pub fn discover(root: &Path) -> Vec<Case> {
     let mut out = Vec::new();
-    let Ok(systems) = fs::read_dir(root.join("systems")) else {
+    if root.join("tests").is_dir() {
+        discover_directory(
+            &root.join("tests"),
+            manifest::project::APPLICATION_NAME,
+            &mut out,
+        );
+        return out;
+    }
+
+    // Compatibility for older projects whose fixtures remain nested.
+    let Ok(applications) = fs::read_dir(root.join("systems")) else {
         return out;
     };
-    for system in systems.filter_map(|e| e.ok()) {
-        let Some(system_name) = system.file_name().to_str().map(str::to_owned) else {
+    for application in applications.filter_map(|entry| entry.ok()) {
+        let Some(name) = application.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        let tests = system.path().join("tests");
-        let Ok(kinds) = fs::read_dir(&tests) else {
-            continue;
-        };
-        for kind in kinds.filter_map(|e| e.ok()) {
-            let Some(kind_enum) = kind.file_name().to_str().and_then(Kind::from_dir) else {
-                continue;
-            };
-            let Ok(files) = fs::read_dir(kind.path()) else {
-                continue;
-            };
-            let mut files: Vec<PathBuf> = files
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-                .collect();
-            files.sort();
-            for path in files {
-                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                let Ok(src) = fs::read_to_string(&path) else {
-                    continue;
-                };
-                let spec = serde_json::from_str(&src).unwrap_or(Value::Null);
-                out.push(Case {
-                    system: system_name.clone(),
-                    kind: kind_enum,
-                    route: stem.replace('.', "/"),
-                    path,
-                    spec,
-                });
-            }
-        }
+        discover_directory(&application.path().join("tests"), &name, &mut out);
     }
     out
 }
@@ -402,11 +424,20 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
 
     // Negative case: the manifest itself must fail to load.
     if let Some(want) = expect.get("load_error").and_then(Value::as_str) {
-        let dir = root.join("systems").join(&case.system);
         let outcome = async {
-            let mut units = vec![manifest::project::build_unit(&case.system, &dir)?];
-            let mut errs = manifest::project::resolve(&mut units).await;
-            errs.extend(manifest::project::check_all(&units));
+            let (mut units, mut errs) = if case.system == manifest::project::APPLICATION_NAME {
+                manifest::project::inspect(root)
+            } else {
+                let dir = root.join("systems").join(&case.system);
+                match manifest::project::build_unit(&case.system, &dir) {
+                    Ok(unit) => (vec![unit], Vec::new()),
+                    Err(error) => (Vec::new(), vec![error]),
+                }
+            };
+            if case.system == manifest::project::APPLICATION_NAME {
+                errs.extend(manifest::project::resolve_apis(&mut units, root).await);
+                errs.extend(manifest::project::check_collisions(&units));
+            }
             if errs.is_empty() {
                 Ok(())
             } else {
@@ -563,6 +594,10 @@ fn walk(hash: &mut u64, dir: &Path, root: &Path) {
 
 pub fn fingerprint(root: &Path) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
+    for directory in ["commands", "views", "api", "migrations", "assets", "tests"] {
+        walk(&mut hash, &root.join(directory), root);
+    }
+    // Include legacy fixtures in the receipt while old projects are migrated.
     walk(&mut hash, &root.join("systems"), root);
     format!("{hash:016x}")
 }

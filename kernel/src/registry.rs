@@ -48,8 +48,9 @@ impl Lane {
 
     pub fn capacity(self) -> usize {
         match self {
-            Lane::Autocomplete => 8,
-            _ => 64,
+            Lane::Autocomplete => 4,
+            Lane::Interaction => 32,
+            Lane::Event | Lane::Job => 16,
         }
     }
 
