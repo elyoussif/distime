@@ -77,7 +77,7 @@ async fn run_inner(
                 let completion = async {
                     let mut response = tx
                         .query(
-                            "UPDATE type::record('scheduled', $id) \
+                            "UPDATE type::record('distime_scheduled', $id) \
                              SET state = 'done', completed_at = time::now() RETURN AFTER",
                         )
                         .bind(("id", instance.to_owned()))
@@ -126,7 +126,7 @@ async fn complete_job_after_rollback(
 ) -> Result<()> {
     let mut response = db
         .query(
-            "UPDATE type::record('scheduled', $id) \
+            "UPDATE type::record('distime_scheduled', $id) \
              SET state = 'done', completed_at = time::now() RETURN AFTER",
         )
         .bind(("id", instance.to_owned()))
@@ -196,7 +196,7 @@ mod tests {
     async fn scheduled_state(services: &Services, id: &str) -> String {
         let mut response = services
             .database
-            .query("SELECT state FROM scheduled WHERE id = type::record('scheduled', $id)")
+            .query("SELECT state FROM scheduled WHERE id = type::record('distime_scheduled', $id)")
             .bind(("id", id.to_owned()))
             .await
             .expect("scheduled row should be queryable")
