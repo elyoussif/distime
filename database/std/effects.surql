@@ -19,31 +19,31 @@ DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: string, $payload: object, $ke
     RETURN $row.id;
 } COMMENT "Record an effect inside the caller's transaction. Returns a record id, NOT a result.";
 
-DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: string, $content: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: distime_channel_id, $content: distime_message_content) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.create', { channel: $channel, content: $content }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::edit($channel: string, $message: string, $content: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::edit($channel: distime_channel_id, $message: distime_message_id, $content: distime_message_content) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.edit', { channel: $channel, message: $message, content: $content }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::delete($channel: string, $message: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::delete($channel: distime_channel_id, $message: distime_message_id) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.delete', { channel: $channel, message: $message }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::react($channel: string, $message: string, $emoji: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::react($channel: distime_channel_id, $message: distime_message_id, $emoji: string) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.reaction.add', { channel: $channel, message: $message, emoji: $emoji }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::role_add($member: string, $role: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::role_add($member: distime_user_id, $role: distime_role_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.role.add', { member: $member, role: $role, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::role_remove($member: string, $role: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::role_remove($member: distime_user_id, $role: distime_role_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.role.remove', { member: $member, role: $role, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::timeout($member: string, $until: datetime, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::timeout($member: distime_user_id, $until: datetime, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.timeout', { member: $member, until: $until, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::kick($member: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::kick($member: distime_user_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.kick', { member: $member, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::ban($member: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::ban($member: distime_user_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.ban', { member: $member, reason: $reason }, NONE);
 };
 
