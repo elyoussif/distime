@@ -232,10 +232,7 @@ async fn dispatch(
                 .ok_or_else(|| {
                     DeliveryError::permanent("timeout effect requires datetime 'until'")
                 })?;
-            let path = reason_path(
-                &format!("/guilds/{guild}/members/{member}"),
-                payload,
-            );
+            let path = reason_path(&format!("/guilds/{guild}/members/{member}"), payload);
             discord_call(
                 services,
                 Method::Patch,
@@ -256,10 +253,7 @@ async fn dispatch(
         "discord.member.ban" => {
             let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
-            let path = reason_path(
-                &format!("/guilds/{guild}/bans/{member}"),
-                payload,
-            );
+            let path = reason_path(&format!("/guilds/{guild}/bans/{member}"), payload);
             discord_call(services, Method::Put, &path, Some(&json!({}))).await
         }
         "distime.job.schedule" => schedule_job(services, registry, id, payload).await,
