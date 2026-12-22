@@ -47,7 +47,11 @@ async fn record_job_failure(
     let available_at = (chrono::Utc::now()
         + chrono::Duration::seconds(retry_delay(attempt) as i64))
     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let message: String = error.to_string().chars().take(MAX_JOB_ERROR_CHARS).collect();
+    let message: String = error
+        .to_string()
+        .chars()
+        .take(MAX_JOB_ERROR_CHARS)
+        .collect();
 
     system
         .services
