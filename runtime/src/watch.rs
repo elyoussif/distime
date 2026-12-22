@@ -16,7 +16,10 @@ fn push_recursive_files(out: &mut Vec<PathBuf>, root: &Path, extension: &str) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
-    let mut paths: Vec<_> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    let mut paths: Vec<_> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .collect();
     paths.sort();
     for path in paths {
         if path.is_dir() {
