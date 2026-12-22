@@ -88,7 +88,7 @@ impl Harness {
         self.systems.get(name).ok_or_else(|| {
             Error::project(
                 format!("no system named '{name}'"),
-                "the tests folder must live under systems/<system>/tests/",
+                "place test fixtures under tests/",
             )
         })
     }
@@ -208,25 +208,11 @@ fn discover_directory(tests: &Path, application: &str, out: &mut Vec<Case>) {
 
 pub fn discover(root: &Path) -> Vec<Case> {
     let mut out = Vec::new();
-    if root.join("tests").is_dir() {
-        discover_directory(
-            &root.join("tests"),
-            manifest::project::APPLICATION_NAME,
-            &mut out,
-        );
-        return out;
-    }
-
-    // Compatibility for older projects whose fixtures remain nested.
-    let Ok(applications) = fs::read_dir(root.join("systems")) else {
-        return out;
-    };
-    for application in applications.filter_map(|entry| entry.ok()) {
-        let Some(name) = application.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        discover_directory(&application.path().join("tests"), &name, &mut out);
-    }
+    discover_directory(
+        &root.join("tests"),
+        manifest::project::APPLICATION_NAME,
+        &mut out,
+    );
     out
 }
 
@@ -425,19 +411,9 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     // Negative case: the manifest itself must fail to load.
     if let Some(want) = expect.get("load_error").and_then(Value::as_str) {
         let outcome = async {
-            let (mut units, mut errs) = if case.system == manifest::project::APPLICATION_NAME {
-                manifest::project::inspect(root)
-            } else {
-                let dir = root.join("systems").join(&case.system);
-                match manifest::project::build_unit(&case.system, &dir) {
-                    Ok(unit) => (vec![unit], Vec::new()),
-                    Err(error) => (Vec::new(), vec![error]),
-                }
-            };
-            if case.system == manifest::project::APPLICATION_NAME {
-                errs.extend(manifest::project::resolve_apis(&mut units, root).await);
-                errs.extend(manifest::project::check_collisions(&units));
-            }
+            let (mut units, mut errs) = manifest::project::inspect(root);
+            errs.extend(manifest::project::resolve_apis(&mut units, root).await);
+            errs.extend(manifest::project::check_collisions(&units));
             if errs.is_empty() {
                 Ok(())
             } else {
@@ -597,8 +573,6 @@ pub fn fingerprint(root: &Path) -> String {
     for directory in ["commands", "views", "api", "migrations", "assets", "tests"] {
         walk(&mut hash, &root.join(directory), root);
     }
-    // Include legacy fixtures in the receipt while old projects are migrated.
-    walk(&mut hash, &root.join("systems"), root);
     format!("{hash:016x}")
 }
 

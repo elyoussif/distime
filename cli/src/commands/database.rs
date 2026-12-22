@@ -118,9 +118,7 @@ async fn open_unit_database(
     }
 }
 
-async fn existing_database_names(
-    database: &database::Connection,
-) -> Result<Vec<String>, String> {
+async fn existing_database_names(database: &database::Connection) -> Result<Vec<String>, String> {
     if is_root_application() {
         Ok(vec!["app".to_owned()])
     } else {
@@ -576,9 +574,11 @@ async fn migration_status_for(
     system_dir: &Path,
 ) -> Result<Vec<database::MigrationStatus>> {
     if let Some(database) = database.filter(|_| existing.iter().any(|name| name == system)) {
-        let scoped = open_unit_database(database, system).await.map_err(|error| {
-            Error::internal(format!("could not open database scope '{system}': {error}"))
-        })?;
+        let scoped = open_unit_database(database, system)
+            .await
+            .map_err(|error| {
+                Error::internal(format!("could not open database scope '{system}': {error}"))
+            })?;
         return database::inspect_migrations(&scoped, system_dir, system)
             .await
             .map_err(Error::internal);
@@ -1026,9 +1026,11 @@ async fn schema(system: &str, json_output: bool) -> Result<()> {
             "run `distime database status` to see the available scopes",
         ));
     }
-    let scoped = open_unit_database(&database, system).await.map_err(|error| {
-        Error::internal(format!("could not open database scope '{system}': {error}"))
-    })?;
+    let scoped = open_unit_database(&database, system)
+        .await
+        .map_err(|error| {
+            Error::internal(format!("could not open database scope '{system}': {error}"))
+        })?;
     let schema = database::schema::introspect(&scoped)
         .await
         .map_err(Error::internal)?;

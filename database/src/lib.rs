@@ -27,7 +27,10 @@ pub async fn connect(path: &str) -> Result<Connection, surrealdb::Error> {
     use surrealdb::engine::local::SurrealKv;
     let config = Config::new()
         .query_timeout(QUERY_HARD_CAP)
-        .datastore_option("surrealkv_block_cache_capacity", SURREALKV_BLOCK_CACHE_CAPACITY)
+        .datastore_option(
+            "surrealkv_block_cache_capacity",
+            SURREALKV_BLOCK_CACHE_CAPACITY,
+        )
         .datastore_option("surrealkv_max_memtable_size", SURREALKV_MAX_MEMTABLE_SIZE);
     let db = Surreal::new::<SurrealKv>((path, config)).await?;
     db.use_ns("distime").use_db("distime").await?;
@@ -236,54 +239,15 @@ pub async fn apply_schema(
 }
 
 
-/// Apply every system's migrations to the one project database. The migration
-/// ledger is shared, with (system, file) identifying each source file.
+/// Apply the application's migrations to its single database.
 pub async fn apply_project_schema(
     db: &Connection,
-    systems_dir: &std::path::Path,
+    project_root: &std::path::Path,
 ) -> Result<(), String> {
-    let is_root_project = [
-        "commands", "views", "api", "migrations", "assets", "tests",
-    ]
-    .iter()
-    .any(|name| systems_dir.join(name).is_dir());
-    if is_root_project {
-        if systems_dir.join("migrations").is_dir() {
-            return apply_schema(db, systems_dir, "app").await;
-        }
+    if !project_root.join("migrations").is_dir() {
         return Ok(());
     }
-
-    let legacy_root = if systems_dir.join("systems").is_dir() {
-        systems_dir.join("systems")
-    } else {
-        systems_dir.to_path_buf()
-    };
-    let entries = fs::read_dir(&legacy_root).map_err(|error| {
-        format!(
-            "failed to read project source directory '{}': {error}",
-            legacy_root.display()
-        )
-    })?;
-    let mut systems = entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect::<Vec<_>>();
-    systems.sort();
-
-    for system_dir in systems {
-        let Some(system) = system_dir.file_name().and_then(|name| name.to_str()) else {
-            return Err(format!(
-                "system directory '{}' is not valid UTF-8",
-                system_dir.display()
-            ));
-        };
-        apply_schema(db, &system_dir, system)
-            .await
-            .map_err(|error| format!("migrations for legacy project unit '{system}' failed: {error}"))?;
-    }
-    Ok(())
+    apply_schema(db, project_root, "app").await
 }
 
 fn manages_own_transactions(sql: &str) -> bool {

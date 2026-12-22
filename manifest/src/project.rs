@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -44,66 +43,20 @@ pub fn has_root_layout(project_root: &Path) -> bool {
 }
 
 pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
-    if has_root_layout(project_root) {
-        return match build_unit(APPLICATION_NAME, project_root) {
-            Ok(unit) => (vec![unit], Vec::new()),
-            Err(error) => (Vec::new(), vec![error]),
-        };
-    }
-
-    // Compatibility: accept callers passing systems/ directly, or projects
-    // containing systems/<name>/ from older Distime versions.
-    let legacy_root = if project_root.join("systems").is_dir() {
-        project_root.join("systems")
-    } else {
-        project_root.to_path_buf()
-    };
-    let entries = match fs::read_dir(&legacy_root) {
-        Ok(entries) => entries,
-        Err(error) => {
-            return (
-                Vec::new(),
-                vec![Error::project(
-                    format!("no application resources found in '{}': {error}", project_root.display()),
-                    "create commands/, views/, api/, and migrations/ at the project root",
-                )],
-            );
-        }
-    };
-
-    let mut dirs: Vec<_> = entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
-    dirs.sort();
-
-    if dirs.is_empty() {
+    if !has_root_layout(project_root) {
         return (
             Vec::new(),
             vec![Error::project(
-                format!("no project resources found in '{}'", project_root.display()),
+                format!("no application resources found in '{}'", project_root.display()),
                 "create commands/, views/, api/, and migrations/ at the project root",
             )],
         );
     }
 
-    let mut units = Vec::new();
-    let mut errors = Vec::new();
-    for dir in dirs {
-        let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
-            errors.push(Error::project(
-                format!("project directory '{}' is not valid UTF-8", dir.display()),
-                "rename the directory",
-            ));
-            continue;
-        };
-        match build_unit(name, &dir) {
-            Ok(unit) => units.push(unit),
-            Err(error) => errors.push(error),
-        }
+    match build_unit(APPLICATION_NAME, project_root) {
+        Ok(application) => (vec![application], Vec::new()),
+        Err(error) => (Vec::new(), vec![error]),
     }
-    (units, errors)
 }
 
 /// Validate the exact project database model in an isolated in-memory
@@ -143,7 +96,7 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
 
     let (routes, errors) = crate::resolve::resolve(project_root, &db).await;
     for unit in units {
-        unit.api_routes = routes.for_system(&unit.name);
+        unit.api_routes = routes.clone();
     }
     errors
 }
@@ -168,13 +121,13 @@ pub fn check_collisions(units: &[SystemUnit]) -> Vec<Error> {
                 match ids.get(&id) {
                     Some(other) => errors.push(Error::project(
                         format!(
-                            "component id '{id}' collides: {other} and system '{}' {what}",
+                            "component id '{id}' collides: {other} and application {what}",
                             unit.name
                         ),
                         "interactive IDs are project-wide; rename one of them",
                     )),
                     None => {
-                        ids.insert(id, format!("system '{}' {what}", unit.name));
+                        ids.insert(id, format!("application {what}", unit.name));
                     }
                 }
             }

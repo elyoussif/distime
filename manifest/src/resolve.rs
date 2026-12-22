@@ -59,75 +59,10 @@ pub struct RouteTable {
     pub intents: u64,
 }
 
-impl RouteTable {
-    /// Project-wide routes are resolved once; each worker system receives a
-    /// filtered immutable view of only its own API declarations.
-    pub fn for_system(&self, system: &str) -> Self {
-        let commands = self
-            .commands
-            .iter()
-            .filter(|(_, route)| route.system == system)
-            .map(|(name, route)| (name.clone(), route.clone()))
-            .collect();
-        let components = self
-            .components
-            .iter()
-            .filter(|(_, route)| route.system == system)
-            .map(|(name, route)| (name.clone(), route.clone()))
-            .collect();
-        let modals = self
-            .modals
-            .iter()
-            .filter(|(_, route)| route.system == system)
-            .map(|(name, route)| (name.clone(), route.clone()))
-            .collect();
-        let api_prefix = if system == crate::project::APPLICATION_NAME {
-            "/autocomplete/".to_owned()
-        } else {
-            format!("/{system}/")
-        };
-        let autocomplete = self
-            .autocomplete
-            .iter()
-            .filter(|(_, api)| api.starts_with(&api_prefix))
-            .map(|(name, api)| (name.clone(), api.clone()))
-            .collect();
-        let events: Vec<_> = self
-            .events
-            .iter()
-            .filter(|route| route.system == system)
-            .cloned()
-            .collect();
-        let jobs = self
-            .jobs
-            .values()
-            .filter(|route| route.system == system)
-            .map(|route| (route.name.clone(), route.clone()))
-            .collect();
-        let intents = events
-            .iter()
-            .filter_map(|route| crate::intents::event_intents(&route.name))
-            .fold(0, |bits, event| bits | event);
 
-        Self {
-            commands,
-            components,
-            modals,
-            autocomplete,
-            events,
-            jobs,
-            intents,
-        }
-    }
-}
-
-/// Root projects use /<kind>/<route>; legacy units keep /<system>/<kind>/<route>.
-pub fn convention(system: &str, kind: &str, route: &str) -> String {
-    if system == crate::project::APPLICATION_NAME {
-        format!("/{kind}/{route}")
-    } else {
-        format!("/{system}/{kind}/{route}")
-    }
+/// API paths are global to the single application: /<kind>/<route>.
+pub fn convention(_application: &str, kind: &str, route: &str) -> String {
+    format!("/{kind}/{route}")
 }
 
 fn json_files(dir: &Path, errors: &mut Vec<Error>) -> Vec<PathBuf> {
@@ -180,35 +115,14 @@ fn declared_routes(
     errors: &mut Vec<Error>,
 ) -> Vec<(String, String, String, PathBuf, Option<String>)> {
     let mut system_dirs: Vec<(String, PathBuf)> = Vec::new();
-    if !crate::project::has_root_layout(root) && root.join("systems").is_dir() {
-        let systems_dir = root.join("systems");
-        let entries = match std::fs::read_dir(&systems_dir) {
-            Ok(entries) => entries,
-            Err(error) => {
-                errors.push(Error::project(
-                    format!("could not read systems/: {error}"),
-                    "check that the project source directory is readable",
-                ));
-                return Vec::new();
-            }
-        };
-        for entry in entries {
-            match entry {
-                Ok(entry) if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) => {
-                    if let Some(name) = entry.file_name().to_str() {
-                        system_dirs.push((name.to_owned(), entry.path()));
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => errors.push(Error::project(
-                    format!("could not read a systems/ entry: {error}"),
-                    "check that the project source directory is readable",
-                )),
-            }
-        }
-        system_dirs.sort_by(|a, b| a.0.cmp(&b.0));
-    } else if root.join("commands").is_dir() || root.join("views").is_dir() || root.join("api").is_dir() {
-        system_dirs.push((crate::project::APPLICATION_NAME.to_owned(), root.to_path_buf()));
+    if ["commands", "views", "api"]
+        .iter()
+        .any(|directory| root.join(directory).is_dir())
+    {
+        system_dirs.push((
+            crate::project::APPLICATION_NAME.to_owned(),
+            root.to_path_buf(),
+        ));
     }
 
     let mut declared = Vec::new();
@@ -313,24 +227,19 @@ fn declared_routes(
     declared
 }
 
-/// Split either /<kind>/<route> or legacy /<system>/<kind>/<route>.
+/// Parse the only supported API shape: /<kind>/<route>.
 fn parse_path(path: &str) -> Option<(&str, &str, &str)> {
     let path = path.trim_start_matches('/');
-    let (first, tail) = path.split_once('/')?;
-    if first == "distime" || tail.is_empty() {
+    let (kind, route) = path.split_once('/')?;
+    if route.is_empty() || kind == "distime" {
         return None;
     }
-    const ROOT_KINDS: &[&str] = &[
+    const KINDS: &[&str] = &[
         "commands", "components", "modals", "autocomplete", "events", "jobs",
     ];
-    if ROOT_KINDS.contains(&first) {
-        return Some((crate::project::APPLICATION_NAME, first, tail));
-    }
-    let (kind, rest) = tail.split_once('/')?;
-    if rest.is_empty() {
-        return None;
-    }
-    Some((first, kind, rest))
+    KINDS
+        .contains(&kind)
+        .then_some((crate::project::APPLICATION_NAME, kind, route))
 }
 
 struct Sources {
@@ -344,17 +253,7 @@ fn scan_sources(root: &Path) -> Sources {
         loc: HashMap::new(),
         errors: Vec::new(),
     };
-    let mut api_dirs = Vec::new();
-    if !crate::project::has_root_layout(root) && root.join("systems").is_dir() {
-        let Ok(systems) = std::fs::read_dir(root.join("systems")) else {
-            return src;
-        };
-        for system in systems.filter_map(|entry| entry.ok()) {
-            api_dirs.push(system.path().join("api"));
-        }
-    } else {
-        api_dirs.push(root.join("api"));
-    }
+    let api_dirs = [root.join("api")];
     for dir in api_dirs {
         let mut files = Vec::new();
         walk_surql(&dir, &mut files);

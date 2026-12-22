@@ -248,7 +248,7 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Spec { topic, json } => commands::spec::run(&topic, json),
         Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
         Command::Search { args, json } => commands::search::run(&args, json),
-        Command::Overview { json } => commands::overview::run(json).await
+        Command::Overview { json } => commands::overview::run(json).await,
         Command::Disasm { target, json } => commands::disasm::run(target.as_deref(), json).await,
         Command::Graph { json } => commands::graph::run(json).await,
         Command::Lint { json } => commands::lint::run(json).await,

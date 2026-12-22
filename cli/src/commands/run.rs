@@ -85,7 +85,7 @@ pub async fn run() -> diagnostics::Result<()> {
             shutdown.receiver(),
         ));
     }
-    tokio::task::spawn(runtime::watch::watch_systems(
+    tokio::task::spawn(runtime::watch::watch_application(
         services.clone(),
         registry.clone(),
         shutdown.receiver(),

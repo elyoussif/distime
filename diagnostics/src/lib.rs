@@ -525,7 +525,7 @@ mod diagnostic_code_tests {
             (
                 Error::contract_source(
                     std::path::Path::new("api.surql"),
-                    "DEFINE API \\"/x\\" FOR get;",
+                    "DEFINE API \"/x\" FOR get;",
                     (0, 10),
                     "invalid contract",
                     "use FOR post and PERMISSIONS NONE",
