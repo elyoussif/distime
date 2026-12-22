@@ -244,10 +244,7 @@ async fn dispatch(
         "discord.member.kick" => {
             let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
-            let path = reason_path(
-                &format!("/guilds/{guild}/members/{member}"),
-                payload,
-            );
+            let path = reason_path(&format!("/guilds/{guild}/members/{member}"), payload);
             discord_call(services, Method::Delete, &path, None).await
         }
         "discord.member.ban" => {
@@ -326,10 +323,8 @@ async fn schedule_job(
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
         .map(|value| value.to_utc())
         .unwrap_or_else(Utc::now);
-    let due_at = scheduled_at.max(available_at);
-    let delay = (due_at - Utc::now())
-        .to_std()
-        .unwrap_or(Duration::ZERO);
+    let due_at = scheduled_at.clone().max(available_at);
+    let delay = (due_at - Utc::now()).to_std().unwrap_or(Duration::ZERO);
 
     if existing_rows.is_empty() {
         services
