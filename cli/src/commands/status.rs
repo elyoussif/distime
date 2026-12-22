@@ -207,16 +207,13 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
         .as_u64()
         .map(|age| format!("{age}s ago"))
         .unwrap_or_else(|| "unknown".into());
-    let systems = snapshot["systems"]
-        .as_array()
-        .map(Vec::len)
-        .unwrap_or_default();
+    let application = snapshot["application"].as_str().unwrap_or("none");
     ui::fields(&[
         ("phase", snapshot["phase"].as_str().unwrap_or("unknown")),
         ("health", health),
         ("gateway", gateway),
         ("snapshot age", &snapshot_age),
-        ("systems", &systems.to_string()),
+        ("application", application),
         (
             "gateway events dropped",
             &snapshot["gateway_events_dropped"]
@@ -282,21 +279,13 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
         ),
     ]);
 
-    if let Some(systems) = snapshot["systems"].as_array() {
-        if !systems.is_empty() {
-            ui::section("loaded systems");
-            ui::note(
-                &systems
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-            );
-        }
+    if application != "none" {
+        ui::section("loaded application");
+        ui::note(application);
     }
     if let Some(queues) = snapshot["queues"].as_object() {
         let mut rows = vec![vec![
-            "System".to_string(),
+            "Application".to_string(),
             "Lane".to_string(),
             "Queued".to_string(),
             "Capacity".to_string(),
@@ -385,7 +374,7 @@ mod tests {
             "gateway": "ready",
             "gateway_events_dropped": 0,
             "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
-            "systems": [],
+            "application": "app",
             "queues": {}
         }));
         assert_eq!(value["snapshot_stale"], true);

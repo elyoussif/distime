@@ -60,7 +60,7 @@ pub async fn load_systems(
         .map_err(|error| {
             Error::api_source(
                 format!("Project API installation failed: {error}"),
-                "Check DEFINE API syntax, OVERWRITE, and each API path's owning system namespace.",
+                "Check DEFINE API syntax, OVERWRITE, and the api/<kind>/ folder and its matching /<kind>/<route> path.",
             )
         })?;
 

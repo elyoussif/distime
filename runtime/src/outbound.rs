@@ -60,7 +60,7 @@ async fn render_view(
                 view_name,
                 format!("modal id '{id}' has no resolved API route"),
                 format!(
-                    "define its API under systems/{}/api/modals/{id}.surql",
+                    "define its API under api/modals/{id}.surql",
                     system.name
                 ),
             )
@@ -310,7 +310,7 @@ pub fn take_attachment_names(value: &mut Value) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Names → bytes, against the system's load-time whitelist. An unknown name
+/// Names → bytes, against the application's load-time asset whitelist. An unknown name
 /// is an error, never a path lookup.
 pub async fn resolve_assets(
     system: &str,
@@ -333,7 +333,7 @@ pub async fn resolve_assets(
                 system,
                 "asset lookup",
                 format!(
-                    "unknown asset '{name}' -- add systems/{system}/assets/{name} or fix the name"
+                    "unknown asset '{name}' -- add assets/{name} or fix the name"
                 ),
             )
         })?;

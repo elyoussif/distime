@@ -28,7 +28,7 @@ pub async fn panel(
             }
         }
     }
-    let systems = names.len();
+    let application = names.first().map_or("none", |name| name.as_str());
 
     let project = std::env::current_dir()
         .ok()
@@ -38,9 +38,9 @@ pub async fn panel(
     ui::rule(&project);
     ui::fields(&[
         (
-            "systems",
+            "application",
             &format!(
-                "{systems}    {}",
+                "{application}    {}",
                 names
                     .iter()
                     .map(|s| s.as_str())
@@ -74,6 +74,6 @@ pub async fn panel(
         .sum();
     ui::ok(&format!(
         "ready · {} workers · {elapsed:?}",
-        systems * workers
+        usize::from(application != "none") * workers
     ));
 }

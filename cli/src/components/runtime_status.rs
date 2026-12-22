@@ -268,7 +268,7 @@ impl RuntimeControl {
             "gateway": "booting",
             "gateway_events_dropped": 0,
             "scheduler": { "running": false },
-            "systems": [],
+            "application": null,
             "queues": {},
         });
         let (status, status_rx) = watch::channel(booting);
@@ -986,9 +986,9 @@ async fn snapshot(
     let mut entries: Vec<_> = table.iter().collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
     let mut queues = Map::new();
-    let mut systems = Vec::with_capacity(entries.len());
+    let mut application = None;
     for (name, handle) in entries {
-        systems.push(name.clone());
+        application = Some(name.clone());
         let mut lanes = Map::new();
         for lane in Lane::ALL {
             let slot = &handle.lanes[lane.idx()];
@@ -1058,7 +1058,7 @@ async fn snapshot(
             "jobs_truncated": scheduler.jobs_truncated,
             "jobs": scheduled_jobs,
         },
-        "systems": systems,
+        "application": application,
         "queues": queues,
     })
 }

@@ -212,7 +212,7 @@ fn create_pending(
             "render",
             "interactive component",
             format!("component id '{route_id}' has no resolved API route"),
-            format!("define API OVERWRITE for the component route under systems/*/api/components/{route_id}.surql"),
+            format!("define API OVERWRITE for the component route under api/components/{route_id}.surql"),
         )
     })?;
     let params = bind_declared_params("render", &route.policy.params, row)?;

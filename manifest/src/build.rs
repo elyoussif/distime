@@ -12,7 +12,7 @@ use crate::{
     types::{Asset, Routes},
 };
 
-/// Everything a system directory declares, resolved at load time.
+/// Everything the application declares, resolved at load time.
 #[derive(Debug)]
 pub struct Manifest {
     pub routes: Routes,
@@ -96,7 +96,7 @@ pub fn scan_assets(dir: &Path, system_name: &str) -> Result<HashMap<String, Asse
         if !real.starts_with(&root) {
             return Err(Error::project(
                 format!("asset '{name}' in system '{system_name}' points outside `assets/`"),
-                "symlinks may not escape the system directory",
+                "symlinks may not escape the project assets directory",
             ));
         }
 

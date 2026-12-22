@@ -24,7 +24,7 @@ pub const COMMANDS: &[Cmd] = &[
         args: "[--json] [--watch]",
         group: "operate",
         summary: "inspect the live runtime and bounded worker queues",
-        detail: r##"Reads the latest runtime snapshot through the private local management socket. It reports the process phase, Gateway state, loaded systems, Gateway event drops, per-system queue depth and capacity, configured worker slots, dropped work, scheduler heartbeat freshness, and recurring and one-shot counts. It does not open the database or infer Discord state from a local process marker.
+        detail: r##"Reads the latest runtime snapshot through the private local management socket. It reports the process phase, Gateway state, the loaded application, Gateway event drops, queue depth and capacity, configured worker slots, dropped work, scheduler heartbeat freshness, and recurring and one-shot counts. It does not open the database or infer Discord state from a local process marker.
 
 The runtime acquires an OS-level project lock before opening the database and holds it for its lifetime. Database maintenance commands acquire the same lock for their complete operation. The lock coordinates Distime processes on filesystems that support advisory locking; it does not coordinate with external programs that ignore it.
 
@@ -67,21 +67,21 @@ The runtime keeps a bounded in-memory history (at most 500 entries and 128 KiB) 
         name: "db",
         args: "[migrate|status|migrations|schema|backup|restore]",
         group: "operate",
-        summary: "inspect, migrate, back up, and restore local system databases",
-        detail: r##"Inspects the configured SurrealKV store and every database in Distime's namespace. `distime db status` summarizes scopes, tables, and migration health; `distime db migrations [system]` compares migration files with the database ledger; `distime db schema <system>` shows tables, fields, and indexes.
+        summary: "inspect, migrate, back up, and restore the application database",
+        detail: r##"Inspects the configured SurrealKV store for the one application database. `distime db status` summarizes its tables and migration health; `distime db migrations` compares root migration files with the database ledger; `distime db schema` shows tables, fields, and indexes.
 
-`distime db migrate [system]` prints a plan by default. It compares local migration files with each system's migration ledger, flags edited versioned migrations, and does not modify the database. To apply the plan without starting the Discord Gateway, stop the bot and explicitly run `distime db migrate --apply --yes` (or add a system name to limit the operation). Applied versioned files are immutable; repeatable files beginning with `R__` are re-applied when their contents change. Make a backup before applying changes to data you care about.
+`distime db migrate` prints a plan by default. It compares the application's migration files with its ledger, flags edited versioned migrations, and does not modify the database. To apply the plan without starting the Discord Gateway, stop the bot and explicitly run `distime db migrate --apply --yes`. Applied versioned files are immutable; repeatable files beginning with `R__` are re-applied when their contents change. Make a backup before applying changes to data you care about.
 
-`distime db backup <directory>` exports every namespace database into a portable SurrealQL backup with a manifest, including scopes whose source system directory has been removed. `distime db restore <backup> --into <new-directory>` restores into a destination that does not already exist and refuses to overwrite the currently configured store. Inspect the result before switching the project with `distime set database <path>`.
+`distime db backup <directory>` exports the application database into a portable SurrealQL backup with a manifest. `distime db restore <backup> --into <new-directory>` restores into a destination that does not already exist and refuses to overwrite the currently configured store. Inspect the result before switching the project with `distime set database <path>`.
 
 Stop the bot before `db status`, `migrations`, `schema`, `migrate`, or `backup`, which open the configured embedded store; these commands hold an exclusive project lock and refuse to proceed while `distime run` owns it. The lock is advisory at the operating-system level, so external programs that ignore `.distime/runtime.lock` can still access the store; stop the bot first. `restore` only creates a separate destination, so it does not read or replace the active store; do not switch to that destination until the bot is stopped. Backups use SurrealDB's portable export format, not raw engine-file copies."##,
         examples: &[
             "distime db",
             "distime db status",
-            "distime db migrations economy",
+            "distime db migrations",
             "distime db migrate",
-            "distime db migrate economy --apply --yes",
-            "distime db schema economy",
+            
+            "distime db schema",
             "distime db backup backups/before-migration",
             "distime db restore backups/before-migration --into data-restored",
         ],
@@ -92,7 +92,7 @@ Stop the bot before `db status`, `migrations`, `schema`, `migrate`, or `backup`,
         args: "",
         group: "run",
         summary: "run the bot",
-        detail: r##"Starts the long-running Distime application. It reads the project configuration, opens the local SurrealDB database, loads and validates every system, applies migrations, registers recurring and persisted one-shot jobs, starts bounded work queues, and connects to the Discord Gateway.
+        detail: r##"Starts the long-running Distime application. It reads the project configuration, opens the local SurrealDB database, loads and validates the application, applies migrations, registers recurring and persisted one-shot jobs, starts bounded work queues, and connects to the Discord Gateway.
 
 The process then dispatches interactions and events to the owning system workers. Gateway reconnects use Discord session resume when possible. Press Ctrl-C once to request a graceful drain; a second signal requests immediate exit.
 
@@ -106,9 +106,9 @@ Run `distime doctor`, `distime lint`, and `distime test` before starting a bot y
         args: "<name>",
         group: "build",
         summary: "scaffold a project",
-        detail: r##"Creates a new Distime project with a minimal `systems/example` system, one starter slash command, and one SurrealQL function migration.
+        detail: r##"Creates a new Distime project with root-level `commands/`, `api/`, `migrations/`, `views/`, `assets/`, and `tests/` folders, plus one starter slash command and one SurrealQL function migration.
 
-The scaffold intentionally starts small. Add `views/`, `events.json`, `jobs.json`, `assets/`, and additional systems as the bot grows. It does not create or configure a Discord application for you.
+The scaffold intentionally starts small. Add more command declarations, API routes under `api/events/` and `api/jobs/`, views, migrations, assets, and tests as the bot grows. It does not create or configure a Discord application for you.
 
 After scaffolding, enter the directory, run `distime login`, and inspect the generated files before adding behavior."##,
 
@@ -221,7 +221,7 @@ Run `distime guide` to browse the chapter index, or pass a chapter slug to read 
         summary: "one needle across the manual, the language, the commands, and your project",
         detail: r##"Searches one or more Distime knowledge sources with a case-insensitive phrase. The default searches the guide, language specification, CLI command descriptions, and project files.
 
-Choose a domain (`guide`, `spec`, `cli`, or `project`) to narrow the search. Project search reads JSON declarations and SurrealQL migrations under `systems/`; it deliberately skips assets, credentials, and oversized files.
+Choose a domain (`guide`, `spec`, `cli`, or `project`) to narrow the search. Project search reads JSON declarations and SurrealQL migrations from the root-level `commands/`, `views/`, `api/`, and `migrations/` folders; it deliberately skips assets, credentials, and oversized files.
 
 Use search to discover the right reference page or locate where a route, function, or setting is described."##,
 
@@ -234,25 +234,24 @@ Use search to discover the right reference page or locate where a route, functio
     },
     Cmd {
         name: "overview",
-        args: "[system]",
+        args: "",
         group: "understand",
         summary: "the project at a glance, and the distime version",
-        detail: r##"Inspects the project model Distime discovers under `systems/`. It summarizes systems and their routes, function counts, jobs, assets, the global interactive ID namespace, derived Gateway intents, local configuration, and manifest health.
+        detail: r##"Inspects the single application rooted at the project directory. It summarizes routes, function counts, jobs, assets, the interactive ID namespace, derived Gateway intents, local configuration, and manifest health.
 
-Pass a system name to focus the report. The overview is a static project inspection, not a live runtime monitor; it does not claim that the bot is connected to Discord or that scheduled work is currently executing.
+The overview is a static project inspection, not a live runtime monitor; it does not claim that the bot is connected to Discord or that scheduled work is currently executing.
 
 The human-readable report is designed to be useful when debugging or asking for help. Add `--json` for a redacted machine-readable summary; the bot token is represented only as a configured/not-configured state."##,
 
         examples: &[
             "distime overview",
-            "distime overview moderation",
             "distime overview --json",
         ],
         related: &["lint", "doctor", "graph", "disasm"],
     },
     Cmd {
         name: "disasm",
-        args: "[system[/route]]",
+        args: "[kind/name]",
         group: "understand",
         summary: "what actually got compiled",
         detail: r##"Shows the transformed representation Distime builds from your declarations. It is the closest view of what the runtime will register and route after Distime-specific fields have been harvested.
@@ -263,8 +262,8 @@ Use it when a declaration looks correct but you want to verify what Distime actu
 
         examples: &[
             "distime disasm",
-            "distime disasm moderation",
-            "distime disasm moderation/command/warn",
+            
+            "distime disasm commands/hello",
         ],
         related: &["overview", "trace", "lint"],
     },
@@ -272,10 +271,10 @@ Use it when a declaration looks correct but you want to verify what Distime actu
         name: "graph",
         args: "",
         group: "understand",
-        summary: "cross-system pub calls",
-        detail: r##"Builds the cross-system dependency graph from published-function calls. Each edge shows which system invokes a published function owned by another system.
+        summary: "published-function dependency graph",
+        detail: r##"Builds the application dependency graph from published-function calls. Each edge shows which local handler invokes a published function.
 
-The report also identifies unresolved calls and published functions that no other system currently references. Use it to understand system coupling, find misspelled remote targets, and decide where a shared capability should live.
+The report also identifies unresolved calls and published functions that no handler currently references. Use it to understand function coupling and find misspelled published-function targets.
 
 This graph describes declared pipeline dependencies; it is not a runtime call trace."##,
 
@@ -286,8 +285,8 @@ This graph describes declared pipeline dependencies; it is not a runtime call tr
         name: "lint",
         args: "",
         group: "verify",
-        summary: "validate every system, all problems at once",
-        detail: r##"Validates the project before it reaches the live runtime. Distime parses system declarations, resolves cross-system references, checks project-wide constraints, applies migrations to a throwaway in-memory database, and verifies that every pipeline step points to a function with the expected signature.
+        summary: "validate the application, all problems at once",
+        detail: r##"Validates the project before it reaches the live runtime. Distime parses application declarations, checks route and project-wide constraints, applies migrations to a throwaway in-memory database, and verifies that every pipeline step points to a function with the expected signature.
 
 Lint does not connect to Discord or modify the configured on-disk database. It reports multiple problems together so you can fix a batch of issues in one pass.
 
@@ -337,7 +336,7 @@ Pass a test case file as the fixture to reproduce the route with controlled inpu
 
         examples: &[
             "distime trace moderation/command/warn",
-            "distime trace moderation/command/warn systems/moderation/tests/commands/warn.json",
+            "distime trace commands/hello tests/commands/hello.json",
         ],
         related: &["test", "disasm", "lint"],
     },

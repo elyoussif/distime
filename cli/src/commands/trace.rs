@@ -126,7 +126,7 @@ pub async fn run(
                 .ok_or_else(|| {
                     Error::project(
                         format!("no event route '{route}' in '{system_name}'"),
-                        "check events.json",
+                        "check api/events/<name>.surql",
                     )
                 })?;
             let payload = fixture.get("payload").cloned().unwrap_or(json!({}));
@@ -145,7 +145,7 @@ pub async fn run(
             let r = system.state.routes.jobs.get(&route).ok_or_else(|| {
                 Error::project(
                     format!("no job '{route}' in '{system_name}'"),
-                    "check jobs.json",
+                    "check api/jobs/<name>.surql",
                 )
             })?;
             let raw = fixture.get("params").cloned().unwrap_or(json!({}));

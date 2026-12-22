@@ -157,7 +157,7 @@ pub fn transform_view(
             return Err(Error::manifest(file, src)
                 .at_path(&loc)
                 .message(format!(
-                    "view '{view_name}' references asset '{name}' but systems/{system_name}/assets/{name} does not exist"
+                    "view '{view_name}' references asset '{name}' but assets/{name} does not exist"
                 ))
                 .label("missing asset")
                 .help("add the file to assets/, or fix the name")

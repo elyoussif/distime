@@ -152,7 +152,7 @@ pub const PRIMITIVES: &[Primitive] = &[
         blurb: "The file IS the Discord payload. Distime replaces type/style/spacing/accent_color strings with integers, harvests routing sugar, and validates asset references at load time. accent_color accepts the shared 31-family Radix palette registry or a solid #RRGGBB value.",
         purpose: "Describe a Discord Components v2 message or modal. Views keep the component tree separate from the functions that produce the data shown inside it.",
         behavior: "Distime transforms readable component names, styles, spacing, and color tokens into Discord payload values. It resolves whitelisted assets and interpolation markers at render time, and extracts interactive routes into the runtime registry.",
-        constraints: "A repeated component must be a direct child of the root components array. `each: true` repeats over rows returned by the pipeline; nested repetition is not supported by the current renderer. Asset names resolve only inside that system's assets directory.",
+        constraints: "A repeated component must be a direct child of the root components array. `each: true` repeats over rows returned by the pipeline; nested repetition is not supported by the current renderer. Asset names resolve only inside the application's root-level assets directory.",
         example_language: "json",
         example: r##"{
   "type": "container",
@@ -211,7 +211,7 @@ pub const PRIMITIVES: &[Primitive] = &[
         blurb: "Interactive = button or any select. Its id becomes custom_id = \"id:token\" at render time; the token points at server-side state, so params survive reloads and restarts.",
         purpose: "Attach executable behavior and server-side state to a button or select menu inside a view.",
         behavior: "At render time, Distime converts the three-grapheme route ID into a custom_id containing a generated token. The token points to stored parameters and policy state, allowing the click to be routed after reloads and restarts.",
-        constraints: "IDs are unique across every system in the project and cannot contain the reserved colon. `owner_only`, `limit`, and `ttl` are enforced from stored component state. Old messages can outlive the route that created them, so handlers should account for expired controls.",
+        constraints: "IDs are unique across the application and cannot contain the reserved colon. `owner_only`, `limit`, and `ttl` are enforced from stored component state. Old messages can outlive the route that created them, so handlers should account for expired controls.",
         example_language: "json",
         example: r##"{
   "type": "button",
@@ -226,7 +226,7 @@ pub const PRIMITIVES: &[Primitive] = &[
             Key {
                 name: "id",
                 kind: "sugar",
-                summary: "exactly 3 grapheme clusters, no ':'; emoji sequences count as one; unique across ALL systems",
+                summary: "exactly 3 grapheme clusters, no ':'; emoji sequences count as one; unique across the application",
             },
             Key {
                 name: "steps",
@@ -308,51 +308,57 @@ pub const PRIMITIVES: &[Primitive] = &[
     },
     Primitive {
         topic: "event",
-        title: "events.json — gateway event routes",
-        blurb: "A map of Discord gateway event name → route. Intents are derived from exactly these names at boot; privileged intents produce a boot warning.",
-        purpose: "Map Discord Gateway event names to the pipelines that should run when those events are received.",
-        behavior: "Distime derives Gateway intents from the declared event names, builds event routes during loading, and passes the raw event payload to the local function context as $ctx.payload.",
+        title: "api/events/<name>.surql — Gateway event routes",
+        blurb: "An API definition under api/events/ handles one Discord Gateway event. The route name determines which event is subscribed to; COMMENT holds event-specific options such as ignore_bots and channel filters.",
+        purpose: "Define the application handler for a Discord Gateway event using the same API system as commands and scheduled jobs.",
+        behavior: "Distime discovers event APIs under api/events/, derives Gateway intents from their /events/<name> paths, and passes event data to the handler as $ctx.payload. Event options are declared in the API COMMENT JSON object.",
         constraints: "An event is not an interaction: it cannot reply or open a modal. Outbound messages need a channel ID. Payload fields vary by event and may omit user, guild, or channel IDs. Privileged intents must also be enabled in the Discord Developer Portal.",
-        example_language: "json",
-        example: r##"{
-  "guild_member_add": {
-    "steps": [{ "name": "welcome_member" }]
-  },
-  "message_create": {
-    "steps": [{ "name": "inspect_message" }]
-  }
-}"##,
+        example_language: "surql",
+        example: r##"DEFINE API OVERWRITE "/events/message_create"
+    FOR post
+    MIDDLEWARE fn::distime::audit()
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::none()
+    }
+    COMMENT '{"ignore_bots": true}';"##,
         related: &["step", "message", "ctx event", "returns"],
         keys: &[
             Key {
-                name: "<event>",
-                kind: "object",
-                summary: "e.g. message_create, guild_member_add, auto_moderation_action_execution",
+                name: "route",
+                kind: "string",
+                summary: "the event name after /events/, e.g. message_create",
             },
             Key {
-                name: "steps",
-                kind: "sugar",
-                summary: "required; events have no interaction to answer, reply is ignored with a warning",
+                name: "COMMENT",
+                kind: "JSON object",
+                summary: "ignore_bots and optional channel filters",
             },
         ],
     },
     Primitive {
         topic: "job",
-        title: "jobs.json — recurring crons and one-shot templates",
-        blurb: "With cron: armed at boot, re-armed on reload. Without cron: a TEMPLATE that only fires when a handler registers an instance via RETURN { schedule: ... }.",
-        purpose: "Define scheduled work. A job with a cron expression repeats; a job without one is a one-shot template that functions can schedule for a future time.",
-        behavior: "Recurring jobs are armed at startup and resynchronized on reload. One-shot instances are persisted in the owning system's database, then dispatched through the same step pipeline when due.",
+        title: "api/jobs/<name>.surql — recurring and one-shot work",
+        blurb: "A job API with cron metadata is armed at boot and re-armed on reload. Without cron, the API is a one-shot template that fires only when a handler registers an instance.",
+        purpose: "Define scheduled work in the same root-level API directory as commands and events.",
+        behavior: "Recurring jobs are armed at startup and resynchronized on reload. One-shot instances are persisted in the application's database, then dispatched through the same API handler when due.",
         constraints: "Cron expressions have five fields and use UTC. Every recurring parameter needs a default. One-shot execution is at-least-once across crashes, so functions that make external changes should be idempotent.",
-        example_language: "json",
-        example: r##"{
-  "remind-member": {
-    "steps": [{ "name": "send_reminder" }],
-    "params": {
-      "user_id": { "type": "string" },
-      "message": { "type": "string" }
+        example_language: "surql",
+        example: r##"DEFINE API OVERWRITE "/jobs/daily-report"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::none()
     }
-  }
-}"##,
+    COMMENT '{"cron": "0 9 * * *"}';
+
+DEFINE API OVERWRITE "/jobs/reminder"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::none()
+    }
+    COMMENT '{"params": {"member_id": {"type": "string"}}}';"##,
         related: &["param", "step", "migration", "ctx job", "returns"],
         keys: &[
             Key {
@@ -361,24 +367,19 @@ pub const PRIMITIVES: &[Primitive] = &[
                 summary: "5-field cron (minute granularity); validated at load time",
             },
             Key {
-                name: "steps",
-                kind: "sugar",
-                summary: "required",
-            },
-            Key {
                 name: "params",
-                kind: "sugar",
-                summary: "recurring jobs: every param needs a default; templates: the instance contract",
+                kind: "object",
+                summary: "recurring jobs: every param needs a default; one-shot templates: the instance contract",
             },
         ],
     },
     Primitive {
         topic: "function",
         title: "DEFINE FUNCTION — behavior lives in migrations",
-        blurb: "A system's behavior is stored functions, defined in migrations/*.surql. Two roles: fn::name($ctx: object) is a pipeline step; fn::pub::name(...) is a typed endpoint other systems may call. A function body runs as ONE transaction — it commits on completion and rolls back on any failure, including THROW.",
-        purpose: "Implement the behavior behind commands, views, events, and jobs in SurrealQL. Local functions are pipeline steps; published functions form typed cross-system interfaces.",
+        blurb: "The application's behavior is stored in functions defined in migrations/*.surql. Two roles: fn::name($ctx: object) is a pipeline step; fn::pub::name(...) is a typed published function callable by handlers in the application. A function body runs as ONE transaction — it commits on completion and rolls back on any failure, including THROW.",
+        purpose: "Implement the behavior behind commands, views, events, and jobs in SurrealQL. Local functions are pipeline steps; published functions form typed interfaces within the application.",
         behavior: "A local fn::<name> receives one $ctx object. A published fn::pub::<name> receives its declared typed arguments. Each function body runs in its own database transaction: normal return commits, while THROW rolls that function's work back.",
-        constraints: "Local step functions must use exactly one $ctx: object argument. A published function cannot be used as a local step. Keep each system's data owned by that system, and use published functions for cross-system operations.",
+        constraints: "Local step functions must use exactly one $ctx: object argument. A published function cannot be used as a local step. The application has one database; use published functions when a handler needs a typed function boundary.",
         example_language: "surql",
         example: r##"DEFINE FUNCTION OVERWRITE fn::create_ticket($ctx: object) {
   RETURN {
@@ -426,7 +427,7 @@ pub const PRIMITIVES: &[Primitive] = &[
         topic: "migration",
         title: "migrations/*.surql — schema and behavior, ordered",
         blurb: "Versioned files apply once, in filename order; editing one after it ran is an error. R__ files are REPEATABLE: they re-run whenever their text changes, after every versioned file. Both are recorded with their SQL text in the migrations table.",
-        purpose: "Version and apply a system's database schema and SurrealQL function definitions as part of the project's lifecycle.",
+        purpose: "Version and apply the application's database schema and SurrealQL function definitions as part of the project lifecycle.",
         behavior: "Versioned migration files run once in filename order. Repeatable R__ files run after versioned migrations whenever their SQL text changes. Distime records the applied SQL so it can detect edited versioned files and changed repeatable files.",
         constraints: "Do not edit a versioned migration after it has been applied. Use DEFINE FUNCTION OVERWRITE in repeatable function files. Removing a function from a repeatable file does not delete the stored database function; remove it explicitly in a new versioned migration.",
         example_language: "surql",
@@ -463,7 +464,7 @@ DEFINE FUNCTION OVERWRITE fn::ticket_count($ctx: object) {
         blurb: "Steps run in declaration order; the last normal step's return is the response candidate. A step marked finally runs after the normal flow ends — on success, on done, and on error — with $ctx.error set. Its return never becomes the response.",
         purpose: "Reference one function invocation in an ordered route pipeline. Each step transforms or controls the data thread passed to the next step.",
         behavior: "Distime executes normal steps in declaration order. Ordinary returns update $ctx.data and append to $ctx.results; control returns can reply, render, stop, skip, or report an error. Steps marked finally run after normal execution ends.",
-        constraints: "Local steps resolve to fn::<name> in the owning system. A remote step resolves to a published fn::pub::<name> in its target system. A finally step's return never replaces the response candidate; its failures are logged without changing the decided outcome.",
+        constraints: "Local steps resolve to fn::<name> in the application database. Published functions use fn::pub::<name> and are called within the same application. A finally step's return never replaces the response candidate; its failures are logged without changing the decided outcome.",
         example_language: "json",
         example: r##"{
   "steps": [
@@ -478,11 +479,6 @@ DEFINE FUNCTION OVERWRITE fn::ticket_count($ctx: object) {
                 name: "name",
                 kind: "string",
                 summary: "function name: lowercase letters, numbers, '_' — no hyphens",
-            },
-            Key {
-                name: "system",
-                kind: "string",
-                summary: "serving system; the target must be fn::pub::<name> there",
             },
             Key {
                 name: "params",
@@ -565,7 +561,7 @@ DEFINE FUNCTION OVERWRITE fn::ticket_count($ctx: object) {
         title: "a message object (reply / outbound / render result)",
         blurb: "A string is shorthand for { content }. flags are folded from the sugar keys into Discord's bitfield.",
         purpose: "Describe a Discord message sent as an interaction reply, an outbound event/job message, or part of a rendered view response.",
-        behavior: "Distime normalizes message sugar such as ephemeral and components_v2 into Discord flags. Attachment names are resolved against the system's asset whitelist, and outbound event/job messages use channel to select their destination.",
+        behavior: "Distime normalizes message sugar such as ephemeral and components_v2 into Discord flags. Attachment names are resolved against the application's asset whitelist, and outbound event/job messages use channel to select their destination.",
         constraints: "A reply control requires an interaction. Events and jobs must return an outbound message with a channel, or render a message view with a channel. An asset name is not an arbitrary filesystem path.",
         example_language: "surql",
         example: r##"RETURN {
@@ -852,7 +848,7 @@ pub const CTX: &[CtxShape] = &[
             CtxField {
                 name: "job",
                 kind: "string",
-                note: "the jobs.json name",
+                note: "the name after /jobs/ in the API route",
             },
             CtxField {
                 name: "params",
@@ -893,7 +889,7 @@ pub const CTX: &[CtxShape] = &[
             CtxField {
                 name: "caller",
                 kind: "string",
-                note: "the calling system's name",
+                note: "the calling application name ('app')",
             },
         ],
     },
