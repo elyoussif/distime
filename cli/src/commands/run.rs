@@ -36,6 +36,7 @@ pub async fn run() -> diagnostics::Result<()> {
         database,
         client,
         scheduler: scheduler_tx,
+        guild_id: config.guild_id.clone(),
     });
 
     let boot_started = std::time::Instant::now();
