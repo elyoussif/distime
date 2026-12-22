@@ -79,7 +79,9 @@ fn required_string<'a>(payload: &'a Value, field: &str) -> Result<&'a str, Deliv
         .get(field)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| DeliveryError::permanent(format!("effect payload requires string '{field}'")))
+        .ok_or_else(|| {
+            DeliveryError::permanent(format!("effect payload requires string '{field}'"))
+        })
 }
 
 fn snowflake(payload: &Value, field: &str) -> Result<&str, DeliveryError> {
@@ -211,7 +213,10 @@ async fn dispatch(
                 Method::Delete
             };
             let path = reason_path(
-                &format!("/guilds/{}/members/{member}/roles/{role}", services.guild_id),
+                &format!(
+                    "/guilds/{}/members/{member}/roles/{role}",
+                    services.guild_id
+                ),
                 payload,
             );
             discord_call(services, method, &path, None).await
@@ -222,7 +227,9 @@ async fn dispatch(
                 .get("until")
                 .and_then(Value::as_str)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| DeliveryError::permanent("timeout effect requires datetime 'until'"))?;
+                .ok_or_else(|| {
+                    DeliveryError::permanent("timeout effect requires datetime 'until'")
+                })?;
             let path = reason_path(
                 &format!("/guilds/{}/members/{member}", services.guild_id),
                 payload,
@@ -245,7 +252,10 @@ async fn dispatch(
         }
         "discord.member.ban" => {
             let member = snowflake(payload, "member")?;
-            let path = reason_path(&format!("/guilds/{}/bans/{member}", services.guild_id), payload);
+            let path = reason_path(
+                &format!("/guilds/{}/bans/{member}", services.guild_id),
+                payload,
+            );
             discord_call(services, Method::Put, &path, Some(&json!({}))).await
         }
         "distime.job.schedule" => schedule_job(services, registry, id, payload).await,
@@ -264,10 +274,7 @@ async fn schedule_job(
     let system = required_string(payload, "system")?;
     let job = required_string(payload, "job")?;
     let at = required_string(payload, "at")?;
-    let params = payload
-        .get("params")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
     if !params.is_object() {
         return Err(DeliveryError::permanent(
             "scheduled job effect field 'params' must be an object",
@@ -338,10 +345,7 @@ fn record_id(row: &Value) -> Result<String, String> {
         .ok_or_else(|| "outbox row is missing a usable record id".to_owned())
 }
 
-async fn claim_next(
-    db: &database::Connection,
-    worker: &str,
-) -> Result<Option<Value>, String> {
+async fn claim_next(db: &database::Connection, worker: &str) -> Result<Option<Value>, String> {
     let mut response = db
         .query(
             "SELECT * FROM distime_outbox              WHERE ((state IN ['pending', 'retry_wait'] AND available_at <= time::now())                  OR (state = 'running' AND lease_until <= time::now()))              ORDER BY created_at LIMIT 1",
@@ -397,9 +401,9 @@ async fn mark_failed(
     let dead = !error.retryable() || attempt >= MAX_ATTEMPTS;
     let state = if dead { "dead" } else { "retry_wait" };
     let delay = retry_delay(attempt);
-    let available_at =
-        (Utc::now() + chrono::Duration::from_std(delay).unwrap_or(chrono::Duration::MAX))
-            .to_rfc3339_opts(SecondsFormat::Millis, true);
+    let available_at = (Utc::now()
+        + chrono::Duration::from_std(delay).unwrap_or(chrono::Duration::MAX))
+    .to_rfc3339_opts(SecondsFormat::Millis, true);
     let message: String = error.message().chars().take(MAX_ERROR_CHARS).collect();
 
     services
@@ -449,10 +453,7 @@ async fn process_one(
         .get("kind")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("outbox row '{id}' has no kind"))?;
-    let key = row
-        .get("key")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
     let payload = row.get("payload").cloned().unwrap_or_else(|| json!({}));
     let attempt = row.get("attempts").and_then(Value::as_u64).unwrap_or(1);
 
@@ -523,7 +524,10 @@ mod tests {
     #[test]
     fn message_nonce_is_stable_and_within_discord_limit() {
         assert_eq!(message_nonce("ab-cd-ef"), "abcdef");
-        assert_eq!(message_nonce("012345678901234567890123456789"), "0123456789012345678901234");
+        assert_eq!(
+            message_nonce("012345678901234567890123456789"),
+            "0123456789012345678901234"
+        );
     }
 
     #[tokio::test]
@@ -559,14 +563,12 @@ mod tests {
         );
 
         let id = super::record_id(&first).expect("claimed row should have an ID");
-        db.query(
-            "UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s",
-        )
-        .bind(("id", id))
-        .await
-        .expect("test lease should expire")
-        .check()
-        .expect("test lease should update");
+        db.query("UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s")
+            .bind(("id", id))
+            .await
+            .expect("test lease should expire")
+            .check()
+            .expect("test lease should update");
 
         let reclaimed = super::claim_next(&db, "worker-two")
             .await
