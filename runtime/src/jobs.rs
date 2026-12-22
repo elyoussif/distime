@@ -41,7 +41,7 @@ pub(crate) async fn record_job_failure(
         .get("available_at")
         .and_then(serde_json::Value::as_str)
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        && available_at > chrono::Utc::now()
+        && available_at.to_utc() > chrono::Utc::now()
     {
         // Another failure handler already persisted this retry deadline.
         // Avoid counting the same timed-out work twice.
