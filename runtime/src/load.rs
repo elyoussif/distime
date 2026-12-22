@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use diagnostics::{Error, Result};
 use kernel::registry::{SystemsRegistry, Work};
-use manifest::intents::{MESSAGE_CONTENT, PRIVILEGED};
+use manifest::intents::{MESSAGE_CONTENT, PRIVILEGED, event_intents};
 use serde_json::Value;
 use tokio::sync::{RwLock, mpsc};
 
