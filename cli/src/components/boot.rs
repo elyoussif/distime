@@ -7,8 +7,11 @@ pub async fn panel(
     elapsed: std::time::Duration,
 ) {
     let table = registry.read().await;
-    let mut names: Vec<&String> = table.keys().collect();
-    names.sort();
+    let application = table
+        .keys()
+        .next()
+        .map(String::as_str)
+        .unwrap_or("none");
 
     let mut commands = 0usize;
     let mut events = 0usize;
@@ -28,26 +31,15 @@ pub async fn panel(
             }
         }
     }
-    let application = names.first().map_or("none", |name| name.as_str());
 
     let project = std::env::current_dir()
         .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "distime".into());
 
     ui::rule(&project);
     ui::fields(&[
-        (
-            "application",
-            &format!(
-                "{application}    {}",
-                names
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            ),
-        ),
+        ("application", application),
         ("commands", &commands.to_string()),
         ("events", &events.to_string()),
         (
@@ -70,10 +62,8 @@ pub async fn panel(
 
     let workers: usize = kernel::registry::Lane::ALL
         .iter()
-        .map(|l| l.concurrency())
+        .map(|lane| lane.concurrency())
         .sum();
-    ui::ok(&format!(
-        "ready · {} workers · {elapsed:?}",
-        usize::from(application != "none") * workers
-    ));
+    let active_workers = if application == "none" { 0 } else { workers };
+    ui::ok(&format!("ready · {active_workers} workers · {elapsed:?}"));
 }

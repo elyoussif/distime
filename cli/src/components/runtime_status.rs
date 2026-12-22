@@ -260,7 +260,7 @@ impl RuntimeControl {
         let pid = std::process::id();
         let started_at = now();
         let booting = json!({
-            "schema": 2,
+            "schema": 3,
             "phase": "booting",
             "pid": pid,
             "started_at": started_at,
@@ -297,7 +297,7 @@ impl RuntimeControl {
             "gateway": "booting",
             "gateway_events_dropped": 0,
             "scheduler": { "running": false },
-            "systems": [],
+            "application": null,
             "queues": {},
         });
         let (status, _) = watch::channel(booting);

@@ -292,13 +292,13 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
             "Worker slots".to_string(),
             "Dropped".to_string(),
         ]];
-        for (system, lanes) in queues {
+        for (application, lanes) in queues {
             let Some(lanes) = lanes.as_object() else {
                 continue;
             };
             for (lane, counters) in lanes {
                 rows.push(vec![
-                    system.clone(),
+                    application.clone(),
                     lane.clone(),
                     counters["queued"].as_u64().unwrap_or_default().to_string(),
                     counters["capacity"]
@@ -391,7 +391,7 @@ mod tests {
             "gateway": "ready",
             "gateway_events_dropped": 0,
             "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
-            "systems": [],
+            "application": "app",
             "queues": {}
         }));
         assert_eq!(value["snapshot_stale"], false);
@@ -407,7 +407,7 @@ mod tests {
             "gateway": "ready",
             "gateway_events_dropped": 0,
             "scheduler": { "running": true, "heartbeat_age_seconds": 30 },
-            "systems": [],
+            "application": "app",
             "queues": {}
         }));
         assert_eq!(value["snapshot_stale"], false);
@@ -424,7 +424,7 @@ mod tests {
             "gateway": "reconnecting",
             "gateway_events_dropped": 0,
             "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
-            "systems": [],
+            "application": "app",
             "queues": {}
         }));
         assert_eq!(value["active"], true);

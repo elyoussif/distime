@@ -49,12 +49,6 @@ pub async fn connect_memory() -> Result<Connection, surrealdb::Error> {
     Ok(db)
 }
 
-pub async fn scoped(db: &Connection, name: &str) -> Result<Connection, surrealdb::Error> {
-    let clone = db.clone();
-    clone.use_ns("distime").use_db(name).await?;
-    Ok(clone)
-}
-
 async fn info(db: &Connection, structured: &str, plain: &str) -> Result<Value, String> {
     match one(db, plain).await {
         Ok(v) if !v.is_null() => Ok(v),
@@ -280,35 +274,6 @@ async fn record_migration(
         .check()
         .map_err(|e| format!("failed to finalize migration record for '{file_name}': {e}"))?;
     Ok(())
-}
-
-/// Database names owned by the currently selected namespace. This uses the
-/// public INFO result rather than inferring database names from project files,
-/// so a backup can include scopes whose system directory was later removed.
-pub async fn namespace_databases(db: &Connection) -> Result<Vec<String>, String> {
-    let mut response = db
-        .query("INFO FOR NS")
-        .await
-        .map_err(|e| format!("failed to inspect namespace: {e}"))?;
-    let root: Value = response
-        .take::<surrealdb::types::Value>(0)
-        .map_err(|e| format!("failed to read namespace information: {e}"))?
-        .into_json_value();
-
-    let mut names = Vec::new();
-    match root.get("databases") {
-        Some(Value::Object(map)) => names.extend(map.keys().cloned()),
-        Some(Value::Array(list)) => {
-            names
-                .extend(list.iter().filter_map(|item| {
-                    item.get("name").and_then(Value::as_str).map(str::to_owned)
-                }));
-        }
-        _ => {}
-    }
-    names.sort();
-    names.dedup();
-    Ok(names)
 }
 
 #[derive(Clone, Debug, serde::Serialize)]

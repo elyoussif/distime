@@ -281,15 +281,21 @@ fn scan_sources(root: &Path) -> Sources {
             .and_then(|component| component.as_os_str().to_str());
 
         for def in database::surql_scan::api_definitions(&text) {
-            match source_kind.and_then(|kind| api_path_issue(&def.path, kind)) {
-                Some(message) => src.errors.push(Error::source(
+            let issue = match source_kind {
+                Some(kind) => api_path_issue(&def.path, kind),
+                None => Some(format!(
+                    "API source '{}' must live under api/<kind>/",
+                    file.display()
+                )),
+            };
+            if let Some(message) = issue {
+                src.errors.push(Error::source(
                     &file,
                     &text,
                     def.span,
                     message,
                     "put the definition under api/<kind>/ and use /<kind>/<route> with no app-name prefix",
-                )),
-                None => {}
+                ));
             }
             if let Some((prev, _, _)) = src.loc.get(&def.path) {
                 src.errors.push(Error::project(
@@ -823,7 +829,7 @@ mod api_source_path_tests {
     use super::api_path_issue;
 
     #[test]
-    fn API_paths_match_their_source_folder_without_application_prefixes() {
+    fn api_paths_match_their_source_folder_without_application_prefixes() {
         assert_eq!(api_path_issue("/jobs/daily-report", "jobs"), None);
         assert_eq!(api_path_issue("/events/message_create", "events"), None);
         assert!(
