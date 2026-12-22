@@ -20,6 +20,28 @@ fn inner_budget(lane: Lane) -> Duration {
 }
 
 pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) -> Result<Outcome> {
+    run_inner(services, lane, path, request, None).await
+}
+
+/// A durable one-shot's completion marker participates in the same transaction
+/// as its API handler. If the handler commits, its writes, emitted outbox rows,
+/// and the scheduled row's `done` state commit atomically.
+pub async fn run_job(
+    services: &Services,
+    path: &str,
+    request: Value,
+    instance: &str,
+) -> Result<Outcome> {
+    run_inner(services, Lane::Job, path, request, Some(instance)).await
+}
+
+async fn run_inner(
+    services: &Services,
+    lane: Lane,
+    path: &str,
+    request: Value,
+    job_instance: Option<&str>,
+) -> Result<Outcome> {
     let tx = services
         .database
         .clone()
@@ -51,6 +73,14 @@ pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) ->
     let outcome = decode(reply);
     match outcome.verdict {
         Verdict::Commit => {
+            if let Some(instance) = job_instance
+                && let Err(error) = complete_job_in_transaction(&tx, instance).await
+            {
+                let _ = tx.cancel().await;
+                return Err(Error::internal(format!(
+                    "could not atomically complete scheduled job '{instance}': {error}"
+                )));
+            }
             tx.commit()
                 .await
                 .map_err(|e| Error::internal(format!("commit failed: {e}")))?;
@@ -59,7 +89,191 @@ pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) ->
             tx.cancel()
                 .await
                 .map_err(|e| Error::internal(format!("cancel failed: {e}")))?;
+            // A deliberate rollback is still a completed invocation. There
+            // are no handler writes to pair with this marker, so record it
+            // after cancelling the handler transaction.
+            if let Some(instance) = job_instance {
+                complete_job_after_rollback(&services.database, instance).await?;
+            }
         }
     }
     Ok(outcome)
+}
+
+async fn complete_job_in_transaction(
+    tx: &surrealdb::method::Transaction<surrealdb::engine::local::Db>,
+    instance: &str,
+) -> std::result::Result<(), String> {
+    let mut response = tx
+        .query(
+            "UPDATE type::record('scheduled', $id) \
+             SET state = 'done', completed_at = time::now() RETURN AFTER",
+        )
+        .bind(("id", instance.to_owned()))
+        .await
+        .map_err(|error| error.to_string())?
+        .check()
+        .map_err(|error| error.to_string())?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
+    if rows.is_empty() {
+        return Err("the scheduled instance record does not exist".into());
+    }
+    Ok(())
+}
+
+async fn complete_job_after_rollback(
+    db: &database::Connection,
+    instance: &str,
+) -> Result<()> {
+    let mut response = db
+        .query(
+            "UPDATE type::record('scheduled', $id) \
+             SET state = 'done', completed_at = time::now() RETURN AFTER",
+        )
+        .bind(("id", instance.to_owned()))
+        .await
+        .map_err(|error| Error::internal(format!(
+            "could not complete rolled-back scheduled job '{instance}': {error}"
+        )))?
+        .check()
+        .map_err(|error| Error::internal(format!(
+            "could not complete rolled-back scheduled job '{instance}': {error}"
+        )))?;
+    let rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| Error::internal(format!(
+            "could not read rolled-back scheduled job '{instance}': {error}"
+        )))?;
+    if rows.is_empty() {
+        return Err(Error::internal(format!(
+            "scheduled job '{instance}' does not exist"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_job;
+    use crate::Services;
+    use kernel::registry::Lane;
+    use serde_json::json;
+    use std::sync::Arc;
+    use surrealdb::{Surreal, engine::local::Mem, opt::Config};
+    use tokio::sync::mpsc;
+
+    async fn services() -> (Services, String) {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        db.query("DEFINE TABLE scheduled SCHEMALESS")
+            .await
+            .expect("scheduled table should be defined")
+            .check()
+            .expect("scheduled table definition should succeed");
+        db.query("CREATE type::record('scheduled', 'job-one') SET state = 'pending'")
+            .await
+            .expect("test job row should be created")
+            .check()
+            .expect("test job row should exist");
+
+        let client = Arc::new(
+            discord::http::DiscordClient::with_base(
+                "test-token".into(),
+                "http://127.0.0.1:1".into(),
+            )
+            .expect("test HTTP client should be constructed"),
+        );
+        let (scheduler, _receiver) = mpsc::channel(8);
+        (
+            Services {
+                database: db,
+                client,
+                scheduler,
+                guild_id: "12345678901234567".into(),
+            },
+            "job-one".into(),
+        )
+    }
+
+    async fn scheduled_state(services: &Services, id: &str) -> String {
+        let mut response = services
+            .database
+            .query("SELECT state FROM scheduled WHERE id = type::record('scheduled', $id)")
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("scheduled row should be queryable")
+            .check()
+            .expect("scheduled row query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("scheduled rows should decode");
+        rows.first()
+            .and_then(|row| row.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("missing")
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn committed_job_and_completion_marker_are_atomic() {
+        let (services, id) = services().await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/job"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test API should be defined")
+            .check()
+            .expect("test API definition should succeed");
+
+        let outcome = run_job(&services, "/test/job", json!({}), &id)
+            .await
+            .expect("test job API should run");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
+        assert_eq!(scheduled_state(&services, &id).await, "done");
+    }
+
+    #[tokio::test]
+    async fn rollback_job_is_completed_without_committing_handler_writes() {
+        let (services, id) = services().await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/job"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 409,
+                            body: { "$distime": "deny", "tx": "rollback", message: "not applicable" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test API should be defined")
+            .check()
+            .expect("test API definition should succeed");
+
+        let outcome = run_job(&services, "/test/job", json!({}), &id)
+            .await
+            .expect("rollback is a completed job outcome");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);
+        assert_eq!(scheduled_state(&services, &id).await, "done");
+    }
 }
