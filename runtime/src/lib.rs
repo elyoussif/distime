@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 pub mod autocomplete;
 pub mod dispatch;
 pub mod events;
+pub mod effects;
 pub mod invoke;
 pub mod jobs;
 pub mod load;
