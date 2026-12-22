@@ -1,8 +1,8 @@
 use diagnostics::{Error, Result};
 
 use serde_json::{Map, Value, json};
-use unicode_segmentation::UnicodeSegmentation;
 use std::collections::HashMap;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::types::{
     Asset, ComponentRoute, TransformedView, accent_color_to_int, button_style_to_int,
@@ -355,7 +355,15 @@ fn reject_retired_execution_fields(
     src: &str,
     path: &[String],
 ) -> Result<()> {
-    for key in ["steps", "params", "defer", "cooldown", "owner_only", "limit", "ttl"] {
+    for key in [
+        "steps",
+        "params",
+        "defer",
+        "cooldown",
+        "owner_only",
+        "limit",
+        "ttl",
+    ] {
         if obj.contains_key(key) {
             return Err(Error::manifest(file, src)
                 .at_path(&crate::sub(path, key))
@@ -367,7 +375,6 @@ fn reject_retired_execution_fields(
     }
     Ok(())
 }
-
 
 /// Validates a three-grapheme component routing ID.
 fn validate_component_id(
@@ -392,9 +399,13 @@ fn validate_component_id(
     if id.encode_utf16().count() > 79 {
         return Err(Error::manifest(file, src)
             .at_path(loc)
-            .message(format!("{what}: id '{id}' is too long once Distime's routing token is appended"))
+            .message(format!(
+                "{what}: id '{id}' is too long once Distime's routing token is appended"
+            ))
             .label("invalid id")
-            .help("use three grapheme clusters whose UTF-16 representation is at most 79 code units")
+            .help(
+                "use three grapheme clusters whose UTF-16 representation is at most 79 code units",
+            )
             .build());
     }
     if id.chars().any(char::is_control) {
@@ -523,7 +534,6 @@ fn collect_attachment_refs(node: &Value, path: &[String], out: &mut Vec<(String,
         _ => {}
     }
 }
-
 
 #[cfg(test)]
 mod unicode_id_tests {
