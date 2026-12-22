@@ -71,6 +71,11 @@ pub async fn run() -> diagnostics::Result<()> {
         services.scheduler.clone(),
         shutdown.receiver(),
     );
+    let effects_worker = tokio::task::spawn(runtime::effects::run(
+        services.clone(),
+        registry.clone(),
+        shutdown.receiver(),
+    ));
 
     let mut workers = Vec::new();
     for (system, rxs) in systems.into_iter().zip(receivers) {
@@ -174,6 +179,12 @@ pub async fn run() -> diagnostics::Result<()> {
     tracing::info!("distime stopped");
     pending_reconciler.abort();
     let _ = pending_reconciler.await;
+    if tokio::time::timeout(std::time::Duration::from_secs(35), effects_worker)
+        .await
+        .is_err()
+    {
+        tracing::warn!("outbox dispatcher did not stop within its drain budget");
+    }
     let _ = status_stop.send(true);
     let _ = status_task.await;
     runtime_control.shutdown().await;
