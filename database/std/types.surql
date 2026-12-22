@@ -16,6 +16,7 @@ DEFINE TYPE IF NOT EXISTS distime_event_filters AS {
 DEFINE TYPE IF NOT EXISTS distime_user_id    AS distime_snowflake;
 DEFINE TYPE IF NOT EXISTS distime_channel_id AS distime_snowflake;
 DEFINE TYPE IF NOT EXISTS distime_role_id    AS distime_snowflake;
+DEFINE TYPE IF NOT EXISTS distime_message_id AS distime_snowflake;
 
 DEFINE TYPE IF NOT EXISTS distime_message_content AS string
     CONSTRAINT discord_limit ASSERT string::len($value) <= 2000
