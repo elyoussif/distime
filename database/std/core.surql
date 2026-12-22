@@ -1,3 +1,5 @@
+DEFINE TABLE IF NOT EXISTS distime_meta SCHEMALESS;
+
 DEFINE FUNCTION OVERWRITE fn::distime::render($view: string, $rows: any) -> object {
     RETURN { status: 200, body: { "$distime": "render", view: $view, rows: $rows, tx: "commit" } };
 } COMMENT "Render a view with rows. The runtime owns the Discord payload.";
