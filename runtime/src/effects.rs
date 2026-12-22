@@ -306,20 +306,40 @@ async fn schedule_job(
         .unwrap_or(Duration::ZERO);
     let scheduled_id = instance.to_owned();
 
-    services
+    let mut existing = services
         .database
-        .query(
-            "UPSERT type::record('scheduled', $id)              SET system = $system, job = $job, at = type::datetime($at), params = $params",
-        )
+        .query("SELECT state FROM scheduled WHERE id = type::record('scheduled', $id) LIMIT 1")
         .bind(("id", scheduled_id.clone()))
-        .bind(("system", system.to_owned()))
-        .bind(("job", job.to_owned()))
-        .bind(("at", scheduled_at.to_rfc3339_opts(SecondsFormat::Millis, true)))
-        .bind(("params", params.clone()))
         .await
-        .map_err(|error| DeliveryError::transient(format!("could not persist scheduled job: {error}")))?
-        .check()
-        .map_err(|error| DeliveryError::transient(format!("could not persist scheduled job: {error}")))?;
+        .map_err(|error| DeliveryError::transient(format!("could not inspect scheduled job: {error}")))?;
+    let existing_rows: Vec<Value> = existing
+        .take(0)
+        .map_err(|error| DeliveryError::transient(format!("could not decode scheduled job: {error}")))?;
+    if existing_rows
+        .first()
+        .and_then(|row| row.get("state"))
+        .and_then(Value::as_str)
+        == Some("done")
+    {
+        return Ok(());
+    }
+
+    if existing_rows.is_empty() {
+        services
+            .database
+            .query(
+                "CREATE type::record('scheduled', $id) SET system = $system, job = $job, at = type::datetime($at), params = $params, state = 'pending'",
+            )
+            .bind(("id", scheduled_id.clone()))
+            .bind(("system", system.to_owned()))
+            .bind(("job", job.to_owned()))
+            .bind(("at", scheduled_at.to_rfc3339_opts(SecondsFormat::Millis, true)))
+            .bind(("params", params.clone()))
+            .await
+            .map_err(|error| DeliveryError::transient(format!("could not persist scheduled job: {error}")))?
+            .check()
+            .map_err(|error| DeliveryError::transient(format!("could not persist scheduled job: {error}")))?;
+    }
 
     services
         .scheduler
