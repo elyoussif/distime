@@ -152,7 +152,7 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-2xxx · API and function resolution",
         title: "A route has no matching API handler",
         summary: "A Discord declaration or project API source resolved to a path without an executable API definition.",
-        body: "Distime derives conventional paths such as /guild/commands/balance, /guild/components/abc, /guild/events/message_create, and /guild/jobs/daily-report. Each executable route must have a matching DEFINE API OVERWRITE definition under the owning system's api directory. Create the matching .surql file, use the exact path, and declare FOR post plus PERMISSIONS NONE. Run distime lint again. Invalid or un-installable API source is reported separately as DTM-2025.",
+        body: "Distime derives conventional paths such as /commands/balance, /components/abc, /events/message_create, and /jobs/daily-report. Each executable route must have a matching DEFINE API OVERWRITE definition under the owning system's api directory. Create the matching .surql file, use the exact path, and declare FOR post plus PERMISSIONS NONE. Run distime lint again. Invalid or un-installable API source is reported separately as DTM-2025.",
     },
     Diagnostic {
         code: "DTM-2025",
@@ -180,7 +180,7 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-4xxx · Discord declarations",
         title: "A view could not be rendered",
         summary: "A named view is missing, has the wrong kind, or could not be transformed into a Discord response.",
-        body: "The report identifies the system and view and explains the rendering failure. Check that the view exists under systems/<system>/views/, that a modal is only used as an interaction response, that component IDs are valid and unique, and that referenced assets exist. Use distime spec view, distime spec component, and distime overview to inspect the relevant declarations.",
+        body: "The report identifies the system and view and explains the rendering failure. Check that the view exists under views/, that a modal is only used as an interaction response, that component IDs are valid and unique, and that referenced assets exist. Use distime spec view, distime spec component, and distime overview to inspect the relevant declarations.",
     },
     Diagnostic {
         code: "DTM-5001",
@@ -208,7 +208,7 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-7xxx · Deployment and runtime",
         title: "A scheduled job failed",
         summary: "A job handler did not complete successfully.",
-        body: "The report identifies the system and job. Inspect the matching API under systems/<system>/api/jobs/, its cron metadata, and its database operations. Jobs may be retried, so design externally visible work to be idempotent. Use distime jobs list, distime status, and distime tail to inspect the live scheduler and runtime logs.",
+        body: "The report identifies the system and job. Inspect the matching API under api/jobs/, its cron metadata, and its database operations. Jobs may be retried, so design externally visible work to be idempotent. Use distime jobs list, distime status, and distime tail to inspect the live scheduler and runtime logs.",
     },
     Diagnostic {
         code: "DTM-7003",

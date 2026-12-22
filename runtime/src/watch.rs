@@ -74,7 +74,7 @@ pub async fn watch_systems(
     registry: kernel::registry::SystemsRegistry,
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    if Path::new("systems").is_dir() {
+    if !manifest::project::has_root_layout(Path::new(".")) && Path::new("systems").is_dir() {
         watch_legacy_systems(services, registry, stop).await;
         return;
     }

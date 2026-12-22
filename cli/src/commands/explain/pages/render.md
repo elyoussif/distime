@@ -1,14 +1,19 @@
 # Rendering views
 
-A view is a JSON component tree under systems/<system>/views/. Distime transforms readable component names into Discord payload values, resolves assets against the system's discovered asset list, and produces the interaction or channel message.
+A view is a JSON component tree under views/. Distime transforms readable component names into Discord payload values, resolves assets against the application's discovered assets, and produces the interaction or channel message.
 
 An API handler can return the standard render response:
 
 ~~~surql
-RETURN fn::distime::render("guild-board", [
-    { title: "Treasury", detail: "The ledger is balanced." },
-    { title: "Marketplace", detail: "The stalls are open." }
-]);
+DEFINE API OVERWRITE "/commands/board"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::render("guild-board", [
+            { title: "Treasury", detail: "The ledger is balanced." },
+            { title: "Marketplace", detail: "The stalls are open." }
+        ])
+    };
 ~~~
 
 A minimal view file could be:

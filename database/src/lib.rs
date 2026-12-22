@@ -18,9 +18,18 @@ pub type Connection = Surreal<Db>;
 /// is cooperative and cannot reach into the engine.
 const QUERY_HARD_CAP: Duration = Duration::from_secs(30);
 
+// Keep the embedded store's caches sized for a modest single-bot workload.
+// Smaller limits trade some disk I/O for a predictable resident footprint.
+const SURREALKV_BLOCK_CACHE_CAPACITY: usize = 64 * 1024 * 1024;
+const SURREALKV_MAX_MEMTABLE_SIZE: usize = 64 * 1024 * 1024;
+
 pub async fn connect(path: &str) -> Result<Connection, surrealdb::Error> {
     use surrealdb::engine::local::SurrealKv;
-    let db = Surreal::new::<SurrealKv>((path, Config::new().query_timeout(QUERY_HARD_CAP))).await?;
+    let config = Config::new()
+        .query_timeout(QUERY_HARD_CAP)
+        .datastore_option("surrealkv_block_cache_capacity", SURREALKV_BLOCK_CACHE_CAPACITY)
+        .datastore_option("surrealkv_max_memtable_size", SURREALKV_MAX_MEMTABLE_SIZE);
+    let db = Surreal::new::<SurrealKv>((path, config)).await?;
     db.use_ns("distime").use_db("distime").await?;
 
     Ok(db)

@@ -43,9 +43,6 @@ fn system_directory(name: &str) -> Option<PathBuf> {
     if is_root_application() {
         return (name == "app").then(|| PathBuf::from("."));
     }
-    if is_root_application() {
-        return (name == "app").then(|| PathBuf::from("."));
-    }
     let path = Path::new(name);
     let safe = !name.is_empty()
         && name != "."

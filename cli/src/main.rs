@@ -187,7 +187,7 @@ fn init_tracing(command: &Command, log: Option<&str>, theme: components::theme::
     }
 }
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() {
     if let Err(error) = run_cli().await {
         use std::io::Write;

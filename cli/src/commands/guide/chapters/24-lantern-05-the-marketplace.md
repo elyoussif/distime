@@ -32,8 +32,7 @@ Create commands/marketplace.json:
 
 ~~~json
 {
-  "description": "Browse the guild marketplace",
-  "render": "marketplace"
+  "description": "Browse the guild marketplace"
 }
 ~~~
 
