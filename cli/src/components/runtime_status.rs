@@ -1034,6 +1034,8 @@ async fn snapshot(
             "one_shot": scheduler.one_shot,
             "next_due_in_seconds": scheduler.next_due_in_seconds,
             "heartbeat_age_seconds": scheduler.last_heartbeat.map(|beat| beat.elapsed().as_secs()),
+            "jobs_total": scheduler.scheduled,
+            "jobs_truncated": scheduler.jobs_truncated,
             "jobs": scheduled_jobs,
         },
         "systems": systems,
