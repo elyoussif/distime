@@ -1,3 +1,17 @@
+DEFINE TABLE OVERWRITE distime_scheduled SCHEMAFULL;
+DEFINE FIELD OVERWRITE system       ON distime_scheduled TYPE string;
+DEFINE FIELD OVERWRITE job          ON distime_scheduled TYPE string;
+DEFINE FIELD OVERWRITE at           ON distime_scheduled TYPE datetime;
+DEFINE FIELD OVERWRITE params       ON distime_scheduled TYPE object DEFAULT {};
+DEFINE FIELD OVERWRITE state        ON distime_scheduled TYPE distime_schedule_state DEFAULT 'pending';
+DEFINE FIELD OVERWRITE available_at ON distime_scheduled TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE attempts     ON distime_scheduled TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE created_at   ON distime_scheduled TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE completed_at ON distime_scheduled TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_error   ON distime_scheduled TYPE option<string>;
+DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at;
+DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;
+
 DEFINE TABLE OVERWRITE distime_outbox SCHEMAFULL;
 DEFINE FIELD OVERWRITE kind         ON distime_outbox TYPE distime_effect_kind;
 DEFINE FIELD OVERWRITE payload      ON distime_outbox TYPE object;
