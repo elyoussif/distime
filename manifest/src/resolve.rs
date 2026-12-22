@@ -450,6 +450,70 @@ fn validate_invocation_contract(
     false
 }
 
+fn parse_event_options(meta: &Value) -> std::result::Result<(bool, Vec<String>), String> {
+    let Some(object) = meta.as_object() else {
+        return if meta.is_null() {
+            Ok((false, Vec::new()))
+        } else {
+            Err("event COMMENT must be a JSON object".into())
+        };
+    };
+
+    let ignore_bots = match object.get("ignore_bots") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("ignore_bots must be a boolean".into()),
+    };
+
+    let mut channels = Vec::new();
+    if let Some(value) = object.get("channels") {
+        let Some(values) = value.as_array() else {
+            return Err("channels must be an array of channel ID strings".into());
+        };
+        for (index, value) in values.iter().enumerate() {
+            let Some(channel) = value.as_str() else {
+                return Err(format!("channels[{index}] must be a string"));
+            };
+            let channel = channel.trim();
+            if channel.is_empty() {
+                return Err(format!("channels[{index}] must not be empty"));
+            }
+            if !channels.iter().any(|existing| existing == channel) {
+                channels.push(channel.to_owned());
+            }
+        }
+    }
+
+    Ok((ignore_bots, channels))
+}
+
+#[cfg(test)]
+mod event_option_tests {
+    use super::parse_event_options;
+    use serde_json::json;
+
+    #[test]
+    fn event_options_validate_types_and_deduplicate_channels() {
+        assert_eq!(
+            parse_event_options(&json!({
+                "ignore_bots": true,
+                "channels": ["123", "456", "123"]
+            }))
+            .expect("valid event options should parse"),
+            (true, vec!["123".to_owned(), "456".to_owned()])
+        );
+        assert_eq!(
+            parse_event_options(&serde_json::Value::Null)
+                .expect("an absent JSON policy should use defaults"),
+            (false, Vec::new())
+        );
+        assert!(parse_event_options(&json!({"ignore_bots": "yes"})).is_err());
+        assert!(parse_event_options(&json!({"channels": "123"})).is_err());
+        assert!(parse_event_options(&json!({"channels": ["123", 456]})).is_err());
+        assert!(parse_event_options(&json!({"channels": ["  "]})).is_err());
+    }
+}
+
 /// Parse the policy subset shared by command, component, modal and API routes.
 /// Event/job-specific COMMENT keys are left in the metadata object for their
 /// respective resolvers.
@@ -662,20 +726,25 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                         continue;
                     }
                 };
+                let (ignore_bots, channels) = match parse_event_options(&meta) {
+                    Ok(options) => options,
+                    Err(message) => {
+                        errors.push(Error::source(
+                            file,
+                            &read(file),
+                            span,
+                            format!("event API '{path}' has invalid COMMENT metadata: {message}"),
+                            "use boolean ignore_bots and an array of non-empty channel ID strings",
+                        ));
+                        continue;
+                    }
+                };
                 table.events.push(EventRoute {
                     system: system.to_owned(),
                     name: rest.to_owned(),
                     api: path.clone(),
-                    ignore_bots: meta["ignore_bots"].as_bool().unwrap_or(false),
-                    channels: meta["channels"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(Value::as_str)
-                                .map(String::from)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    ignore_bots,
+                    channels,
                 });
             }
             "jobs" => {
