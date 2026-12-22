@@ -63,7 +63,7 @@ pub(crate) async fn record_job_failure(
         .take(MAX_JOB_ERROR_CHARS)
         .collect();
 
-    system
+    let mut response = system
         .services
         .database
         .query(
