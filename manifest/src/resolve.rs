@@ -248,28 +248,62 @@ struct Sources {
     errors: Vec<Error>,
 }
 
+fn api_path_issue(path: &str, source_kind: &str) -> Option<String> {
+    let Some((_, kind, _)) = parse_path(path) else {
+        return Some(format!(
+            "API path '{path}' must use /<kind>/<route> without an application or system prefix"
+        ));
+    };
+    (kind != source_kind).then(|| {
+        format!(
+            "API path '{path}' does not match its source folder api/{source_kind}/; expected /{source_kind}/<route>"
+        )
+    })
+}
+
 fn scan_sources(root: &Path) -> Sources {
     let mut src = Sources {
         loc: HashMap::new(),
         errors: Vec::new(),
     };
-    let api_dirs = [root.join("api")];
-    for dir in api_dirs {
-        let mut files = Vec::new();
-        walk_surql(&dir, &mut files);
-        for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
-            };
-            for def in database::surql_scan::api_definitions(&text) {
-                if let Some((prev, _, _)) = src.loc.get(&def.path) {
-                    src.errors.push(Error::project(
-                        format!("API '{}' is defined twice: {} and {}", def.path, prev.display(), file.display()),
-                        "one path, one definition — remove or rename one",
-                    ));
-                }
-                src.loc.insert(def.path, (file.clone(), def.span.0, def.span.1));
+    let api_dir = root.join("api");
+    let mut files = Vec::new();
+    walk_surql(&api_dir, &mut files);
+
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let source_kind = file
+            .strip_prefix(&api_dir)
+            .ok()
+            .and_then(|path| path.components().next())
+            .and_then(|component| component.as_os_str().to_str());
+
+        for def in database::surql_scan::api_definitions(&text) {
+            match source_kind.and_then(|kind| api_path_issue(&def.path, kind)) {
+                Some(message) => src.errors.push(Error::source(
+                    &file,
+                    &text,
+                    def.span,
+                    message,
+                    "put the definition under api/<kind>/ and use /<kind>/<route> with no app-name prefix",
+                )),
+                None => {}
             }
+            if let Some((prev, _, _)) = src.loc.get(&def.path) {
+                src.errors.push(Error::project(
+                    format!(
+                        "API '{}' is defined twice: {} and {}",
+                        def.path,
+                        prev.display(),
+                        file.display()
+                    ),
+                    "one path, one definition — remove or rename one",
+                ));
+            }
+            src.loc
+                .insert(def.path, (file.clone(), def.span.0, def.span.1));
         }
     }
     src
@@ -780,5 +814,25 @@ mod api_path_tests {
     fn application_and_system_prefixes_are_not_route_segments() {
         assert_eq!(parse_path("/guild/autocomplete/something"), None);
         assert_eq!(parse_path("/app/jobs/daily-report"), None);
+    }
+}
+
+
+#[cfg(test)]
+mod api_source_path_tests {
+    use super::api_path_issue;
+
+    #[test]
+    fn API_paths_match_their_source_folder_without_application_prefixes() {
+        assert_eq!(api_path_issue("/jobs/daily-report", "jobs"), None);
+        assert_eq!(api_path_issue("/events/message_create", "events"), None);
+        assert!(
+            api_path_issue("/guild/jobs/daily-report", "jobs")
+                .is_some_and(|message| message.contains("without an application or system prefix"))
+        );
+        assert!(
+            api_path_issue("/events/message_create", "jobs")
+                .is_some_and(|message| message.contains("does not match its source folder"))
+        );
     }
 }

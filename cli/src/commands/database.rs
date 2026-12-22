@@ -398,9 +398,11 @@ fn state_counts(migrations: &[database::MigrationStatus]) -> Value {
 }
 
 async fn inspect_database(root: &database::Connection, name: &str) -> Result<Value> {
-    let application_db = open_application_database(root, name).await.map_err(|error| {
-        Error::internal(format!("could not open the application database: {error}"))
-    })?;
+    let application_db = open_application_database(root, name)
+        .await
+        .map_err(|error| {
+            Error::internal(format!("could not open the application database: {error}"))
+        })?;
     let schema = database::schema::introspect(&application_db)
         .await
         .map_err(|error| {
@@ -586,9 +588,14 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
             .as_ref()
             .filter(|_| existing.iter().any(|item| item == &name))
         {
-            let application_db = open_application_database(database, &name).await.map_err(|error| {
-                Error::internal(format!("could not open application database '{name}': {error}"))
-            })?;
+            let application_db =
+                open_application_database(database, &name)
+                    .await
+                    .map_err(|error| {
+                        Error::internal(format!(
+                            "could not open application database '{name}': {error}"
+                        ))
+                    })?;
             database::inspect_migrations(&application_db, &dir, &name)
                 .await
                 .map_err(Error::internal)?
@@ -628,9 +635,14 @@ async fn migrations(application: Option<&str>, json_output: bool) -> Result<()> 
             let name = application["application"].as_str().unwrap_or("?");
             ui::section(name);
             if application["database"] == "not_created" {
-                ui::warn("application database has not been created; local migration files are pending");
+                ui::warn(
+                    "application database has not been created; local migration files are pending",
+                );
             }
-            let entries = application["migrations"].as_array().cloned().unwrap_or_default();
+            let entries = application["migrations"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             if entries.is_empty() {
                 ui::note("No migration files or ledger entries.");
                 continue;
@@ -699,7 +711,10 @@ fn render_migration_report(path: &str, mode: &str, applications: &[Value], json_
         ui::section(name);
         let state = application["database"].as_str().unwrap_or("unknown");
         ui::note(&format!("application database: {state}"));
-        let entries = application["migrations"].as_array().cloned().unwrap_or_default();
+        let entries = application["migrations"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         if entries.is_empty() {
             ui::note("No migration files or ledger entries.");
             continue;
@@ -794,7 +809,12 @@ async fn migrate(application: Option<&str>, apply: bool, json_output: bool) -> R
             let has_drift = application["migrations"]
                 .as_array()
                 .is_some_and(|entries| entries.iter().any(|entry| entry["state"] == "drifted"));
-            has_drift.then(|| application["application"].as_str().unwrap_or("?").to_string())
+            has_drift.then(|| {
+                application["application"]
+                    .as_str()
+                    .unwrap_or("?")
+                    .to_string()
+            })
         })
         .collect();
     if !drifted.is_empty() {
@@ -948,7 +968,9 @@ async fn schema(application: &str, json_output: bool) -> Result<()> {
     let application_db = open_application_database(&database, application)
         .await
         .map_err(|error| {
-            Error::internal(format!("could not open application database '{application}': {error}"))
+            Error::internal(format!(
+                "could not open application database '{application}': {error}"
+            ))
         })?;
     let schema = database::schema::introspect(&application_db)
         .await
@@ -1446,10 +1468,8 @@ mod tests {
     #[test]
     fn database_commands_no_longer_accept_application_selectors() {
         assert!(
-            crate::Cli::try_parse_from([
-                "distime", "database", "migrate", "--apply", "--yes"
-            ])
-            .is_ok()
+            crate::Cli::try_parse_from(["distime", "database", "migrate", "--apply", "--yes"])
+                .is_ok()
         );
         assert!(
             crate::Cli::try_parse_from([
@@ -1457,12 +1477,8 @@ mod tests {
             ])
             .is_err()
         );
-        assert!(
-            crate::Cli::try_parse_from(["distime", "database", "schema"]).is_ok()
-        );
-        assert!(
-            crate::Cli::try_parse_from(["distime", "database", "schema", "economy"]).is_err()
-        );
+        assert!(crate::Cli::try_parse_from(["distime", "database", "schema"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["distime", "database", "schema", "economy"]).is_err());
     }
 
     #[cfg(unix)]
