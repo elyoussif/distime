@@ -235,12 +235,12 @@ fn scan_views(
 
             // Register modal route
             if let Some((id, route)) = &view.modal_route {
-                routes.modals.insert(id.clone(), route.clone());
+                routes.modals.insert(id.clone(), *route);
             }
 
             // Register component routes
             for (id, route) in &view.component_routes {
-                routes.components.insert(id.clone(), route.clone());
+                routes.components.insert(id.clone(), *route);
             }
 
             routes.views.insert(name, view);
