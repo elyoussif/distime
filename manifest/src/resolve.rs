@@ -544,8 +544,9 @@ fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
     let cooldown = match object.get("cooldown") {
         None | Some(Value::Null) => None,
         Some(value) => {
-            let parsed: CooldownDef = serde_json::from_value(value.clone())
-                .map_err(|error| format!("cooldown must be an object with mode and positive time: {error}"))?;
+            let parsed: CooldownDef = serde_json::from_value(value.clone()).map_err(|error| {
+                format!("cooldown must be an object with mode and positive time: {error}")
+            })?;
             if parsed.time == 0 {
                 return Err("cooldown time must be positive".into());
             }
