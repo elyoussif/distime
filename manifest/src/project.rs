@@ -109,9 +109,9 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
         )];
     }
     if let Err(error) = database::apis::apply_project_sources(&db, &systems_dir).await {
-        return vec![Error::api_resolution(
+        return vec![Error::api_source(
             format!("Project API definitions failed validation: {error}"),
-            "Use DEFINE API OVERWRITE under systems/<system>/api/ and ensure every route is namespaced.",
+            "Check the DEFINE API syntax, OVERWRITE modifier, and owning system namespace.",
         )];
     }
 

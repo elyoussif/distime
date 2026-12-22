@@ -25,6 +25,9 @@ pub enum Error {
     ApiResolution(Box<api_resolution::Error>),
     #[error(transparent)]
     #[diagnostic(transparent)]
+    ApiSource(Box<api_source::Error>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     Contract(Box<contract::Error>),
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -118,7 +121,17 @@ impl Error {
     }
 
     pub fn api_resolution(message: impl Into<String>, help: impl Into<String>) -> Self {
-        Self::ApiResolution(Box::new(api_resolution::Error { message: message.into(), help: help.into() }))
+        Self::ApiResolution(Box::new(api_resolution::Error {
+            message: message.into(),
+            help: help.into(),
+        }))
+    }
+
+    pub fn api_source(message: impl Into<String>, help: impl Into<String>) -> Self {
+        Self::ApiSource(Box::new(api_source::Error {
+            message: message.into(),
+            help: help.into(),
+        }))
     }
 
     pub fn contract_source(
@@ -440,21 +453,38 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+
 pub mod api_resolution {
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
     #[error("{message}")]
     #[diagnostic(code(distime::DTM_2024), help("{help}"))]
-    pub struct Error { pub message: String, pub help: String }
+    pub struct Error {
+        pub message: String,
+        pub help: String,
+    }
+}
+
+pub mod api_source {
+    #[derive(Debug, thiserror::Error, miette::Diagnostic)]
+    #[error("{message}")]
+    #[diagnostic(code(distime::DTM_2025), help("{help}"))]
+    pub struct Error {
+        pub message: String,
+        pub help: String,
+    }
 }
 
 pub mod contract {
     use miette::{NamedSource, SourceSpan};
+
     #[derive(thiserror::Error, Debug, miette::Diagnostic)]
     #[error("{message}")]
     #[diagnostic(code(distime::DTM_3001), help("{help}"))]
     pub struct Error {
-        #[source_code] pub src: NamedSource<String>,
-        #[label("{label}")] pub span: SourceSpan,
+        #[source_code]
+        pub src: NamedSource<String>,
+        #[label("{label}")]
+        pub span: SourceSpan,
         pub message: String,
         pub label: String,
         pub help: String,
@@ -480,16 +510,54 @@ mod diagnostic_code_tests {
     #[test]
     fn public_diagnostic_codes_are_stable() {
         let cases = [
-            (Error::project("project check failed", "fix the project"), "distime::DTM_1024"),
-            (Error::api_resolution("route not found", "define an API"), "distime::DTM_2024"),
-            (Error::contract_source(std::path::Path::new("api.surql"), "DEFINE API \"/x\" FOR get;", (0, 10), "invalid contract", "use FOR post and PERMISSIONS NONE"), "distime::DTM_3001"),
-            (Error::migration("migration failed", "inspect the migration"), "distime::DTM_5001"),
-            (Error::migration("migration 'V1.surql' was edited after it ran", "write a new migration"), "distime::DTM_5012"),
-            (Error::endpoint("system", "/route", "invocation failed", "inspect the endpoint"), "distime::DTM_2001"),
-            (Error::internal("unexpected runtime failure"), "distime::DTM_7099"),
+            (
+                Error::project("project check failed", "fix the project"),
+                "distime::DTM_1024",
+            ),
+            (
+                Error::api_resolution("route not found", "define an API"),
+                "distime::DTM_2024",
+            ),
+            (
+                Error::api_source("API source failed", "check the API definition"),
+                "distime::DTM_2025",
+            ),
+            (
+                Error::contract_source(
+                    std::path::Path::new("api.surql"),
+                    "DEFINE API \\"/x\\" FOR get;",
+                    (0, 10),
+                    "invalid contract",
+                    "use FOR post and PERMISSIONS NONE",
+                ),
+                "distime::DTM_3001",
+            ),
+            (
+                Error::migration("migration failed", "inspect the migration"),
+                "distime::DTM_5001",
+            ),
+            (
+                Error::migration(
+                    "migration 'V1.surql' was edited after it ran",
+                    "write a new migration",
+                ),
+                "distime::DTM_5012",
+            ),
+            (
+                Error::endpoint("system", "/route", "invocation failed", "inspect the endpoint"),
+                "distime::DTM_2001",
+            ),
+            (
+                Error::internal("unexpected runtime failure"),
+                "distime::DTM_7099",
+            ),
         ];
-        for (error, expected) {
-            assert_eq!(error.code().map(|code| code.to_string()).as_deref(), Some(expected));
+
+        for (error, expected) in cases {
+            assert_eq!(
+                error.code().map(|code| code.to_string()).as_deref(),
+                Some(expected)
+            );
         }
     }
 }

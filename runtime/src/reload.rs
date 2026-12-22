@@ -44,7 +44,7 @@ pub async fn reload_system(
     database::apis::apply_project_sources(&services.database, systems_root)
         .await
         .map_err(|error| {
-            Error::api_resolution(
+            Error::api_source(
                 format!("API installation failed during reload: {error}"),
                 "Check DEFINE API syntax, OVERWRITE, and each API path's owning system namespace.",
             )

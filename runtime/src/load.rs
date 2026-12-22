@@ -58,7 +58,7 @@ pub async fn load_systems(
     database::apis::apply_project_sources(&services.database, systems_root)
         .await
         .map_err(|error| {
-            Error::api_resolution(
+            Error::api_source(
                 format!("Project API installation failed: {error}"),
                 "Check DEFINE API syntax, OVERWRITE, and each API path's owning system namespace.",
             )
