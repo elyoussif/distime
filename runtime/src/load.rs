@@ -26,6 +26,12 @@ pub async fn load_systems(
     let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
     let systems_root = std::path::Path::new("systems");
 
+    // Install Distime's own native functions, types, and durable effect
+    // tables before any project migration or API definition can reference them.
+    database::stdlib::bootstrap(&services.database)
+        .await
+        .map_err(|error| Error::internal(format!("Distime standard library bootstrap failed: {error}")))?;
+
     // Native schema and API definitions live in the single project database.
     database::apply_project_schema(&services.database, systems_root)
         .await
