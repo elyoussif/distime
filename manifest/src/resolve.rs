@@ -180,7 +180,7 @@ fn declared_routes(
     errors: &mut Vec<Error>,
 ) -> Vec<(String, String, String, PathBuf, Option<String>)> {
     let mut system_dirs: Vec<(String, PathBuf)> = Vec::new();
-    if root.join("systems").is_dir() {
+    if !crate::project::has_root_layout(root) && root.join("systems").is_dir() {
         let systems_dir = root.join("systems");
         let entries = match std::fs::read_dir(&systems_dir) {
             Ok(entries) => entries,
@@ -345,7 +345,7 @@ fn scan_sources(root: &Path) -> Sources {
         errors: Vec::new(),
     };
     let mut api_dirs = Vec::new();
-    if root.join("systems").is_dir() {
+    if !crate::project::has_root_layout(root) && root.join("systems").is_dir() {
         let Ok(systems) = std::fs::read_dir(root.join("systems")) else {
             return src;
         };

@@ -37,14 +37,14 @@ pub fn build_unit(name: &str, dir: &Path) -> Result<SystemUnit> {
 /// systems/<name>/ layout is read only as a compatibility path.
 pub const APPLICATION_NAME: &str = "app";
 
-pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
-    let has_root_layout = [
-        "commands", "views", "api", "migrations", "assets", "tests",
-    ]
-    .iter()
-    .any(|name| project_root.join(name).is_dir());
+pub fn has_root_layout(project_root: &Path) -> bool {
+    ["commands", "views", "api", "migrations", "assets", "tests"]
+        .iter()
+        .any(|name| project_root.join(name).is_dir())
+}
 
-    if has_root_layout {
+pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
+    if has_root_layout(project_root) {
         return match build_unit(APPLICATION_NAME, project_root) {
             Ok(unit) => (vec![unit], Vec::new()),
             Err(error) => (Vec::new(), vec![error]),
