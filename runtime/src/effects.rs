@@ -84,14 +84,17 @@ fn required_string<'a>(payload: &'a Value, field: &str) -> Result<&'a str, Deliv
         })
 }
 
-fn snowflake(payload: &Value, field: &str) -> Result<&str, DeliveryError> {
-    let value = required_string(payload, field)?;
+fn checked_snowflake<'a>(value: &'a str, field: &str) -> Result<&'a str, DeliveryError> {
     if !(17..=20).contains(&value.len()) || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(DeliveryError::permanent(format!(
-            "effect payload field '{field}' is not a Discord snowflake"
+            "'{field}' is not a Discord snowflake"
         )));
     }
     Ok(value)
+}
+
+fn snowflake(payload: &Value, field: &str) -> Result<&str, DeliveryError> {
+    checked_snowflake(required_string(payload, field)?, field)
 }
 
 fn encode_component(value: &str) -> String {
@@ -205,6 +208,8 @@ async fn dispatch(
             .await
         }
         "discord.member.role.add" | "discord.member.role.remove" => {
+            let guild = checked_snowflake(&services.guild_id, "guild_id")?;
+            let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
             let role = snowflake(payload, "role")?;
             let method = if kind.ends_with(".add") {
@@ -214,14 +219,14 @@ async fn dispatch(
             };
             let path = reason_path(
                 &format!(
-                    "/guilds/{}/members/{member}/roles/{role}",
-                    services.guild_id
+                    "/guilds/{guild}/members/{member}/roles/{role}"
                 ),
                 payload,
             );
             discord_call(services, method, &path, None).await
         }
         "discord.member.timeout" => {
+            let guild = checked_snowflake(&services.guild_id, "guild_id")?;
             let member = snowflake(payload, "member")?;
             let until = payload
                 .get("until")
@@ -533,6 +538,13 @@ pub async fn run(
 mod tests {
     use super::{encode_component, message_nonce, retry_delay};
     use std::time::Duration;
+
+    #[test]
+    fn configured_guild_ids_are_validated_before_url_construction() {
+        assert!(super::checked_snowflake("12345678901234567", "guild_id").is_ok());
+        assert!(super::checked_snowflake("123", "guild_id").is_err());
+        assert!(super::checked_snowflake("1234567890123456/../x", "guild_id").is_err());
+    }
 
     #[test]
     fn path_components_are_percent_encoded() {
