@@ -74,19 +74,13 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The language: primitives, $ctx, returns
-    Spec {
-        topic: Vec<String>,
-        #[arg(long)]
-        json: bool,
-    },
     /// The narrative manual
     Guide {
         chapter: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Search the manual, the language, the commands, and your project
+    /// Search the guide, reference library, CLI, and project files
     Search {
         args: Vec<String>,
         #[arg(long)]
@@ -245,7 +239,6 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Set { key, value } => commands::set::run(&key, &value),
         Command::Colors { palette, json } => commands::colors::run(palette.as_deref(), json),
         Command::Explain { topic, json } => commands::explain::one(&topic, json),
-        Command::Spec { topic, json } => commands::spec::run(&topic, json),
         Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
         Command::Search { args, json } => commands::search::run(&args, json),
         Command::Overview { json } => commands::overview::run(json).await,
