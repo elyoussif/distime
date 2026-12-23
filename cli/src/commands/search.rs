@@ -244,17 +244,40 @@ fn explain_hits(n: &str) -> Vec<Hit> {
         }
     }
     for diagnostic in explain::library::DIAGNOSTICS {
-        if matches_query(n, diagnostic.code)
-            || matches_query(n, diagnostic.title)
-            || matches_query(n, diagnostic.summary)
-            || matches_query(n, diagnostic.family)
-        {
+        if matches_query(n, diagnostic.code) {
             out.push(hit(
                 Domain::Explain,
                 diagnostic.code,
-                diagnostic.family,
+                "code",
+                0,
+                diagnostic.code,
+            ));
+        }
+        if matches_query(n, diagnostic.title) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "title",
+                0,
+                diagnostic.title,
+            ));
+        }
+        if matches_query(n, diagnostic.summary) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "summary",
                 0,
                 diagnostic.summary,
+            ));
+        }
+        if matches_query(n, diagnostic.family) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "family",
+                0,
+                diagnostic.family,
             ));
         }
         for (i, line) in diagnostic.body.lines().enumerate() {
@@ -364,8 +387,8 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
                 "returned": hits.len(),
                 "truncated": total > &hits.len(),
             })).collect::<Vec<_>>(),
-            "hits": groups.iter().flat_map(|(d, hits, _)| hits.iter().map(move |h| serde_json::json!({
-                "domain": d.name(),
+            "hits": groups.iter().flat_map(|(_, hits, _)| hits.iter().map(|h| serde_json::json!({
+                "domain": h.domain.name(),
                 "at": h.at,
                 "tag": h.tag,
                 "line": h.line,
