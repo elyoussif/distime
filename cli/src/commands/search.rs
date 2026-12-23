@@ -69,6 +69,37 @@ pub struct Hit {
     text: String,
 }
 
+impl Hit {
+    fn relevance(&self, needle: &str) -> u16 {
+        u16::from(match_score(needle, &self.at)) * 4
+            + u16::from(match_score(needle, &self.tag)) * 2
+            + u16::from(match_score(needle, &self.text))
+    }
+}
+
+fn match_score(needle: &str, candidate: &str) -> u8 {
+    let needle = needle.trim().to_lowercase();
+    if needle.is_empty() {
+        return 0;
+    }
+    let candidate = candidate.to_lowercase();
+    if candidate == needle {
+        return 100;
+    }
+    if candidate.contains(&needle) {
+        return 80;
+    }
+    let terms: Vec<&str> = needle.split_whitespace().collect();
+    if !terms.is_empty() && terms.iter().all(|term| candidate.contains(term)) {
+        return 60;
+    }
+    0
+}
+
+fn matches_query(needle: &str, candidate: &str) -> bool {
+    match_score(needle, candidate) > 0
+}
+
 fn brief(s: &str) -> String {
     let s = s.trim();
     if s.chars().count() > 68 {
@@ -98,8 +129,26 @@ fn hit(
 fn guide_hits(n: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for chapter in guide::CHAPTERS {
+        if matches_query(n, chapter.title) {
+            out.push(hit(
+                Domain::Guide,
+                chapter.slug,
+                "title",
+                0,
+                chapter.title,
+            ));
+        }
+        if matches_query(n, chapter.summary) {
+            out.push(hit(
+                Domain::Guide,
+                chapter.slug,
+                "summary",
+                0,
+                chapter.summary,
+            ));
+        }
         for (i, line) in chapter.body.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(
                     Domain::Guide,
                     chapter.slug,
@@ -116,21 +165,24 @@ fn guide_hits(n: &str) -> Vec<Hit> {
 fn cli_hits(n: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for c in explain::COMMANDS {
-        if c.name.contains(n) || c.summary.to_lowercase().contains(n) {
-            out.push(hit(Domain::Cli, c.name, c.args, 0, c.summary));
+        if matches_query(n, c.name) {
+            out.push(hit(Domain::Cli, c.name, "name", 0, c.name));
+        }
+        if matches_query(n, c.summary) {
+            out.push(hit(Domain::Cli, c.name, "summary", 0, c.summary));
         }
         for (i, line) in c.detail.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(Domain::Cli, c.name, format!("L{}", i + 1), i + 1, line));
             }
         }
         for example in c.examples {
-            if example.to_lowercase().contains(n) {
+            if matches_query(n, example) {
                 out.push(hit(Domain::Cli, c.name, "example", 0, example));
             }
         }
         for related in c.related {
-            if related.to_lowercase().contains(n) {
+            if matches_query(n, related) {
                 out.push(hit(Domain::Cli, c.name, "related", 0, related));
             }
         }
@@ -161,7 +213,16 @@ fn explain_hits(n: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for topic in explain::library::TOPICS {
         let heading = format!("{} {}", topic.namespace, topic.slug);
-        if topic.title.to_lowercase().contains(n) || topic.summary.to_lowercase().contains(n) {
+        if matches_query(n, &topic.title) {
+            out.push(hit(
+                Domain::Explain,
+                heading.clone(),
+                "title",
+                0,
+                topic.title,
+            ));
+        }
+        if matches_query(n, &topic.summary) {
             out.push(hit(
                 Domain::Explain,
                 heading.clone(),
@@ -171,7 +232,7 @@ fn explain_hits(n: &str) -> Vec<Hit> {
             ));
         }
         for (i, line) in topic.body.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(
                     Domain::Explain,
                     heading.clone(),
@@ -183,10 +244,10 @@ fn explain_hits(n: &str) -> Vec<Hit> {
         }
     }
     for diagnostic in explain::library::DIAGNOSTICS {
-        if diagnostic.code.to_lowercase().contains(n)
-            || diagnostic.title.to_lowercase().contains(n)
-            || diagnostic.summary.to_lowercase().contains(n)
-            || diagnostic.family.to_lowercase().contains(n)
+        if matches_query(n, diagnostic.code)
+            || matches_query(n, diagnostic.title)
+            || matches_query(n, diagnostic.summary)
+            || matches_query(n, diagnostic.family)
         {
             out.push(hit(
                 Domain::Explain,
@@ -197,7 +258,7 @@ fn explain_hits(n: &str) -> Vec<Hit> {
             ));
         }
         for (i, line) in diagnostic.body.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(
                     Domain::Explain,
                     diagnostic.code,
@@ -229,8 +290,11 @@ fn project_hits(n: &str) -> Vec<Hit> {
             continue;
         };
         let at = path.display().to_string().replace('\\', "/");
+        if matches_query(n, &at) {
+            out.push(hit(Domain::Project, at.clone(), "path", 0, &at));
+        }
         for (i, line) in src.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(
                     Domain::Project,
                     at.clone(),
@@ -278,7 +342,12 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
             Domain::Explain => explain_hits(&needle),
             Domain::Project => project_hits(&needle),
         };
-        found.sort_by(|a, b| a.at.cmp(&b.at).then(a.line.cmp(&b.line)));
+        found.sort_by(|a, b| {
+            b.relevance(&needle)
+                .cmp(&a.relevance(&needle))
+                .then(a.at.cmp(&b.at))
+                .then(a.line.cmp(&b.line))
+        });
         let total = found.len();
         found.truncate(MAX_PER_DOMAIN);
         groups.push((d, found, total));
@@ -298,6 +367,7 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
             "hits": groups.iter().flat_map(|(d, hits, _)| hits.iter().map(move |h| serde_json::json!({
                 "domain": d.name(),
                 "at": h.at,
+                "tag": h.tag,
                 "line": h.line,
                 "text": h.text,
             }))).collect::<Vec<_>>(),
@@ -341,4 +411,43 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
     ui::blank();
     ui::note(&format!("{count} match(es)"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Hit, Domain, match_score, matches_query};
+
+    #[test]
+    fn phrase_matches_rank_above_token_matches() {
+        assert_eq!(match_score("guild balance", "guild balance"), 100);
+        assert_eq!(match_score("guild balance", "The guild balance is ready"), 80);
+        assert_eq!(match_score("guild balance", "balance in the guild"), 60);
+        assert_eq!(match_score("guild balance", "guild roster"), 0);
+    }
+
+    #[test]
+    fn search_is_case_insensitive_and_supports_all_query_terms() {
+        assert!(matches_query("Guild BALANCE", "Your guild balance"));
+        assert!(matches_query("balance guild", "the guild has a balance"));
+        assert!(!matches_query("balance guild", "the guild has a roster"));
+    }
+
+    #[test]
+    fn resource_identity_outweighs_a_body_line_match() {
+        let title = Hit {
+            domain: Domain::Explain,
+            at: "api".to_string(),
+            tag: "title".to_string(),
+            line: 0,
+            text: "API routes".to_string(),
+        };
+        let body = Hit {
+            domain: Domain::Explain,
+            at: "migration".to_string(),
+            tag: "L8".to_string(),
+            line: 8,
+            text: "The API returns a response".to_string(),
+        };
+        assert!(title.relevance("api") > body.relevance("api"));
+    }
 }
