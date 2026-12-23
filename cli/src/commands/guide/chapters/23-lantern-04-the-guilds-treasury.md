@@ -1,18 +1,8 @@
 # Chapter 4 — The Guild's Treasury
 
-## The story
+The treasurer is right. By the end of the week, the balance query has been copied into three handlers. One copy has already been changed to include a bonus; the others have not. Two members are now receiving different answers to the same question.
 
-The treasurer discovers that several adventurers were charged twice for the same sword. A courier retried a request after a slow connection, and the ledger was updated again.
-
-The guild cannot treat a network retry as a second purchase. It needs reusable operations, clear transaction boundaries, and a plan for idempotency.
-
-## Objective
-
-Move business logic into a SurrealQL function, call it from an API handler, and understand how the shared database transaction works.
-
-## Workshop
-
-Add a balance function to migrations/R__functions.surql:
+Mira returns to the reference library. `distime explain function` describes how SurrealQL functions provide reusable, typed behavior. She moves the query into the function the guild created earlier in `migrations/R__functions.surql`:
 
 ~~~surql
 DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
@@ -21,9 +11,7 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
 };
 ~~~
 
-The function accepts a typed user ID and returns an integer. It does not need to know whether its caller is a slash command, event, or job.
-
-Update api/commands/balance.surql:
+The API route can now ask the function for the answer instead of knowing how the ledger is shaped. Replace the body of `api/commands/balance.surql` with:
 
 ~~~surql
 DEFINE API OVERWRITE "/commands/balance"
@@ -38,20 +26,10 @@ DEFINE API OVERWRITE "/commands/balance"
     };
 ~~~
 
-There is one project database. Member records, function definitions, migration history, and outbox effects all belong to that database. The API invocation defines the transaction boundary.
+The treasurer is relieved, but Mira notices a more serious problem in the purchase records. A courier retried a request after a slow connection, and the same sword was charged twice. She asks `distime explain execute` why this matters.
 
-A thrown database error rolls back the call. A tagged Distime response determines whether the API invocation commits or rolls back. A later Discord network failure cannot undo a database commit.
+An API invocation is a database transaction. Its database work commits or rolls back according to the tagged response contract. A thrown database error rolls it back; helpers such as `fn::distime::deny()` and `fn::distime::refuse()` let a handler choose whether refusal-related writes should disappear or persist. But a Discord network request that happens after the transaction commits cannot be undone by rolling back the database.
 
-Idempotency is a business rule. Use stable operation identities and unique database constraints where retries must not repeat a purchase. Do not assume every new interaction is the same logical operation as a previous one.
+That last distinction changes how Mira designs purchases. She gives each logical purchase a stable business key and protects it with a unique index. A retry with the same key must find or reject the existing purchase, not create another one. Messages that must be sent after the database commit will need a durable outbox record; the next courier problem will teach her why.
 
-## Working result
-
-Run distime lint, then invoke /balance. The API now calls a reusable typed function instead of embedding its database query in the route body.
-
-## Challenge
-
-Design a purchase record with a unique operation key. Work out which writes must happen together when a member buys an item, and what a repeated request with the same key should do.
-
-## Next chapter
-
-The treasury's operations are clearer, but a number in a reply is not a marketplace. The guild commissions a board that turns its data into a readable view.
+Run `distime lint` again, then invoke `/balance`. The same function now answers every caller, and the treasury has a rule for preventing duplicate purchases.
