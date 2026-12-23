@@ -16,4 +16,3 @@ pub mod set;
 pub mod status;
 pub mod tail;
 pub mod test;
-pub mod trace;
