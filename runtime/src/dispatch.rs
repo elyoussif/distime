@@ -283,7 +283,7 @@ async fn dispatch_event_with_session(
     // This function is the resume-checkpoint boundary. The gateway advances
     // session.sequence only after this returns true, so failed reservations
     // remain replayable. Remember only dispatches fully fanned out to every
-    // matching event lane.
+    // matching event lane and interactive route have accepted their work.
     let mut delivered = true;
 
     if event_name == "interaction_create" {
@@ -306,7 +306,15 @@ async fn dispatch_event_with_session(
                     } else {
                         Work::Interaction(payload.clone())
                     };
-                    let _ = enqueue(system, handle, work);
+                    if !enqueue(system, handle, work) {
+                        tracing::warn!(
+                            system = %system,
+                            interaction_type,
+                            command = cmd,
+                            "interaction was rejected by a saturated worker lane; requesting gateway replay"
+                        );
+                        delivered = false;
+                    }
                 }
             }
             3 | 5 => {
@@ -323,7 +331,14 @@ async fn dispatch_event_with_session(
                     })
                     .map(|(system, handle, _)| (system.clone(), handle.clone()));
                 if let Some((system, handle)) = &owning {
-                    let _ = enqueue(system, handle, Work::Interaction(payload.clone()));
+                    if !enqueue(system, handle, Work::Interaction(payload.clone())) {
+                        tracing::warn!(
+                            system = %system,
+                            custom_id = base,
+                            "component interaction was rejected by a saturated worker lane; requesting gateway replay"
+                        );
+                        delivered = false;
+                    }
                 }
             }
             _ => {}
@@ -397,7 +412,112 @@ async fn dispatch_event_with_session(
 
 #[cfg(test)]
 mod tests {
-    use super::Dedupe;
+    use super::{Dedupe, dispatch_event_with_session};
+    use kernel::registry::{Lane, SystemHandle, SystemState, SystemsRegistry, Work};
+    use manifest::resolve::{CommandRoute, Policy, RouteTable};
+    use serde_json::{Map, Value, json};
+    use std::{collections::HashMap, sync::Arc};
+    use tokio::sync::RwLock;
+
+    fn route() -> CommandRoute {
+        CommandRoute {
+            system: "app".into(),
+            api: None,
+            render: None,
+            pinned: Map::new(),
+            policy: Policy::default(),
+        }
+    }
+
+    async fn dispatch_with_full_lane(
+        routes: RouteTable,
+        lane: Lane,
+        payload: Value,
+    ) -> bool {
+        let state = Arc::new(SystemState {
+            api_routes: routes,
+            ..SystemState::default()
+        });
+        let (handle, receivers) = SystemHandle::channel(state);
+        let queue = &handle.lanes[lane.idx()];
+        for _ in 0..lane.capacity() {
+            let work = match lane {
+                Lane::Autocomplete => Work::Autocomplete(json!({})),
+                _ => Work::Interaction(json!({})),
+            };
+            assert!(queue.tx.try_send(work).is_ok(), "test lane should fill");
+        }
+
+        // Keep the receiving side alive so admission fails because the bounded
+        // queue is full, not because its worker has been closed.
+        let _receivers = receivers;
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::from([(
+            "app".to_owned(),
+            handle,
+        )])));
+        let mut dedupe = Dedupe::default();
+
+        dispatch_event_with_session(
+            &registry,
+            None,
+            "interaction_create",
+            &payload,
+            "guild-1",
+            &mut dedupe,
+            Some(7),
+            Some("session-1"),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn saturated_interaction_lanes_do_not_acknowledge_unqueued_work() {
+        let mut commands = RouteTable::default();
+        commands.commands.insert("inspect".into(), route());
+        assert!(
+            !dispatch_with_full_lane(
+                commands.clone(),
+                Lane::Interaction,
+                json!({
+                    "guild_id": "guild-1",
+                    "type": 2,
+                    "data": { "name": "inspect" }
+                }),
+            )
+            .await,
+            "a rejected command must leave the Gateway sequence replayable"
+        );
+
+        assert!(
+            !dispatch_with_full_lane(
+                commands,
+                Lane::Autocomplete,
+                json!({
+                    "guild_id": "guild-1",
+                    "type": 4,
+                    "data": { "name": "inspect" }
+                }),
+            )
+            .await,
+            "a rejected autocomplete interaction must leave the Gateway sequence replayable"
+        );
+
+        let mut components = RouteTable::default();
+        components.components.insert("panel".into(), route());
+        assert!(
+            !dispatch_with_full_lane(
+                components,
+                Lane::Interaction,
+                json!({
+                    "guild_id": "guild-1",
+                    "type": 3,
+                    "data": { "custom_id": "panel:state-token" }
+                }),
+            )
+            .await,
+            "a rejected component interaction must leave the Gateway sequence replayable"
+        );
+    }
 
     #[test]
     fn a_new_session_resets_seen_sequences_even_when_ready_was_dropped() {
