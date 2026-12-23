@@ -1,8 +1,8 @@
 //! `distime search` — one needle, every surface distime knows about.
 //!
-//! Four domains: the manual, the language, the command table, and the
-//! operator's own project. It walks only application source folders, keeping
-//! credentials, caches, and build output structurally out of reach.
+//! Four domains: the guide, the explain library, the CLI command table, and
+//! the operator's own project. It walks only application source folders,
+//! keeping credentials, caches, and build output structurally out of reach.
 
 use std::{
     fs,
@@ -12,7 +12,6 @@ use std::{
 use crate::commands::{explain, guide};
 use crate::components::ui;
 use diagnostics::{Error, Result};
-use manifest::spec;
 
 const MAX_PER_DOMAIN: usize = 12;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -20,16 +19,14 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Domain {
     Guide,
-    Spec,
     Cli,
     Explain,
     Project,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 5] = [
+    pub const ALL: [Domain; 4] = [
         Domain::Guide,
-        Domain::Spec,
         Domain::Cli,
         Domain::Explain,
         Domain::Project,
@@ -38,7 +35,6 @@ impl Domain {
     fn parse(s: &str) -> Option<Domain> {
         Some(match s {
             "guide" => Domain::Guide,
-            "spec" => Domain::Spec,
             "cli" => Domain::Cli,
             "explain" => Domain::Explain,
             "project" => Domain::Project,
@@ -49,7 +45,6 @@ impl Domain {
     fn name(self) -> &'static str {
         match self {
             Domain::Guide => "guide",
-            Domain::Spec => "spec",
             Domain::Cli => "cli",
             Domain::Explain => "explain",
             Domain::Project => "project",
@@ -59,7 +54,6 @@ impl Domain {
     fn title(self) -> &'static str {
         match self {
             Domain::Guide => "the manual",
-            Domain::Spec => "the language",
             Domain::Cli => "the commands",
             Domain::Explain => "concepts and diagnostics",
             Domain::Project => "your project",
@@ -114,65 +108,6 @@ fn guide_hits(n: &str) -> Vec<Hit> {
                     line,
                 ));
             }
-        }
-    }
-    out
-}
-
-fn spec_hits(n: &str) -> Vec<Hit> {
-    let mut out = Vec::new();
-    let has = |s: &str| s.to_lowercase().contains(n);
-    for p in spec::PRIMITIVES {
-        if has(p.title)
-            || has(p.blurb)
-            || has(p.purpose)
-            || has(p.behavior)
-            || has(p.constraints)
-            || has(p.example)
-            || p.related.iter().any(|topic| has(topic))
-        {
-            for (section, body) in [
-                ("about", p.blurb),
-                ("purpose", p.purpose),
-                ("behavior", p.behavior),
-                ("constraints", p.constraints),
-                ("example", p.example),
-            ] {
-                if has(body) {
-                    out.push(hit(Domain::Spec, p.topic, section, 0, body));
-                }
-            }
-            for topic in p.related {
-                if has(topic) {
-                    out.push(hit(Domain::Spec, p.topic, "related", 0, topic));
-                }
-            }
-        }
-        for k in p.keys {
-            if has(k.name) || has(k.summary) {
-                out.push(hit(Domain::Spec, p.topic, k.name, 0, k.summary));
-            }
-        }
-    }
-    for f in spec::STEP_FIELDS {
-        if has(f.name) || has(f.note) {
-            out.push(hit(Domain::Spec, "ctx", f.name, 0, f.note));
-        }
-    }
-    for c in spec::CTX {
-        let at = format!("ctx {}", c.kind);
-        if has(c.blurb) {
-            out.push(hit(Domain::Spec, at.clone(), "about", 0, c.blurb));
-        }
-        for f in c.fields {
-            if has(f.name) || has(f.note) {
-                out.push(hit(Domain::Spec, at.clone(), f.name, 0, f.note));
-            }
-        }
-    }
-    for r in spec::RETURNS {
-        if has(r.name) || has(r.effect) {
-            out.push(hit(Domain::Spec, "returns", r.name, 0, r.effect));
         }
     }
     out
@@ -339,7 +274,6 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
     for d in domains {
         let mut found = match d {
             Domain::Guide => guide_hits(&needle),
-            Domain::Spec => spec_hits(&needle),
             Domain::Cli => cli_hits(&needle),
             Domain::Explain => explain_hits(&needle),
             Domain::Project => project_hits(&needle),
@@ -355,6 +289,12 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
         let body = serde_json::json!({
             "query": phrase,
             "count": count,
+            "domains": groups.iter().map(|(d, hits, total)| serde_json::json!({
+                "domain": d.name(),
+                "matches": total,
+                "returned": hits.len(),
+                "truncated": total > &hits.len(),
+            })).collect::<Vec<_>>(),
             "hits": groups.iter().flat_map(|(d, hits, _)| hits.iter().map(move |h| serde_json::json!({
                 "domain": d.name(),
                 "at": h.at,
