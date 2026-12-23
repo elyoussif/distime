@@ -31,7 +31,11 @@ impl System {
         let budget = lane.budget();
 
         let outcome = match work {
-            Work::Interaction(payload) | Work::Autocomplete(payload) => {
+            Work::Interaction(payload, permit) | Work::Autocomplete(payload, permit) => {
+                // Keep the admission slot for the entire handler lifetime so
+                // the dispatcher never queues more interactions than there
+                // are workers capable of starting them immediately.
+                let _admission = permit;
                 if interaction_age_ms(&payload).is_some_and(|age| age > 3_000) {
                     tracing::warn!(
                         system = %self.name,
