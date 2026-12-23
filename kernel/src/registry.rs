@@ -203,6 +203,7 @@ mod backpressure_tests {
             assert!(lane.tx.try_send(Work::Event {
                 name: "message_create".into(),
                 payload: serde_json::json!({ "index": index }),
+                delivery_id: None,
             }).is_ok());
         }
 
@@ -215,6 +216,7 @@ mod backpressure_tests {
                     Work::Event {
                         name: "message_create".into(),
                         payload: serde_json::json!({ "index": "blocked" }),
+                        delivery_id: None,
                     },
                 )
                 .await

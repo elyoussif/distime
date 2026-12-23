@@ -89,9 +89,15 @@ pub async fn run() -> diagnostics::Result<()> {
     runtime::events::register_pending(&services.database, &registry)
         .await
         .map_err(|error| Error::internal(format!("could not restore observer event deliveries: {error}")))?;
+    let event_inbox_status = runtime::events::EventInboxStatus::default();
+    event_inbox_status
+        .refresh(&services.database)
+        .await
+        .map_err(|error| Error::internal(format!("could not read observer inbox status: {error}")))?;
     let event_reconciler = runtime::spawn_event_reconciler(
         services.database.clone(),
         registry.clone(),
+        event_inbox_status.clone(),
         shutdown.receiver(),
     );
     tokio::task::spawn(runtime::watch::watch_application(
@@ -107,6 +113,7 @@ pub async fn run() -> diagnostics::Result<()> {
         registry.clone(),
         sink.clone(),
         scheduler_status.clone(),
+        event_inbox_status.clone(),
         runtime_control.started_at(),
         runtime_control.status_sender(),
         status_stop_rx,

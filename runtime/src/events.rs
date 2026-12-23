@@ -451,6 +451,42 @@ mod durable_event_tests {
     }
 
     #[tokio::test]
+    async fn inbox_status_counts_each_durable_delivery_state() {
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+
+        for (index, state) in ["pending", "running", "retry_wait", "dead", "done"]
+            .into_iter()
+            .enumerate()
+        {
+            db.query(
+                "CREATE type::record('distime_event_deliveries', $id) \
+                 SET system = 'audit', event = 'message_create', payload = {}, \
+                     session_id = 'session-a', sequence = $sequence, state = $state",
+            )
+            .bind(("id", format!("status-{index}")))
+            .bind(("sequence", index as i64))
+            .bind(("state", state))
+            .await
+            .expect("event delivery should be created")
+            .check()
+            .expect("event delivery should satisfy the standard schema");
+        }
+
+        let status = super::EventInboxStatus::default();
+        status.refresh(&db).await.expect("inbox status should refresh");
+        let counts = status.snapshot().await;
+        assert_eq!(counts.pending, 1);
+        assert_eq!(counts.running, 1);
+        assert_eq!(counts.retrying, 1);
+        assert_eq!(counts.dead, 1);
+    }
+
+    #[tokio::test]
     async fn replay_does_not_reset_a_completed_event_delivery() {
         let db = database::connect_memory().await.expect("memory database should start");
         database::stdlib::bootstrap(&db).await.expect("standard schema should install");
