@@ -162,62 +162,160 @@ pub struct CtxField {
 }
 
 const COMMON_CTX: &[CtxField] = &[
-    CtxField { name: "kind", kind: "string", note: "route family" },
-    CtxField { name: "system", kind: "string", note: "owning application name" },
-    CtxField { name: "route", kind: "string", note: "resolved API route path" },
-    CtxField { name: "request_id", kind: "option<string>", note: "Discord interaction ID; null for events and jobs" },
-    CtxField { name: "user_id", kind: "option<distime_user_id>", note: "actor ID when present in the source payload" },
-    CtxField { name: "guild_id", kind: "option<distime_guild_id>", note: "guild ID when present" },
-    CtxField { name: "channel_id", kind: "option<distime_channel_id>", note: "channel ID when present" },
-    CtxField { name: "roles", kind: "array<distime_role_id>", note: "member roles, or an empty array" },
-    CtxField { name: "permissions", kind: "string", note: "member permission bitfield; defaults to 0" },
-    CtxField { name: "app_permissions", kind: "string", note: "bot permission bitfield; defaults to 0" },
+    CtxField {
+        name: "kind",
+        kind: "string",
+        note: "route family",
+    },
+    CtxField {
+        name: "system",
+        kind: "string",
+        note: "owning application name",
+    },
+    CtxField {
+        name: "route",
+        kind: "string",
+        note: "resolved API route path",
+    },
+    CtxField {
+        name: "request_id",
+        kind: "option<string>",
+        note: "Discord interaction ID; null for events and jobs",
+    },
+    CtxField {
+        name: "user_id",
+        kind: "option<distime_user_id>",
+        note: "actor ID when present in the source payload",
+    },
+    CtxField {
+        name: "guild_id",
+        kind: "option<distime_guild_id>",
+        note: "guild ID when present",
+    },
+    CtxField {
+        name: "channel_id",
+        kind: "option<distime_channel_id>",
+        note: "channel ID when present",
+    },
+    CtxField {
+        name: "roles",
+        kind: "array<distime_role_id>",
+        note: "member roles, or an empty array",
+    },
+    CtxField {
+        name: "permissions",
+        kind: "string",
+        note: "member permission bitfield; defaults to 0",
+    },
+    CtxField {
+        name: "app_permissions",
+        kind: "string",
+        note: "bot permission bitfield; defaults to 0",
+    },
 ];
 const COMMAND_CTX: &[CtxField] = &[
-    CtxField { name: "options", kind: "object", note: "resolved slash-command option values" },
-    CtxField { name: "resolved", kind: "object", note: "Discord resolved users, members, roles, channels, and attachments" },
+    CtxField {
+        name: "options",
+        kind: "object",
+        note: "resolved slash-command option values",
+    },
+    CtxField {
+        name: "resolved",
+        kind: "object",
+        note: "Discord resolved users, members, roles, channels, and attachments",
+    },
 ];
 const COMPONENT_CTX: &[CtxField] = &[
-    CtxField { name: "params", kind: "object", note: "values bound when the view was rendered" },
-    CtxField { name: "resolved", kind: "object", note: "Discord resolved interaction data" },
-    CtxField { name: "values", kind: "array<any>", note: "selected values from a select component" },
+    CtxField {
+        name: "params",
+        kind: "object",
+        note: "values bound when the view was rendered",
+    },
+    CtxField {
+        name: "resolved",
+        kind: "object",
+        note: "Discord resolved interaction data",
+    },
+    CtxField {
+        name: "values",
+        kind: "array<any>",
+        note: "selected values from a select component",
+    },
 ];
 const MODAL_CTX: &[CtxField] = &[
-    CtxField { name: "params", kind: "object", note: "values bound when the modal was opened" },
+    CtxField {
+        name: "params",
+        kind: "object",
+        note: "values bound when the modal was opened",
+    },
     CtxField { name: "resolved", kind: "object", note: "Discord resolved interaction data" },
-    CtxField { name: "fields", kind: "object", note: "submitted text-input values keyed by component ID" },
+    CtxField {
+        name: "fields",
+        kind: "object",
+        note: "submitted text-input values keyed by component ID",
+    },
 ];
 const AUTOCOMPLETE_CTX: &[CtxField] = &[
-    CtxField { name: "input", kind: "string", note: "current focused option input" },
+    CtxField {
+        name: "input",
+        kind: "string",
+        note: "current focused option input",
+    },
     CtxField { name: "resolved", kind: "object", note: "Discord resolved interaction data" },
 ];
 const EVENT_CTX: &[CtxField] = &[
-    CtxField { name: "event", kind: "string", note: "Discord Gateway event name" },
-    CtxField { name: "payload", kind: "object", note: "raw Gateway event payload" },
+    CtxField {
+        name: "event",
+        kind: "string",
+        note: "Discord Gateway event name",
+    },
+    CtxField {
+        name: "payload",
+        kind: "object",
+        note: "raw Gateway event payload",
+    },
 ];
 const JOB_CTX: &[CtxField] = &[
-    CtxField { name: "job", kind: "string", note: "local job route name" },
-    CtxField { name: "params", kind: "object", note: "validated job parameters" },
-    CtxField { name: "fired_at", kind: "datetime", note: "time this job execution started" },
+    CtxField {
+        name: "job",
+        kind: "string",
+        note: "local job route name",
+    },
+    CtxField {
+        name: "params",
+        kind: "object",
+        note: "validated job parameters",
+    },
+    CtxField {
+        name: "fired_at",
+        kind: "datetime",
+        note: "time this job execution started",
+    },
 ];
 
 /// The API source folder selects its request context; migrations have none.
 pub fn api_kind_for_uri(uri: &Uri) -> Option<&'static str> {
     let path = uri.to_string();
     [
-        ("commands", "command"), ("components", "component"),
-        ("modals", "modal"), ("autocomplete", "autocomplete"),
-        ("events", "event"), ("jobs", "job"),
-    ].into_iter().find_map(|(folder, kind)| {
-        path.contains(&format!("/api/{folder}/")).then_some(kind)
-    })
+        ("commands", "command"),
+        ("components", "component"),
+        ("modals", "modal"),
+        ("autocomplete", "autocomplete"),
+        ("events", "event"),
+        ("jobs", "job"),
+    ]
+    .into_iter()
+    .find_map(|(folder, kind)| path.contains(&format!("/api/{folder}/")).then_some(kind))
 }
 
 pub fn ctx_fields(kind: &str) -> Vec<CtxField> {
     let specific = match kind {
-        "command" => COMMAND_CTX, "component" => COMPONENT_CTX,
-        "modal" => MODAL_CTX, "autocomplete" => AUTOCOMPLETE_CTX,
-        "event" => EVENT_CTX, "job" => JOB_CTX,
+        "command" => COMMAND_CTX,
+        "component" => COMPONENT_CTX,
+        "modal" => MODAL_CTX,
+        "autocomplete" => AUTOCOMPLETE_CTX,
+        "event" => EVENT_CTX,
+        "job" => JOB_CTX,
         _ => &[],
     };
     COMMON_CTX.iter().chain(specific).cloned().collect()
@@ -225,9 +323,18 @@ pub fn ctx_fields(kind: &str) -> Vec<CtxField> {
 
 fn request_body_fields(kind: &str) -> &'static [(&'static str, &'static str)] {
     match kind {
-        "event" => &[("ctx", "Distime request context"), ("event", "Discord Gateway event payload")],
-        "job" => &[("ctx", "Distime request context"), ("params", "raw scheduled job parameters")],
-        _ => &[("ctx", "Distime request context"), ("interaction", "original Discord interaction payload")],
+        "event" => &[
+            ("ctx", "Distime request context"),
+            ("event", "Discord Gateway event payload"),
+        ],
+        "job" => &[
+            ("ctx", "Distime request context"),
+            ("params", "raw scheduled job parameters"),
+        ],
+        _ => &[
+            ("ctx", "Distime request context"),
+            ("interaction", "original Discord interaction payload"),
+        ],
     }
 }
 
@@ -307,34 +414,65 @@ pub fn completions(
     if let Some(kind) = api_kind {
         if let Some(rest) = chain.strip_prefix("$request.body.ctx") {
             let prefix = rest.strip_prefix('.').unwrap_or(rest);
-            return ctx_fields(kind).into_iter()
+            return ctx_fields(kind)
+                .into_iter()
                 .filter(|field| prefix.is_empty() || field.name.starts_with(prefix))
-                .map(|field| item(field.name, CompletionItemKind::FIELD,
-                    format!("{} · {}", field.kind, field.note))).collect();
+                .map(|field| {
+                    item(
+                        field.name,
+                        CompletionItemKind::FIELD,
+                        format!("{} · {}", field.kind, field.note),
+                    )
+                })
+                .collect();
         }
         if let Some(rest) = chain.strip_prefix("$request.body") {
             let prefix = rest.strip_prefix('.').unwrap_or(rest);
-            return request_body_fields(kind).iter()
+            return request_body_fields(kind)
+                .iter()
                 .filter(|(name, _)| prefix.is_empty() || name.starts_with(prefix))
-                .map(|(name, detail)| item(name, CompletionItemKind::FIELD, *detail)).collect();
+                .map(|(name, detail)| item(name, CompletionItemKind::FIELD, *detail))
+                .collect();
         }
     }
     if let Some((left, _)) = chain.rsplit_once('.') {
         let name = resolve_source(statement, left).unwrap_or_else(|| left.to_owned());
-        return schema.and_then(|schema| schema.table(&name)).map(|table| {
-            table.fields.iter().map(|field| item(&field.name, CompletionItemKind::FIELD,
-                format!("{}{}", field.kind.as_deref().unwrap_or("any"),
-                    if field.readonly { " · readonly" } else { "" }))).collect()
-        }).unwrap_or_default();
+        return schema
+            .and_then(|schema| schema.table(&name))
+            .map(|table| {
+                table
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        item(
+                            &field.name,
+                            CompletionItemKind::FIELD,
+                            format!(
+                                "{}{}",
+                                field.kind.as_deref().unwrap_or("any"),
+                                if field.readonly { " · readonly" } else { "" }
+                            ),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     }
     let mut out = Vec::new();
     if api_kind.is_some() {
-        out.push(item("$request", CompletionItemKind::VARIABLE, "current Distime API request"));
+        out.push(item(
+            "$request",
+            CompletionItemKind::VARIABLE,
+            "current Distime API request",
+        ));
     }
     if let Some(schema) = schema {
         for table in &schema.tables {
-            out.push(item(&table.name, CompletionItemKind::STRUCT,
-                format!("{} field(s)", table.fields.len())));
+            out.push(item(
+                &table.name,
+                CompletionItemKind::STRUCT,
+                format!("{} field(s)", table.fields.len()),
+            ));
         }
     }
     out.extend(keywords());
@@ -349,47 +487,78 @@ pub fn hover(
 ) -> Option<String> {
     if let Some(kind) = api_kind {
         if let Some(name) = chain.strip_prefix("$request.body.ctx.") {
-            let field = ctx_fields(kind).into_iter().find(|field| field.name == name)?;
-            return Some(format!("$request.body.ctx.{name} — {}\n\n{}", field.kind, field.note));
+            let field = ctx_fields(kind)
+                .into_iter()
+                .find(|field| field.name == name)?;
+            return Some(format!(
+                "$request.body.ctx.{name} — {}\n\n{}",
+                field.kind, field.note
+            ));
         }
         if chain == "$request.body.ctx" {
             return Some(format!("$request.body.ctx — Distime {kind} route context."));
         }
         if chain == "$request.body" {
-            let fields = request_body_fields(kind).iter()
+            let fields = request_body_fields(kind)
+                .iter()
                 .map(|(name, note)| format!("- {name} — {note}"))
-                .collect::<Vec<_>>().join("\n");
-            return Some(format!("$request.body — Distime {kind} request body\n\n{fields}"));
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Some(format!(
+                "$request.body — Distime {kind} request body\n\n{fields}"
+            ));
         }
     }
     if let Some((left, right)) = chain.rsplit_once('.') {
         let name = resolve_source(statement, left).unwrap_or_else(|| left.to_owned());
         let table = schema?.table(&name)?;
         let field = table.fields.iter().find(|field| field.name == right)?;
-        let mut out = format!("{}.{} — {}", table.name, right,
-            field.kind.as_deref().unwrap_or("any"));
-        if let Some(default) = &field.default { out.push_str(&format!("\n\ndefault: {default}")); }
-        if field.readonly { out.push_str("\n\nreadonly"); }
+        let mut out = format!(
+            "{}.{} — {}",
+            table.name,
+            right,
+            field.kind.as_deref().unwrap_or("any")
+        );
+        if let Some(default) = &field.default {
+            out.push_str(&format!("\n\ndefault: {default}"));
+        }
+        if field.readonly {
+            out.push_str("\n\nreadonly");
+        }
         return Some(out);
     }
     let table = schema?.table(chain)?;
     let mut out = format!("table {}\n", table.name);
     for field in &table.fields {
-        out.push_str(&format!("\n- {} — {}", field.name, field.kind.as_deref().unwrap_or("any")));
+        out.push_str(&format!(
+            "\n- {} — {}",
+            field.name,
+            field.kind.as_deref().unwrap_or("any")
+        ));
     }
     Some(out)
 }
 
 pub fn ctx_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, String)> {
-    let known: BTreeSet<&str> = ctx_fields(kind).into_iter().map(|field| field.name).collect();
+    let known: BTreeSet<&str> = ctx_fields(kind)
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
     let mut out = Vec::new();
     for (at, _) in src.match_indices("$request.body.ctx.") {
         let start = at + "$request.body.ctx.".len();
-        let name: String = src[start..].chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        if name.is_empty() || known.contains(name.as_str()) { continue; }
-        out.push((at, start + name.len(),
-            format!("$request.body.ctx.{name} is not available in {kind} API routes")));
+        let name: String = src[start..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() || known.contains(name.as_str()) {
+            continue;
+        }
+        out.push((
+            at,
+            start + name.len(),
+            format!("$request.body.ctx.{name} is not available in {kind} API routes"),
+        ));
     }
     out
 }
@@ -405,7 +574,10 @@ mod current_context_tests {
             ("file:///project/api/commands/hello.surql", "command"),
             ("file:///project/api/components/confirm.surql", "component"),
             ("file:///project/api/modals/confirm.surql", "modal"),
-            ("file:///project/api/autocomplete/member.surql", "autocomplete"),
+            (
+                "file:///project/api/autocomplete/member.surql",
+                "autocomplete",
+            ),
             ("file:///project/api/events/message_create.surql", "event"),
             ("file:///project/api/jobs/daily.surql", "job"),
         ];
@@ -413,7 +585,9 @@ mod current_context_tests {
             let uri = value.parse::<Uri>().expect("URI should parse");
             assert_eq!(api_kind_for_uri(&uri), Some(expected));
         }
-        let migration = "file:///project/migrations/R__functions.surql".parse::<Uri>().unwrap();
+        let migration = "file:///project/migrations/R__functions.surql"
+            .parse::<Uri>()
+            .unwrap();
         assert_eq!(api_kind_for_uri(&migration), None);
     }
 
@@ -421,9 +595,24 @@ mod current_context_tests {
     fn command_context_matches_the_runtime_request_contract() {
         let fields = ctx_fields("command");
         let names: Vec<_> = fields.iter().map(|field| field.name).collect();
-        for name in ["kind", "system", "route", "request_id", "user_id", "guild_id",
-            "channel_id", "roles", "permissions", "app_permissions", "options", "resolved"] {
-            assert!(names.contains(&name), "missing command context field {name}");
+        for name in [
+            "kind",
+            "system",
+            "route",
+            "request_id",
+            "user_id",
+            "guild_id",
+            "channel_id",
+            "roles",
+            "permissions",
+            "app_permissions",
+            "options",
+            "resolved",
+        ] {
+            assert!(
+                names.contains(&name),
+                "missing command context field {name}"
+            );
         }
         assert!(!names.contains(&"values"));
         assert!(!names.contains(&"params"));
@@ -440,7 +629,8 @@ mod current_context_tests {
 
     #[test]
     fn context_diagnostics_reject_wrong_family_and_unknown_fields() {
-        let source = "$request.body.ctx.options.name; $request.body.ctx.values; $request.body.ctx.unknown;";
+        let source =
+            "$request.body.ctx.options.name; $request.body.ctx.values; $request.body.ctx.unknown;";
         let issues = ctx_diagnostics(source, "command");
         assert_eq!(issues.len(), 2);
         assert!(issues[0].2.contains("values"));
@@ -449,9 +639,15 @@ mod current_context_tests {
 
     #[test]
     fn request_body_shapes_match_runtime_dispatch() {
-        let event: Vec<_> = request_body_fields("event").iter().map(|(name, _)| *name).collect();
+        let event: Vec<_> = request_body_fields("event")
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
         assert_eq!(event, vec!["ctx", "event"]);
-        let job: Vec<_> = request_body_fields("job").iter().map(|(name, _)| *name).collect();
+        let job: Vec<_> = request_body_fields("job")
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
         assert_eq!(job, vec!["ctx", "params"]);
     }
 }
