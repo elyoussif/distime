@@ -282,7 +282,6 @@ async fn route_modal(
     let result: Result<Outcome> = async {
         let stored = state.get("params").cloned().unwrap_or(json!({}));
         let params = bind_declared_params(&system.name, &route.policy.params, &stored)?;
-        core.apply_defer(&system.name, route.policy.defer).await?;
         let context = json!({
             "kind": "modal",
             "user_id": payload.pointer("/member/user/id")
