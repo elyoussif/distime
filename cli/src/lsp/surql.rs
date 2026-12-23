@@ -125,7 +125,7 @@ pub fn function_at(text: &str, offset: usize) -> Option<FnScope> {
         .find(|f| (f.body_start..=f.body_end).contains(&offset))
 }
 
-/// A pub function has no $ctx -- its parameters ARE its context.
+/// A public function has no route request context; its parameters define its inputs.
 pub fn param_completions(chain: &str, f: &FnScope) -> Vec<CompletionItem> {
     let prefix = chain.strip_prefix('$').unwrap_or("");
     let mut out: Vec<CompletionItem> = f
@@ -144,7 +144,7 @@ pub fn param_completions(chain: &str, f: &FnScope) -> Vec<CompletionItem> {
     out
 }
 
-/// A pub function has no $ctx — its parameters ARE its context.
+/// A public function has no route request context — its parameters define its inputs.
 pub fn hover_param(chain: &str, f: &FnScope) -> Option<String> {
     let name = chain.strip_prefix('$')?;
     let (n, ty) = f.args.iter().find(|(n, _)| n == name)?;
@@ -248,7 +248,11 @@ const MODAL_CTX: &[CtxField] = &[
         kind: "object",
         note: "values bound when the modal was opened",
     },
-    CtxField { name: "resolved", kind: "object", note: "Discord resolved interaction data" },
+    CtxField {
+        name: "resolved",
+        kind: "object",
+        note: "Discord resolved interaction data",
+    },
     CtxField {
         name: "fields",
         kind: "object",
@@ -261,7 +265,11 @@ const AUTOCOMPLETE_CTX: &[CtxField] = &[
         kind: "string",
         note: "current focused option input",
     },
-    CtxField { name: "resolved", kind: "object", note: "Discord resolved interaction data" },
+    CtxField {
+        name: "resolved",
+        kind: "object",
+        note: "Discord resolved interaction data",
+    },
 ];
 const EVENT_CTX: &[CtxField] = &[
     CtxField {
@@ -344,7 +352,7 @@ pub fn statement_before(text: &str, offset: usize) -> String {
     upto.rsplit(';').next().unwrap_or("").to_string()
 }
 
-/// The identifier chain immediately left of the cursor (`t.sta`, `$ctx.opt`).
+/// The identifier chain immediately left of the cursor (`t.sta`, `$request.body.ctx.opt`).
 pub fn chain_before(text: &str, offset: usize) -> String {
     let upto = text.get(..offset).unwrap_or(text);
     let mut rev = Vec::new();
