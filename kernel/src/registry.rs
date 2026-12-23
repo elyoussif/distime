@@ -146,6 +146,27 @@ impl Work {
     }
 }
 
+/// Wait for one bounded lane slot instead of shedding event work.
+pub async fn enqueue_wait(system: &str, handle: &SystemHandle, work: Work) -> bool {
+    let lane = work.lane();
+    let slot = &handle.lanes[lane.idx()];
+    if slot.tx.send(work).await.is_ok() {
+        return true;
+    }
+    let dropped = slot
+        .dropped
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    if dropped == 1 || dropped.is_multiple_of(100) {
+        tracing::warn!(
+            system,
+            lane = lane.as_str(),
+            "lane is closed -- {dropped} item(s) could not be delivered"
+        );
+    }
+    false
+}
+
 /// A full lane sheds work (counted) instead of growing without bound.
 pub fn enqueue(system: &str, handle: &SystemHandle, work: Work) -> bool {
     let lane = work.lane();
@@ -165,4 +186,45 @@ pub fn enqueue(system: &str, handle: &SystemHandle, work: Work) -> bool {
         );
     }
     false
+}
+
+#[cfg(test)]
+mod backpressure_tests {
+    use super::{Lane, SystemHandle, SystemState, Work, enqueue_wait};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn event_delivery_waits_for_bounded_capacity_instead_of_dropping() {
+        let state = Arc::new(SystemState::default());
+        let (handle, mut receivers) = SystemHandle::channel(state);
+        let lane = &handle.lanes[Lane::Event.idx()];
+        for index in 0..Lane::Event.capacity() {
+            assert!(lane.tx.try_send(Work::Event {
+                name: "message_create".into(),
+                payload: serde_json::json!({ "index": index }),
+            }).is_ok());
+        }
+
+        let sending = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                enqueue_wait(
+                    "observer",
+                    &handle,
+                    Work::Event {
+                        name: "message_create".into(),
+                        payload: serde_json::json!({ "index": "blocked" }),
+                    },
+                )
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+        assert!(!sending.is_finished(), "full event lane should apply backpressure");
+
+        let first = receivers[Lane::Event.idx()].recv().await.unwrap();
+        assert!(matches!(first, Work::Event { .. }));
+        assert!(sending.await.unwrap(), "waiting event should enter the freed slot");
+        assert_eq!(lane.tx.capacity(), 0);
+    }
 }

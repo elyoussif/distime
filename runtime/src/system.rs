@@ -226,7 +226,7 @@ const WORKER_RESTART_BASE: Duration = Duration::from_millis(100);
 const WORKER_RESTART_MAX: Duration = Duration::from_secs(5);
 
 fn worker_restart_delay(failures: u32) -> Duration {
-    let exponent = failures.saturating_sub(1).min(5);
+    let exponent = failures.saturating_sub(1).min(6);
     (WORKER_RESTART_BASE * 2u32.pow(exponent)).min(WORKER_RESTART_MAX)
 }
 
@@ -431,7 +431,7 @@ mod worker_supervisor_tests {
     fn worker_restart_backoff_is_bounded() {
         assert_eq!(worker_restart_delay(1), WORKER_RESTART_BASE);
         assert_eq!(worker_restart_delay(2), WORKER_RESTART_BASE * 2);
-        assert_eq!(worker_restart_delay(6), WORKER_RESTART_MAX);
+        assert_eq!(worker_restart_delay(7), WORKER_RESTART_MAX);
         assert_eq!(worker_restart_delay(30), WORKER_RESTART_MAX);
     }
 

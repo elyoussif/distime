@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::{
     net::TcpStream,
     select,
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     time::{Duration, Instant},
 };
 use tokio_tungstenite::{
@@ -73,6 +73,7 @@ pub struct GatewayEvent {
     pub payload: Value,
     pub seq: Option<i64>,
     pub session_id: Option<String>,
+    pub ack: Option<oneshot::Sender<bool>>,
 }
 
 /// The gateway's ONLY knowledge of the outside world. `emit` never awaits:
@@ -141,34 +142,34 @@ impl EventSink {
         }
     }
 
-    pub fn emit(&self, name: &str, payload: Value, seq: Option<i64>) {
-        self.emit_for_session(None, name, payload, seq);
-    }
-
-    pub fn emit_for_session(
+    /// Queue a gateway dispatch and wait for downstream confirmation. The
+    /// bounded inbox deliberately applies backpressure instead of dropping.
+    pub async fn emit_for_session(
         &self,
         session_id: Option<&str>,
         name: &str,
         payload: Value,
         seq: Option<i64>,
-    ) {
+    ) -> Result<(), &'static str> {
         if matches!(name, "ready" | "resumed") {
             self.set_state(GatewayState::Ready);
         }
-        if self
-            .tx
-            .try_send(GatewayEvent {
-                name: name.to_owned(),
-                payload,
-                seq,
-                session_id: session_id.map(str::to_owned),
-            })
-            .is_err()
-        {
-            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            if dropped == 1 || dropped.is_multiple_of(100) {
-                tracing::warn!("gateway inbox is saturated -- {dropped} event(s) dropped so far");
-            }
+        let (ack_tx, ack_rx) = oneshot::channel();
+        let event = GatewayEvent {
+            name: name.to_owned(),
+            payload,
+            seq,
+            session_id: session_id.map(str::to_owned),
+            ack: Some(ack_tx),
+        };
+        if self.tx.send(event).await.is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return Err("gateway dispatch inbox has closed");
+        }
+        match ack_rx.await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("a destination worker queue has closed"),
+            Err(_) => Err("gateway dispatcher stopped before acknowledging an event"),
         }
     }
 }
@@ -401,9 +402,7 @@ pub async fn run_session(
                 return end(reached_ready);
             }
             0 => {
-                if let Some(seq) = parsed["s"].as_i64() {
-                    session.sequence = Some(seq);
-                }
+                let dispatch_sequence = parsed["s"].as_i64();
                 if let Some(event) = parsed["t"].as_str() {
                     match event {
                         "READY" => {
@@ -416,13 +415,35 @@ pub async fn run_session(
                         "RESUMED" => reached_ready = true,
                         _ => {}
                     }
-                    // Hand it off and move on. No locks, no awaits, no routing.
-                    out.emit_for_session(
-                        session.session_id.as_deref(),
-                        &event.to_lowercase(),
-                        parsed["d"].clone(),
-                        parsed["s"].as_i64(),
-                    );
+
+                    // Never checkpoint a dispatch before all matching system
+                    // queues accept it. If backpressure lasts until the next
+                    // heartbeat, reconnect from the previous sequence so this
+                    // event can be replayed rather than silently skipped.
+                    match tokio::time::timeout_at(
+                        next_heartbeat,
+                        out.emit_for_session(
+                            session.session_id.as_deref(),
+                            &event.to_lowercase(),
+                            parsed["d"].clone(),
+                            dispatch_sequence,
+                        ),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            tracing::error!(%error, "gateway dispatch was not acknowledged; reconnecting without advancing the resume sequence");
+                            return end(reached_ready);
+                        }
+                        Err(_) => {
+                            tracing::warn!("gateway dispatch backpressure reached the next heartbeat deadline; reconnecting to replay the unacknowledged dispatch");
+                            return end(reached_ready);
+                        }
+                    }
+                }
+                if let Some(seq) = dispatch_sequence {
+                    session.sequence = Some(seq);
                 }
             }
             _ => {}
@@ -490,31 +511,37 @@ mod state_tests {
         assert!(matches!(result, Err(SessionEnd::Shutdown)));
     }
 
-    #[test]
-    fn ready_dispatch_updates_shared_gateway_state() {
+    #[tokio::test]
+    async fn ready_dispatch_updates_shared_gateway_state_after_acknowledgement() {
         let (sink, mut receiver) = EventSink::channel(1);
         assert_eq!(sink.state(), GatewayState::Connecting);
-        sink.emit_for_session(Some("session-a"), "ready", serde_json::json!({}), Some(1));
-        assert_eq!(sink.state(), GatewayState::Ready);
-        let event = receiver.try_recv().unwrap();
+        let state = sink.clone();
+
+        let sending = tokio::spawn(async move {
+            sink.emit_for_session(Some("session-a"), "ready", serde_json::json!({}), Some(1))
+                .await
+        });
+        let event = receiver.recv().await.unwrap();
         assert_eq!(event.name, "ready");
         assert_eq!(event.session_id.as_deref(), Some("session-a"));
         assert_eq!(event.seq, Some(1));
+        event.ack.unwrap().send(true).unwrap();
+        assert_eq!(sending.await.unwrap(), Ok(()));
+        assert_eq!(state.state(), GatewayState::Ready);
     }
 
-    #[test]
-    fn later_events_keep_the_new_session_identity_if_ready_was_dropped() {
+    #[tokio::test]
+    async fn rejected_dispatch_is_not_reported_as_accepted() {
         let (sink, mut receiver) = EventSink::channel(1);
-        sink.emit_for_session(Some("old-session"), "message_create", serde_json::json!({}), Some(8));
-        sink.emit_for_session(Some("new-session"), "ready", serde_json::json!({}), Some(1));
-        assert_eq!(sink.dropped(), 1);
-
-        let old = receiver.try_recv().unwrap();
-        assert_eq!(old.session_id.as_deref(), Some("old-session"));
-
-        sink.emit_for_session(Some("new-session"), "guild_create", serde_json::json!({}), Some(2));
-        let first_new_session_event = receiver.try_recv().unwrap();
-        assert_eq!(first_new_session_event.session_id.as_deref(), Some("new-session"));
-        assert_eq!(first_new_session_event.seq, Some(2));
+        let sending = tokio::spawn(async move {
+            sink.emit_for_session(Some("session-a"), "message_create", serde_json::json!({}), Some(3))
+                .await
+        });
+        let event = receiver.recv().await.unwrap();
+        event.ack.unwrap().send(false).unwrap();
+        assert_eq!(
+            sending.await.unwrap(),
+            Err("a destination worker queue has closed")
+        );
     }
 }

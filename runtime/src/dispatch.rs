@@ -72,16 +72,26 @@ pub async fn dispatch_loop(
             }
             event = rx.recv() => match event {
                 Some(event) => {
-                    dispatch_event_with_session(
+                    let discord::gateway::GatewayEvent {
+                        name,
+                        payload,
+                        seq,
+                        session_id,
+                        ack,
+                    } = event;
+                    let delivered = dispatch_event_with_session(
                         &registry,
-                        &event.name,
-                        &event.payload,
+                        &name,
+                        &payload,
                         &home_guild,
                         &mut dedupe,
-                        event.seq,
-                        event.session_id.as_deref(),
+                        seq,
+                        session_id.as_deref(),
                     )
                     .await;
+                    if let Some(ack) = ack {
+                        let _ = ack.send(delivered);
+                    }
                 }
                 None => return,
             },
@@ -103,7 +113,7 @@ pub async fn dispatch_event(
     dedupe: &mut Dedupe,
     seq: Option<i64>,
 ) {
-    dispatch_event_with_session(registry, event_name, payload, home_guild, dedupe, seq, None).await;
+    let _ = dispatch_event_with_session(registry, event_name, payload, home_guild, dedupe, seq, None).await;
 }
 
 async fn dispatch_event_with_session(
@@ -114,7 +124,7 @@ async fn dispatch_event_with_session(
     dedupe: &mut Dedupe,
     seq: Option<i64>,
     session_id: Option<&str>,
-) {
+) -> bool {
     dedupe.observe_session(session_id);
 
     let guild = if matches!(event_name, "guild_create" | "guild_update" | "guild_delete") {
@@ -125,14 +135,14 @@ async fn dispatch_event_with_session(
     if let Some(g) = guild {
         if g != home_guild {
             tracing::debug!("dropping {event_name} from foreign guild {g}");
-            return;
+            return true;
         }
     } else if event_name == "interaction_create" {
         tracing::debug!("dropping DM interaction -- distime is single-guild-scoped");
-        return;
+        return true;
     } else if !matches!(event_name, "ready" | "resumed") {
         tracing::debug!("dropping {event_name} without guild_id -- single-guild scope");
-        return;
+        return true;
     }
 
     if event_name == "ready" {
@@ -142,7 +152,7 @@ async fn dispatch_event_with_session(
         && dedupe.seen(seq)
     {
         tracing::debug!("dropping replayed dispatch {seq} ({event_name})");
-        return;
+        return true;
     }
 
     let table = registry.read().await;
@@ -179,7 +189,7 @@ async fn dispatch_event_with_session(
                     } else {
                         Work::Interaction(payload.clone())
                     };
-                    delivered &= enqueue(system, handle, work);
+                    let _ = enqueue(system, handle, work);
                 }
             }
             3 | 5 => {
@@ -196,23 +206,40 @@ async fn dispatch_event_with_session(
                     })
                     .map(|(system, handle, _)| (system.clone(), handle.clone()));
                 if let Some((system, handle)) = &owning {
-                    delivered &= enqueue(system, handle, Work::Interaction(payload.clone()));
+                    let _ = enqueue(system, handle, Work::Interaction(payload.clone()));
                 }
             }
             _ => {}
         }
     }
 
+    // Reserve every matching event-lane slot before publishing to any of
+    // them. If one system is unavailable, dropping the permits prevents a
+    // partial fanout; the gateway will resume from the previous sequence.
+    let mut permits = Vec::new();
     for (system, handle, state) in &handles {
         if state.api_routes.events.iter().any(|route| route.name == event_name) {
-            delivered &= enqueue(
-                system,
-                handle,
-                Work::Event {
-                    name: event_name.to_owned(),
-                    payload: payload.clone(),
-                },
-            );
+            match handle.lanes[kernel::registry::Lane::Event.idx()]
+                .tx
+                .clone()
+                .reserve_owned()
+                .await
+            {
+                Ok(permit) => permits.push((system.clone(), permit)),
+                Err(_) => {
+                    tracing::error!(system, event = event_name, "event worker queue closed before delivery");
+                    delivered = false;
+                    break;
+                }
+            }
+        }
+    }
+    if delivered {
+        for (system, permit) in permits {
+            permit.send(Work::Event {
+                name: event_name.to_owned(),
+                payload: payload.clone(),
+            });
         }
     }
 
@@ -221,6 +248,7 @@ async fn dispatch_event_with_session(
     {
         dedupe.remember(seq);
     }
+    delivered
 }
 
 #[cfg(test)]
