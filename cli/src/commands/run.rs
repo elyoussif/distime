@@ -51,6 +51,7 @@ pub async fn run() -> diagnostics::Result<()> {
         gateway_rx,
         registry.clone(),
         services.database.clone(),
+        services.client.clone(),
         config.guild_id.clone(),
         shutdown.receiver(),
     );
