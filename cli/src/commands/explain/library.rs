@@ -173,14 +173,14 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-4xxx · Discord declarations",
         title: "A source declaration is invalid",
         summary: "A JSON manifest or source-level declaration failed parsing or validation.",
-        body: "The diagnostic includes a source span, a message describing the invalid field or declaration, and a help hint. Check required fields, field types, accepted Discord values, route names, and Distime-specific declaration rules. Use distime spec for JSON declaration fields and distime explain api for executable API routing.",
+        body: "The diagnostic includes a source span, a message describing the invalid field or declaration, and a help hint. Check required fields, field types, accepted Discord values, route names, and Distime-specific declaration rules. Use the LSP for live JSON diagnostics and completions, and distime explain api for executable API routing.",
     },
     Diagnostic {
         code: "DTM-4002",
         family: "DTM-4xxx · Discord declarations",
         title: "A view could not be rendered",
         summary: "A named view is missing, has the wrong kind, or could not be transformed into a Discord response.",
-        body: "The report identifies the system and view and explains the rendering failure. Check that the view exists under views/, that a modal is only used as an interaction response, that component IDs are valid and unique, and that referenced assets exist. Use distime spec view, distime spec component, and distime overview to inspect the relevant declarations.",
+        body: "The report identifies the application and view and explains the rendering failure. Check that the view exists under views/, that a modal is only used as an interaction response, that component IDs are valid and unique, and that referenced assets exist. Use distime explain render and distime overview to inspect the relevant behavior and resolved application.",
     },
     Diagnostic {
         code: "DTM-5001",
