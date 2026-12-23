@@ -164,7 +164,7 @@ This command is a reference and preview tool; it does not change the active them
             "distime colors violet",
             "distime colors --json",
         ],
-        related: &["set", "spec view", "overview"],
+        related: &["set", "guide", "overview"],
     },
     Cmd {
         name: "explain",
@@ -181,25 +181,7 @@ The code families are stable and versioned with Distime. Add --json to retrieve 
             "distime explain DTM-1024",
             "distime explain DTM-5012 --json",
         ],
-        related: &["spec", "guide", "search"],
-    },
-    Cmd {
-        name: "spec",
-        args: "[topic]",
-        group: "understand",
-        summary: "the language: primitives, $ctx, returns",
-        detail: r##"Explains the language Distime understands: JSON declarations, SurrealQL function roles, route steps, view components, context fields, and pipeline return controls.
-
-Each manifest topic documents its purpose, runtime behavior, constraints, accepted fields, and an example. The reference is generated from the same specification data used by manifest validation and editor diagnostics.
-
-Use `distime spec ctx <kind>` for the context shape supplied to a route, and `distime spec returns` for pipeline control behavior. Add `--json` to retrieve the structured definition."##,
-
-        examples: &[
-            "distime spec command",
-            "distime spec ctx component",
-            "distime spec returns",
-        ],
-        related: &["guide", "search", "lint"],
+        related: &["guide", "search"],
     },
     Cmd {
         name: "guide",
@@ -210,26 +192,26 @@ Use `distime spec ctx <kind>` for the context shape supplied to a route, and `di
 
 Run `distime guide` to browse the chapter index, or pass a chapter slug to read it. The terminal renderer supports headings, lists, tables, links, quotations, task lists, and labelled code blocks."##,
 
-        examples: &["distime guide", "distime guide first-bot"],
-        related: &["spec", "search", "explain"],
+        examples: &["distime guide", "distime guide lantern-01-place-to-gather"],
+        related: &["explain", "search"],
     },
     Cmd {
         name: "search",
         args: "[domain] <phrase>",
         group: "understand",
-        summary: "one needle across the manual, the language, the commands, and your project",
-        detail: r##"Searches one or more Distime knowledge sources with a case-insensitive phrase. The default searches the guide, language specification, CLI command descriptions, and project files.
+        summary: "search the guide, reference library, CLI commands, and project files",
+        detail: r##"Searches Distime's knowledge sources with a case-insensitive phrase. The default searches the narrative guide, the `distime explain` knowledge library, CLI command descriptions, and project files.
 
-Choose a domain (`guide`, `spec`, `cli`, or `project`) to narrow the search. Project search reads JSON declarations and SurrealQL migrations from the root-level `commands/`, `views/`, `api/`, and `migrations/` folders; it deliberately skips assets, credentials, and oversized files.
+Choose a domain (`guide`, `explain`, `cli`, or `project`) to narrow the search. Project search reads JSON declarations and SurrealQL sources from the root-level `commands/`, `views/`, `api/`, and `migrations/` folders; it deliberately skips assets, credentials, and oversized files.
 
-Use search to discover the right reference page or locate where a route, function, or setting is described."##,
+Use search to discover a reference page or locate where a route, function, or setting is described."##,
 
         examples: &[
             "distime search finally",
-            "distime search spec component",
+            "distime search explain component",
             "distime search project ticket",
         ],
-        related: &["guide", "spec", "explain"],
+        related: &["guide", "explain"],
     },
     Cmd {
         name: "overview",
@@ -271,14 +253,14 @@ The report also identifies unresolved calls and published functions that no hand
 This graph describes declared pipeline dependencies; it is not a runtime call trace."##,
 
         examples: &["distime graph", "distime graph --json"],
-        related: &["overview", "lint", "spec"],
+        related: &["overview", "lint", "disasm"],
     },
     Cmd {
         name: "lint",
         args: "",
         group: "verify",
         summary: "validate the application, all problems at once",
-        detail: r##"Validates the project before it reaches the live runtime. Distime parses application declarations, checks route and project-wide constraints, applies migrations to a throwaway in-memory database, and verifies that every pipeline step points to a function with the expected signature.
+        detail: r##"Validates the application before it reaches the live runtime. Distime parses JSON command and view declarations, resolves each executable route to its API source, checks project-wide collisions, and validates the migration and API source set without starting the bot.
 
 Lint does not connect to Discord or modify the configured on-disk database. It reports multiple problems together so you can fix a batch of issues in one pass.
 
@@ -339,12 +321,12 @@ Pass a test case file as the fixture to reproduce the route with controlled inpu
         summary: "language server over stdio",
         detail: r##"Starts Distime's Language Server Protocol implementation over standard input and output. Configure your editor to launch `distime lsp` with the project root as its working directory.
 
-For SurrealQL migrations, the language server provides function-aware `$ctx` completion, hover information, and diagnostics based on the route or published-function signature. For JSON declarations, it uses the same manifest specification as the validator for key completion and diagnostics.
+For SurrealQL sources, the language server provides function-aware `$ctx` completion, hover information, and route-context diagnostics. For JSON declarations, it calls the same transformation functions used by project loading to validate edits and offers top-level declaration-field completions.
 
 The LSP process is a stdio server; it is not a bot runtime and does not connect to Discord."##,
 
         examples: &["distime lsp"],
-        related: &["spec", "guide", "lint"],
+        related: &["guide", "explain", "lint"],
     },
 ];
 
@@ -394,7 +376,7 @@ pub fn surface() {
         "Run `distime explain <command>` for purpose, usage, examples, behavior, and related commands.",
     );
     ui::note(
-        "Language reference: `distime spec` · Narrative guide: `distime guide` · Search: `distime search`",
+        "Knowledge library: `distime explain` · Narrative guide: `distime guide` · Search: `distime search`",
     );
     ui::note(&format!("Distime {}", env!("CARGO_PKG_VERSION")));
 }
