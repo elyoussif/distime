@@ -67,13 +67,14 @@ pub struct Hit {
     tag: String,
     line: usize,
     text: String,
+    source: String,
 }
 
 impl Hit {
     fn relevance(&self, needle: &str) -> u16 {
         u16::from(match_score(needle, &self.at)) * 4
             + u16::from(match_score(needle, &self.tag)) * 2
-            + u16::from(match_score(needle, &self.text))
+            + u16::from(match_score(needle, &self.source))
     }
 }
 
@@ -123,6 +124,7 @@ fn hit(
         tag: tag.into(),
         line,
         text: brief(text),
+        source: text.to_string(),
     }
 }
 
@@ -455,6 +457,21 @@ mod tests {
         assert!(!matches_query("balance guild", "the guild has a roster"));
     }
 
+
+    #[test]
+    fn ranking_uses_the_full_source_line_not_the_shortened_snippet() {
+        let source = format!("{} guild balance", "context ".repeat(16));
+        let hit = Hit {
+            domain: Domain::Guide,
+            at: "chapter".to_string(),
+            tag: "L12".to_string(),
+            line: 12,
+            text: "context context context …".to_string(),
+            source,
+        };
+        assert!(hit.relevance("guild balance") > 0);
+    }
+
     #[test]
     fn resource_identity_outweighs_a_body_line_match() {
         let title = Hit {
@@ -463,6 +480,7 @@ mod tests {
             tag: "title".to_string(),
             line: 0,
             text: "API routes".to_string(),
+            source: "API routes".to_string(),
         };
         let body = Hit {
             domain: Domain::Explain,
@@ -470,6 +488,7 @@ mod tests {
             tag: "L8".to_string(),
             line: 8,
             text: "The API returns a response".to_string(),
+            source: "The API returns a response".to_string(),
         };
         assert!(title.relevance("api") > body.relevance("api"));
     }
