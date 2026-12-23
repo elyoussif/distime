@@ -6,12 +6,13 @@ use serde_json::Value;
 
 /// Resume replays dispatches. Discord's `s` is unique per session and
 /// monotonic, so it identifies a *dispatch*, not an entity: two edits to the
-/// same message are two sequences. `ready` means a fresh identify, where the
-/// counter restarts -- clear the window there.
+/// same message are two sequences. A session identity also lets us reset the
+/// window when a fresh Identify begins, even if its READY event was dropped.
 #[derive(Default)]
 pub struct Dedupe {
     seen: HashSet<i64>,
     order: VecDeque<i64>,
+    session_id: Option<String>,
 }
 
 impl Dedupe {
@@ -35,6 +36,16 @@ impl Dedupe {
     fn reset(&mut self) {
         self.seen.clear();
         self.order.clear();
+    }
+
+    fn observe_session(&mut self, session_id: Option<&str>) {
+        let Some(session_id) = session_id else {
+            return;
+        };
+        if self.session_id.as_deref() != Some(session_id) {
+            self.reset();
+            self.session_id = Some(session_id.to_owned());
+        }
     }
 }
 
@@ -61,7 +72,16 @@ pub async fn dispatch_loop(
             }
             event = rx.recv() => match event {
                 Some(event) => {
-                    dispatch_event(&registry, &event.name, &event.payload, &home_guild, &mut dedupe, event.seq).await;
+                    dispatch_event(
+                        &registry,
+                        &event.name,
+                        &event.payload,
+                        &home_guild,
+                        &mut dedupe,
+                        event.seq,
+                        event.session_id.as_deref(),
+                    )
+                    .await;
                 }
                 None => return,
             },
@@ -80,7 +100,10 @@ pub async fn dispatch_event(
     home_guild: &str,
     dedupe: &mut Dedupe,
     seq: Option<i64>,
+    session_id: Option<&str>,
 ) {
+    dedupe.observe_session(session_id);
+
     let guild = if matches!(event_name, "guild_create" | "guild_update" | "guild_delete") {
         payload["id"].as_str()
     } else {
@@ -184,5 +207,34 @@ pub async fn dispatch_event(
         && delivered
     {
         dedupe.remember(seq);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dedupe;
+
+    #[test]
+    fn a_new_session_resets_seen_sequences_even_when_ready_was_dropped() {
+        let mut dedupe = Dedupe::default();
+        dedupe.observe_session(Some("session-a"));
+        dedupe.remember(1);
+        dedupe.remember(2);
+        assert!(dedupe.seen(2));
+
+        // The gateway's READY event is not required to reach dispatch_loop.
+        dedupe.observe_session(Some("session-b"));
+        assert!(!dedupe.seen(1));
+        dedupe.remember(1);
+        assert!(dedupe.seen(1));
+    }
+
+    #[test]
+    fn a_resumed_session_keeps_its_dedupe_window() {
+        let mut dedupe = Dedupe::default();
+        dedupe.observe_session(Some("session-a"));
+        dedupe.remember(7);
+        dedupe.observe_session(Some("session-a"));
+        assert!(dedupe.seen(7));
     }
 }

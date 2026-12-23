@@ -72,6 +72,7 @@ pub struct GatewayEvent {
     pub name: String,
     pub payload: Value,
     pub seq: Option<i64>,
+    pub session_id: Option<String>,
 }
 
 /// The gateway's ONLY knowledge of the outside world. `emit` never awaits:
@@ -141,6 +142,16 @@ impl EventSink {
     }
 
     pub fn emit(&self, name: &str, payload: Value, seq: Option<i64>) {
+        self.emit_for_session(None, name, payload, seq);
+    }
+
+    pub fn emit_for_session(
+        &self,
+        session_id: Option<&str>,
+        name: &str,
+        payload: Value,
+        seq: Option<i64>,
+    ) {
         if matches!(name, "ready" | "resumed") {
             self.set_state(GatewayState::Ready);
         }
@@ -150,6 +161,7 @@ impl EventSink {
                 name: name.to_owned(),
                 payload,
                 seq,
+                session_id: session_id.map(str::to_owned),
             })
             .is_err()
         {
@@ -405,7 +417,8 @@ pub async fn run_session(
                         _ => {}
                     }
                     // Hand it off and move on. No locks, no awaits, no routing.
-                    out.emit(
+                    out.emit_for_session(
+                        session.session_id.as_deref(),
                         &event.to_lowercase(),
                         parsed["d"].clone(),
                         parsed["s"].as_i64(),
@@ -481,8 +494,27 @@ mod state_tests {
     fn ready_dispatch_updates_shared_gateway_state() {
         let (sink, mut receiver) = EventSink::channel(1);
         assert_eq!(sink.state(), GatewayState::Connecting);
-        sink.emit("ready", serde_json::json!({}), None);
+        sink.emit_for_session(Some("session-a"), "ready", serde_json::json!({}), Some(1));
         assert_eq!(sink.state(), GatewayState::Ready);
-        assert_eq!(receiver.try_recv().unwrap().name, "ready");
+        let event = receiver.try_recv().unwrap();
+        assert_eq!(event.name, "ready");
+        assert_eq!(event.session_id.as_deref(), Some("session-a"));
+        assert_eq!(event.seq, Some(1));
+    }
+
+    #[test]
+    fn later_events_keep_the_new_session_identity_if_ready_was_dropped() {
+        let (sink, mut receiver) = EventSink::channel(1);
+        sink.emit_for_session(Some("old-session"), "message_create", serde_json::json!({}), Some(8));
+        sink.emit_for_session(Some("new-session"), "ready", serde_json::json!({}), Some(1));
+        assert_eq!(sink.dropped(), 1);
+
+        let old = receiver.try_recv().unwrap();
+        assert_eq!(old.session_id.as_deref(), Some("old-session"));
+
+        sink.emit_for_session(Some("new-session"), "guild_create", serde_json::json!({}), Some(2));
+        let first_new_session_event = receiver.try_recv().unwrap();
+        assert_eq!(first_new_session_event.session_id.as_deref(), Some("new-session"));
+        assert_eq!(first_new_session_event.seq, Some(2));
     }
 }
