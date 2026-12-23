@@ -47,13 +47,13 @@ pub async fn run() -> diagnostics::Result<()> {
     tokio::task::spawn(shutdown::listen(shutdown.clone()));
 
     let (sink, gateway_rx) = gateway::EventSink::channel(256);
-    tokio::task::spawn(runtime::dispatch::dispatch_loop(
+    let mut dispatcher = runtime::dispatch::spawn_dispatcher(
         gateway_rx,
         registry.clone(),
         services.database.clone(),
         config.guild_id.clone(),
         shutdown.receiver(),
-    ));
+    );
     let scheduler_status = std::sync::Arc::new(tokio::sync::RwLock::new(
         scheduler::SchedulerSnapshot::default(),
     ));
@@ -130,6 +130,7 @@ pub async fn run() -> diagnostics::Result<()> {
         match end {
             gateway::SessionEnd::Fatal(reason) => {
                 sink.set_state(gateway::GatewayState::Failed);
+                shutdown.trigger();
                 break Err(Error::internal(format!(
                     "{reason}\nnot reconnecting: fix this and restart"
                 )));
@@ -154,6 +155,18 @@ pub async fn run() -> diagnostics::Result<()> {
             }
         }
     };
+
+    // Stop the dispatcher before workers drain. Its receiver is shared
+    // across replacements, and shutdown closes it after the stop flag.
+    match tokio::time::timeout(std::time::Duration::from_secs(5), &mut dispatcher).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::error!(%error, "gateway dispatcher supervisor failed"),
+        Err(_) => {
+            tracing::warn!("gateway dispatcher did not stop within its budget");
+            dispatcher.abort();
+            let _ = dispatcher.await;
+        }
+    }
 
     // Workers already stopped accepting; give them their bounded drain.
     tracing::info!("draining workers");

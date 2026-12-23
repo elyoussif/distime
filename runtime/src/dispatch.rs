@@ -1,8 +1,13 @@
-use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 
+use futures_util::FutureExt;
 use kernel::registry::{SystemHandle, SystemState, SystemsRegistry, Work, enqueue};
 use serde_json::Value;
+use tokio::sync::{mpsc, Mutex};
 
 /// Resume replays dispatches. Discord's `s` is unique per session and
 /// monotonic, so it identifies a *dispatch*, not an entity: two edits to the
@@ -53,7 +58,24 @@ impl Dedupe {
 /// order survives all the way to each system's queue. If this stalls on a
 /// reload write lock, the gateway keeps heartbeating and the inbox buffers.
 pub async fn dispatch_loop(
-    mut rx: tokio::sync::mpsc::Receiver<discord::gateway::GatewayEvent>,
+    rx: mpsc::Receiver<discord::gateway::GatewayEvent>,
+    registry: SystemsRegistry,
+    database: database::Connection,
+    home_guild: String,
+    stop: tokio::sync::watch::Receiver<bool>,
+) {
+    dispatch_loop_shared(
+        Arc::new(Mutex::new(rx)),
+        registry,
+        database,
+        home_guild,
+        stop,
+    )
+    .await;
+}
+
+async fn dispatch_loop_shared(
+    rx: Arc<Mutex<mpsc::Receiver<discord::gateway::GatewayEvent>>>,
     registry: SystemsRegistry,
     database: database::Connection,
     home_guild: String,
@@ -64,14 +86,15 @@ pub async fn dispatch_loop(
     loop {
         tokio::select! {
             _ = kernel::shutdown::wait(stop.clone()) => {
-                let left = rx.len();
+                let mut receiver = rx.lock().await;
+                let left = receiver.len();
                 if left > 0 {
                     tracing::warn!(left, "shutdown: gateway events never dispatched");
                 }
-                rx.close();
+                receiver.close();
                 return;
             }
-            event = rx.recv() => match event {
+            event = receive_gateway_event(&rx) => match event {
                 Some(event) => {
                     let discord::gateway::GatewayEvent {
                         name,
@@ -80,7 +103,7 @@ pub async fn dispatch_loop(
                         session_id,
                         ack,
                     } = event;
-                    let delivered = dispatch_event_with_session(
+                    let result = std::panic::AssertUnwindSafe(dispatch_event_with_session(
                         &registry,
                         Some(&database),
                         &name,
@@ -89,8 +112,20 @@ pub async fn dispatch_loop(
                         &mut dedupe,
                         seq,
                         session_id.as_deref(),
-                    )
+                    ))
+                    .catch_unwind()
                     .await;
+                    let delivered = match result {
+                        Ok(delivered) => delivered,
+                        Err(_) => {
+                            tracing::error!(
+                                event = %name,
+                                sequence = ?seq,
+                                "dispatcher panicked while routing a gateway event; requesting replay"
+                            );
+                            false
+                        }
+                    };
                     if let Some(ack) = ack {
                         let _ = ack.send(delivered);
                     }
@@ -98,6 +133,85 @@ pub async fn dispatch_loop(
                 None => return,
             },
         }
+    }
+}
+
+async fn receive_gateway_event(
+    receiver: &Arc<Mutex<mpsc::Receiver<discord::gateway::GatewayEvent>>>,
+) -> Option<discord::gateway::GatewayEvent> {
+    receiver.lock().await.recv().await
+}
+
+const DISPATCH_RESTART_BASE: Duration = Duration::from_millis(100);
+const DISPATCH_RESTART_MAX: Duration = Duration::from_secs(5);
+
+fn dispatch_restart_delay(failures: u32) -> Duration {
+    let exponent = failures.saturating_sub(1).min(6);
+    (DISPATCH_RESTART_BASE * 2u32.pow(exponent)).min(DISPATCH_RESTART_MAX)
+}
+
+/// Keep the gateway event consumer alive if its task exits unexpectedly.
+/// The receiver stays outside the child task so buffered events survive a
+/// replacement. An event dequeued before a crash is replayed because its
+/// acknowledgement sender is dropped and Discord's sequence is not advanced.
+pub fn spawn_dispatcher(
+    rx: mpsc::Receiver<discord::gateway::GatewayEvent>,
+    registry: SystemsRegistry,
+    database: database::Connection,
+    home_guild: String,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let rx = Arc::new(Mutex::new(rx));
+    tokio::spawn(async move {
+        let mut failures = 0u32;
+        loop {
+            if *stop.borrow() {
+                return;
+            }
+            let task = tokio::spawn(dispatch_loop_shared(
+                rx.clone(),
+                registry.clone(),
+                database.clone(),
+                home_guild.clone(),
+                stop.clone(),
+            ));
+            let result = task.await;
+
+            if *stop.borrow() || rx.lock().await.is_closed() {
+                return;
+            }
+
+            failures = failures.saturating_add(1);
+            match result {
+                Ok(()) => tracing::error!(
+                    restarts = failures,
+                    "gateway dispatcher exited unexpectedly; replacing it"
+                ),
+                Err(error) => tracing::error!(
+                    restarts = failures,
+                    %error,
+                    "gateway dispatcher task failed; replacing it"
+                ),
+            }
+            let delay = dispatch_restart_delay(failures);
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = kernel::shutdown::wait(stop.clone()) => return,
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod dispatcher_supervisor_tests {
+    use super::{DISPATCH_RESTART_BASE, DISPATCH_RESTART_MAX, dispatch_restart_delay};
+
+    #[test]
+    fn dispatcher_restart_backoff_is_bounded() {
+        assert_eq!(dispatch_restart_delay(1), DISPATCH_RESTART_BASE);
+        assert_eq!(dispatch_restart_delay(2), DISPATCH_RESTART_BASE * 2);
+        assert_eq!(dispatch_restart_delay(7), DISPATCH_RESTART_MAX);
+        assert_eq!(dispatch_restart_delay(30), DISPATCH_RESTART_MAX);
     }
 }
 
