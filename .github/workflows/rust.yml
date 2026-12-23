@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rust-ci-${{ github.ref }}
@@ -56,16 +56,7 @@ jobs:
             exit 0
           fi
 
-          rustfmt --edition 2024 --config skip_children=true "${files[@]}"
-
-      - name: Upload rustfmt output for the working branch
-        uses: actions/upload-artifact@v4
-        with:
-          name: distime-rustfmt
-          path: |
-            **/*.rs
-          if-no-files-found: error
-          retention-days: 1
+          rustfmt --check --edition 2024 --config skip_children=true "${files[@]}"
 
   checks:
     name: Workspace checks
@@ -83,38 +74,12 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Download rustfmt output
-        uses: actions/download-artifact@v4
-        with:
-          name: distime-rustfmt
-          path: .
-
       - name: Resolve Cargo.lock and preserve the generated lockfile
-        run: cargo metadata --format-version 1 > /dev/null
-
-      - name: Upload resolved Cargo.lock
-        uses: actions/upload-artifact@v4
-        with:
-          name: distime-cargo-lock
-          path: Cargo.lock
-          if-no-files-found: error
-          retention-days: 1
+        run: cargo metadata --format-version 1 --locked > /dev/null
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked
 
       - name: Test workspace
         run: cargo test --workspace --all-targets --locked
-
-      - name: Commit formatted sources and resolved lockfile
-        if: success()
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock -- '*.rs'
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(cli): format Ratatui pages and lock dependencies"
-            git push origin HEAD:refs/heads/rearchitecture/management-ipc
-          fi
 
