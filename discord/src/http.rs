@@ -100,6 +100,32 @@ struct Bucket {
     reset_at: Option<Instant>,
 }
 
+const UNKNOWN_BUCKET_RESET: Duration = Duration::from_secs(1);
+
+/// Consume one local slot. Once a known reset expires, allow one probe so
+/// Discord can publish the new bucket count; subsequent callers wait for that
+/// response rather than all treating the expired deadline as unlimited quota.
+fn consume_bucket(bucket: &mut Bucket, now: Instant) -> Option<Instant> {
+    if bucket.remaining > 0 {
+        bucket.remaining -= 1;
+        return None;
+    }
+
+    match bucket.reset_at {
+        Some(deadline) if deadline > now => Some(deadline),
+        Some(_) => {
+            bucket.remaining = 0;
+            bucket.reset_at = None;
+            None
+        }
+        None => {
+            let deadline = now + UNKNOWN_BUCKET_RESET;
+            bucket.reset_at = Some(deadline);
+            Some(deadline)
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RateLimiter {
     buckets: RwLock<HashMap<String, Bucket>>,
@@ -143,12 +169,7 @@ impl RateLimiter {
                     remaining: u32::MAX,
                     reset_at: None,
                 });
-                if bucket.remaining == 0 {
-                    bucket.reset_at.filter(|t| *t > Instant::now())
-                } else {
-                    bucket.remaining -= 1;
-                    None
-                }
+                consume_bucket(bucket, Instant::now())
             };
             match wait {
                 Some(t) => tokio::time::sleep(t - Instant::now()).await,
@@ -405,7 +426,43 @@ impl DiscordClient {
 
 #[cfg(test)]
 mod bucket_key_tests {
-    use super::{Method, bucket_key, retries_server_error, valid_delay_seconds};
+    use super::{
+        Bucket, UNKNOWN_BUCKET_RESET, Method, bucket_key, consume_bucket,
+        retries_server_error, valid_delay_seconds,
+    };
+    use tokio::time::{Duration, Instant};
+
+    #[test]
+    fn expired_bucket_reset_allows_one_probe_then_waits_for_a_fresh_header() {
+        let now = Instant::now();
+        let mut bucket = Bucket {
+            remaining: 0,
+            reset_at: Some(now - Duration::from_secs(1)),
+        };
+
+        assert_eq!(consume_bucket(&mut bucket, now), None);
+        assert_eq!(bucket.remaining, 0);
+        assert_eq!(bucket.reset_at, None);
+
+        let next = consume_bucket(&mut bucket, now);
+        assert_eq!(next, Some(now + UNKNOWN_BUCKET_RESET));
+        assert_eq!(bucket.remaining, 0);
+        assert_eq!(bucket.reset_at, next);
+    }
+
+    #[test]
+    fn exhausted_bucket_waits_for_its_known_reset_deadline() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(3);
+        let mut bucket = Bucket {
+            remaining: 0,
+            reset_at: Some(deadline),
+        };
+
+        assert_eq!(consume_bucket(&mut bucket, now), Some(deadline));
+        assert_eq!(bucket.remaining, 0);
+        assert_eq!(bucket.reset_at, Some(deadline));
+    }
 
     #[test]
     fn server_error_retries_are_limited_to_idempotent_methods() {

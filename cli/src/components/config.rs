@@ -72,15 +72,49 @@ pub fn parse(src: &str) -> Result<ConfigFile> {
     })
 }
 
-pub fn read(root: &Path) -> Result<ConfigFile> {
-    match fs::read_to_string(root.join(FILE)) {
-        Ok(src) => parse(&src),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ConfigFile::default()),
-        Err(e) => Err(Error::project(
-            format!("failed to read {FILE}: {e}"),
-            "check the file is readable",
-        )),
+fn config_file_for_read(root: &Path) -> std::io::Result<Option<PathBuf>> {
+    let directory = root.join(DIR);
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{DIR}/ must be a real directory, not a symbolic link or file"),
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     }
+
+    let path = directory.join("config.json");
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(Some(path)),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{FILE} must be a regular file, not a symbolic link or special file"),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn read(root: &Path) -> Result<ConfigFile> {
+    let Some(path) = config_file_for_read(root).map_err(|error| {
+        Error::project(
+            format!("refusing to read {FILE}: {error}"),
+            "replace symbolic links with a regular .distime directory and config.json file",
+        )
+    })? else {
+        return Ok(ConfigFile::default());
+    };
+
+    let src = fs::read_to_string(path).map_err(|error| {
+        Error::project(
+            format!("failed to read {FILE}: {error}"),
+            "check the file is readable",
+        )
+    })?;
+    parse(&src)
 }
 
 fn ensure_config_directory(root: &Path) -> std::io::Result<PathBuf> {
@@ -348,6 +382,53 @@ mod write_tests {
         assert_eq!(file_mode, 0o600);
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_read_rejects_a_symlinked_state_directory() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root();
+        let target = temp_root();
+        fs::write(target.join("config.json"), r#"{"token":"external-secret"}"#)
+            .expect("external config should be written");
+        symlink(&target, root.join(super::DIR))
+            .expect("state directory symlink should be created");
+
+        assert!(
+            super::read(&root).is_err(),
+            "config must not be read through a .distime symlink"
+        );
+
+        fs::remove_file(root.join(super::DIR)).expect("symlink should be removed");
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+        fs::remove_dir_all(target).expect("temporary target should be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_read_rejects_a_symlinked_secret_file() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root();
+        let target = temp_root();
+        fs::create_dir(root.join(super::DIR)).expect("state directory should be created");
+        fs::write(target.join("secret.json"), r#"{"token":"external-secret"}"#)
+            .expect("external secret should be written");
+        symlink(
+            target.join("secret.json"),
+            root.join(super::FILE),
+        )
+        .expect("config file symlink should be created");
+
+        assert!(
+            super::read(&root).is_err(),
+            "config must not be read through a config.json symlink"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+        fs::remove_dir_all(target).expect("temporary target should be removed");
     }
 
     #[cfg(unix)]

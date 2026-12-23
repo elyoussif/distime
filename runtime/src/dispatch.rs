@@ -72,7 +72,7 @@ pub async fn dispatch_loop(
             }
             event = rx.recv() => match event {
                 Some(event) => {
-                    dispatch_event(
+                    dispatch_event_with_session(
                         &registry,
                         &event.name,
                         &event.payload,
@@ -93,7 +93,20 @@ pub async fn dispatch_loop(
 /// with a warning instead of spawning unbounded tasks. Routing is read from
 /// the registry's LIVE route snapshots, so hot-reloads take effect without a
 /// restart.
+/// Dispatch one event without an explicit gateway session identity.
+/// Kept as a stable helper for tests and external callers.
 pub async fn dispatch_event(
+    registry: &SystemsRegistry,
+    event_name: &str,
+    payload: &Value,
+    home_guild: &str,
+    dedupe: &mut Dedupe,
+    seq: Option<i64>,
+) {
+    dispatch_event_with_session(registry, event_name, payload, home_guild, dedupe, seq, None).await;
+}
+
+async fn dispatch_event_with_session(
     registry: &SystemsRegistry,
     event_name: &str,
     payload: &Value,
