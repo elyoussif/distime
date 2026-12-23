@@ -1,21 +1,12 @@
 # Chapter 6 — The Town Watch
 
-## The story
+A bell rings after midnight. The Town Watch finds a trail of suspicious messages and a member who has been removed from the guild's records. The captain wants important events recorded, but he does not want the bot reacting to every message written by another bot.
 
-A bell rings after midnight. The watch finds a trail of suspicious messages and a member who has been removed from the guild's records. The treasurer wants a record of important decisions, while the watch captain wants dangerous operations blocked before they begin.
-
-## Objective
-
-Declare a Gateway event API, understand event metadata and intents, and use middleware for access control and transactional business auditing.
-
-## Workshop
-
-Events are discovered from API definitions under api/events/. A message-create handler uses the conventional path /events/message_create.
+Mira knows the application can listen to Discord Gateway events. She asks `distime explain api` how event routes are discovered, then creates `api/events/message_create.surql`:
 
 ~~~surql
 DEFINE API OVERWRITE "/events/message_create"
     FOR post
-    MIDDLEWARE fn::distime::audit()
     PERMISSIONS NONE
     THEN {
         fn::distime::none()
@@ -23,22 +14,12 @@ DEFINE API OVERWRITE "/events/message_create"
     COMMENT '{"ignore_bots": true}';
 ~~~
 
-The JSON COMMENT metadata tells the resolver to ignore bot-authored messages. Event API requests contain ctx and event data. The common ctx includes route, user_id when a payload supplies an actor, roles, and permissions.
+Unlike a slash command, this event does not need a JSON command declaration. The API path and its location under `api/events/` tell Distime which Gateway event it handles. The JSON COMMENT is route metadata; here it tells the runtime to ignore bot-authored messages.
 
-Distime derives Gateway intents from the event routes. Some intents are privileged and must also be enabled in the Discord Developer Portal. Message content additionally depends on the project's message_content setting.
+The captain asks whether the bot can read message text. Mira explains that Discord Gateway intents control which events and fields are available, and some intents are privileged. Distime derives the required intent set from the declared event routes, while the project's configuration and the Discord Developer Portal determine whether the bot is allowed to receive the privileged data. She runs `distime doctor` after connecting the bot and follows its guidance for any missing intent or setting.
 
-The standard library provides permissions_any, permissions_all, roles_any, roles_all, owner_only, cooldown, and once middleware. Use permissions_any when one requested permission bit is enough and permissions_all when every bit is required. Missing actor or owner context must never be treated as authorization.
+The handler currently returns `fn::distime::none()`: the event is received, but no Discord response is sent. That is deliberate. The captain wants the route installed and understood before it is allowed to take action. For the next step, Mira studies `distime explain std guards` and learns to place permission and role checks on executable API routes rather than trusting a user-supplied field.
 
-The audit middleware writes a business audit row inside the API transaction. If the handler transaction rolls back, that audit row rolls back too. It is not a separate, rollback-surviving invocation log.
+After `distime lint` succeeds and the required intent is enabled, the Town Watch can receive message-create events while ignoring bots. The captain finally puts away his notebook.
 
-## Working result
-
-Run distime lint. The resolver recognizes the event API and its metadata, and the runtime derives the Gateway intent bitset from the event declaration. With the appropriate intent enabled in the Developer Portal, message-create events reach the handler.
-
-## Challenge
-
-Add a moderator-only API route using permissions_all. Decide which permission bits are necessary, and record successful business decisions through the transactional audit middleware.
-
-## Next chapter
-
-The watch can react when something happens, but the quartermaster still sends the daily inventory report by hand. The guild needs work that happens while everyone is asleep.
+Then the quartermaster arrives, carrying a stack of reports. “The watch can react when something happens,” he says, “but who is going to prepare the morning inventory while we're asleep?”
