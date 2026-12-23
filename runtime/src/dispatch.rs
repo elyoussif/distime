@@ -7,7 +7,7 @@ use std::{
 use futures_util::FutureExt;
 use kernel::registry::{SystemHandle, SystemState, SystemsRegistry, Work, enqueue};
 use serde_json::Value;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 
 /// Resume replays dispatches. Discord's `s` is unique per session and
 /// monotonic, so it identifies a *dispatch*, not an entity: two edits to the
@@ -229,7 +229,10 @@ pub async fn dispatch_event(
     dedupe: &mut Dedupe,
     seq: Option<i64>,
 ) {
-    let _ = dispatch_event_with_session(registry, None, event_name, payload, home_guild, dedupe, seq, None).await;
+    let _ = dispatch_event_with_session(
+        registry, None, event_name, payload, home_guild, dedupe, seq, None,
+    )
+    .await;
 }
 
 async fn dispatch_event_with_session(
@@ -347,18 +350,31 @@ async fn dispatch_event_with_session(
 
     let targets: Vec<_> = handles
         .iter()
-        .filter(|(_, _, state)| state.api_routes.events.iter().any(|route| route.name == event_name))
+        .filter(|(_, _, state)| {
+            state
+                .api_routes
+                .events
+                .iter()
+                .any(|route| route.name == event_name)
+        })
         .map(|(system, handle, _)| (system.clone(), handle.clone()))
         .collect();
 
     if let Some(database) = database {
         let (Some(session_id), Some(sequence)) = (session_id, seq) else {
-            tracing::error!(event = event_name, "cannot persist a gateway event without its session ID and sequence");
+            tracing::error!(
+                event = event_name,
+                "cannot persist a gateway event without its session ID and sequence"
+            );
             return false;
         };
         let mut persisted = Vec::new();
         for (system, handle) in &targets {
-            match crate::events::persist_delivery(database, session_id, sequence, system, event_name, payload).await {
+            match crate::events::persist_delivery(
+                database, session_id, sequence, system, event_name, payload,
+            )
+            .await
+            {
                 Ok(id) => persisted.push((handle.clone(), id)),
                 Err(error) => {
                     tracing::error!(%system, event = event_name, %error, "could not persist observer event");
@@ -369,7 +385,9 @@ async fn dispatch_event_with_session(
         }
         if delivered {
             for (handle, id) in persisted {
-                if let Err(error) = crate::events::queue_delivery(database, &handle, &id, event_name, payload).await {
+                if let Err(error) =
+                    crate::events::queue_delivery(database, &handle, &id, event_name, payload).await
+                {
                     tracing::warn!(event = event_name, %id, %error, "durable observer event remains available to the reconciler");
                 }
             }
@@ -385,7 +403,11 @@ async fn dispatch_event_with_session(
             {
                 Ok(permit) => permits.push((system, permit)),
                 Err(_) => {
-                    tracing::error!(system, event = event_name, "event worker queue closed before delivery");
+                    tracing::error!(
+                        system,
+                        event = event_name,
+                        "event worker queue closed before delivery"
+                    );
                     delivered = false;
                     break;
                 }
@@ -429,11 +451,7 @@ mod tests {
         }
     }
 
-    async fn dispatch_with_full_lane(
-        routes: RouteTable,
-        lane: Lane,
-        payload: Value,
-    ) -> bool {
+    async fn dispatch_with_full_lane(routes: RouteTable, lane: Lane, payload: Value) -> bool {
         let state = Arc::new(SystemState {
             api_routes: routes,
             ..SystemState::default()
@@ -451,10 +469,8 @@ mod tests {
         // Keep the receiving side alive so admission fails because the bounded
         // queue is full, not because its worker has been closed.
         let _receivers = receivers;
-        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::from([(
-            "app".to_owned(),
-            handle,
-        )])));
+        let registry: SystemsRegistry =
+            Arc::new(RwLock::new(HashMap::from([("app".to_owned(), handle)])));
         let mut dedupe = Dedupe::default();
 
         dispatch_event_with_session(
