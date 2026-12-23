@@ -35,7 +35,7 @@ Use `--json` for a machine-readable snapshot. Use `--watch` to refresh every two
             "distime status --watch",
             "distime status --watch --json",
         ],
-        related: &["run", "doctor", "jobs list", "db status"],
+        related: &["run", "doctor", "jobs list", "database status"],
     },
     Cmd {
         name: "jobs",
@@ -46,7 +46,7 @@ Use `--json` for a machine-readable snapshot. Use `--watch` to refresh every two
 
 The command requires a live management snapshot. It does not open the database, execute jobs, expose one-shot parameters, or show completed-job history. A stale snapshot is labelled as such because the list may reflect the last published scheduler state rather than the current one."##,
         examples: &["distime jobs list", "distime jobs list --json"],
-        related: &["run", "status", "db status"],
+        related: &["run", "status", "database status"],
     },
     Cmd {
         name: "tail",
@@ -64,25 +64,25 @@ The runtime keeps a bounded in-memory history (at most 500 entries and 128 KiB) 
         related: &["run", "status", "jobs list"],
     },
     Cmd {
-        name: "db",
+        name: "database",
         args: "[migrate|status|migrations|schema|backup|restore]",
         group: "operate",
         summary: "inspect, migrate, back up, and restore the application database",
-        detail: r##"Inspects the configured SurrealKV store for the one application database. `distime db status` summarizes its tables and migration health; `distime db migrations` compares root migration files with the database ledger; `distime db schema` shows tables, fields, and indexes.
+        detail: r##"Inspects the configured SurrealKV store for the one application database. `distime database status` summarizes its tables and migration health; `distime database migrations` compares root migration files with the database ledger; `distime database schema` shows tables, fields, and indexes.
 
-`distime db migrate` prints a plan by default. It compares the application's migration files with its ledger, flags edited versioned migrations, and does not modify the database. To apply the plan without starting the Discord Gateway, stop the bot and explicitly run `distime db migrate --apply --yes`. Applied versioned files are immutable; repeatable files beginning with `R__` are re-applied when their contents change. Make a backup before applying changes to data you care about.
+`distime database migrate` prints a plan by default. It compares the application's migration files with its ledger, flags edited versioned migrations, and does not modify the database. To apply the plan without starting the Discord Gateway, stop the bot and explicitly run `distime database migrate --apply --yes`. Applied versioned files are immutable; repeatable files beginning with `R__` are re-applied when their contents change. Make a backup before applying changes to data you care about.
 
-`distime db backup <directory>` exports the application database into a portable SurrealQL backup with a manifest. `distime db restore <backup> --into <new-directory>` restores into a destination that does not already exist and refuses to overwrite the currently configured store. Inspect the result before switching the project with `distime set database <path>`.
+`distime database backup <directory>` exports the application database into a portable SurrealQL backup with a manifest. `distime database restore <backup> --into <new-directory>` restores into a destination that does not already exist and refuses to overwrite the currently configured store. Inspect the result before switching the project with `distime set database <path>`.
 
-Stop the bot before `db status`, `migrations`, `schema`, `migrate`, or `backup`, which open the configured embedded store; these commands hold an exclusive project lock and refuse to proceed while `distime run` owns it. The lock is advisory at the operating-system level, so external programs that ignore `.distime/runtime.lock` can still access the store; stop the bot first. `restore` only creates a separate destination, so it does not read or replace the active store; do not switch to that destination until the bot is stopped. Backups use SurrealDB's portable export format, not raw engine-file copies."##,
+Stop the bot before `database status`, `migrations`, `schema`, `migrate`, or `backup`, which open the configured embedded store; these commands hold an exclusive project lock and refuse to proceed while `distime run` owns it. The lock is advisory at the operating-system level, so external programs that ignore `.distime/runtime.lock` can still access the store; stop the bot first. `restore` only creates a separate destination, so it does not read or replace the active store; do not switch to that destination until the bot is stopped. Backups use SurrealDB's portable export format, not raw engine-file copies."##,
         examples: &[
-            "distime db",
-            "distime db status",
-            "distime db migrations",
-            "distime db migrate",
-            "distime db schema",
-            "distime db backup backups/before-migration",
-            "distime db restore backups/before-migration --into data-restored",
+            "distime database",
+            "distime database status",
+            "distime database migrations",
+            "distime database migrate",
+            "distime database schema",
+            "distime database backup backups/before-migration",
+            "distime database restore backups/before-migration --into data-restored",
         ],
         related: &["status", "run", "doctor", "set"],
     },
@@ -294,23 +294,6 @@ A successful, unfiltered suite writes a project fingerprint receipt. `distime ru
 
         examples: &["distime test", "distime test commands/hello"],
         related: &["trace", "lint", "run"],
-    },
-    Cmd {
-        name: "trace",
-        args: "<target> [fixture]",
-        group: "verify",
-        summary: "dry-run a pipeline step by step",
-        detail: r##"Executes a route's function pipeline in a dry-run harness and records how each step changes the data thread and response candidate.
-
-Trace runs the pipeline engine, not the full interaction router: it does not apply router-level cooldown gates, perform Discord acknowledgement/defer, or send messages to Discord. Component and modal routes that require stored render state should be inspected through their tests or simulator cases.
-
-Pass a test case file as the fixture to reproduce the route with controlled input. Add `--json` when another tool needs the trace events."##,
-
-        examples: &[
-            "distime trace commands/hello",
-            "distime trace commands/hello tests/commands/hello.json",
-        ],
-        related: &["test", "disasm", "lint"],
     },
     Cmd {
         name: "lsp",
