@@ -1,10 +1,62 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 
 use kernel::registry::{Lane, SystemHandle, SystemsRegistry, Work};
+use tokio::sync::RwLock;
 use crate::{invoke, outbound::dispatch_api_outcome};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EventInboxCounts {
+    pub pending: u64,
+    pub running: u64,
+    pub retrying: u64,
+    pub dead: u64,
+}
+
+/// Cached projection of the durable event inbox. Status commands read this
+/// snapshot instead of querying the embedded database on every refresh.
+#[derive(Clone, Default)]
+pub struct EventInboxStatus {
+    counts: Arc<RwLock<EventInboxCounts>>,
+}
+
+impl EventInboxStatus {
+    pub async fn snapshot(&self) -> EventInboxCounts {
+        *self.counts.read().await
+    }
+
+    pub async fn refresh(&self, db: &database::Connection) -> Result<(), String> {
+        let mut response = db
+            .query(
+                "SELECT state, count() AS total FROM distime_event_deliveries \
+                 WHERE state IN ['pending', 'running', 'retry_wait', 'dead'] \
+                 GROUP BY state",
+            )
+            .await
+            .map_err(|error| format!("could not count observer event deliveries: {error}"))?
+            .check()
+            .map_err(|error| format!("could not count observer event deliveries: {error}"))?;
+        let rows: Vec<Value> = response
+            .take(0)
+            .map_err(|error| format!("could not decode observer event counts: {error}"))?;
+
+        let mut counts = EventInboxCounts::default();
+        for row in rows {
+            let total = row["total"].as_u64().unwrap_or_default();
+            match row["state"].as_str() {
+                Some("pending") => counts.pending = total,
+                Some("running") => counts.running = total,
+                Some("retry_wait") => counts.retrying = total,
+                Some("dead") => counts.dead = total,
+                _ => {}
+            }
+        }
+        *self.counts.write().await = counts;
+        Ok(())
+    }
+}
 
 const MAX_EVENT_ATTEMPTS: u64 = 12;
 const MAX_EVENT_ERROR_CHARS: usize = 2048;

@@ -226,6 +226,7 @@ pub async fn register_pending(
 pub fn spawn_event_reconciler(
     db: database::Connection,
     registry: SystemsRegistry,
+    status: events::EventInboxStatus,
     stop: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -235,10 +236,11 @@ pub fn spawn_event_reconciler(
             tokio::select! {
                 _ = kernel::shutdown::wait(stop.clone()) => return,
                 _ = interval.tick() => {
-                    match events::register_pending(&db, &registry).await {
-                        Ok(queued) if queued > 0 => tracing::debug!(queued, "reconciled durable observer events"),
-                        Ok(_) => {}
-                        Err(error) => tracing::warn!(%error, "could not reconcile durable observer events"),
+                    if let Err(error) = events::register_pending(&db, &registry).await {
+                        tracing::warn!(%error, "could not reconcile durable observer events");
+                    }
+                    if let Err(error) = status.refresh(&db).await {
+                        tracing::warn!(%error, "could not refresh observer inbox status");
                     }
                 }
             }
