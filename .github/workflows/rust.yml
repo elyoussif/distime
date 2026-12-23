@@ -74,7 +74,7 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Resolve Cargo.lock and preserve the generated lockfile
+      - name: Validate Cargo.lock
         run: cargo metadata --format-version 1 --locked > /dev/null
 
       - name: Run Clippy
