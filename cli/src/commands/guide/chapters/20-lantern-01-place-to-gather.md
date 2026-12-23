@@ -1,40 +1,28 @@
 # Chapter 1 — A Place to Gather
 
-## The story
+The rain has finally stopped over the old road. At the edge of town, a weathered sign swings above a dark doorway: **The Lantern Guild**. Adventurers are already arriving, but there is no clerk, no ledger, and no one to answer the bell.
 
-The rain has finally stopped over the old road. At the edge of town, a weathered sign swings above a dark doorway: **The Lantern Guild**. Adventurers have started arriving, but there is no clerk, no ledger, and no one to answer the bell.
+Mira, the guild's new apprentice, finds the steward trying to keep track of everyone with a handful of damp scraps of paper. “We don't need a grand system tonight,” he says. “We need a door that opens, and a voice that answers when someone knocks.”
 
-The guild does not need a grand system yet. It needs a place where its members can gather—and a reliable way for its keeper to open the doors.
-
-## Objective
-
-Create one Distime application, connect one Discord bot to the guild, and validate the starter project.
-
-## Workshop
-
-Create the project:
+Start by giving the guild a home. In your terminal, create the application and step into it:
 
 ~~~sh
 distime new lantern-guild
 cd lantern-guild
 ~~~
 
-A Distime application has one project root and one database. Its files live together:
+Distime gives the guild one application root, one database, and the folders it needs: `commands/` for Discord command declarations, `api/` for executable handlers, `migrations/` for database changes, and `views/` and `assets/` for presentation. Open the generated `commands/hello.json`, `api/commands/hello.surql`, and `migrations/R__functions.surql`. The starter command is already connected to a handler and a reusable greeting function.
 
-~~~text
-lantern-guild/
-  commands/
-  views/
-  api/
-  migrations/
-  assets/
-  tests/
-  .distime/
+Mira asks how those pieces fit together. Rather than guessing, ask the reference library:
+
+~~~sh
+distime explain api
+distime explain migration
 ~~~
 
-The starter includes a /hello command, its executable API route, and a repeatable migration defining the greeting function. There are no per-feature databases to create or connect.
+The command declaration describes what Discord displays; the API definition describes what happens when a request arrives; the migration installs reusable database behavior. Those are separate jobs, even though they work together.
 
-Create a Discord application in the Developer Portal, add its bot to the server with the bot and applications.commands scopes, then connect the project:
+Now connect the project to the guild's Discord application. Create the application and bot in the Discord Developer Portal, invite the bot to the intended server with the bot and `applications.commands` scopes, then run:
 
 ~~~sh
 distime login
@@ -42,16 +30,8 @@ distime lint
 distime doctor
 ~~~
 
-The bot token is stored in the project-local .distime/ directory. Keep it out of version control and never paste it into a guide, issue, or chat.
+Keep the token inside the project-local `.distime/` directory. Never commit it or paste it into a guide, issue, or chat.
 
-## Working result
+The steward rings the bell. Start the runtime with `distime run` and ask Discord to invoke `/hello`. A reply appears. The guild finally has a door that opens.
 
-The project contains one /hello command. Its JSON declaration describes the Discord command, its API handles the request, and its SurrealQL function supplies reusable behavior. Lint validates the application against an isolated in-memory database.
-
-## Challenge
-
-Change the greeting in migrations/R__functions.surql. Run distime lint again and confirm that the command still resolves to /commands/hello.
-
-## Next chapter
-
-The guild can welcome adventurers, but it cannot remember them without a ledger. The steward discovers why a database needs structure—and why changes to that structure need a history.
+Mira pins the first successful response above the desk. “Good,” she says, “but a guild that cannot remember its members is only a meeting place.” 
