@@ -128,22 +128,18 @@ pub fn function_at(text: &str, offset: usize) -> Option<FnScope> {
 /// A public function has no route request context; its parameters define its inputs.
 pub fn param_completions(chain: &str, f: &FnScope) -> Vec<CompletionItem> {
     let prefix = chain.strip_prefix('$').unwrap_or("");
-    let mut out: Vec<CompletionItem> = f
-        .args
+    f.args
         .iter()
-        .filter(|(n, _)| n.starts_with(prefix))
-        .map(|(n, t)| {
+        .filter(|(name, _)| name.starts_with(prefix))
+        .map(|(name, kind)| {
             item(
-                &format!("${n}"),
+                &format!("{}{}", "$", name),
                 CompletionItemKind::VARIABLE,
-                format!("{t} · parameter of fn::{}", f.name),
+                format!("{kind} · parameter of fn::{}", f.name),
             )
         })
-        .collect();
-    out.extend(keywords());
-    out
+        .collect()
 }
-
 /// A public function has no route request context — its parameters define its inputs.
 pub fn hover_param(chain: &str, f: &FnScope) -> Option<String> {
     let name = chain.strip_prefix('$')?;
