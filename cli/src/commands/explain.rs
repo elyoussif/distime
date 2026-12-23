@@ -231,12 +231,10 @@ The human-readable report is designed to be useful when debugging or asking for 
         name: "disasm",
         args: "[kind/name]",
         group: "understand",
-        summary: "what actually got compiled",
-        detail: r##"Shows the transformed representation Distime builds from your declarations. It is the closest view of what the runtime will register and route after Distime-specific fields have been harvested.
+        summary: "inspect the resolved API route table",
+        detail: r##"Shows the API route table resolved from the project's Discord declarations and DEFINE API sources. Inspect command, component, modal, autocomplete, event, and job routes, including the API endpoint each declaration resolves to, command render associations, event bot filtering, and job cadence/parameter metadata.
 
-Inspect command payloads to understand the Discord registration body, or inspect route entries to see how steps, cooldowns, defer behavior, component IDs, and other execution settings were compiled.
-
-Use it when a declaration looks correct but you want to verify what Distime actually understood. Add `--json` for machine-readable output."##,
+Use it when you want to verify which handlers Distime found and where each route is directed. Add `--json` for machine-readable output."##,
 
         examples: &["distime disasm", "distime disasm commands/hello"],
         related: &["overview", "trace", "lint"],
@@ -245,12 +243,12 @@ Use it when a declaration looks correct but you want to verify what Distime actu
         name: "graph",
         args: "",
         group: "understand",
-        summary: "published-function dependency graph",
-        detail: r##"Builds the application dependency graph from published-function calls. Each edge shows which local handler invokes a published function.
+        summary: "map executable routes to their API endpoints",
+        detail: r##"Builds a static map of the application's executable API routes. Each route is connected to the SurrealDB API endpoint that handles it, covering commands, components, modals, autocomplete, events, and jobs.
 
-The report also identifies unresolved calls and published functions that no handler currently references. Use it to understand function coupling and find misspelled published-function targets.
+The report includes unresolved-route and project validation errors alongside the mappings. Use it to check whether every Discord declaration is connected to the intended API source.
 
-This graph describes declared pipeline dependencies; it is not a runtime call trace."##,
+This is a route map, not a published-function call graph or runtime trace."##,
 
         examples: &["distime graph", "distime graph --json"],
         related: &["overview", "lint", "disasm"],
