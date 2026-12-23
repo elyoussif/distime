@@ -53,7 +53,7 @@ pub async fn persist_delivery(
 async fn claim_delivery(db: &database::Connection, id: &str) -> Result<bool, String> {
     let mut response = db
         .query(
-            "UPDATE type::record('distime_event_deliveries', $id)              SET state = 'running', attempts += 1,                  lease_until = time::now() + 60s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait']                      AND (available_at IS NONE OR available_at <= time::now()))                 OR (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now())))              RETURN AFTER",
+            "UPDATE type::record('distime_event_deliveries', $id)              SET state = 'running',                  lease_until = time::now() + 60s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait']                      AND (available_at IS NONE OR available_at <= time::now()))                 OR (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now())))              RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .await
@@ -186,14 +186,17 @@ pub async fn register_pending(
         .map_err(|error| format!("could not read pending observer events: {error}"))?;
     let rows: Vec<Value> = response.take(0)
         .map_err(|error| format!("could not decode pending observer events: {error}"))?;
-    let table = registry.read().await;
+    let handles: std::collections::HashMap<_, _> = {
+        let table = registry.read().await;
+        table.iter().map(|(name, handle)| (name.clone(), handle.clone())).collect()
+    };
     let mut queued = 0usize;
     for row in rows {
         let Some(id) = row["id"].as_str()
             .and_then(|value| value.split_once(':').map(|(_, id)| id.to_owned())) else { continue; };
         let Some(system) = row["system"].as_str() else { continue; };
         let Some(event_name) = row["event"].as_str() else { continue; };
-        let Some(handle) = table.get(system) else {
+        let Some(handle) = handles.get(system) else {
             tracing::warn!(delivery = %id, system, "observer event belongs to an unloaded system; keeping it durable");
             continue;
         };
@@ -233,6 +236,27 @@ pub async fn handle_event(
     payload: &Value,
     delivery_id: Option<&str>,
 ) -> diagnostics::Result<()> {
+    if let Some(id) = delivery_id {
+        let mut response = system
+            .services
+            .database
+            .query(
+                "UPDATE type::record('distime_event_deliveries', $id) \
+                 SET attempts += 1, lease_until = time::now() + 60s \
+                 WHERE state = 'running' RETURN AFTER",
+            )
+            .bind(("id", id.to_owned()))
+            .await
+            .map_err(|error| diagnostics::Error::internal(format!("could not start observer event '{id}': {error}")))?
+            .check()
+            .map_err(|error| diagnostics::Error::internal(format!("could not start observer event '{id}': {error}")))?;
+        let rows: Vec<Value> = response.take(0)
+            .map_err(|error| diagnostics::Error::internal(format!("could not decode observer event '{id}': {error}")))?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+    }
+
     let Some(route) = system
         .state
         .api_routes

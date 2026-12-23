@@ -55,6 +55,7 @@ impl Dedupe {
 pub async fn dispatch_loop(
     mut rx: tokio::sync::mpsc::Receiver<discord::gateway::GatewayEvent>,
     registry: SystemsRegistry,
+    database: database::Connection,
     home_guild: String,
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -81,6 +82,7 @@ pub async fn dispatch_loop(
                     } = event;
                     let delivered = dispatch_event_with_session(
                         &registry,
+                        Some(&database),
                         &name,
                         &payload,
                         &home_guild,
@@ -113,11 +115,12 @@ pub async fn dispatch_event(
     dedupe: &mut Dedupe,
     seq: Option<i64>,
 ) {
-    let _ = dispatch_event_with_session(registry, event_name, payload, home_guild, dedupe, seq, None).await;
+    let _ = dispatch_event_with_session(registry, None, event_name, payload, home_guild, dedupe, seq, None).await;
 }
 
 async fn dispatch_event_with_session(
     registry: &SystemsRegistry,
+    database: Option<&database::Connection>,
     event_name: &str,
     payload: &Value,
     home_guild: &str,
@@ -213,19 +216,45 @@ async fn dispatch_event_with_session(
         }
     }
 
-    // Reserve every matching event-lane slot before publishing to any of
-    // them. If one system is unavailable, dropping the permits prevents a
-    // partial fanout; the gateway will resume from the previous sequence.
-    let mut permits = Vec::new();
-    for (system, handle, state) in &handles {
-        if state.api_routes.events.iter().any(|route| route.name == event_name) {
+    let targets: Vec<_> = handles
+        .iter()
+        .filter(|(_, _, state)| state.api_routes.events.iter().any(|route| route.name == event_name))
+        .map(|(system, handle, _)| (system.clone(), handle.clone()))
+        .collect();
+
+    if let Some(database) = database {
+        let (Some(session_id), Some(sequence)) = (session_id, seq) else {
+            tracing::error!(event = event_name, "cannot persist a gateway event without its session ID and sequence");
+            return false;
+        };
+        let mut persisted = Vec::new();
+        for (system, handle) in &targets {
+            match crate::events::persist_delivery(database, session_id, sequence, system, event_name, payload).await {
+                Ok(id) => persisted.push((handle.clone(), id)),
+                Err(error) => {
+                    tracing::error!(%system, event = event_name, %error, "could not persist observer event");
+                    delivered = false;
+                    break;
+                }
+            }
+        }
+        if delivered {
+            for (handle, id) in persisted {
+                if let Err(error) = crate::events::queue_delivery(database, &handle, &id, event_name, payload).await {
+                    tracing::warn!(event = event_name, %id, %error, "durable observer event remains available to the reconciler");
+                }
+            }
+        }
+    } else {
+        let mut permits = Vec::new();
+        for (system, handle) in targets {
             match handle.lanes[kernel::registry::Lane::Event.idx()]
                 .tx
                 .clone()
                 .reserve_owned()
                 .await
             {
-                Ok(permit) => permits.push((system.clone(), permit)),
+                Ok(permit) => permits.push((system, permit)),
                 Err(_) => {
                     tracing::error!(system, event = event_name, "event worker queue closed before delivery");
                     delivered = false;
@@ -233,13 +262,14 @@ async fn dispatch_event_with_session(
                 }
             }
         }
-    }
-    if delivered {
-        for (system, permit) in permits {
-            permit.send(Work::Event {
-                name: event_name.to_owned(),
-                payload: payload.clone(),
-            });
+        if delivered {
+            for (_system, permit) in permits {
+                permit.send(Work::Event {
+                    name: event_name.to_owned(),
+                    payload: payload.clone(),
+                    delivery_id: None,
+                });
+            }
         }
     }
 

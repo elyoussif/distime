@@ -20,7 +20,18 @@ fn inner_budget(lane: Lane) -> Duration {
 }
 
 pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) -> Result<Outcome> {
-    run_inner(services, lane, path, request, None).await
+    run_inner(services, lane, path, request, None, None).await
+}
+
+/// Complete the observer inbox receipt in the same transaction as API writes
+/// and effects emitted through the transactional outbox.
+pub async fn run_event(
+    services: &Services,
+    path: &str,
+    request: Value,
+    delivery_id: &str,
+) -> Result<Outcome> {
+    run_inner(services, Lane::Event, path, request, None, Some(delivery_id)).await
 }
 
 /// A durable one-shot's completion marker participates in the same transaction
@@ -32,7 +43,7 @@ pub async fn run_job(
     request: Value,
     instance: &str,
 ) -> Result<Outcome> {
-    run_inner(services, Lane::Job, path, request, Some(instance)).await
+    run_inner(services, Lane::Job, path, request, Some(instance), None).await
 }
 
 async fn run_inner(
@@ -41,6 +52,7 @@ async fn run_inner(
     path: &str,
     request: Value,
     job_instance: Option<&str>,
+    event_delivery: Option<&str>,
 ) -> Result<Outcome> {
     let tx = services
         .database
@@ -105,6 +117,34 @@ async fn run_inner(
                     )));
                 }
             }
+            if let Some(delivery_id) = event_delivery {
+                let completion = async {
+                    let mut response = tx
+                        .query(
+                            "UPDATE type::record('distime_event_deliveries', $id) \
+                             SET state = 'done', completed_at = time::now(), \
+                                 lease_until = NONE, last_error = NONE \
+                             WHERE state = 'running' RETURN AFTER",
+                        )
+                        .bind(("id", delivery_id.to_owned()))
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .check()
+                        .map_err(|error| error.to_string())?;
+                    let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
+                    if rows.is_empty() {
+                        return Err("event delivery is not running".to_owned());
+                    }
+                    Ok::<(), String>(())
+                }
+                .await;
+                if let Err(error) = completion {
+                    let _ = tx.cancel().await;
+                    return Err(Error::internal(format!(
+                        "could not atomically complete observer event '{delivery_id}': {error}"
+                    )));
+                }
+            }
             tx.commit()
                 .await
                 .map_err(|e| Error::internal(format!("commit failed: {e}")))?;
@@ -119,9 +159,37 @@ async fn run_inner(
             if let Some(instance) = job_instance {
                 complete_job_after_rollback(&services.database, instance).await?;
             }
+            if let Some(delivery_id) = event_delivery {
+                complete_event_after_rollback(&services.database, delivery_id).await?;
+            }
         }
     }
     Ok(outcome)
+}
+
+async fn complete_event_after_rollback(db: &database::Connection, delivery_id: &str) -> Result<()> {
+    let mut response = db
+        .query(
+            "UPDATE type::record('distime_event_deliveries', $id) \
+             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE \
+             WHERE state = 'running' RETURN AFTER",
+        )
+        .bind(("id", delivery_id.to_owned()))
+        .await
+        .map_err(|error| Error::internal(format!(
+            "could not complete rolled-back observer event '{delivery_id}': {error}"
+        )))?
+        .check()
+        .map_err(|error| Error::internal(format!(
+            "could not complete rolled-back observer event '{delivery_id}': {error}"
+        )))?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| Error::internal(format!(
+        "could not read rolled-back observer event '{delivery_id}': {error}"
+    )))?;
+    if rows.is_empty() {
+        return Err(Error::internal(format!("observer event '{delivery_id}' is not running")));
+    }
+    Ok(())
 }
 
 async fn complete_job_after_rollback(db: &database::Connection, instance: &str) -> Result<()> {

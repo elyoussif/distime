@@ -59,20 +59,33 @@ impl System {
                     }
                 }
             }
-            Work::Event { name, payload } => {
-                match tokio::time::timeout(
+            Work::Event { name, payload, delivery_id } => {
+                let result = tokio::time::timeout(
                     budget,
-                    crate::events::handle_event(self, &name, &payload),
+                    crate::events::handle_event(self, &name, &payload, delivery_id.as_deref()),
                 )
-                .await
-                {
-                    Ok(Ok(())) => return,
-                    Ok(Err(e)) => {
-                        tracing::error!(error = ?e, system = %self.name, event = %name, "event failed")
+                .await;
+                let failure = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => {
+                        tracing::error!(error = ?error, system = %self.name, event = %name, "event failed");
+                        Some(error.to_string())
                     }
                     Err(_) => {
-                        tracing::error!(system = %self.name, event = %name, "event timed out after {budget:?}")
+                        let message = format!("event timed out after {budget:?}");
+                        tracing::error!(system = %self.name, event = %name, "{message}");
+                        Some(message)
                     }
+                };
+                if let (Some(id), Some(error)) = (delivery_id.as_deref(), failure)
+                    && let Err(error) = crate::events::record_event_failure(
+                        &self.services.database,
+                        id,
+                        &error,
+                    )
+                    .await
+                {
+                    tracing::error!(system = %self.name, event = %name, delivery = %id, %error, "could not persist observer event retry");
                 }
                 return;
             }
@@ -184,6 +197,10 @@ async fn run_one(system: &mut System, work: Work) {
         } => Some((name.clone(), instance.clone())),
         _ => None,
     };
+    let durable_event = match &work {
+        Work::Event { delivery_id: Some(id), .. } => Some(id.clone()),
+        _ => None,
+    };
 
     if std::panic::AssertUnwindSafe(system.do_work(work))
         .catch_unwind()
@@ -194,6 +211,17 @@ async fn run_one(system: &mut System, work: Work) {
             system = %system.name,
             "worker survived a panic while handling a work item -- this is an engine bug"
         );
+
+        if let Some(id) = durable_event
+            && let Err(error) = crate::events::record_event_failure(
+                &system.services.database,
+                &id,
+                "event handler panicked",
+            )
+            .await
+        {
+            tracing::error!(system = %system.name, delivery = %id, %error, "could not recover observer event after worker panic");
+        }
 
         if let Some((job, instance)) = durable_job {
             let error = diagnostics::Error::job(

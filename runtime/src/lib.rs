@@ -222,6 +222,30 @@ pub async fn register_pending(
     Ok(())
 }
 
+/// Re-arm persisted observer events during startup and for the runtime lifetime.
+pub fn spawn_event_reconciler(
+    db: database::Connection,
+    registry: SystemsRegistry,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = kernel::shutdown::wait(stop.clone()) => return,
+                _ = interval.tick() => {
+                    match events::register_pending(&db, &registry).await {
+                        Ok(queued) if queued > 0 => tracing::debug!(queued, "reconciled durable observer events"),
+                        Ok(_) => {}
+                        Err(error) => tracing::warn!(%error, "could not reconcile durable observer events"),
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// Poll the durable scheduled table so API-created one-shots are armed without
 /// requiring a Rust-side scheduling effect. IDs are deduplicated by the kernel
 /// scheduler while queued/running and cleared only after the worker retires

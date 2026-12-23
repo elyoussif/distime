@@ -50,6 +50,7 @@ pub async fn run() -> diagnostics::Result<()> {
     tokio::task::spawn(runtime::dispatch::dispatch_loop(
         gateway_rx,
         registry.clone(),
+        services.database.clone(),
         config.guild_id.clone(),
         shutdown.receiver(),
     ));
@@ -85,6 +86,14 @@ pub async fn run() -> diagnostics::Result<()> {
             shutdown.receiver(),
         ));
     }
+    runtime::events::register_pending(&services.database, &registry)
+        .await
+        .map_err(|error| Error::internal(format!("could not restore observer event deliveries: {error}")))?;
+    let event_reconciler = runtime::spawn_event_reconciler(
+        services.database.clone(),
+        registry.clone(),
+        shutdown.receiver(),
+    );
     tokio::task::spawn(runtime::watch::watch_application(
         services.clone(),
         registry.clone(),
@@ -185,6 +194,8 @@ pub async fn run() -> diagnostics::Result<()> {
     tracing::info!("distime stopped");
     pending_reconciler.abort();
     let _ = pending_reconciler.await;
+    event_reconciler.abort();
+    let _ = event_reconciler.await;
     if tokio::time::timeout(std::time::Duration::from_secs(35), effects_worker)
         .await
         .is_err()
