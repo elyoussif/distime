@@ -162,6 +162,7 @@ pub fn spawn_dispatcher(
     rx: mpsc::Receiver<discord::gateway::GatewayEvent>,
     registry: SystemsRegistry,
     database: database::Connection,
+    client: Arc<discord::http::DiscordClient>,
     home_guild: String,
     stop: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
