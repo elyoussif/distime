@@ -1,18 +1,10 @@
 # Chapter 8 — A Guild That Remembers
 
-## The story
+The festival announcement is written into the guild ledger, but the courier slips on the wet road. The announcement never reaches the members. The ledger says the work happened; the town square says otherwise.
 
-A festival announcement is written into the guild ledger, but the courier carrying it slips on the wet road. The announcement never reaches the members. The ledger says the event happened; the town square says otherwise.
+Mira realizes that a database commit and a Discord network request cannot be one atomic operation. She asks `distime explain std effects` how the outbox bridges that gap. The answer is simple: record the intention to send a message in the same database transaction as the business change, then let the runtime deliver it after commit.
 
-The guild needs a reliable bridge between committed database work and actions in Discord.
-
-## Objective
-
-Use the transactional outbox to record durable effects and understand why delivery happens after commit.
-
-## Workshop
-
-The standard library function fn::distime::emit(kind, payload, key) creates a distime_outbox row in the application's database transaction. Convenience functions such as fn::distime::discord::send() create common message effects, while emit() allows an explicit idempotency key.
+The treasurer gives Mira a real announcement to deliver. She adds this to the API handler that records the festival opening:
 
 ~~~surql
 LET $announcement = fn::distime::emit(
@@ -26,22 +18,10 @@ LET $announcement = fn::distime::emit(
 RETURN $announcement;
 ~~~
 
-The outbox row is written in the caller's transaction. If the API transaction rolls back, the effect is not delivered. If the transaction commits, the dispatcher leases the pending row, performs the Discord operation, and records the delivery state.
+The outbox row is written in the caller's transaction. If that transaction rolls back, there is no announcement to send. If it commits, the dispatcher leases the pending row, performs the Discord operation, and records the result. If Discord is temporarily unavailable, the durable row remains available for retry.
 
-Use a stable key when multiple attempts represent the same logical effect. The outbox key has a unique index, so a duplicate key cannot create a second logical row. A new key means a new effect.
+Mira underlines the third argument. It is an idempotency key: a stable identity for this logical announcement. The outbox key has a unique index. Reusing a key does not create a second row; the uniqueness failure rolls back the caller's transaction. A different key means a different logical effect.
 
-Delivery is at-least-once, not exactly-once. A process can crash after Discord accepts a request but before Distime records delivery. The runtime uses message nonce deduplication as a best-effort mitigation, but business handlers should still be idempotent.
+The steward asks whether this guarantees a message can never be duplicated. Mira refuses to promise that. Delivery is at-least-once: the process could crash after Discord accepts the message but before Distime records success. The runtime uses message nonce deduplication as a best-effort mitigation, but business operations still need stable identities and retry-safe behavior.
 
-This is deliberately different from sending a Discord request while a database transaction is open. The database cannot roll back a message that has already been sent.
-
-## Working result
-
-After the handler transaction commits, the outbox contains a pending effect. The runtime dispatcher eventually delivers it and records its status. If Discord is temporarily unavailable, the durable row remains available for retry.
-
-## Challenge
-
-Create a purchase confirmation effect using a stable key derived from the purchase record's ID. Trigger the same business operation twice and verify that the application does not create two purchase records or two distinct announcement rows.
-
-## Next chapter
-
-The guild has a ledger, treasury, marketplace, watch, scheduler, and durable courier. The festival is ready—but before the gates open, the guild must prepare for a real deployment.
+The courier returns with a receipt. This time, the guild ledger and the town square agree. The steward looks toward the festival gates: “We have a guild that remembers its promises. Now prove it can keep them when nobody is watching.”
