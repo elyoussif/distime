@@ -6,7 +6,7 @@ use std::{
 
 use manifest::types::{Asset, Routes};
 use serde_json::Value;
-use tokio::sync::{mpsc, OwnedSemaphorePermit, RwLock, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore, mpsc};
 
 pub type SystemsRegistry = Arc<RwLock<HashMap<String, SystemHandle>>>;
 
@@ -252,11 +252,15 @@ mod backpressure_tests {
         let (handle, mut receivers) = SystemHandle::channel(state);
         let lane = &handle.lanes[Lane::Event.idx()];
         for index in 0..Lane::Event.capacity() {
-            assert!(lane.tx.try_send(Work::Event {
-                name: "message_create".into(),
-                payload: serde_json::json!({ "index": index }),
-                delivery_id: None,
-            }).is_ok());
+            assert!(
+                lane.tx
+                    .try_send(Work::Event {
+                        name: "message_create".into(),
+                        payload: serde_json::json!({ "index": index }),
+                        delivery_id: None,
+                    })
+                    .is_ok()
+            );
         }
 
         let sending = tokio::spawn({
@@ -275,11 +279,17 @@ mod backpressure_tests {
             }
         });
         tokio::task::yield_now().await;
-        assert!(!sending.is_finished(), "full event lane should apply backpressure");
+        assert!(
+            !sending.is_finished(),
+            "full event lane should apply backpressure"
+        );
 
         let first = receivers[Lane::Event.idx()].recv().await.unwrap();
         assert!(matches!(first, Work::Event { .. }));
-        assert!(sending.await.unwrap(), "waiting event should enter the freed slot");
+        assert!(
+            sending.await.unwrap(),
+            "waiting event should enter the freed slot"
+        );
         assert_eq!(lane.tx.capacity(), 0);
     }
 }
