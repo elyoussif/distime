@@ -36,4 +36,4 @@ Buttons and selects use component IDs to resolve follow-up API routes. Component
 
 A modal is an interaction response; it cannot be posted as an ordinary channel message. View state is persisted before the runtime sends the message so that a button is not exposed before its route state exists.
 
-Use distime spec view, distime spec component, and distime overview when building interactive layouts.
+Use `distime explain api` to understand the route contract and `distime overview` to inspect the resolved application.
