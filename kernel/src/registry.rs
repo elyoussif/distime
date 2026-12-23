@@ -87,6 +87,7 @@ pub struct SystemState {
 pub struct LaneHandle {
     pub tx: mpsc::Sender<Work>,
     pub dropped: Arc<AtomicU64>,
+    pub worker_restarts: Arc<AtomicU64>,
 }
 
 #[derive(Clone)]
@@ -105,6 +106,7 @@ impl SystemHandle {
             txs.push(LaneHandle {
                 tx,
                 dropped: Arc::new(AtomicU64::new(0)),
+                worker_restarts: Arc::new(AtomicU64::new(0)),
             });
             rxs.push(rx);
         }

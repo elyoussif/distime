@@ -222,37 +222,104 @@ async fn run_one(system: &mut System, work: Work) {
     }
 }
 
+const WORKER_RESTART_BASE: Duration = Duration::from_millis(100);
+const WORKER_RESTART_MAX: Duration = Duration::from_secs(5);
+
+fn worker_restart_delay(failures: u32) -> Duration {
+    let exponent = failures.saturating_sub(1).min(5);
+    (WORKER_RESTART_BASE * 2u32.pow(exponent)).min(WORKER_RESTART_MAX)
+}
+
+/// Keep one worker slot alive across unexpected returns and panics. The
+/// receiver is retained by the supervisor, so a crashed drainer can be
+/// replaced without losing the lane queue.
+fn supervise_worker<F>(
+    name: String,
+    lane: kernel::registry::Lane,
+    rx: Arc<Mutex<mpsc::Receiver<Work>>>,
+    stop: tokio::sync::watch::Receiver<bool>,
+    restarts: Arc<std::sync::atomic::AtomicU64>,
+    mut spawn_once: F,
+) -> task::JoinHandle<()>
+where
+    F: FnMut() -> task::JoinHandle<()> + Send + 'static,
+{
+    task::spawn(async move {
+        let mut failures = 0u32;
+        loop {
+            if *stop.borrow() {
+                return;
+            }
+
+            let result = spawn_once().await;
+            if *stop.borrow() || rx.lock().await.is_closed() {
+                return;
+            }
+
+            failures = failures.saturating_add(1);
+            let total = restarts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            match result {
+                Ok(()) => tracing::error!(
+                    system = %name,
+                    lane = lane.as_str(),
+                    restarts = total,
+                    "worker exited before shutdown; replacing its slot"
+                ),
+                Err(error) => tracing::error!(
+                    system = %name,
+                    lane = lane.as_str(),
+                    restarts = total,
+                    %error,
+                    "worker task failed; replacing its slot"
+                ),
+            }
+
+            let delay = worker_restart_delay(failures);
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = kernel::shutdown::wait(stop.clone()) => return,
+            }
+        }
+    })
+}
+
 pub fn spawn_workers(
     system: System,
     receivers: [mpsc::Receiver<Work>; 4],
     stop: tokio::sync::watch::Receiver<bool>,
 ) -> Vec<task::JoinHandle<()>> {
-    let mut out = Vec::new();
-    for (i, rx) in receivers.into_iter().enumerate() {
-        let lane = kernel::registry::Lane::ALL[i];
-        let n = lane.concurrency();
-        if n == 1 {
-            out.push(spawn_lane_worker(system.clone(), rx, lane, stop.clone()));
-        } else {
-            // One queue, N drainers. The channel stays the backpressure;
-            // concurrency is bounded by the worker count, never by spawn.
-            let shared = Arc::new(Mutex::new(rx));
-            for _ in 0..n {
-                out.push(spawn_shared_worker(
-                    system.clone(),
-                    shared.clone(),
-                    lane,
-                    stop.clone(),
-                ));
-            }
+    let mut supervisors = Vec::new();
+    for (index, receiver) in receivers.into_iter().enumerate() {
+        let lane = kernel::registry::Lane::ALL[index];
+        let shared = Arc::new(Mutex::new(receiver));
+        let restart_counter = system.handle.lanes[index].worker_restarts.clone();
+        for _ in 0..lane.concurrency() {
+            let worker_system = system.clone();
+            let worker_receiver = shared.clone();
+            let worker_stop = stop.clone();
+            supervisors.push(supervise_worker(
+                system.name.clone(),
+                lane,
+                worker_receiver.clone(),
+                worker_stop.clone(),
+                restart_counter.clone(),
+                move || {
+                    spawn_shared_worker(
+                        worker_system.clone(),
+                        worker_receiver.clone(),
+                        lane,
+                        worker_stop.clone(),
+                    )
+                },
+            ));
         }
     }
-    out
+    supervisors
 }
 
-/// A concurrent lane worker. The lock guards ONLY the receive -- never the
-/// handler -- so N workers genuinely run N handlers. At most one worker
-/// waits on recv at a time; the rest are executing.
+/// A lane worker. The receiver lock guards ONLY the receive -- never the
+/// handler -- so interaction lanes can run N handlers concurrently while
+/// event, autocomplete, and job lanes remain sequential with N = 1.
 fn spawn_shared_worker(
     mut system: System,
     rx: Arc<Mutex<mpsc::Receiver<Work>>>,
@@ -301,43 +368,6 @@ fn spawn_shared_worker(
     })
 }
 
-/// The sequential lane worker: events, jobs, autocomplete. Order survives
-/// because exactly one task drains this queue.
-fn spawn_lane_worker(
-    mut system: System,
-    mut rx: mpsc::Receiver<Work>,
-    lane: kernel::registry::Lane,
-    stop: tokio::sync::watch::Receiver<bool>,
-) -> task::JoinHandle<()> {
-    let name = system.name.clone();
-    task::spawn(async move {
-        loop {
-            tokio::select! {
-                work = rx.recv() => match work {
-                    Some(work) => run_one(&mut system, work).await,
-                    None => break,
-                },
-                _ = kernel::shutdown::wait(stop.clone()) => {
-                    let deadline = Instant::now() + DRAIN_BUDGET;
-                    let mut drained = 0usize;
-                    while Instant::now() < deadline {
-                        match rx.try_recv() {
-                            Ok(work) => { run_one(&mut system, work).await; drained += 1; }
-                            Err(_) => break,
-                        }
-                    }
-                    let abandoned = rx.len();
-                    rx.close();
-                    if abandoned > 0 {
-                        tracing::warn!(system = %name, lane = lane.as_str(), abandoned, "queued work dropped");
-                    }
-                    tracing::info!(system = %name, lane = lane.as_str(), drained, "lane stopped");
-                    break;
-                }
-            }
-        }
-    })
-}
 
 pub struct BuildEnv<'a> {
     pub services: &'a Arc<Services>,
@@ -385,4 +415,69 @@ fn interaction_age_ms(payload: &Value) -> Option<u64> {
         .ok()?
         .as_millis() as u64;
     Some(now.saturating_sub(created))
+}
+
+#[cfg(test)]
+mod worker_supervisor_tests {
+    use super::{WORKER_RESTART_BASE, WORKER_RESTART_MAX, worker_restart_delay, supervise_worker};
+    use kernel::registry::Lane;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    };
+    use tokio::sync::{Mutex, mpsc, watch};
+
+    #[test]
+    fn worker_restart_backoff_is_bounded() {
+        assert_eq!(worker_restart_delay(1), WORKER_RESTART_BASE);
+        assert_eq!(worker_restart_delay(2), WORKER_RESTART_BASE * 2);
+        assert_eq!(worker_restart_delay(6), WORKER_RESTART_MAX);
+        assert_eq!(worker_restart_delay(30), WORKER_RESTART_MAX);
+    }
+
+    #[tokio::test]
+    async fn supervisor_replaces_a_panicked_worker_and_stops_cleanly() {
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (queue_tx, receiver) = mpsc::channel(1);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let restart_count = Arc::new(AtomicU64::new(0));
+        let spawn_count = Arc::new(AtomicUsize::new(0));
+
+        let spawn_counter = spawn_count.clone();
+        let stop_for_workers = stop_tx.clone();
+        let supervisor = supervise_worker(
+            "test-app".to_owned(),
+            Lane::Event,
+            receiver,
+            stop_rx,
+            restart_count.clone(),
+            move || {
+                let attempt = spawn_counter.fetch_add(1, Ordering::Relaxed);
+                let worker_stop = stop_for_workers.subscribe();
+                tokio::spawn(async move {
+                    if attempt == 0 {
+                        panic!("simulated worker panic");
+                    }
+                    kernel::shutdown::wait(worker_stop).await;
+                })
+            },
+        );
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while restart_count.load(Ordering::Relaxed) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the supervisor should notice and count the worker panic");
+
+        assert_eq!(spawn_count.load(Ordering::Relaxed), 2);
+        stop_tx.send(true).expect("supervisor should still be alive");
+        tokio::time::timeout(std::time::Duration::from_secs(2), supervisor)
+            .await
+            .expect("supervisor should stop promptly")
+            .expect("supervisor task should not panic");
+        assert_eq!(restart_count.load(Ordering::Relaxed), 1);
+        drop(queue_tx);
+    }
 }

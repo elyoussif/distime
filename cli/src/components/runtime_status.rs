@@ -1000,6 +1000,7 @@ async fn snapshot(
                     "queued": capacity.saturating_sub(slot.tx.capacity()),
                     "capacity": capacity,
                     "worker_slots": lane.concurrency(),
+                    "worker_restarts": slot.worker_restarts.load(std::sync::atomic::Ordering::Relaxed),
                     "dropped": slot.dropped.load(std::sync::atomic::Ordering::Relaxed),
                 }),
             );

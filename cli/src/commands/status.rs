@@ -67,6 +67,13 @@ fn enrich(mut marker: Value) -> Value {
         .filter_map(Value::as_object)
         .filter_map(|counters| counters.get("dropped").and_then(Value::as_u64))
         .fold(0u64, u64::saturating_add);
+    let worker_restarts = queues
+        .values()
+        .filter_map(Value::as_object)
+        .flat_map(|lanes| lanes.values())
+        .filter_map(Value::as_object)
+        .filter_map(|counters| counters.get("worker_restarts").and_then(Value::as_u64))
+        .fold(0u64, u64::saturating_add);
     let scheduler = marker.get("scheduler").unwrap_or(&Value::Null);
     let scheduler_running = scheduler
         .get("running")
@@ -110,6 +117,7 @@ fn enrich(mut marker: Value) -> Value {
         object.insert("health".into(), Value::String(health.into()));
         object.insert("gateway_ready".into(), Value::Bool(gateway_ready));
         object.insert("worker_events_dropped".into(), Value::from(worker_dropped));
+        object.insert("worker_restarts".into(), Value::from(worker_restarts));
         object.insert(
             "snapshot_age_seconds".into(),
             snapshot_age_seconds.map(Value::from).unwrap_or(Value::Null),
@@ -228,6 +236,13 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
                 .unwrap_or_default()
                 .to_string(),
         ),
+        (
+            "worker restarts",
+            &snapshot["worker_restarts"]
+                .as_u64()
+                .unwrap_or_default()
+                .to_string(),
+        ),
     ]);
 
     let scheduler = &snapshot["scheduler"];
@@ -290,6 +305,7 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
             "Queued".to_string(),
             "Capacity".to_string(),
             "Worker slots".to_string(),
+            "Restarts".to_string(),
             "Dropped".to_string(),
         ]];
         for (application, lanes) in queues {
@@ -306,6 +322,10 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
                         .unwrap_or_default()
                         .to_string(),
                     counters["worker_slots"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        .to_string(),
+                    counters["worker_restarts"]
                         .as_u64()
                         .unwrap_or_default()
                         .to_string(),
@@ -429,5 +449,28 @@ mod tests {
         }));
         assert_eq!(value["active"], true);
         assert_eq!(value["health"], "degraded");
+    }
+}
+
+#[cfg(test)]
+mod worker_restart_status_tests {
+    #[test]
+    fn status_snapshot_aggregates_worker_restarts() {
+        let value = super::enrich(serde_json::json!({
+            "phase": "running",
+            "pid": 1,
+            "updated_at": chrono::Utc::now().to_rfc3339(),
+            "gateway": "ready",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
+            "application": "app",
+            "queues": {
+                "app": {
+                    "event": { "worker_restarts": 2, "dropped": 0 },
+                    "job": { "worker_restarts": 1, "dropped": 0 }
+                }
+            }
+        }));
+        assert_eq!(value["worker_restarts"], 3);
     }
 }

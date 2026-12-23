@@ -165,8 +165,14 @@ pub async fn run() -> diagnostics::Result<()> {
             let dropped = handle.lanes[lane.idx()]
                 .dropped
                 .load(std::sync::atomic::Ordering::Relaxed);
+            let restarts = handle.lanes[lane.idx()]
+                .worker_restarts
+                .load(std::sync::atomic::Ordering::Relaxed);
             if dropped > 0 {
                 tracing::warn!(system = %name, lane = lane.as_str(), dropped, "work dropped over this run");
+            }
+            if restarts > 0 {
+                tracing::warn!(system = %name, lane = lane.as_str(), restarts, "worker slots recovered during this run");
             }
         }
     }
