@@ -1,18 +1,10 @@
 # Chapter 9 — Preparing for the Festival
 
-## The story
+At last, the festival lanterns are ready. The guild hall is full, the marketplace is stocked, the Town Watch has taken its place at the gates, and the courier knows which promises still need delivering. The steward gathers the team for one final review.
 
-At last, the festival lanterns are ready. The guild hall is full, the marketplace is stocked, and the watch has taken its place at the gates. The steward gathers the team for one final review.
+“A working bot is not yet a reliable service,” he tells Mira. “Show me what we are running, test what can be tested, and make sure one bad day doesn't erase the ledger.”
 
-A working bot is not yet a reliable service. The guild must know what it is running, test what it can, protect its data, and understand what happens when a process restarts.
-
-## Objective
-
-Run the validation workflow, inspect the live application, and prepare a database backup and deployment checklist.
-
-## Workshop
-
-Start with project validation:
+Mira starts with the checks she has been using throughout the story:
 
 ~~~sh
 distime lint
@@ -22,34 +14,26 @@ distime overview
 distime disasm
 ~~~
 
-Lint validates declarations, migrations, API definitions, and route resolution using an isolated in-memory database. Test runs simulator cases without sending real Discord traffic. Doctor checks local configuration and setup. Overview summarizes the application, and disasm shows the resolved routes and executable APIs.
+Lint validates the declarations, migrations, API definitions, and route resolution against an isolated in-memory database. Test runs simulator cases without sending real Discord traffic. Doctor checks local configuration and setup. Overview summarizes the application, while disasm shows the resolved route table and the API endpoint behind each declaration.
 
-Before database maintenance, stop the runtime. Then create a portable backup:
+The steward asks for a backup before the festival doors open. Mira stops the runtime first—database maintenance must not compete with a running bot—then exports a portable copy:
 
 ~~~sh
 distime database backup backups/before-festival
 ~~~
 
-Keep the bot token and .distime/ configuration private. Confirm required Discord intents in the Developer Portal. Make sure the host has persistent storage for the configured database path and a restart policy appropriate for your deployment.
+She checks that the bot token and `.distime/` configuration remain private, confirms that required Discord intents are enabled in the Developer Portal, and makes sure the host has persistent storage for the configured database path. She writes down how the process will restart and where the backup will live.
 
-Start the runtime only after the checks pass:
+Only then does she start the runtime:
 
 ~~~sh
 distime run
 ~~~
 
-While it is running, use distime status, distime jobs list, and distime tail to inspect health, scheduling, and recent logs.
+While the festival is underway, the steward can use `distime status`, `distime jobs list`, and `distime tail` to inspect runtime health, scheduled work, and recent logs. When the next change is ready, he knows to run the checks again before deploying it.
 
-**Artifact boundary:** this Distime version does not yet provide immutable application-artifact packaging or promotion commands. The validation and database backup workflow above is real and usable today; artifact creation and deployment promotion remain future capabilities rather than something this guide pretends already exists.
+Mira asks whether Distime can package an immutable build and promote it between environments. The steward checks the manual: this version does not yet provide artifact packaging or deployment promotion commands. The backup and validation workflow is real; artifact creation remains a future feature. They will not build a release process around a command that does not exist.
 
-## Working result
+The gates swing open. The first adventurers enter beneath the lanterns, the Town Watch takes its post, and the courier carries the first festival announcement into the square.
 
-The Lantern Guild has a validated application, simulator checks, a known configuration, a portable database backup, and an operator checklist for watching the live runtime.
-
-## Challenge
-
-Write a release checklist for your own host. Include the database path, secret handling, enabled intents, backup location, restart behavior, and exact commands you will run after deployment.
-
-## Next chapter
-
-The story ends here, but the guild does not. Return to the chapters as the application grows, use distime explain when you need a precise answer, and treat every change as an opportunity to make the guild more dependable.
+Mira looks back at the old scraps of paper framed above the desk. “The guild can run without us standing here,” she says. “That was the point all along.”
