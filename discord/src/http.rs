@@ -69,6 +69,18 @@ fn transport(error: impl fmt::Display) -> DiscordError {
     DiscordError::Transport(error.to_string())
 }
 
+/// A server may have applied a non-idempotent request before returning 5xx.
+/// Retrying it can duplicate messages or interaction callbacks.
+fn retries_server_error(method: Method) -> bool {
+    matches!(method, Method::Get | Method::Put | Method::Delete)
+}
+
+/// Parse only finite, non-negative delays. External headers must never be
+/// allowed to reach Duration::from_secs_f64 with NaN, infinity, or negatives.
+fn valid_delay_seconds(value: f64) -> Option<f64> {
+    (value.is_finite() && value >= 0.0).then_some(value)
+}
+
 fn build_client(timeout: Duration) -> Result<Client, DiscordError> {
     let mut headers = header::HeaderMap::new();
     headers.insert("User-Agent", USER_AGENT.parse().unwrap());
@@ -177,6 +189,7 @@ impl RateLimiter {
             .get("x-ratelimit-reset-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<f64>().ok())
+            .filter(|value| valid_delay_seconds(*value).is_some_and(|seconds| seconds <= 86_400.0))
         {
             bucket.reset_at = Some(Instant::now() + Duration::from_secs_f64(reset_after));
         }
@@ -190,6 +203,7 @@ impl RateLimiter {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<f64>().ok())
+                .filter(|value| valid_delay_seconds(*value).is_some_and(|seconds| seconds <= 86_400.0))
         {
             *self.global_until.write().await =
                 Some(Instant::now() + Duration::from_secs_f64(retry));
@@ -333,7 +347,8 @@ impl DiscordClient {
                 .headers()
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<f64>().ok());
+                .and_then(|v| v.parse::<f64>().ok())
+                .and_then(valid_delay_seconds);
 
             let status = response.status().as_u16();
             let text = response.text().await.map_err(transport)?;
@@ -349,7 +364,11 @@ impl DiscordClient {
             }
 
             if status == 429 && attempt == 0 {
-                let wait = json["retry_after"].as_f64().or(retry_header).unwrap_or(1.0);
+                let wait = json["retry_after"]
+                    .as_f64()
+                    .and_then(valid_delay_seconds)
+                    .or(retry_header)
+                    .unwrap_or(1.0);
                 if wait > 120.0 {
                     return Err(DiscordError::Api {
                         status,
@@ -363,7 +382,7 @@ impl DiscordClient {
                 continue;
             }
 
-            if status >= 500 && attempt == 0 {
+            if status >= 500 && attempt == 0 && retries_server_error(method) {
                 let nanos = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.subsec_nanos())
@@ -386,7 +405,26 @@ impl DiscordClient {
 
 #[cfg(test)]
 mod bucket_key_tests {
-    use super::{Method, bucket_key};
+    use super::{Method, bucket_key, retries_server_error, valid_delay_seconds};
+
+    #[test]
+    fn server_error_retries_are_limited_to_idempotent_methods() {
+        assert!(retries_server_error(Method::Get));
+        assert!(retries_server_error(Method::Put));
+        assert!(retries_server_error(Method::Delete));
+        assert!(!retries_server_error(Method::Post));
+        assert!(!retries_server_error(Method::Patch));
+    }
+
+    #[test]
+    fn invalid_rate_limit_delays_are_ignored_instead_of_panicking() {
+        assert_eq!(valid_delay_seconds(0.0), Some(0.0));
+        assert_eq!(valid_delay_seconds(1.25), Some(1.25));
+        assert_eq!(valid_delay_seconds(-1.0), None);
+        assert_eq!(valid_delay_seconds(f64::NAN), None);
+        assert_eq!(valid_delay_seconds(f64::INFINITY), None);
+        assert_eq!(valid_delay_seconds(f64::NEG_INFINITY), None);
+    }
 
     #[test]
     fn audit_reason_query_does_not_change_the_rate_limit_bucket() {

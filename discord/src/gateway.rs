@@ -19,6 +19,7 @@ use tokio_tungstenite::{
 /// Close codes after which reconnecting can never succeed (bad token,
 /// invalid or disallowed intents, ...). Retrying would just hammer Discord.
 const FATAL_CLOSE_CODES: [u16; 6] = [4004, 4010, 4011, 4012, 4013, 4014];
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Discord says these sessions are gone: resuming them can only fail again.
@@ -185,6 +186,32 @@ pub fn backoff_delay(failures: u32) -> Duration {
     exp + Duration::from_millis((nanos % 1000) as u64)
 }
 
+type GatewaySocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connect and complete the WebSocket upgrade within a bounded window.
+/// Shutdown remains responsive even while DNS, TCP, TLS, or the HTTP upgrade
+/// is stalled.
+async fn connect_gateway(
+    url: &str,
+    timeout: Duration,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> Result<GatewaySocket, SessionEnd> {
+    tokio::select! {
+        _ = kernel::shutdown::wait(stop) => Err(SessionEnd::Shutdown),
+        result = tokio::time::timeout(timeout, connect_async(url)) => match result {
+            Ok(Ok((socket, _))) => Ok(socket),
+            Ok(Err(error)) => {
+                tracing::error!(error = ?error, "failed to connect to the gateway");
+                Err(SessionEnd::Reconnect { reached_ready: false })
+            }
+            Err(_) => {
+                tracing::warn!(timeout = ?timeout, "gateway connection timed out");
+                Err(SessionEnd::Reconnect { reached_ready: false })
+            }
+        }
+    }
+}
+
 pub async fn run_session(
     token: &str,
     intents: u64,
@@ -195,15 +222,11 @@ pub async fn run_session(
     stop: tokio::sync::watch::Receiver<bool>,
 ) -> SessionEnd {
     let url = session.connect_url();
-    let (mut write, mut read) = match connect_async(&url).await {
-        Ok((ws, _)) => ws.split(),
-        Err(e) => {
-            tracing::error!(error = ?e, "failed to connect to the gateway");
-            return SessionEnd::Reconnect {
-                reached_ready: false,
-            };
-        }
+    let socket = match connect_gateway(&url, CONNECT_TIMEOUT, stop.clone()).await {
+        Ok(socket) => socket,
+        Err(end) => return end,
     };
+    let (mut write, mut read) = socket.split();
     tracing::info!("WebSocket handshake successful!");
 
     let started = Instant::now();
@@ -398,6 +421,61 @@ pub async fn run_session(
 #[cfg(test)]
 mod state_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn websocket_upgrade_timeout_releases_a_stalled_connection() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local test listener should bind");
+        let address = listener.local_addr().expect("listener should have an address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("client should connect");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(stream);
+        });
+        let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+
+        let result = connect_gateway(
+            &format!("ws://{address}"),
+            Duration::from_millis(20),
+            stop_rx,
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(SessionEnd::Reconnect { reached_ready: false })
+        ));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_a_stalled_websocket_upgrade() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local test listener should bind");
+        let address = listener.local_addr().expect("listener should have an address");
+        let (stop, stop_rx) = tokio::sync::watch::channel(false);
+        let connecting = tokio::spawn(async move {
+            connect_gateway(
+                &format!("ws://{address}"),
+                Duration::from_secs(30),
+                stop_rx,
+            )
+            .await
+        });
+        let (_stream, _) = listener.accept().await.expect("client should connect");
+        stop.send(true).expect("shutdown receiver should be alive");
+
+        let result = connecting
+            .await
+            .expect("connector task should finish after shutdown");
+        assert!(matches!(result, Err(SessionEnd::Shutdown)));
+    }
 
     #[test]
     fn ready_dispatch_updates_shared_gateway_state() {
