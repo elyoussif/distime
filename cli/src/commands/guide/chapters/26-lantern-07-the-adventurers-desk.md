@@ -1,18 +1,8 @@
 # Chapter 7 — The Adventurers' Desk
 
-## The story
+The quartermaster falls asleep over a stack of supply reports. Every morning, someone must count the provisions, check the treasury, and remind the guild which quests remain open. The work is predictable, but it cannot depend on a member remembering to ask for it.
 
-The quartermaster falls asleep over a stack of supply reports. Every morning, someone must count the provisions, check the treasury, and remind the guild which quests remain open.
-
-The work is predictable. It should not depend on a member remembering to ask for it.
-
-## Objective
-
-Declare a recurring job through API metadata and learn how a one-shot scheduled job is enqueued through the durable effects system.
-
-## Workshop
-
-Jobs are discovered from API definitions under api/jobs/. A recurring job uses a conventional API path such as /jobs/daily-report and supplies cron metadata in its COMMENT:
+Mira opens `distime explain std effects`. The scheduler helpers can record a job request as a durable effect, while recurring jobs are discovered from API definitions. The quartermaster only needs a report at the same time each morning, so Mira creates `api/jobs/daily-report.surql`:
 
 ~~~surql
 DEFINE API OVERWRITE "/jobs/daily-report"
@@ -24,38 +14,9 @@ DEFINE API OVERWRITE "/jobs/daily-report"
     COMMENT '{"cron": "0 9 * * *"}';
 ~~~
 
-Distime expects exactly five cron fields: minute, hour, day, month, and weekday. The scheduler interprets them in UTC. A recurring job's parameters must have defaults because no user is present to supply them when it fires.
+The five cron fields are minute, hour, day, month, and weekday. This schedule asks for a run at 09:00 UTC each day. The job has no Discord interaction attached to it: no initiating user, no interaction token, and no reason to pretend it is a slash command. Its API can query the guild's records and enqueue any Discord messages it needs through the outbox.
 
-A job request contains ctx and params. Its ctx identifies the job and configured guild, but there is no initiating user or interaction token. Return a non-interaction response or enqueue durable effects.
-
-For a one-shot reminder, define a separate job API without a cron field. Declare its parameter contract in the JSON COMMENT:
-
-~~~surql
-DEFINE API OVERWRITE "/jobs/reminder"
-    FOR post
-    PERMISSIONS NONE
-    THEN {
-        fn::distime::none()
-    }
-    COMMENT '{"params": {"member_id": {"type": "string"}}}';
-~~~
-
-A SurrealQL function can enqueue a future run:
-
-~~~surql
-LET $scheduled = fn::distime::schedule_in(
-    "app",
-    "reminder",
-    1h,
-    { member_id: "12345678901234567" },
-    "guild:reminder:festival-member-123"
-);
-RETURN $scheduled;
-~~~
-
-The job name is global within the application route table. The scheduling helper records an effect; it does not execute the job immediately. The target API must exist before the scheduling effect is delivered.
-
-Inspect the live scheduler with:
+Mira runs `distime lint`. The resolver checks the API path, its method and permissions, and the cron metadata before the runtime can register it. After starting the bot, she asks the steward to inspect the scheduler:
 
 ~~~sh
 distime jobs list
@@ -63,14 +24,8 @@ distime status
 distime tail
 ~~~
 
-## Working result
+The live scheduler now shows the recurring job. The first report can be prepared without a person standing at the desk.
 
-After the recurring and one-shot job APIs are installed, the runtime can register the cron schedule and deliver the one-shot scheduling effect. Job retries use persisted state; make job operations idempotent.
+The quartermaster is not finished, though. “What happens if a report is due while the bot is offline? And what if the courier fails after the database has already recorded the result?” Mira turns back to `distime explain std effects`. A schedule can survive a restart, but the announcement itself needs a durable promise too.
 
-## Challenge
-
-Build a reminder handler that is safe to retry. Decide which database write needs a unique business key and which messages should be sent through the durable outbox.
-
-## Next chapter
-
-The report can now be prepared automatically, but a failed courier can still leave the town square without an announcement. The guild needs durable messages that remember their promise to be delivered.
+The next morning, she will give the guild's courier a ledger of its own.
