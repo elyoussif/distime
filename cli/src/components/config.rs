@@ -2,7 +2,13 @@
 //! `distime login` and `distime set` own it. Env still overrides, for CI.
 
 use diagnostics::{Error, Result};
-use std::{env, fs, path::Path};
+use std::{
+    env,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub const DIR: &str = ".distime";
 pub const FILE: &str = ".distime/config.json";
@@ -77,12 +83,88 @@ pub fn read(root: &Path) -> Result<ConfigFile> {
     }
 }
 
+fn ensure_config_directory(root: &Path) -> std::io::Result<PathBuf> {
+    let directory = root.join(DIR);
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{DIR}/ must be a real directory, not a symbolic link or file"),
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match fs::create_dir(&directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(error) => return Err(error),
+    }
+
+    // Re-check after creation in case another process raced the directory setup.
+    let metadata = fs::symlink_metadata(&directory)?;
+    if !metadata.file_type().is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{DIR}/ must be a real directory, not a symbolic link or file"),
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(directory)
+}
+
 pub fn write(root: &Path, cfg: &ConfigFile) -> Result<()> {
-    fs::create_dir_all(root.join(DIR))
-        .map_err(|e| Error::internal(format!("failed to create {DIR}/: {e}")))?;
-    let body = serde_json::to_string_pretty(cfg).unwrap_or_default();
-    fs::write(root.join(FILE), format!("{body}\n"))
-        .map_err(|e| Error::internal(format!("failed to write {FILE}: {e}")))
+    let directory = ensure_config_directory(root)
+        .map_err(|error| Error::internal(format!("failed to prepare {DIR}/: {error}")))?;
+    let body = serde_json::to_string_pretty(cfg)
+        .map_err(|error| Error::internal(format!("failed to serialize {FILE}: {error}")))?;
+    let contents = format!("{body}\n");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary = directory.join(format!(
+        ".config.json.{}.{}.tmp",
+        std::process::id(),
+        nonce
+    ));
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary).map_err(|error| {
+        Error::internal(format!("failed to create a private temporary config file: {error}"))
+    })?;
+
+    if let Err(error) = file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temporary);
+        return Err(Error::internal(format!("failed to write {FILE}: {error}")));
+    }
+    drop(file);
+
+    if let Err(error) = fs::rename(&temporary, root.join(FILE)) {
+        let _ = fs::remove_file(&temporary);
+        return Err(Error::internal(format!("failed to replace {FILE}: {error}")));
+    }
+
+    #[cfg(unix)]
+    fs::File::open(&directory)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| Error::internal(format!("failed to sync {DIR}/ after writing {FILE}: {error}")))?;
+
+    Ok(())
 }
 
 /// For overview and bug reports: everything except the secret.
@@ -176,4 +258,119 @@ pub fn load() -> Result<runtime::Config> {
         presence,
         status,
     })
+}
+ 
+#[cfg(test)]
+mod write_tests {
+    use super::{ConfigFile, write};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temp_root() -> PathBuf {
+        static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let sequence = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "distime-config-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).expect("temporary project should be created");
+        path
+    }
+
+    #[test]
+    fn config_replacement_leaves_one_complete_file() {
+        let root = temp_root();
+        let config = ConfigFile {
+            token: Some("secret-token".into()),
+            guild_id: Some("guild".into()),
+            ..Default::default()
+        };
+
+        write(
+            &root,
+            &ConfigFile {
+                token: Some("old-token".into()),
+                ..Default::default()
+            },
+        )
+        .expect("initial config should be written");
+        write(&root, &config).expect("updated config should replace the old file");
+        let contents = fs::read_to_string(root.join(super::FILE))
+            .expect("replacement config should be readable");
+        let parsed: ConfigFile =
+            serde_json::from_str(&contents).expect("replacement should contain valid JSON");
+        assert_eq!(parsed.token.as_deref(), Some("secret-token"));
+        assert_eq!(parsed.guild_id.as_deref(), Some("guild"));
+
+        let entries = fs::read_dir(root.join(super::DIR))
+            .expect("config directory should be readable")
+            .collect::<std::io::Result<Vec<_>>>()
+            .expect("directory entries should be readable");
+        assert_eq!(entries.len(), 1, "temporary files should be removed");
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_directory_and_secret_file_use_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root();
+        write(
+            &root,
+            &ConfigFile {
+                token: Some("secret-token".into()),
+                ..Default::default()
+            },
+        )
+        .expect("config should be written");
+
+        let directory_mode = fs::metadata(root.join(super::DIR))
+            .expect("config directory should exist")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = fs::metadata(root.join(super::FILE))
+            .expect("config file should exist")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(directory_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_write_rejects_a_symlinked_state_directory() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root();
+        let target = temp_root();
+        symlink(&target, root.join(super::DIR))
+            .expect("state directory symlink should be created");
+
+        assert!(
+            write(&root, &ConfigFile::default()).is_err(),
+            "config must not be written through a .distime symlink"
+        );
+        assert!(
+            !target.join("config.json").exists(),
+            "the symlink target must remain untouched"
+        );
+
+        fs::remove_file(root.join(super::DIR)).expect("symlink should be removed");
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+        fs::remove_dir_all(target).expect("temporary target should be removed");
+    }
 }
