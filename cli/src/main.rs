@@ -211,7 +211,7 @@ async fn run_cli() -> diagnostics::Result<()> {
 
     // A bare program name introduces itself; it does not start a server.
     let Some(command) = cli.command else {
-        commands::explain::surface();
+        commands::explain::surface()?;
         return Ok(());
     };
     if matches!(command, Command::Lsp) {

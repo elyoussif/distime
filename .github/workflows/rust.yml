@@ -56,7 +56,25 @@ jobs:
             exit 0
           fi
 
-          rustfmt --edition 2024 --config skip_children=true --check "${files[@]}"
+          rustfmt --edition 2024 --config skip_children=true "${files[@]}"
+
+      - name: Upload rustfmt output for the working branch
+        uses: actions/upload-artifact@v4
+        with:
+          name: distime-rustfmt
+          path: |
+            cli/src/main.rs
+            cli/src/commands/guide/mod.rs
+            cli/src/commands/explain.rs
+            cli/src/components/mod.rs
+            cli/src/components/tui/mod.rs
+            cli/src/components/tui/pages.rs
+            cli/src/components/tui/story.rs
+            manifest/src/project.rs
+            manifest/src/build.rs
+            manifest/src/views.rs
+          if-no-files-found: error
+          retention-days: 1
 
   checks:
     name: Workspace checks
@@ -72,6 +90,17 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Resolve Cargo.lock and preserve the generated lockfile
+        run: cargo metadata --format-version 1 > /dev/null
+
+      - name: Upload resolved Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: distime-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked

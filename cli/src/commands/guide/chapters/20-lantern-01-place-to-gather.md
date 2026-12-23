@@ -4,6 +4,15 @@ The rain has finally stopped over the old road. At the edge of town, a weathered
 
 Mira, the guild's new apprentice, finds the steward trying to keep track of everyone with a handful of damp scraps of paper. “We don't need a grand system tonight,” he says. “We need a door that opens, and a voice that answers when someone knocks.”
 
+:::objective
+prompt: Which Distime command creates the new project for the guild?
+answer: 2
+hint: The scaffold command takes the project name as its argument.
+option: distime lint
+option: distime new lantern-guild
+option: distime run
+:::
+
 Start by giving the guild a home. In your terminal, create the application and step into it:
 
 ~~~sh

@@ -188,11 +188,13 @@ The code families are stable and versioned with Distime. Add --json to retrieve 
         args: "[chapter]",
         group: "understand",
         summary: "the narrative manual",
-        detail: r##"Opens the narrative documentation bundled with the CLI. The guide explains the project model and walks through building a bot, organizing application resources, writing functions, defining routes, scheduling jobs, and operating the runtime.
+        detail: r##"Opens the narrative documentation bundled with the CLI. The guide follows the Lantern Guild as its application grows from a first command into a reliable bot.
 
-Run `distime guide` to browse the chapter index, or pass a chapter slug to read it. The terminal renderer supports headings, lists, tables, links, quotations, task lists, and labelled code blocks."##,
+When attached to a terminal, `distime guide` opens an interactive chapter picker and `distime guide <slug>` opens the selected story episode. Chapters are Markdown files; choice objectives pause the story until the reader selects the correct answer. Run `distime guide validate` to check chapter slugs, titles, summaries, code fences, and objective blocks. Without a TTY, the guide uses the readable text renderer. Add `--json` for structured chapter data.
 
-        examples: &["distime guide", "distime guide lantern-01-place-to-gather"],
+See GUIDE_AUTHORING.md in the repository for the chapter format, authoring workflow, and template."##,
+
+        examples: &["distime guide", "distime guide lantern-01-place-to-gather", "distime guide validate"],
         related: &["explain", "search"],
     },
     Cmd {

@@ -6,3 +6,4 @@ pub mod syntax;
 pub mod theme;
 pub mod ui;
 pub mod runtime_status;
+pub mod tui;

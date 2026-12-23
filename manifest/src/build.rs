@@ -180,7 +180,7 @@ fn scan_commands(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<V
 
     Ok(commands)
 }
-fn reject_legacy_trigger_files(dir: &Path, system_name: &str) -> Result<()> {
+fn reject_legacy_trigger_files(dir: &Path, _system_name: &str) -> Result<()> {
     for (file, replacement) in [
         ("events.json", "api/events/<event>.surql"),
         ("jobs.json", "api/jobs/<job>.surql"),

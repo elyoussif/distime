@@ -120,13 +120,12 @@ pub fn check_collisions(units: &[SystemUnit]) -> Vec<Error> {
                 match ids.get(&id) {
                     Some(other) => errors.push(Error::project(
                         format!(
-                            "component id '{id}' collides: {other} and application {what}",
-                            unit.name
+                            "component id '{id}' collides: {other} and application {what}"
                         ),
                         "interactive IDs are project-wide; rename one of them",
                     )),
                     None => {
-                        ids.insert(id, format!("application {what}", unit.name));
+                        ids.insert(id, format!("application {what}"));
                     }
                 }
             }

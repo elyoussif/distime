@@ -19,7 +19,7 @@ pub fn transform_view(
     view_name: &str,
     file: &str,
     src: &str,
-    system_name: &str,
+    _system_name: &str,
     assets: &HashMap<String, Asset>,
 ) -> Result<TransformedView> {
     let mut payload: Value = serde_json::from_str(src).map_err(|e| {
