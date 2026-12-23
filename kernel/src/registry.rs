@@ -127,6 +127,7 @@ pub enum Work {
     Event {
         name: String,
         payload: Value,
+        delivery_id: Option<String>,
     },
     Job {
         name: String,

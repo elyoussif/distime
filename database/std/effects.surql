@@ -12,6 +12,25 @@ DEFINE FIELD OVERWRITE last_error   ON distime_scheduled TYPE option<string>;
 DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at;
 DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;
 
+DEFINE TYPE OVERWRITE distime_event_state AS string
+    ASSERT $value IN ['pending', 'running', 'retry_wait', 'done', 'dead'];
+DEFINE TABLE OVERWRITE distime_event_deliveries SCHEMAFULL;
+DEFINE FIELD OVERWRITE system       ON distime_event_deliveries TYPE string;
+DEFINE FIELD OVERWRITE event        ON distime_event_deliveries TYPE string;
+DEFINE FIELD OVERWRITE payload      ON distime_event_deliveries TYPE object;
+DEFINE FIELD OVERWRITE session_id   ON distime_event_deliveries TYPE string;
+DEFINE FIELD OVERWRITE sequence     ON distime_event_deliveries TYPE int;
+DEFINE FIELD OVERWRITE state        ON distime_event_deliveries TYPE distime_event_state DEFAULT 'pending';
+DEFINE FIELD OVERWRITE attempts     ON distime_event_deliveries TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE created_at   ON distime_event_deliveries TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE available_at ON distime_event_deliveries TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE lease_until  ON distime_event_deliveries TYPE option<datetime>;
+DEFINE FIELD OVERWRITE completed_at ON distime_event_deliveries TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_error   ON distime_event_deliveries TYPE option<string>;
+DEFINE INDEX OVERWRITE distime_event_deliveries_due ON distime_event_deliveries FIELDS state, available_at;
+DEFINE INDEX OVERWRITE distime_event_deliveries_lease ON distime_event_deliveries FIELDS state, lease_until;
+DEFINE INDEX OVERWRITE distime_event_deliveries_owner ON distime_event_deliveries FIELDS system, event;
+
 DEFINE TABLE OVERWRITE distime_outbox SCHEMAFULL;
 DEFINE FIELD OVERWRITE kind         ON distime_outbox TYPE distime_effect_kind;
 DEFINE FIELD OVERWRITE payload      ON distime_outbox TYPE object;
