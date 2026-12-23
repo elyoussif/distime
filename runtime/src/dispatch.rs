@@ -61,6 +61,7 @@ pub async fn dispatch_loop(
     rx: mpsc::Receiver<discord::gateway::GatewayEvent>,
     registry: SystemsRegistry,
     database: database::Connection,
+    client: Arc<discord::http::DiscordClient>,
     home_guild: String,
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -68,6 +69,7 @@ pub async fn dispatch_loop(
         Arc::new(Mutex::new(rx)),
         registry,
         database,
+        client,
         home_guild,
         stop,
     )
@@ -78,6 +80,7 @@ async fn dispatch_loop_shared(
     rx: Arc<Mutex<mpsc::Receiver<discord::gateway::GatewayEvent>>>,
     registry: SystemsRegistry,
     database: database::Connection,
+    client: Arc<discord::http::DiscordClient>,
     home_guild: String,
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -105,6 +108,7 @@ async fn dispatch_loop_shared(
                     } = event;
                     let result = std::panic::AssertUnwindSafe(dispatch_event_with_session(
                         &registry,
+                        Some(&client),
                         Some(&database),
                         &name,
                         &payload,
@@ -172,6 +176,7 @@ pub fn spawn_dispatcher(
                 rx.clone(),
                 registry.clone(),
                 database.clone(),
+                client.clone(),
                 home_guild.clone(),
                 stop.clone(),
             ));
@@ -219,6 +224,41 @@ mod dispatcher_supervisor_tests {
 /// with a warning instead of spawning unbounded tasks. Routing is read from
 /// the registry's LIVE route snapshots, so hot-reloads take effect without a
 /// restart.
+/// Complete an interaction that cannot be admitted to a worker immediately.
+/// Autocomplete has a different callback contract: an empty choice list is a
+/// valid response, whereas message-based interactions receive an ephemeral
+/// overload/stale-route explanation.
+async fn reject_interaction(
+    client: Option<&Arc<discord::http::DiscordClient>>,
+    payload: &Value,
+    interaction_type: i64,
+    notice: &str,
+) -> bool {
+    let Some(client) = client else {
+        return false;
+    };
+    let core = match discord::interaction::Core::new(client.clone(), payload) {
+        Ok(core) => core,
+        Err(error) => {
+            tracing::error!(%error, interaction_type, "cannot construct an overload interaction responder");
+            return false;
+        }
+    };
+    let result = if interaction_type == 4 {
+        core.autocomplete(Vec::new()).await
+    } else {
+        core.reply(json!({ "content": notice, "ephemeral": true }))
+            .await
+    };
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!(%error, interaction_type, "could not acknowledge an interaction rejected by worker admission");
+            false
+        }
+    }
+}
+
 /// Dispatch one event without an explicit gateway session identity.
 /// Kept as a stable helper for tests and external callers.
 pub async fn dispatch_event(
@@ -230,13 +270,14 @@ pub async fn dispatch_event(
     seq: Option<i64>,
 ) {
     let _ = dispatch_event_with_session(
-        registry, None, event_name, payload, home_guild, dedupe, seq, None,
+        registry, None, None, event_name, payload, home_guild, dedupe, seq, None,
     )
     .await;
 }
 
 async fn dispatch_event_with_session(
     registry: &SystemsRegistry,
+    client: Option<&Arc<discord::http::DiscordClient>>,
     database: Option<&database::Connection>,
     event_name: &str,
     payload: &Value,
@@ -304,20 +345,55 @@ async fn dispatch_event_with_session(
                             .any(|key| key.starts_with(&format!("{cmd}/")))
                 });
                 if let Some((system, handle, _)) = owning {
-                    let work = if interaction_type == 4 {
-                        Work::Autocomplete(payload.clone())
+                    let lane = if interaction_type == 4 {
+                        kernel::registry::Lane::Autocomplete
                     } else {
-                        Work::Interaction(payload.clone())
+                        kernel::registry::Lane::Interaction
                     };
-                    if !enqueue(system, handle, work) {
+                    if let Some(permit) = handle.try_admit(lane) {
+                        let work = if interaction_type == 4 {
+                            Work::Autocomplete(payload.clone(), Some(permit))
+                        } else {
+                            Work::Interaction(payload.clone(), Some(permit))
+                        };
+                        if !enqueue(system, handle, work) {
+                            tracing::warn!(
+                                system = %system,
+                                interaction_type,
+                                command = cmd,
+                                "interaction queue is closed; responding without running the handler"
+                            );
+                            delivered = reject_interaction(
+                                client,
+                                payload,
+                                interaction_type,
+                                "Distime could not accept this interaction. Please try again.",
+                            )
+                            .await;
+                        }
+                    } else {
                         tracing::warn!(
                             system = %system,
                             interaction_type,
                             command = cmd,
-                            "interaction was rejected by a saturated worker lane; requesting gateway replay"
+                            "all interaction workers are busy; rejecting before the Discord deadline"
                         );
-                        delivered = false;
+                        delivered = reject_interaction(
+                            client,
+                            payload,
+                            interaction_type,
+                            "Distime is busy right now. Please try again in a moment.",
+                        )
+                        .await;
                     }
+                } else {
+                    delivered = reject_interaction(
+                        client,
+                        payload,
+                        interaction_type,
+                        "This command is no longer available. Please run it again.",
+                    )
+                    .await;
                 }
             }
             3 | 5 => {
@@ -334,14 +410,49 @@ async fn dispatch_event_with_session(
                     })
                     .map(|(system, handle, _)| (system.clone(), handle.clone()));
                 if let Some((system, handle)) = &owning {
-                    if !enqueue(system, handle, Work::Interaction(payload.clone())) {
+                    if let Some(permit) =
+                        handle.try_admit(kernel::registry::Lane::Interaction)
+                    {
+                        if !enqueue(
+                            system,
+                            handle,
+                            Work::Interaction(payload.clone(), Some(permit)),
+                        ) {
+                            tracing::warn!(
+                                system = %system,
+                                custom_id = base,
+                                "component queue is closed; responding without running the handler"
+                            );
+                            delivered = reject_interaction(
+                                client,
+                                payload,
+                                interaction_type,
+                                "Distime could not accept this interaction. Please try again.",
+                            )
+                            .await;
+                        }
+                    } else {
                         tracing::warn!(
                             system = %system,
                             custom_id = base,
-                            "component interaction was rejected by a saturated worker lane; requesting gateway replay"
+                            "all interaction workers are busy; rejecting before the Discord deadline"
                         );
-                        delivered = false;
+                        delivered = reject_interaction(
+                            client,
+                            payload,
+                            interaction_type,
+                            "Distime is busy right now. Please try again in a moment.",
+                        )
+                        .await;
                     }
+                } else {
+                    delivered = reject_interaction(
+                        client,
+                        payload,
+                        interaction_type,
+                        "This interaction is no longer available. Please run the command again.",
+                    )
+                    .await;
                 }
             }
             _ => {}
@@ -460,8 +571,8 @@ mod tests {
         let queue = &handle.lanes[lane.idx()];
         for _ in 0..lane.capacity() {
             let work = match lane {
-                Lane::Autocomplete => Work::Autocomplete(json!({})),
-                _ => Work::Interaction(json!({})),
+                Lane::Autocomplete => Work::Autocomplete(json!({}), None),
+                _ => Work::Interaction(json!({}), None),
             };
             assert!(queue.tx.try_send(work).is_ok(), "test lane should fill");
         }
@@ -475,6 +586,7 @@ mod tests {
 
         dispatch_event_with_session(
             &registry,
+            None,
             None,
             "interaction_create",
             &payload,
