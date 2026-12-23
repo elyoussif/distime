@@ -174,7 +174,12 @@ impl LanguageServer for Backend {
                 let schema = self.schema_for().await;
                 let api_kind = surql::api_kind_for_uri(uri);
                 match surql::function_at(&text, offset) {
-                    Some(f) => surql::param_completions(&chain, &f),
+                    Some(f) => {
+                        let mut items =
+                            surql::completions(&chain, &statement, schema.as_deref(), None);
+                        items.extend(surql::param_completions(&chain, &f));
+                        items
+                    }
                     None => surql::completions(&chain, &statement, schema.as_deref(), api_kind),
                 }
             }
@@ -201,7 +206,8 @@ impl LanguageServer for Backend {
 
         let api_kind = surql::api_kind_for_uri(uri);
         let markdown = match &scope {
-            Some(f) => surql::hover_param(&chain, f),
+            Some(f) => surql::hover_param(&chain, f)
+                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), None)),
             None => surql::hover(&chain, &statement, schema.as_deref(), api_kind),
         };
         Ok(markdown.map(|value| Hover {
