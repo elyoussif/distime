@@ -56,7 +56,7 @@ fn index(json: bool) -> Result<()> {
     ui::header(
         "manual",
         "The Lantern Guild",
-        "Nine connected chapters. One application. One database. Build a Discord guild bot from its first hello to a reliable release.",
+        "Nine connected story episodes. Follow Mira and the Lantern Guild as one application grows from its first hello into a reliable bot.",
     );
     let rows: Vec<(&str, &str, &str)> = chapters
         .iter()
@@ -145,25 +145,40 @@ mod tests {
     use super::{CHAPTERS, STORY};
 
     #[test]
-    fn the_lantern_guild_is_the_entire_manual() {
+    fn the_lantern_guild_is_nine_continuous_story_episodes() {
         assert_eq!(CHAPTERS.len(), 9);
         assert_eq!(STORY.len(), 9);
+
         for slug in STORY {
             let chapter = CHAPTERS
                 .iter()
                 .find(|chapter| chapter.slug == *slug)
                 .unwrap_or_else(|| panic!("missing Lantern Guild chapter: {slug}"));
-            for section in [
-                "## The story",
-                "## Objective",
-                "## Workshop",
-                "## Working result",
-                "## Challenge",
-                "## Next chapter",
-            ] {
-                assert!(chapter.body.contains(section), "{slug} is missing '{section}'");
-            }
-            assert!(!chapter.body.contains("systems/"), "{slug} must teach the root application layout");
+
+            assert!(chapter.body.starts_with("# Chapter "), "{slug} needs a chapter title");
+            assert!(
+                !chapter.body.lines().any(|line| line.starts_with("## ")),
+                "{slug} should tell the episode continuously instead of splitting into lesson sections"
+            );
+            assert!(
+                !chapter.body.contains("distime spec"),
+                "{slug} references the retired spec command"
+            );
+            assert!(
+                !chapter.body.contains("systems/"),
+                "{slug} must teach the single root application layout"
+            );
+            assert!(
+                chapter.body.contains("distime"),
+                "{slug} needs at least one runnable Distime action"
+            );
+
+            let fences = chapter
+                .body
+                .lines()
+                .filter(|line| line.starts_with("~~~"))
+                .count();
+            assert!(fences >= 2 && fences % 2 == 0, "{slug} needs balanced runnable examples");
         }
     }
 }
