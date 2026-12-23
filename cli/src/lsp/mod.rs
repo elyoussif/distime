@@ -64,7 +64,6 @@ pub async fn run() {
         client,
         documents: DashMap::new(),
         schemas: DashMap::new(),
-        kinds: DashMap::new(),
     });
     Server::new(stdin, stdout, socket).serve(service).await;
 }
@@ -73,7 +72,6 @@ pub struct Backend {
     client: Client,
     documents: DashMap<Uri, String>,
     schemas: DashMap<String, Arc<Schema>>,
-    kinds: DashMap<String, Vec<&'static str>>,
 }
 
 impl LanguageServer for Backend {
@@ -174,13 +172,18 @@ impl LanguageServer for Backend {
                 let chain = surql::chain_before(&text, offset);
                 let statement = surql::statement_before(&text, offset);
                 let schema = self.schema_for().await;
+                let api_kind = surql::api_kind_for_uri(uri);
                 match surql::function_at(&text, offset) {
                     Some(f) if f.public => surql::param_completions(&chain, &f),
                     Some(f) => {
-                        let kinds = self.kinds_for(&f.name);
-                        surql::completions(&chain, &statement, schema.as_deref(), &kinds)
+                        let fields = surql::param_completions(&chain, &f);
+                        if fields.iter().any(|item| item.kind == Some(CompletionItemKind::VARIABLE)) {
+                            fields
+                        } else {
+                            surql::completions(&chain, &statement, schema.as_deref(), api_kind)
+                        }
                     }
-                    None => surql::completions(&chain, &statement, schema.as_deref(), &[]),
+                    None => surql::completions(&chain, &statement, schema.as_deref(), api_kind),
                 }
             }
             other => declaration_completions(other),
@@ -204,14 +207,13 @@ impl LanguageServer for Backend {
         let schema = self.schema_for().await;
         let scope = surql::function_at(&text, offset);
 
+        let api_kind = surql::api_kind_for_uri(uri);
         let markdown = match &scope {
             Some(f) if f.public => surql::hover_param(&chain, f)
-                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), &[])),
-            Some(f) => {
-                let kinds = self.kinds_for(&f.name);
-                surql::hover(&chain, &statement, schema.as_deref(), &kinds)
-            }
-            None => surql::hover(&chain, &statement, schema.as_deref(), &[]),
+                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), api_kind)),
+            Some(f) => surql::hover_param(&chain, f)
+                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), api_kind)),
+            None => surql::hover(&chain, &statement, schema.as_deref(), api_kind),
         };
         Ok(markdown.map(|value| Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -223,7 +225,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        self.kinds.clear();
         if matches!(
             classify_uri(&params.text_document.uri),
             Some(DocKind::Surql)
@@ -240,27 +241,22 @@ impl Backend {
         };
         let diagnostics = match &kind {
             DocKind::Surql => {
-                let mut out = Vec::new();
-                for scope in surql::functions(src) {
-                    if scope.public {
-                        continue;
-                    }
-                    let kinds = self.kinds_for(&scope.name);
-                    let body = &src[scope.body_start..scope.body_end.min(src.len())];
-                    for (start, end, message) in surql::ctx_diagnostics(body, &kinds) {
-                        out.push(Diagnostic {
-                            range: Range::new(
-                                offset_to_position(src, scope.body_start + start),
-                                offset_to_position(src, scope.body_start + end),
-                            ),
-                            severity: Some(DiagnosticSeverity::WARNING),
-                            source: Some("distime".to_string()),
-                            message,
-                            ..Default::default()
-                        });
-                    }
-                }
-                out
+                let Some(api_kind) = surql::api_kind_for_uri(&uri) else {
+                    return;
+                };
+                surql::ctx_diagnostics(src, api_kind)
+                    .into_iter()
+                    .map(|(start, end, message)| Diagnostic {
+                        range: Range::new(
+                            offset_to_position(src, start),
+                            offset_to_position(src, end),
+                        ),
+                        severity: Some(DiagnosticSeverity::WARNING),
+                        source: Some("distime".to_string()),
+                        message,
+                        ..Default::default()
+                    })
+                    .collect()
             }
             other => match diagnostics::validate_source(other, src) {
                 Ok(()) => Vec::new(),
@@ -283,15 +279,6 @@ impl Backend {
         let schema = Arc::new(schema);
         self.schemas.insert(application.to_owned(), schema.clone());
         Some(schema)
-    }
-
-    fn kinds_for(&self, handler: &str) -> Vec<&'static str> {
-        if let Some(hit) = self.kinds.get(handler) {
-            return hit.clone();
-        }
-        let kinds = surql::kinds_for(handler);
-        self.kinds.insert(handler.to_owned(), kinds.clone());
-        kinds
     }
 
     fn buffer(&self, uri: &Uri) -> String {
