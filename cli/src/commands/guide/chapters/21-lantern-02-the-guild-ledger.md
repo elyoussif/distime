@@ -1,18 +1,12 @@
 # Chapter 2 — The Guild Ledger
 
-## The story
+The next morning, the steward finds three more scraps on his desk. One adventurer paid twice for a room, another has two different gold totals, and a third insists their name was never written down. Mira recognizes the problem: the guild has a voice now, but its memory is still made of paper.
 
-On the first morning, the steward finds three notes pinned to the door: one adventurer paid twice for a room, another has two different gold totals, and a third insists their name was never written down at all.
+“Give us a ledger that refuses to contradict itself,” the steward says.
 
-The guild has learned its first lesson: memory without structure becomes rumor.
+Before changing the database, Mira runs `distime explain migration`. It explains the rule she must follow: a versioned migration is a historical change and must not be rewritten after it has been applied; a repeatable migration is for definitions that should be replaced when their source changes.
 
-## Objective
-
-Create the first durable table in the application's shared database and learn the difference between versioned and repeatable migrations.
-
-## Workshop
-
-Create migrations/V1__guild_ledger.surql:
+Create `migrations/V1__guild_ledger.surql`:
 
 ~~~surql
 DEFINE TABLE OVERWRITE guild_member SCHEMAFULL;
@@ -22,11 +16,9 @@ DEFINE FIELD OVERWRITE joined_at ON guild_member TYPE datetime DEFAULT time::now
 DEFINE INDEX OVERWRITE guild_member_user ON guild_member FIELDS user_id UNIQUE;
 ~~~
 
-The table stores one row per member. Its unique index prevents duplicate rows for the same Discord user ID. Distime provides distime_user_id, a semantic type based on a constrained Discord snowflake string.
+The unique index makes the promise concrete: one row per Discord user ID. The `distime_user_id` type also tells the database that this field stores a Discord user identifier, not an arbitrary string.
 
-A regular migration such as V1__guild_ledger.surql is versioned. It runs once and becomes immutable after application. To evolve the schema later, add V2__...; do not rewrite a versioned file that already ran.
-
-A repeatable migration begins with R__. It is useful for definitions that should be replaced when their source changes, such as functions:
+The steward asks for one reusable operation before the ledger is opened. Add this to `migrations/R__functions.surql`:
 
 ~~~surql
 DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
@@ -35,16 +27,8 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
 };
 ~~~
 
-Save the function in migrations/R__functions.surql. Distime reapplies it when the file changes. Removing a definition from a repeatable migration does not automatically delete the stored database object; retire it explicitly in a later migration.
+A repeatable migration is a good home for a function like this. Distime reapplies it when its source changes. If the guild later needs a new column, however, add a new file such as `V2__member_display_name.surql`; do not edit V1 after it has run. Removing a function from a repeatable file also does not automatically delete the stored database definition, so retire definitions deliberately.
 
-## Working result
+Before the steward trusts the ledger, run `distime lint`. Distime bootstraps its standard library and applies the project's migrations to an isolated in-memory database. It can catch a broken schema without touching the configured store.
 
-Run distime lint. It executes the standard-library bootstrap and all application migrations against an isolated in-memory database. It does not modify the configured database.
-
-## Challenge
-
-Add a display_name field in a new versioned migration. Then update the balance function to return the value you need. Run lint before starting the bot.
-
-## Next chapter
-
-The ledger can remember a balance, but members need a way to ask for it. The guild hangs its first request board, and a slash command becomes the doorway into the application.
+The scraps are replaced by a real ledger. Mira smiles—until a queue of adventurers appears at the door asking the same question: “How much gold do I have?”
