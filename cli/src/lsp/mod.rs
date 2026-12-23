@@ -224,7 +224,10 @@ impl LanguageServer for Backend {
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
         self.kinds.clear();
-        if matches!(classify_uri(&params.text_document.uri), Some(DocKind::Surql)) {
+        if matches!(
+            classify_uri(&params.text_document.uri),
+            Some(DocKind::Surql)
+        ) {
             self.schemas.remove(manifest::project::APPLICATION_NAME);
         }
     }
@@ -274,7 +277,9 @@ impl Backend {
         if let Some(hit) = self.schemas.get(application) {
             return Some(hit.clone());
         }
-        let schema = database::schema::for_application(Path::new(".")).await.ok()?;
+        let schema = database::schema::for_application(Path::new("."))
+            .await
+            .ok()?;
         let schema = Arc::new(schema);
         self.schemas.insert(application.to_owned(), schema.clone());
         Some(schema)
@@ -307,16 +312,25 @@ fn declaration_completions(kind: &DocKind) -> Vec<CompletionItem> {
             ("render", "Optional view rendered from the API response"),
             ("nsfw", "Discord-native age-restricted command flag"),
             ("default_member_permissions", "Discord permission bitfield"),
-            ("default_permission", "Discord-native legacy permission flag"),
+            (
+                "default_permission",
+                "Discord-native legacy permission flag",
+            ),
             ("dm_permission", "Discord-native legacy DM permission flag"),
             ("contexts", "Discord-native command contexts"),
             ("integration_types", "Discord-native installation contexts"),
         ],
         DocKind::View { .. } => &[
-            ("type", "Root component type; defaults to container; modal is also supported"),
+            (
+                "type",
+                "Root component type; defaults to container; modal is also supported",
+            ),
             ("components", "Discord component tree"),
             ("accent_color", "Container accent color"),
-            ("empty", "Optional fallback when the rendered row set is empty"),
+            (
+                "empty",
+                "Optional fallback when the rendered row set is empty",
+            ),
             ("title", "Required title for a modal view"),
             ("id", "Required three-grapheme identifier for a modal view"),
         ],
@@ -367,7 +381,15 @@ mod tests {
         assert!(fields.contains(&"type".to_owned()));
         assert!(fields.contains(&"components".to_owned()));
         assert!(fields.contains(&"empty".to_owned()));
-        for retired in ["steps", "params", "defer", "cooldown", "owner_only", "limit", "ttl"] {
+        for retired in [
+            "steps",
+            "params",
+            "defer",
+            "cooldown",
+            "owner_only",
+            "limit",
+            "ttl",
+        ] {
             assert!(!fields.contains(&retired.to_owned()));
         }
     }
