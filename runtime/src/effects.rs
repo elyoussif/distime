@@ -647,18 +647,18 @@ mod tests {
 
     #[tokio::test]
     async fn scheduling_effect_resolves_the_compiled_local_job_name() {
+        use chrono::Utc;
+        use kernel::{
+            registry::{SystemHandle, SystemState, SystemsRegistry},
+            scheduler::{ScheduleMsg, Spec},
+        };
         use std::{
             collections::HashMap,
             fs,
             sync::Arc,
             time::{SystemTime, UNIX_EPOCH},
         };
-        use chrono::Utc;
-        use kernel::{
-            registry::{SystemHandle, SystemState, SystemsRegistry},
-            scheduler::{ScheduleMsg, Spec},
-        };
-        use tokio::sync::{mpsc, RwLock};
+        use tokio::sync::{RwLock, mpsc};
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -690,7 +690,11 @@ mod tests {
         assert!(
             errors.is_empty(),
             "job API should resolve: {}",
-            errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
         );
         assert!(
             routes.jobs.contains_key("reminder"),
@@ -703,10 +707,8 @@ mod tests {
             ..SystemState::default()
         };
         let (handle, _receivers) = SystemHandle::channel(Arc::new(state));
-        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::from([(
-            "app".to_owned(),
-            handle,
-        )])));
+        let registry: SystemsRegistry =
+            Arc::new(RwLock::new(HashMap::from([("app".to_owned(), handle)])));
         let (scheduler, mut scheduled) = mpsc::channel(8);
         let services = crate::Services {
             database: database.clone(),
@@ -745,14 +747,16 @@ mod tests {
             .expect("scheduled record should be queryable")
             .check()
             .expect("scheduled record query should succeed");
-        let rows: Vec<serde_json::Value> = response
-            .take(0)
-            .expect("scheduled record should decode");
+        let rows: Vec<serde_json::Value> =
+            response.take(0).expect("scheduled record should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["system"], "app");
         assert_eq!(rows[0]["job"], "reminder");
 
-        match scheduled.try_recv().expect("scheduler should receive the job") {
+        match scheduled
+            .try_recv()
+            .expect("scheduler should receive the job")
+        {
             ScheduleMsg::Add { system, job, spec } => {
                 assert_eq!(system, "app");
                 assert_eq!(job, "reminder");
