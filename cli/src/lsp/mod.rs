@@ -333,3 +333,42 @@ fn declaration_completions(kind: &DocKind) -> Vec<CompletionItem> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::declaration_completions;
+    use crate::lsp::classify::DocKind;
+
+    fn labels(kind: DocKind) -> Vec<String> {
+        declaration_completions(&kind)
+            .into_iter()
+            .map(|item| item.label)
+            .collect()
+    }
+
+    #[test]
+    fn command_completions_use_current_declaration_fields() {
+        let fields = labels(DocKind::Command {
+            name: "hello".to_owned(),
+        });
+        assert!(fields.contains(&"description".to_owned()));
+        assert!(fields.contains(&"options".to_owned()));
+        assert!(fields.contains(&"render".to_owned()));
+        for retired in ["steps", "defer", "cooldown"] {
+            assert!(!fields.contains(&retired.to_owned()));
+        }
+    }
+
+    #[test]
+    fn view_completions_use_current_declaration_fields() {
+        let fields = labels(DocKind::View {
+            name: "board".to_owned(),
+        });
+        assert!(fields.contains(&"type".to_owned()));
+        assert!(fields.contains(&"components".to_owned()));
+        assert!(fields.contains(&"empty".to_owned()));
+        for retired in ["steps", "params", "defer", "cooldown", "owner_only", "limit", "ttl"] {
+            assert!(!fields.contains(&retired.to_owned()));
+        }
+    }
+}
