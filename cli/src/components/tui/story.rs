@@ -72,7 +72,7 @@ impl StoryPage {
             match beat {
                 Beat::Narration(text) => output.push_str(&text),
                 Beat::Choice(objective) => {
-                    output.push_str("**Objective:** ");
+                    output.push_str("Objective: ");
                     output.push_str(&objective.prompt);
                     for (index, option) in objective.options.iter().enumerate() {
                         output.push_str(&format!("\n\n{}. {}", index + 1, option));

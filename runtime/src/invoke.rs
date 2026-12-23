@@ -226,7 +226,7 @@ async fn complete_job_after_rollback(db: &database::Connection, instance: &str) 
 
 #[cfg(test)]
 mod tests {
-    use super::run_job;
+    use super::{run_event, run_job};
     use crate::Services;
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -265,6 +265,38 @@ mod tests {
             },
             "job-one".into(),
         )
+    }
+
+    async fn create_event_delivery(services: &Services, id: &str) {
+        services
+            .database
+            .query(
+                "CREATE type::record('distime_event_deliveries', $id) \
+                 SET system = 'audit', event = 'message_create', payload = {}, \
+                     session_id = 'session-a', sequence = 12, state = 'running'",
+            )
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("observer delivery should be created")
+            .check()
+            .expect("observer delivery should be valid");
+    }
+
+    async fn event_state(services: &Services, id: &str) -> String {
+        let mut response = services
+            .database
+            .query("SELECT state FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("observer delivery should be queryable")
+            .check()
+            .expect("observer delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("observer delivery rows should decode");
+        rows.first()
+            .and_then(|row| row.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("missing")
+            .to_owned()
     }
 
     async fn scheduled_state(services: &Services, id: &str) -> String {
@@ -312,6 +344,70 @@ mod tests {
             .expect("test job API should run");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
         assert_eq!(scheduled_state(&services, &id).await, "done");
+    }
+
+    #[tokio::test]
+    async fn committed_event_and_delivery_marker_are_atomic() {
+        let (services, _job_id) = services().await;
+        let delivery = "event-commit";
+        create_event_delivery(&services, delivery).await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/event"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test event API should be defined")
+            .check()
+            .expect("test event API definition should succeed");
+
+        let outcome = run_event(&services, "/test/event", json!({}), delivery)
+            .await
+            .expect("observer event API should run");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
+        assert_eq!(event_state(&services, delivery).await, "done");
+    }
+
+    #[tokio::test]
+    async fn rolled_back_event_is_completed_after_handler_transaction_is_cancelled() {
+        let (services, _job_id) = services().await;
+        let delivery = "event-rollback";
+        create_event_delivery(&services, delivery).await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/event"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 409,
+                            body: { "$distime": "deny", "tx": "rollback", message: "not applicable" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("rollback event API should be defined")
+            .check()
+            .expect("rollback event API definition should succeed");
+
+        let outcome = run_event(&services, "/test/event", json!({}), delivery)
+            .await
+            .expect("rollback is a completed observer event outcome");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);
+        assert_eq!(event_state(&services, delivery).await, "done");
     }
 
     #[tokio::test]

@@ -320,6 +320,74 @@ pub async fn handle_event(
 
 #[cfg(test)]
 mod durable_event_tests {
+    #[tokio::test]
+    async fn a_full_event_lane_releases_the_lease_without_spending_an_attempt() {
+        use super::queue_delivery;
+        use kernel::registry::{Lane, SystemHandle, SystemState, Work};
+        use std::sync::Arc;
+
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+
+        let id = super::persist_delivery(
+            &db,
+            "session-a",
+            88,
+            "audit",
+            "message_create",
+            &json!({ "content": "overflow" }),
+        )
+        .await
+        .expect("durable event receipt should persist");
+
+        let (handle, mut receivers) = SystemHandle::channel(Arc::new(SystemState::default()));
+        let event_lane = &handle.lanes[Lane::Event.idx()];
+        for index in 0..Lane::Event.capacity() {
+            assert!(
+                event_lane.tx.try_send(Work::Event {
+                    name: "message_create".into(),
+                    payload: json!({ "index": index }),
+                    delivery_id: None,
+                }).is_ok(),
+                "test event lane should be filled to capacity"
+            );
+        }
+
+        assert!(
+            !queue_delivery(&db, &handle, &id, "message_create", &json!({ "content": "overflow" }))
+                .await
+                .expect("queue attempt should be handled"),
+            "a full bounded lane should leave the receipt for reconciliation"
+        );
+
+        let mut response = db
+            .query("SELECT state, attempts FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id.clone()))
+            .await
+            .expect("delivery should be queryable")
+            .check()
+            .expect("delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("delivery row should decode");
+        assert_eq!(rows[0]["state"], "pending");
+        assert_eq!(rows[0]["attempts"], 0);
+
+        for _ in 0..Lane::Event.capacity() {
+            let _ = receivers[Lane::Event.idx()].recv().await;
+        }
+        assert!(
+            queue_delivery(&db, &handle, &id, "message_create", &json!({ "content": "overflow" }))
+                .await
+                .expect("queue attempt should recover after capacity frees"),
+            "the reconciler should queue the durable receipt once capacity is available"
+        );
+        let queued = receivers[Lane::Event.idx()].recv().await.expect("durable event should be queued");
+        assert!(matches!(queued, Work::Event { delivery_id: Some(_), .. }));
+    }
+
     use super::{delivery_id, persist_delivery};
     use serde_json::{Value, json};
 

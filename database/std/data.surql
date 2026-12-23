@@ -12,7 +12,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::page($rows: array, $cursor: option<int>, 
 
 DEFINE FUNCTION OVERWRITE fn::distime::counter($table: string, $id: string, $field: string, $by: int) -> any {
     LET $rec = type::record($table, $id);
-    LET $row = UPSERT $rec SET $field = ($field ?? 0) + $by RETURN AFTER;
+    LET $row = UPSERT $rec SET [$field] = ([$field] ?? 0) + $by RETURN AFTER;
     RETURN $row[$field];
 } COMMENT "Atomic increment; creates the row if absent.";
 
