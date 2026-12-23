@@ -183,7 +183,7 @@ impl LanguageServer for Backend {
                     None => surql::completions(&chain, &statement, schema.as_deref(), &[]),
                 }
             }
-            other => spec_completions(other),
+            other => declaration_completions(other),
         };
         Ok(Some(CompletionResponse::Array(items)))
     }
@@ -297,29 +297,39 @@ impl Backend {
     }
 }
 
-fn spec_completions(kind: &DocKind) -> Vec<CompletionItem> {
-    let topics: &[&str] = match kind {
-        DocKind::Command { .. } => &["command", "option"],
-        DocKind::View { .. } => &["view", "component"],
-        DocKind::Surql => unreachable!(),
+/// Top-level JSON declaration hints. Validation still comes from the
+/// same transformation functions used when the application is loaded.
+fn declaration_completions(kind: &DocKind) -> Vec<CompletionItem> {
+    let fields: &[(&str, &str)] = match kind {
+        DocKind::Command { .. } => &[
+            ("description", "Required Discord slash-command description"),
+            ("options", "Discord slash-command options or subcommands"),
+            ("render", "Optional view rendered from the API response"),
+            ("nsfw", "Discord-native age-restricted command flag"),
+            ("default_member_permissions", "Discord permission bitfield"),
+            ("default_permission", "Discord-native legacy permission flag"),
+            ("dm_permission", "Discord-native legacy DM permission flag"),
+            ("contexts", "Discord-native command contexts"),
+            ("integration_types", "Discord-native installation contexts"),
+        ],
+        DocKind::View { .. } => &[
+            ("type", "Root component type; defaults to container; modal is also supported"),
+            ("components", "Discord component tree"),
+            ("accent_color", "Container accent color"),
+            ("empty", "Optional fallback when the rendered row set is empty"),
+            ("title", "Required title for a modal view"),
+            ("id", "Required three-grapheme identifier for a modal view"),
+        ],
+        DocKind::Surql => return Vec::new(),
     };
-    let mut seen = std::collections::HashSet::new();
-    let mut items = Vec::new();
-    for topic in topics {
-        let Some(p) = manifest::spec::primitive(topic) else {
-            continue;
-        };
-        for key in p.keys {
-            if key.name.starts_with('<') || !seen.insert(key.name) {
-                continue;
-            }
-            items.push(CompletionItem {
-                label: key.name.to_string(),
-                kind: Some(CompletionItemKind::PROPERTY),
-                detail: Some(format!("[{}] {}", key.kind, key.summary)),
-                ..Default::default()
-            });
-        }
-    }
-    items
+
+    fields
+        .iter()
+        .map(|(name, description)| CompletionItem {
+            label: (*name).to_string(),
+            kind: Some(CompletionItemKind::PROPERTY),
+            detail: Some((*description).to_string()),
+            ..Default::default()
+        })
+        .collect()
 }
