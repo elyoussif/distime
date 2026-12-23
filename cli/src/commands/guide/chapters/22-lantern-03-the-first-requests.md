@@ -1,18 +1,10 @@
 # Chapter 3 — The First Requests
 
-## The story
+By noon, the guild hall is full. Every adventurer wants to know their balance, and the steward is answering the same question over and over. Mira suggests giving members a command they can use themselves.
 
-A queue forms outside the guild hall. Every adventurer asks the same question: “How much gold do I have?” The clerk answers patiently until the ink runs out.
+“Make it simple,” the steward says. “One command, one answer. And don't let the command itself become the place where all the database logic lives.”
 
-The guild needs one clear request that every member can make for themselves.
-
-## Objective
-
-Declare a slash command and connect it to its executable API route.
-
-## Workshop
-
-Create commands/balance.json:
+Create `commands/balance.json`:
 
 ~~~json
 {
@@ -20,41 +12,31 @@ Create commands/balance.json:
 }
 ~~~
 
-The filename becomes the slash-command name: /balance. JSON describes the Discord-facing command. Its executable behavior lives in a SurrealDB API definition.
+The filename supplies the command name, so Discord will show `/balance`. Its declaration is intentionally small: Discord needs to know what the command looks like, not how the guild calculates gold.
 
-Create api/commands/balance.surql:
+Mira opens `distime explain api` and follows the route convention. A command named `balance` resolves to `/commands/balance`, and the matching API source belongs in `api/commands/balance.surql`. Create that file:
 
 ~~~surql
 DEFINE API OVERWRITE "/commands/balance"
     FOR post
     PERMISSIONS NONE
     THEN {
+        LET $member = (
+            SELECT gold FROM guild_member
+            WHERE user_id = $request.body.ctx.user_id
+        )[0];
+        LET $gold = $member.gold ?? 0;
         fn::distime::reply({
-            content: "The guild ledger is open.",
+            content: "Your guild balance is " + <string>$gold + " gold.",
             ephemeral: true
         })
     };
 ~~~
 
-Every Distime executable API route uses POST and PERMISSIONS NONE. Distime calls the API internally in a database transaction; it is not an arbitrary public HTTP endpoint.
+Every executable Distime API accepts POST and declares `PERMISSIONS NONE`. It is invoked internally by the runtime inside the application's database transaction; it is not an open HTTP endpoint for strangers. The request context includes the interaction's `user_id`, so the handler can look up the caller without trusting a user ID typed into a command option.
 
-Validate and start the application:
+Mira asks the steward to test the route before announcing it. Run `distime lint`; if the declaration and API path do not match, Distime reports the missing handler before the bot is started. Then run `distime run` and invoke `/balance` in Discord.
 
-~~~sh
-distime lint
-distime run
-~~~
+A private answer appears. The line outside the guild hall begins to shrink.
 
-The runtime registers slash commands with the selected Discord guild.
-
-## Working result
-
-Invoking /balance produces the guild's first private response. The request travels through a Discord command declaration, a resolved API path, the shared database transaction, and a typed Distime reply.
-
-## Challenge
-
-Add a required string option called note to commands/balance.json. Inspect distime spec command and distime spec option for accepted fields. Then include ctx.options.note in the API response.
-
-## Next chapter
-
-The balance command works, but the treasurer still changes totals by hand. The guild needs reusable business logic and a clear transaction boundary.
+“Now,” says the treasurer, watching the steward celebrate, “we need this same balance calculation in the marketplace, the nightly report, and every other place that asks about gold. Let's not copy it three times.”
