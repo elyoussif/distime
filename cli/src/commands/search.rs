@@ -25,12 +25,7 @@ pub enum Domain {
 }
 
 impl Domain {
-    pub const ALL: [Domain; 4] = [
-        Domain::Guide,
-        Domain::Cli,
-        Domain::Explain,
-        Domain::Project,
-    ];
+    pub const ALL: [Domain; 4] = [Domain::Guide, Domain::Cli, Domain::Explain, Domain::Project];
 
     fn parse(s: &str) -> Option<Domain> {
         Some(match s {
@@ -132,13 +127,7 @@ fn guide_hits(n: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for chapter in guide::CHAPTERS {
         if matches_query(n, chapter.title) {
-            out.push(hit(
-                Domain::Guide,
-                chapter.slug,
-                "title",
-                0,
-                chapter.title,
-            ));
+            out.push(hit(Domain::Guide, chapter.slug, "title", 0, chapter.title));
         }
         if matches_query(n, chapter.summary) {
             out.push(hit(
@@ -440,12 +429,15 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hit, Domain, match_score, matches_query};
+    use super::{Domain, Hit, match_score, matches_query};
 
     #[test]
     fn phrase_matches_rank_above_token_matches() {
         assert_eq!(match_score("guild balance", "guild balance"), 100);
-        assert_eq!(match_score("guild balance", "The guild balance is ready"), 80);
+        assert_eq!(
+            match_score("guild balance", "The guild balance is ready"),
+            80
+        );
         assert_eq!(match_score("guild balance", "balance in the guild"), 60);
         assert_eq!(match_score("guild balance", "guild roster"), 0);
     }
@@ -456,7 +448,6 @@ mod tests {
         assert!(matches_query("balance guild", "the guild has a balance"));
         assert!(!matches_query("balance guild", "the guild has a roster"));
     }
-
 
     #[test]
     fn ranking_uses_the_full_source_line_not_the_shortened_snippet() {
