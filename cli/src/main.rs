@@ -97,7 +97,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Published function dependencies
+    /// Map executable routes to API endpoints
     Graph {
         #[arg(long)]
         json: bool,
@@ -115,13 +115,6 @@ pub enum Command {
     /// Run simulator cases
     Test {
         target: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Dry-run a pipeline; a test case file works as the fixture
-    Trace {
-        target: String,
-        fixture: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -247,11 +240,6 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Lint { json } => commands::lint::run(json).await,
         Command::Doctor { json } => commands::doctor::run(json).await,
         Command::Test { target, json } => commands::test::run(target.as_deref(), None, json).await,
-        Command::Trace {
-            target,
-            fixture,
-            json,
-        } => commands::trace::run(&target, fixture.as_deref(), None, json).await,
         Command::Lsp => unreachable!(),
     }
 }
