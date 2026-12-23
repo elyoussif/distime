@@ -68,7 +68,7 @@ fn index(json: bool) -> Result<()> {
         "info",
         "Read a chapter with distime guide <slug>. Search the story with distime search guide <phrase>.",
     );
-    ui::note("Concepts and diagnostics: distime explain · language reference: distime spec · application inspection: distime overview");
+    ui::note("Concepts, standard-library topics, and diagnostics: distime explain · application inspection: distime overview");
     Ok(())
 }
 
@@ -99,7 +99,7 @@ fn show(slug: &str, json: bool) -> Result<()> {
     }
     render::markdown(chapter.body);
     ui::blank();
-    ui::note("Concepts and diagnostic codes: distime explain · language reference: distime spec · other chapters: distime guide");
+    ui::note("Concepts, standard-library topics, and diagnostic codes: distime explain · other chapters: distime guide");
     Ok(())
 }
 
