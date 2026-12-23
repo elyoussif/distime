@@ -32,12 +32,7 @@ pub async fn route(system: &System, payload: &Value) -> Result<()> {
     }
 }
 
-async fn route_command(
-    system: &System,
-    core: &Core,
-    payload: &Value,
-    data: &Value,
-) -> Result<()> {
+async fn route_command(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
     let (path, resolved_options) = resolve_command_path(data);
     let route = system.state.api_routes.commands.get(&path).ok_or_else(|| {
         Error::outbound(
@@ -52,8 +47,7 @@ async fn route_command(
 
     if let Some(cooldown) = route.policy.cooldown {
         let key = cooldown_key(&system.name, &path, cooldown.mode, payload);
-        if let Some(remaining) =
-            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
             let seconds = remaining.as_secs();
             core.reply(json!({
@@ -203,12 +197,7 @@ async fn route_component(
     }
 }
 
-async fn route_modal(
-    system: &System,
-    core: &Core,
-    payload: &Value,
-    data: &Value,
-) -> Result<()> {
+async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
     let custom_id = data["custom_id"].as_str().unwrap_or_default();
     let Some((id, token)) = custom_id.split_once(':') else {
         state_reply(
@@ -292,9 +281,10 @@ async fn route_modal(
             "resolved": resolved_of(payload),
             "fields": modal_fields(data),
         });
-        let api = route.api.as_deref().ok_or_else(|| {
-            Error::internal(format!("modal route '{id}' has no API endpoint"))
-        })?;
+        let api = route
+            .api
+            .as_deref()
+            .ok_or_else(|| Error::internal(format!("modal route '{id}' has no API endpoint")))?;
         invoke_api(system, Lane::Interaction, api, &context, payload).await
     }
     .await;
@@ -374,8 +364,6 @@ async fn invoke_api(
     });
     crate::invoke::run(&system.services, lane, path, request).await
 }
-
-
 
 fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String>) {
     let mut map = Map::new();
