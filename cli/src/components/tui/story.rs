@@ -176,7 +176,7 @@ impl Page for StoryPage {
                         ListItem::new(Line::from(vec![
                             Span::styled(
                                 format!("{}. ", index + 1),
-                                Style::default().fg(self.palette.muted),
+                                Style::default().fg(self.palette.value),
                             ),
                             Span::raw(option.clone()),
                         ]))

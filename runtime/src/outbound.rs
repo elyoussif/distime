@@ -59,10 +59,7 @@ async fn render_view(
                 system.name.clone(),
                 view_name,
                 format!("modal id '{id}' has no resolved API route"),
-                format!(
-                    "define its API under api/modals/{id}.surql",
-                    system.name
-                ),
+                format!("define its API under api/modals/{id}.surql"),
             )
         })?;
         let bound =

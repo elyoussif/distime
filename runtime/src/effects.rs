@@ -235,7 +235,7 @@ async fn dispatch(
                 &format!("/guilds/{guild}/members/{member}/roles/{role}"),
                 payload,
             );
-            if method == Method::Delete {
+            if matches!(method, Method::Delete) {
                 discord_delete_absent_is_success(services, &path).await
             } else {
                 discord_call(services, method, &path, None).await
