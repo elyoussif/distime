@@ -52,6 +52,15 @@ impl SessionInfo {
     pub fn invalidate(&mut self) {
         *self = SessionInfo::default();
     }
+
+    /// READY always starts a fresh session. Clear the previous sequence before
+    /// installing its new resume metadata so a failed READY acknowledgement
+    /// cannot resume this session with the previous session's sequence.
+    pub fn begin_ready(&mut self, session_id: Option<String>, resume_gateway_url: Option<String>) {
+        self.invalidate();
+        self.session_id = session_id;
+        self.resume_gateway_url = resume_gateway_url;
+    }
 }
 
 pub enum SessionEnd {
@@ -407,10 +416,10 @@ pub async fn run_session(
                     match event {
                         "READY" => {
                             reached_ready = true;
-                            session.session_id =
-                                parsed["d"]["session_id"].as_str().map(String::from);
-                            session.resume_gateway_url =
-                                parsed["d"]["resume_gateway_url"].as_str().map(String::from);
+                            session.begin_ready(
+                                parsed["d"]["session_id"].as_str().map(String::from),
+                                parsed["d"]["resume_gateway_url"].as_str().map(String::from),
+                            );
                         }
                         "RESUMED" => reached_ready = true,
                         _ => {}
@@ -455,6 +464,25 @@ pub async fn run_session(
 #[cfg(test)]
 mod state_tests {
     use super::*;
+
+    #[test]
+    fn fresh_ready_session_discards_the_previous_resume_sequence() {
+        let mut session = SessionInfo {
+            session_id: Some("old-session".into()),
+            resume_gateway_url: Some("wss://old-gateway.example".into()),
+            sequence: Some(91),
+        };
+
+        session.begin_ready(
+            Some("new-session".into()),
+            Some("wss://new-gateway.example".into()),
+        );
+
+        assert_eq!(session.session_id.as_deref(), Some("new-session"));
+        assert_eq!(session.resume_gateway_url.as_deref(), Some("wss://new-gateway.example"));
+        assert_eq!(session.sequence, None);
+        assert!(!session.can_resume());
+    }
 
     #[tokio::test]
     async fn websocket_upgrade_timeout_releases_a_stalled_connection() {
