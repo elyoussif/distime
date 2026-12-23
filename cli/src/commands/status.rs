@@ -74,6 +74,11 @@ fn enrich(mut marker: Value) -> Value {
         .filter_map(Value::as_object)
         .filter_map(|counters| counters.get("worker_restarts").and_then(Value::as_u64))
         .fold(0u64, u64::saturating_add);
+    let observer_inbox = marker.get("observer_inbox").unwrap_or(&Value::Null);
+    let observer_pending = observer_inbox["pending"].as_u64().unwrap_or_default();
+    let observer_running = observer_inbox["running"].as_u64().unwrap_or_default();
+    let observer_retrying = observer_inbox["retrying"].as_u64().unwrap_or_default();
+    let observer_dead = observer_inbox["dead"].as_u64().unwrap_or_default();
     let scheduler = marker.get("scheduler").unwrap_or(&Value::Null);
     let scheduler_running = scheduler
         .get("running")
@@ -99,6 +104,7 @@ fn enrich(mut marker: Value) -> Value {
         || !gateway_ready
         || gateway_dropped > 0
         || worker_dropped > 0
+        || observer_dead > 0
         || !scheduler_running
         || scheduler_stale
     {
@@ -118,6 +124,10 @@ fn enrich(mut marker: Value) -> Value {
         object.insert("gateway_ready".into(), Value::Bool(gateway_ready));
         object.insert("worker_events_dropped".into(), Value::from(worker_dropped));
         object.insert("worker_restarts".into(), Value::from(worker_restarts));
+        object.insert("observer_events_pending".into(), Value::from(observer_pending));
+        object.insert("observer_events_running".into(), Value::from(observer_running));
+        object.insert("observer_events_retrying".into(), Value::from(observer_retrying));
+        object.insert("observer_events_dead".into(), Value::from(observer_dead));
         object.insert(
             "snapshot_age_seconds".into(),
             snapshot_age_seconds.map(Value::from).unwrap_or(Value::Null),
@@ -243,6 +253,21 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
                 .unwrap_or_default()
                 .to_string(),
         ),
+    ]);
+
+    let inbox = &snapshot["observer_inbox"];
+    let dead_letters = inbox["dead"].as_u64().unwrap_or_default();
+    ui::section("observer event inbox");
+    if dead_letters > 0 {
+        ui::warn(&format!(
+            "{dead_letters} observer event delivery/deliveries are dead-lettered; inspect the durable inbox"
+        ));
+    }
+    ui::fields(&[
+        ("pending", &inbox["pending"].as_u64().unwrap_or_default().to_string()),
+        ("running", &inbox["running"].as_u64().unwrap_or_default().to_string()),
+        ("retrying", &inbox["retrying"].as_u64().unwrap_or_default().to_string()),
+        ("dead letters", &dead_letters.to_string()),
     ]);
 
     let scheduler = &snapshot["scheduler"];
@@ -434,6 +459,31 @@ mod tests {
         assert_eq!(value["scheduler_stale"], true);
         assert_eq!(value["scheduler_heartbeat_age_seconds"], 30);
         assert_eq!(value["health"], "degraded");
+    }
+
+    #[test]
+    fn observer_dead_letters_degrade_runtime_health() {
+        let value = enrich(serde_json::json!({
+            "phase": "running",
+            "pid": 1,
+            "updated_at": chrono::Utc::now().to_rfc3339(),
+            "gateway": "ready",
+            "gateway_events_dropped": 0,
+            "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
+            "application": "app",
+            "queues": {},
+            "observer_inbox": {
+                "pending": 3,
+                "running": 1,
+                "retrying": 2,
+                "dead": 1
+            }
+        }));
+        assert_eq!(value["health"], "degraded");
+        assert_eq!(value["observer_events_pending"], 3);
+        assert_eq!(value["observer_events_running"], 1);
+        assert_eq!(value["observer_events_retrying"], 2);
+        assert_eq!(value["observer_events_dead"], 1);
     }
 
     #[test]
