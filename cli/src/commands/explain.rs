@@ -386,6 +386,11 @@ pub fn one(args: &[String], json: bool) -> Result<()> {
     if !json && args.len() == 1
         && let Some((title, summary, body)) = document(args[0].as_str())
     {
+        if crate::components::ui::session_active() {
+            crate::components::ui::header("reference", &title, &summary);
+            crate::commands::guide::render::markdown(&body);
+            return Ok(());
+        }
         let mut page = crate::components::tui::DocumentPage::new(title, summary, &body);
         if crate::components::tui::run(&mut page)
             .map_err(|error| Error::internal(format!("reference terminal UI failed: {error}")))?

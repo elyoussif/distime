@@ -222,7 +222,7 @@ pub async fn build_in(
 
     let mut units = vec![build_unit(name, dir)?];
 
-    let errs = manifest::project::resolve(&mut units).await;
+    let errs = manifest::project::resolve_apis(&mut units, dir).await;
     if !errs.is_empty() {
         return Err(diagnostics::Error::batch(errs));
     }

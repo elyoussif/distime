@@ -65,6 +65,7 @@ impl Harness {
             database,
             client: client(&mock),
             scheduler: tx,
+            guild_id: "G1".to_owned(),
         });
         let registry: SystemsRegistry = Default::default();
         let env = BuildEnv {
@@ -473,16 +474,15 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let (payload, _) = runtime::render::render_message(view, &rows).await?;
+                let (payload, _) = runtime::render::render_message(
+                    &application.name,
+                    view,
+                    &rows,
+                    &application.state.api_routes,
+                ).await?;
                 actual.insert("render".into(), payload);
             }
             Kind::Function => {
-                if !application.state.functions.contains_key(&case.route) {
-                    return Err(Error::project(
-                        format!("no function named '{}'", case.route),
-                        "the file name addresses fn::<name>",
-                    ));
-                }
                 let ctx = case.spec.get("ctx").cloned().unwrap_or(json!({}));
                 let value = database::call_function(
                     &application.db,

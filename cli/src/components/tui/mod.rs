@@ -99,7 +99,13 @@ pub(crate) struct Palette {
 pub(crate) fn palette() -> Palette {
     use ratatui::style::Color;
     let theme = crate::components::ui::theme();
-    let color = |rgb: colors::Rgb| Color::Rgb(rgb.r, rgb.g, rgb.b);
+    let color = |rgb: colors::Rgb| {
+        if theme.color {
+            Color::Rgb(rgb.r, rgb.g, rgb.b)
+        } else {
+            Color::Reset
+        }
+    };
     Palette {
         accent: color(theme.colors.accent),
         text: color(theme.colors.name),

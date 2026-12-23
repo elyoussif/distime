@@ -221,7 +221,36 @@ async fn run_cli() -> diagnostics::Result<()> {
     init_tracing(&command, cfg.log.as_deref(), theme);
     install_panic_hook();
 
-    match command {
+    let wants_json = match &command {
+        Command::Status { json, .. }
+        | Command::Colors { json, .. }
+        | Command::Explain { json, .. }
+        | Command::Guide { json, .. }
+        | Command::Search { json, .. }
+        | Command::Overview { json }
+        | Command::Disasm { json, .. }
+        | Command::Graph { json }
+        | Command::Lint { json }
+        | Command::Doctor { json }
+        | Command::Test { json, .. } => *json,
+        _ => false,
+    };
+    let streaming_or_prompted = matches!(
+        &command,
+        Command::Run
+            | Command::Tail { .. }
+            | Command::Status { watch: true, .. }
+            | Command::Database { .. }
+            | Command::Login
+            | Command::Colors { .. }
+            | Command::Guide { .. }
+            | Command::Lsp
+    );
+    let use_ratatui_output = !wants_json && !streaming_or_prompted;
+    if use_ratatui_output {
+        components::ui::begin_session();
+    }
+    let result = match command {
         Command::Run => commands::run::run().await,
         Command::Status { json, watch } => commands::status::run(json, watch).await,
         Command::Jobs { action } => commands::jobs::run(action).await,
@@ -241,7 +270,11 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Doctor { json } => commands::doctor::run(json).await,
         Command::Test { target, json } => commands::test::run(target.as_deref(), None, json).await,
         Command::Lsp => unreachable!(),
+    };
+    if use_ratatui_output {
+        components::ui::finish_session();
     }
+    result
 }
 
 fn install_panic_hook() {
