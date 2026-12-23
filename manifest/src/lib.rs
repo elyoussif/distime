@@ -7,7 +7,6 @@ pub mod params;
 pub mod parsers;
 pub mod project;
 pub mod resolve;
-pub mod spec;
 pub mod types;
 pub mod views;
 
