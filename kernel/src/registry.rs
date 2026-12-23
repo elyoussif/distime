@@ -207,6 +207,45 @@ mod backpressure_tests {
     use super::{Lane, SystemHandle, SystemState, Work, enqueue_wait};
     use std::sync::Arc;
 
+    #[test]
+    fn interaction_admission_is_limited_to_worker_concurrency() {
+        let state = Arc::new(SystemState::default());
+        let (handle, _receivers) = SystemHandle::channel(state);
+        let mut permits = Vec::new();
+
+        for _ in 0..Lane::Interaction.concurrency() {
+            permits.push(
+                handle
+                    .try_admit(Lane::Interaction)
+                    .expect("each available interaction worker should admit one request"),
+            );
+        }
+        assert!(
+            handle.try_admit(Lane::Interaction).is_none(),
+            "a fully occupied interaction lane must reject additional work immediately"
+        );
+
+        drop(permits);
+        assert!(
+            handle.try_admit(Lane::Interaction).is_some(),
+            "a completed interaction must release its admission slot"
+        );
+    }
+
+    #[test]
+    fn autocomplete_admission_has_its_own_worker_slot() {
+        let state = Arc::new(SystemState::default());
+        let (handle, _receivers) = SystemHandle::channel(state);
+
+        let _permit = handle
+            .try_admit(Lane::Autocomplete)
+            .expect("the autocomplete worker should admit one request");
+        assert!(
+            handle.try_admit(Lane::Autocomplete).is_none(),
+            "autocomplete must not queue behind an already-running autocomplete handler"
+        );
+    }
+
     #[tokio::test]
     async fn event_delivery_waits_for_bounded_capacity_instead_of_dropping() {
         let state = Arc::new(SystemState::default());
