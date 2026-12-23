@@ -942,9 +942,10 @@ async fn serve_tail(
                     last_sequence = first.sequence - 1;
                 }
 
+                let previous_sequence = last_sequence;
                 for entry in history
                     .into_iter()
-                    .filter(|entry| entry.sequence > last_sequence)
+                    .filter(|entry| entry.sequence > previous_sequence)
                 {
                     if entry.sequence > last_sequence.saturating_add(1) {
                         send_tail_frame(

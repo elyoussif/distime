@@ -103,7 +103,7 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::selected;
-    use sim::harness::Kind;
+    use sim::harness::{Case, Kind};
     use std::path::PathBuf;
 
     fn case(kind: Kind, route: &str) -> Case {

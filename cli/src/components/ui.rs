@@ -227,19 +227,19 @@ fn ansi_spans(
                 39 => *style = style.fg(Color::Reset),
                 49 => *style = style.bg(Color::Reset),
                 38 if values.get(index + 1) == Some(&2) && index + 4 < values.len() => {
-                    *style = style.fg(Some(Color::Rgb(
+                    *style = style.fg(Color::Rgb(
                         values[index + 2].min(255) as u8,
                         values[index + 3].min(255) as u8,
                         values[index + 4].min(255) as u8,
-                    )));
+                    ));
                     index += 4;
                 }
                 48 if values.get(index + 1) == Some(&2) && index + 4 < values.len() => {
-                    *style = style.bg(Some(Color::Rgb(
+                    *style = style.bg(Color::Rgb(
                         values[index + 2].min(255) as u8,
                         values[index + 3].min(255) as u8,
                         values[index + 4].min(255) as u8,
-                    )));
+                    ));
                     index += 4;
                 }
                 _ => {}

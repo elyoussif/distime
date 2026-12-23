@@ -53,19 +53,19 @@ pub fn run(page: &mut impl Page) -> io::Result<bool> {
     }
 
     match page.mode() {
-        PageMode::Static => {
+        PageMode::Static | PageMode::Hybrid => {
+            let mode = page.mode();
             let options = TerminalOptions {
                 viewport: Viewport::Inline(page.viewport_height().clamp(8, 48)),
             };
-            ratatui::run_with_options(options, |terminal| {
-                terminal.draw(|frame| page.render(frame)).map(|_| ())
-            })?;
-        }
-        PageMode::Hybrid => {
-            let options = TerminalOptions {
-                viewport: Viewport::Inline(page.viewport_height().clamp(8, 48)),
+            let mut terminal = ratatui::try_init_with_options(options)?;
+            let result = match mode {
+                PageMode::Static => terminal.draw(|frame| page.render(frame)).map(|_| ()),
+                PageMode::Hybrid => event_loop(&mut terminal, page),
+                PageMode::Interactive => unreachable!("interactive pages use the fullscreen host"),
             };
-            ratatui::run_with_options(options, |terminal| event_loop(terminal, page))?;
+            let restore = ratatui::try_restore();
+            result.and(restore)?;
         }
         PageMode::Interactive => {
             ratatui::run(|terminal| event_loop(terminal, page))?;

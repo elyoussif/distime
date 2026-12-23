@@ -21,10 +21,10 @@ pub async fn panel(
     for handle in table.values() {
         let state = handle.state.read().await;
         commands += state.commands.len();
-        events += state.routes.events.len();
+        events += state.api_routes.events.len();
         ids += state.routes.components.len() + state.routes.modals.len();
-        for job in state.routes.jobs.values() {
-            if job.schedule.is_some() {
+        for job in state.api_routes.jobs.values() {
+            if job.cron.is_some() {
                 recurring += 1;
             } else {
                 templates += 1;

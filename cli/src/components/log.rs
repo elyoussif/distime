@@ -327,7 +327,6 @@ mod buffer_tests {
                 theme: super::Theme::plain(),
             })
             .with_writer(buffer.clone())
-            .with_ansi(false)
             .with_max_level(tracing::Level::TRACE)
             .finish();
 

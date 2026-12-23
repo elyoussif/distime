@@ -435,7 +435,7 @@ pub fn completions(
             return request_body_fields(kind)
                 .iter()
                 .filter(|(name, _)| prefix.is_empty() || name.starts_with(prefix))
-                .map(|(name, detail)| item(name, CompletionItemKind::FIELD, *detail))
+                .map(|(name, detail)| item(name, CompletionItemKind::FIELD, (*detail).to_owned()))
                 .collect();
         }
     }
@@ -467,7 +467,7 @@ pub fn completions(
         out.push(item(
             "$request",
             CompletionItemKind::VARIABLE,
-            "current Distime API request",
+            "current Distime API request".to_owned(),
         ));
     }
     if let Some(schema) = schema {
