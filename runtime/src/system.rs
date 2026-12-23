@@ -63,7 +63,11 @@ impl System {
                     }
                 }
             }
-            Work::Event { name, payload, delivery_id } => {
+            Work::Event {
+                name,
+                payload,
+                delivery_id,
+            } => {
                 let result = tokio::time::timeout(
                     budget,
                     crate::events::handle_event(self, &name, &payload, delivery_id.as_deref()),
@@ -82,12 +86,9 @@ impl System {
                     }
                 };
                 if let (Some(id), Some(error)) = (delivery_id.as_deref(), failure)
-                    && let Err(error) = crate::events::record_event_failure(
-                        &self.services.database,
-                        id,
-                        &error,
-                    )
-                    .await
+                    && let Err(error) =
+                        crate::events::record_event_failure(&self.services.database, id, &error)
+                            .await
                 {
                     tracing::error!(system = %self.name, event = %name, delivery = %id, %error, "could not persist observer event retry");
                 }
@@ -202,7 +203,10 @@ async fn run_one(system: &mut System, work: Work) {
         _ => None,
     };
     let durable_event = match &work {
-        Work::Event { delivery_id: Some(id), .. } => Some(id.clone()),
+        Work::Event {
+            delivery_id: Some(id),
+            ..
+        } => Some(id.clone()),
         _ => None,
     };
 
@@ -400,7 +404,6 @@ fn spawn_shared_worker(
     })
 }
 
-
 pub struct BuildEnv<'a> {
     pub services: &'a Arc<Services>,
     pub registry: &'a SystemsRegistry,
@@ -451,7 +454,7 @@ fn interaction_age_ms(payload: &Value) -> Option<u64> {
 
 #[cfg(test)]
 mod worker_supervisor_tests {
-    use super::{WORKER_RESTART_BASE, WORKER_RESTART_MAX, worker_restart_delay, supervise_worker};
+    use super::{WORKER_RESTART_BASE, WORKER_RESTART_MAX, supervise_worker, worker_restart_delay};
     use kernel::registry::Lane;
     use std::sync::{
         Arc,
@@ -504,7 +507,9 @@ mod worker_supervisor_tests {
         .expect("the supervisor should notice and count the worker panic");
 
         assert_eq!(spawn_count.load(Ordering::Relaxed), 2);
-        stop_tx.send(true).expect("supervisor should still be alive");
+        stop_tx
+            .send(true)
+            .expect("supervisor should still be alive");
         tokio::time::timeout(std::time::Duration::from_secs(2), supervisor)
             .await
             .expect("supervisor should stop promptly")
