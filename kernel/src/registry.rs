@@ -6,7 +6,7 @@ use std::{
 
 use manifest::types::{Asset, Routes};
 use serde_json::Value;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{mpsc, OwnedSemaphorePermit, RwLock, Semaphore};
 
 pub type SystemsRegistry = Arc<RwLock<HashMap<String, SystemHandle>>>;
 
@@ -86,6 +86,7 @@ pub struct SystemState {
 #[derive(Clone)]
 pub struct LaneHandle {
     pub tx: mpsc::Sender<Work>,
+    pub admission: Arc<Semaphore>,
     pub dropped: Arc<AtomicU64>,
     pub worker_restarts: Arc<AtomicU64>,
 }
@@ -105,6 +106,7 @@ impl SystemHandle {
             let (tx, rx) = mpsc::channel(lane.capacity());
             txs.push(LaneHandle {
                 tx,
+                admission: Arc::new(Semaphore::new(lane.concurrency())),
                 dropped: Arc::new(AtomicU64::new(0)),
                 worker_restarts: Arc::new(AtomicU64::new(0)),
             });
@@ -119,11 +121,22 @@ impl SystemHandle {
         };
         (handle, rxs.try_into().expect("four receivers"))
     }
+
+    /// Reserve an interaction worker slot before placing work on its queue.
+    /// This prevents accepted interactions from waiting behind a full set of
+    /// long-running handlers until Discord's initial-response deadline passes.
+    pub fn try_admit(&self, lane: Lane) -> Option<OwnedSemaphorePermit> {
+        self.lanes[lane.idx()]
+            .admission
+            .clone()
+            .try_acquire_owned()
+            .ok()
+    }
 }
 
 pub enum Work {
-    Interaction(Value),
-    Autocomplete(Value),
+    Interaction(Value, Option<OwnedSemaphorePermit>),
+    Autocomplete(Value, Option<OwnedSemaphorePermit>),
     Event {
         name: String,
         payload: Value,
@@ -139,8 +152,8 @@ pub enum Work {
 impl Work {
     pub fn lane(&self) -> Lane {
         match self {
-            Work::Interaction(_) => Lane::Interaction,
-            Work::Autocomplete(_) => Lane::Autocomplete,
+            Work::Interaction(..) => Lane::Interaction,
+            Work::Autocomplete(..) => Lane::Autocomplete,
             Work::Event { .. } => Lane::Event,
             Work::Job { .. } => Lane::Job,
         }
