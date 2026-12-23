@@ -350,7 +350,7 @@ pub fn hover(
     if let Some(kind) = api_kind {
         if let Some(name) = chain.strip_prefix("$request.body.ctx.") {
             let field = ctx_fields(kind).into_iter().find(|field| field.name == name)?;
-            return Some(format!("$request.body.ctx.{name} — {}\\n\\n{}", field.kind, field.note));
+            return Some(format!("$request.body.ctx.{name} — {}\n\n{}", field.kind, field.note));
         }
         if chain == "$request.body.ctx" {
             return Some(format!("$request.body.ctx — Distime {kind} route context."));
@@ -358,8 +358,8 @@ pub fn hover(
         if chain == "$request.body" {
             let fields = request_body_fields(kind).iter()
                 .map(|(name, note)| format!("- {name} — {note}"))
-                .collect::<Vec<_>>().join("\\n");
-            return Some(format!("$request.body — Distime {kind} request body\\n\\n{fields}"));
+                .collect::<Vec<_>>().join("\n");
+            return Some(format!("$request.body — Distime {kind} request body\n\n{fields}"));
         }
     }
     if let Some((left, right)) = chain.rsplit_once('.') {
@@ -368,14 +368,14 @@ pub fn hover(
         let field = table.fields.iter().find(|field| field.name == right)?;
         let mut out = format!("{}.{} — {}", table.name, right,
             field.kind.as_deref().unwrap_or("any"));
-        if let Some(default) = &field.default { out.push_str(&format!("\\n\\ndefault: {default}")); }
-        if field.readonly { out.push_str("\\n\\nreadonly"); }
+        if let Some(default) = &field.default { out.push_str(&format!("\n\ndefault: {default}")); }
+        if field.readonly { out.push_str("\n\nreadonly"); }
         return Some(out);
     }
     let table = schema?.table(chain)?;
-    let mut out = format!("table {}\\n", table.name);
+    let mut out = format!("table {}\n", table.name);
     for field in &table.fields {
-        out.push_str(&format!("\\n- {} — {}", field.name, field.kind.as_deref().unwrap_or("any")));
+        out.push_str(&format!("\n- {} — {}", field.name, field.kind.as_deref().unwrap_or("any")));
     }
     Some(out)
 }
@@ -392,4 +392,66 @@ pub fn ctx_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, Stri
             format!("$request.body.ctx.{name} is not available in {kind} API routes")));
     }
     out
+}
+
+#[cfg(test)]
+mod current_context_tests {
+    use super::{api_kind_for_uri, ctx_diagnostics, ctx_fields, request_body_fields};
+    use tower_lsp_server::ls_types::Uri;
+
+    #[test]
+    fn api_source_folders_select_the_runtime_context_family() {
+        let cases = [
+            ("file:///project/api/commands/hello.surql", "command"),
+            ("file:///project/api/components/confirm.surql", "component"),
+            ("file:///project/api/modals/confirm.surql", "modal"),
+            ("file:///project/api/autocomplete/member.surql", "autocomplete"),
+            ("file:///project/api/events/message_create.surql", "event"),
+            ("file:///project/api/jobs/daily.surql", "job"),
+        ];
+        for (value, expected) in cases {
+            let uri = value.parse::<Uri>().expect("URI should parse");
+            assert_eq!(api_kind_for_uri(&uri), Some(expected));
+        }
+        let migration = "file:///project/migrations/R__functions.surql".parse::<Uri>().unwrap();
+        assert_eq!(api_kind_for_uri(&migration), None);
+    }
+
+    #[test]
+    fn command_context_matches_the_runtime_request_contract() {
+        let fields = ctx_fields("command");
+        let names: Vec<_> = fields.iter().map(|field| field.name).collect();
+        for name in ["kind", "system", "route", "request_id", "user_id", "guild_id",
+            "channel_id", "roles", "permissions", "app_permissions", "options", "resolved"] {
+            assert!(names.contains(&name), "missing command context field {name}");
+        }
+        assert!(!names.contains(&"values"));
+        assert!(!names.contains(&"params"));
+    }
+
+    #[test]
+    fn route_contexts_do_not_leak_fields_between_families() {
+        let event: Vec<_> = ctx_fields("event").iter().map(|field| field.name).collect();
+        assert!(event.contains(&"event") && event.contains(&"payload"));
+        assert!(!event.contains(&"options"));
+        let job: Vec<_> = ctx_fields("job").iter().map(|field| field.name).collect();
+        assert!(job.contains(&"job") && job.contains(&"params") && job.contains(&"fired_at"));
+    }
+
+    #[test]
+    fn context_diagnostics_reject_wrong_family_and_unknown_fields() {
+        let source = "$request.body.ctx.options.name; $request.body.ctx.values; $request.body.ctx.unknown;";
+        let issues = ctx_diagnostics(source, "command");
+        assert_eq!(issues.len(), 2);
+        assert!(issues[0].2.contains("values"));
+        assert!(issues[1].2.contains("unknown"));
+    }
+
+    #[test]
+    fn request_body_shapes_match_runtime_dispatch() {
+        let event: Vec<_> = request_body_fields("event").iter().map(|(name, _)| *name).collect();
+        assert_eq!(event, vec!["ctx", "event"]);
+        let job: Vec<_> = request_body_fields("job").iter().map(|(name, _)| *name).collect();
+        assert_eq!(job, vec!["ctx", "params"]);
+    }
 }
