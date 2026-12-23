@@ -980,6 +980,7 @@ async fn snapshot(
     registry: &kernel::registry::SystemsRegistry,
     gateway: &discord::gateway::EventSink,
     scheduler: &kernel::scheduler::SchedulerStatus,
+    event_inbox: &runtime::events::EventInboxStatus,
 ) -> Value {
     use kernel::registry::Lane;
 
@@ -1023,6 +1024,7 @@ async fn snapshot(
         })
         .collect();
 
+    let inbox = event_inbox.snapshot().await;
     let gateway_state = gateway.state();
     let phase = match gateway_state {
         discord::gateway::GatewayState::Ready => "running",
@@ -1062,6 +1064,12 @@ async fn snapshot(
         },
         "application": application,
         "queues": queues,
+        "observer_inbox": {
+            "pending": inbox.pending,
+            "running": inbox.running,
+            "retrying": inbox.retrying,
+            "dead": inbox.dead,
+        },
     })
 }
 
@@ -1071,13 +1079,14 @@ pub async fn spawn(
     registry: kernel::registry::SystemsRegistry,
     gateway: discord::gateway::EventSink,
     scheduler: kernel::scheduler::SchedulerStatus,
+    event_inbox: runtime::events::EventInboxStatus,
     started_at: &str,
     status: watch::Sender<Value>,
     mut stop: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     let pid = std::process::id();
     let started_at = started_at.to_owned();
-    let first = snapshot(pid, &started_at, &registry, &gateway, &scheduler).await;
+    let first = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox).await;
     status.send_replace(first);
 
     tokio::spawn(async move {
@@ -1091,7 +1100,7 @@ pub async fn spawn(
                     }
                 }
                 _ = interval.tick() => {
-                    let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler).await;
+                    let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox).await;
                     status.send_replace(value);
                 }
             }
