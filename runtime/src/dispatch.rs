@@ -163,10 +163,10 @@ async fn dispatch_event_with_session(
     }
     drop(table);
 
-    // The gateway advances session.sequence BEFORE emit, so a shed dispatch is
-    // never replayed on resume -- it is lost. Remembering only fully-delivered
-    // sequences keeps the window honest about what actually ran; the drop
-    // counters are the receipt for the rest.
+    // This function is the resume-checkpoint boundary. The gateway advances
+    // session.sequence only after this returns true, so failed reservations
+    // remain replayable. Remember only dispatches fully fanned out to every
+    // matching event lane.
     let mut delivered = true;
 
     if event_name == "interaction_create" {
