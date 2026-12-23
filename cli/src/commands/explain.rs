@@ -335,7 +335,23 @@ fn tint(group: &str) -> Style {
 
 /// A bare `distime` introduces the product and groups commands by the
 /// operator's workflow rather than presenting an undifferentiated list.
-pub fn surface() {
+pub fn surface() -> Result<()> {
+    if crate::components::tui::available() {
+        let mut page = crate::components::tui::HomePage::new();
+        crate::components::tui::run(&mut page)
+            .map_err(|error| Error::internal(format!("home terminal UI failed: {error}")))?;
+        match page.action() {
+            Some(crate::components::tui::HomeAction::Guide) => {
+                crate::commands::guide::run(None, None, false)?;
+                return Ok(());
+            }
+            Some(crate::components::tui::HomeAction::Reference) => {
+                one(&["api".to_owned()], false)?;
+                return Ok(());
+            }
+            None => return Ok(()),
+        }
+    }
     ui::header(
         "discord application runtime",
         "Distime",
@@ -362,16 +378,63 @@ pub fn surface() {
         "Knowledge library: `distime explain` · Narrative guide: `distime guide` · Search: `distime search`",
     );
     ui::note(&format!("Distime {}", env!("CARGO_PKG_VERSION")));
+    Ok(())
 }
 
 /// Resolve CLI commands, concepts, stdlib pages, and DTM diagnostics.
 pub fn one(args: &[String], json: bool) -> Result<()> {
+    if !json && args.len() == 1
+        && let Some((title, summary, body)) = document(args[0].as_str())
+    {
+        let mut page = crate::components::tui::DocumentPage::new(title, summary, &body);
+        if crate::components::tui::run(&mut page)
+            .map_err(|error| Error::internal(format!("reference terminal UI failed: {error}")))?
+        {
+            return Ok(());
+        }
+    }
     if args.len() == 1
         && let Some(command) = COMMANDS.iter().find(|entry| entry.name == args[0])
     {
         return command_page(command, json);
     }
     library::run(args, json)
+}
+
+fn document(topic: &str) -> Option<(String, String, String)> {
+    if let Some(command) = COMMANDS.iter().find(|entry| entry.name == topic) {
+        let usage = if command.args.is_empty() {
+            format!("distime {}", command.name)
+        } else {
+            format!("distime {} {}", command.name, command.args)
+        };
+        let mut body = format!("# Usage\n\n{usage}\n\n# Behavior\n\n{}", command.detail);
+        if !command.examples.is_empty() {
+            body.push_str("\n\n# Examples");
+            for example in command.examples {
+                body.push_str(&format!("\n\n    {example}"));
+            }
+        }
+        if !command.related.is_empty() {
+            body.push_str("\n\n# Related topics\n\n");
+            body.push_str(&command.related.join("  ·  "));
+        }
+        return Some((format!("distime {topic}"), command.summary.to_owned(), body));
+    }
+    if let Some(topic) = library::TOPICS.iter().find(|entry| entry.slug == topic) {
+        return Some((topic.title.to_owned(), topic.summary.to_owned(), topic.body.to_owned()));
+    }
+    if let Some(diagnostic) = library::DIAGNOSTICS
+        .iter()
+        .find(|entry| entry.code.eq_ignore_ascii_case(topic))
+    {
+        return Some((
+            format!("{} · {}", diagnostic.code, diagnostic.title),
+            diagnostic.summary.to_owned(),
+            diagnostic.body.to_owned(),
+        ));
+    }
+    None
 }
 
 fn command_page(c: &Cmd, json: bool) -> Result<()> {
