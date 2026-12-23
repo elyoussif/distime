@@ -718,8 +718,11 @@ pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
                 };
                 match crate::parsers::parse_job_meta(rest, &meta, file, &read(file), span) {
                     Ok(job) => {
+                        // The scheduler already carries the owning system separately.
+                        // Keep the route-table key local so scheduling APIs, persisted
+                        // instances, and worker lookup all use the declared job name.
                         table.jobs.insert(
-                            format!("{system}/{rest}"),
+                            rest.to_owned(),
                             JobRoute {
                                 system: system.to_owned(),
                                 name: rest.to_owned(),

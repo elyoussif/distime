@@ -644,4 +644,129 @@ mod tests {
         assert_eq!(retry_delay(2), Duration::from_secs(10));
         assert_eq!(retry_delay(12), Duration::from_secs(3600));
     }
+
+    #[tokio::test]
+    async fn scheduling_effect_resolves_the_compiled_local_job_name() {
+        use std::{
+            collections::HashMap,
+            fs,
+            sync::Arc,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        use chrono::Utc;
+        use kernel::{
+            registry::{SystemHandle, SystemState, SystemsRegistry},
+            scheduler::{ScheduleMsg, Spec},
+        };
+        use tokio::sync::{mpsc, RwLock};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("distime-job-route-{nonce}"));
+        fs::create_dir_all(root.join("api/jobs")).expect("job source directory should exist");
+        fs::write(
+            root.join("api/jobs/reminder.surql"),
+            r#"DEFINE API OVERWRITE "/jobs/reminder"
+                FOR post
+                PERMISSIONS NONE
+                THEN { fn::distime::none() }
+                COMMENT '{"params": {}}';"#,
+        )
+        .expect("job API source should be written");
+
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+        database::apis::apply_project_sources(&database, &root)
+            .await
+            .expect("job API source should install");
+
+        let (routes, errors) = manifest::resolve::resolve(&root, &database).await;
+        assert!(
+            errors.is_empty(),
+            "job API should resolve: {}",
+            errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+        );
+        assert!(
+            routes.jobs.contains_key("reminder"),
+            "the compiled route table should key the job by its local declared name"
+        );
+        assert_eq!(routes.jobs["reminder"].system, "app");
+
+        let state = SystemState {
+            api_routes: routes,
+            ..SystemState::default()
+        };
+        let (handle, _receivers) = SystemHandle::channel(Arc::new(state));
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::from([(
+            "app".to_owned(),
+            handle,
+        )])));
+        let (scheduler, mut scheduled) = mpsc::channel(8);
+        let services = crate::Services {
+            database: database.clone(),
+            client: Arc::new(
+                discord::http::DiscordClient::with_base(
+                    "test-token".into(),
+                    "http://127.0.0.1:1".into(),
+                )
+                .expect("test HTTP client should be constructed"),
+            ),
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        };
+        let at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+
+        super::schedule_job(
+            &services,
+            &registry,
+            "outbox-instance-1",
+            &serde_json::json!({
+                "system": "app",
+                "job": "reminder",
+                "at": at,
+                "params": {}
+            }),
+        )
+        .await
+        .expect("the scheduling effect should resolve and persist the job");
+
+        let mut response = database
+            .query(
+                "SELECT system, job FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id)",
+            )
+            .bind(("id", "outbox-instance-1".to_owned()))
+            .await
+            .expect("scheduled record should be queryable")
+            .check()
+            .expect("scheduled record query should succeed");
+        let rows: Vec<serde_json::Value> = response
+            .take(0)
+            .expect("scheduled record should decode");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["system"], "app");
+        assert_eq!(rows[0]["job"], "reminder");
+
+        match scheduled.try_recv().expect("scheduler should receive the job") {
+            ScheduleMsg::Add { system, job, spec } => {
+                assert_eq!(system, "app");
+                assert_eq!(job, "reminder");
+                assert!(matches!(
+                    *spec,
+                    Spec::Once {
+                        id: Some(ref id),
+                        ..
+                    } if id == "outbox-instance-1"
+                ));
+            }
+            _ => panic!("expected a one-shot scheduler registration"),
+        }
+
+        fs::remove_dir_all(root).expect("temporary job project should be removed");
+    }
 }
