@@ -67,12 +67,15 @@ jobs:
             cli/src/commands/guide/mod.rs
             cli/src/commands/explain.rs
             cli/src/components/mod.rs
+            cli/src/components/ui.rs
             cli/src/components/tui/mod.rs
             cli/src/components/tui/pages.rs
             cli/src/components/tui/story.rs
             manifest/src/project.rs
             manifest/src/build.rs
             manifest/src/views.rs
+            sim/src/lib.rs
+            sim/src/harness.rs
           if-no-files-found: error
           retention-days: 1
 
@@ -125,12 +128,15 @@ jobs:
             cli/src/commands/guide/mod.rs \
             cli/src/commands/explain.rs \
             cli/src/components/mod.rs \
+            cli/src/components/ui.rs \
             cli/src/components/tui/mod.rs \
             cli/src/components/tui/pages.rs \
             cli/src/components/tui/story.rs \
             manifest/src/project.rs \
             manifest/src/build.rs \
-            manifest/src/views.rs
+            manifest/src/views.rs \
+            sim/src/lib.rs \
+            sim/src/harness.rs
           if ! git diff --cached --quiet; then
             git commit -m "chore(cli): format Ratatui pages and lock dependencies"
             git push origin HEAD:refs/heads/rearchitecture/management-ipc

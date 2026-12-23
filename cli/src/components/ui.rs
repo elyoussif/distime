@@ -119,6 +119,47 @@ fn rt_color(rgb: Rgb) -> ratatui::style::Color {
     }
 }
 
+fn rt_style_color(color: anstyle::Color) -> ratatui::style::Color {
+    use anstyle::{AnsiColor, Color};
+    use ratatui::style::Color as RatatuiColor;
+
+    match color {
+        Color::Rgb(rgb) => RatatuiColor::Rgb(rgb.r(), rgb.g(), rgb.b()),
+        Color::Ansi256(index) => RatatuiColor::Indexed(index.index()),
+        Color::Ansi(color) => match color {
+            AnsiColor::Black => RatatuiColor::Black,
+            AnsiColor::Red => RatatuiColor::Red,
+            AnsiColor::Green => RatatuiColor::Green,
+            AnsiColor::Yellow => RatatuiColor::Yellow,
+            AnsiColor::Blue => RatatuiColor::Blue,
+            AnsiColor::Magenta => RatatuiColor::Magenta,
+            AnsiColor::Cyan => RatatuiColor::Cyan,
+            AnsiColor::White => RatatuiColor::Gray,
+            AnsiColor::BrightBlack => RatatuiColor::DarkGray,
+            AnsiColor::BrightRed => RatatuiColor::LightRed,
+            AnsiColor::BrightGreen => RatatuiColor::LightGreen,
+            AnsiColor::BrightYellow => RatatuiColor::LightYellow,
+            AnsiColor::BrightBlue => RatatuiColor::LightBlue,
+            AnsiColor::BrightMagenta => RatatuiColor::LightMagenta,
+            AnsiColor::BrightCyan => RatatuiColor::LightCyan,
+            AnsiColor::BrightWhite => RatatuiColor::White,
+        },
+    }
+}
+
+fn rt_style(style: Style, fallback: Rgb) -> ratatui::style::Style {
+    let mut rendered = ratatui::style::Style::default().fg(
+        style.get_fg_color().map(rt_style_color).unwrap_or_else(|| rt_color(fallback)),
+    );
+    if style.get_effects().contains(anstyle::Effects::BOLD) {
+        rendered = rendered.add_modifier(ratatui::style::Modifier::BOLD);
+    }
+    if style.get_effects().contains(anstyle::Effects::UNDERLINE) {
+        rendered = rendered.add_modifier(ratatui::style::Modifier::UNDERLINED);
+    }
+    rendered
+}
+
 fn rt_line(text: String, color: Rgb, bold: bool) -> ratatui::text::Line<'static> {
     let mut style = ratatui::style::Style::default().fg(rt_color(color));
     if bold {
@@ -178,7 +219,11 @@ fn ansi_spans(
             match values[index] {
                 0 => *style = Style::default(),
                 1 => *style = style.add_modifier(Modifier::BOLD),
+                3 => *style = style.add_modifier(Modifier::ITALIC),
+                4 => *style = style.add_modifier(Modifier::UNDERLINED),
                 22 => *style = style.remove_modifier(Modifier::BOLD),
+                23 => *style = style.remove_modifier(Modifier::ITALIC),
+                24 => *style = style.remove_modifier(Modifier::UNDERLINED),
                 39 => *style = style.fg(Color::Reset),
                 49 => *style = style.bg(Color::Reset),
                 38 if values.get(index + 1) == Some(&2) && index + 4 < values.len() => {
@@ -272,7 +317,7 @@ fn emit_lines(lines: Vec<ratatui::text::Line<'static>>) -> bool {
         Paragraph::new(lines).render(buffer.area, buffer);
     });
     if inserted.is_err() {
-        return true;
+        return false;
     }
     let _ = terminal.draw(|frame| {
         frame.render_widget(Paragraph::new(""), frame.area());
@@ -449,16 +494,29 @@ pub fn rows_tinted(items: &[(&str, &str, &str)], name_style: Style) {
     for (name, kind, summary) in items {
         let name = pad(&clip(name, name_w), name_w);
         let kind = format!("[{}]", pad(&clip(kind, kind_w), kind_w));
-        for (index, line) in rt_wrap(summary, summary_w).into_iter().enumerate() {
+        for (index, line) in wrap_styled(summary, summary_w).into_iter().enumerate() {
+            let mut spans = Vec::new();
             if index == 0 {
-                lines.push(ratatui::text::Line::from(vec![
-                    ratatui::text::Span::styled(format!("   {name}"), ratatui::style::Style::default().fg(rt_color(t.colors.accent))),
-                    ratatui::text::Span::styled(format!(" {kind} "), ratatui::style::Style::default().fg(rt_color(t.colors.muted))),
-                    ratatui::text::Span::styled(line, ratatui::style::Style::default().fg(rt_color(t.colors.name))),
-                ]));
+                spans.push(ratatui::text::Span::styled(
+                    format!("   {name}"),
+                    rt_style(name_style, t.colors.name),
+                ));
+                spans.push(ratatui::text::Span::styled(
+                    format!(" {kind} "),
+                    ratatui::style::Style::default().fg(rt_color(t.colors.muted)),
+                ));
             } else {
-                lines.push(rt_line(format!("   {}{} {line}", " ".repeat(name_w), " ".repeat(kind_w + 3)), t.colors.name, false));
+                spans.push(ratatui::text::Span::raw(format!(
+                    "   {}{} ",
+                    " ".repeat(name_w),
+                    " ".repeat(kind_w + 3)
+                )));
             }
+            spans.extend(ansi_spans(
+                &line,
+                ratatui::style::Style::default().fg(rt_color(t.colors.name)),
+            ));
+            lines.push(ratatui::text::Line::from(spans));
         }
     }
     if emit_lines(lines) {
@@ -468,24 +526,13 @@ pub fn rows_tinted(items: &[(&str, &str, &str)], name_style: Style) {
     let t = theme();
     let name_cap = (content_width() / 3).clamp(8, 24);
     let kind_cap = (content_width() / 6).clamp(4, 12);
-    let name_w = items
-        .iter()
-        .map(|(n, _, _)| cols(n))
-        .max()
-        .unwrap_or(0)
-        .clamp(1, name_cap);
-    let kind_w = items
-        .iter()
-        .map(|(_, k, _)| cols(k))
-        .max()
-        .unwrap_or(0)
-        .clamp(1, kind_cap);
+    let name_w = items.iter().map(|(name, _, _)| cols(name)).max().unwrap_or(0).clamp(1, name_cap);
+    let kind_w = items.iter().map(|(_, kind, _)| cols(kind)).max().unwrap_or(0).clamp(1, kind_cap);
     let summary_w = content_width().saturating_sub(name_w + kind_w + 4).max(8);
     for (name, kind, summary) in items {
         let name = t.paint(name_style, &pad(&clip(name, name_w), name_w));
         let kind = t.paint(t.muted, &format!("[{}]", pad(&clip(kind, kind_w), kind_w)));
-        let lines = wrap_styled(summary, summary_w);
-        for (index, line) in lines.into_iter().enumerate() {
+        for (index, line) in wrap_styled(summary, summary_w).into_iter().enumerate() {
             if index == 0 {
                 println!("   {name} {kind} {line}");
             } else {
@@ -494,7 +541,6 @@ pub fn rows_tinted(items: &[(&str, &str, &str)], name_style: Style) {
         }
     }
 }
-
 pub fn rows(items: &[(&str, &str, &str)]) {
     rows_tinted(items, theme().name);
 }
@@ -592,45 +638,55 @@ pub fn fail(text: &str) {
 pub fn item(text: &str) {
     let t = theme();
     let mut lines = Vec::new();
-    for (index, line) in rt_wrap(text, content_width()).into_iter().enumerate() {
+    for (index, line) in wrap_styled(text, content_width()).into_iter().enumerate() {
+        let mut spans = Vec::new();
         if index == 0 {
-            lines.push(ratatui::text::Line::from(vec![
-                ratatui::text::Span::styled(format!("{} ", t.glyphs.item), ratatui::style::Style::default().fg(rt_color(t.colors.accent))),
-                ratatui::text::Span::styled(line, ratatui::style::Style::default().fg(rt_color(t.colors.name))),
-            ]));
+            spans.push(ratatui::text::Span::styled(
+                format!("{} ", t.glyphs.item),
+                ratatui::style::Style::default().fg(rt_color(t.colors.accent)),
+            ));
         } else {
-            lines.push(rt_line(format!("  {line}"), t.colors.name, false));
+            spans.push(ratatui::text::Span::raw("  "));
         }
+        spans.extend(ansi_spans(
+            &line,
+            ratatui::style::Style::default().fg(rt_color(t.colors.name)),
+        ));
+        lines.push(ratatui::text::Line::from(spans));
     }
     if emit_lines(lines) {
         return;
     }
 
     let t = theme();
-    for (i, line) in wrap_styled(text, content_width()).into_iter().enumerate() {
+    for (index, line) in wrap_styled(text, content_width()).into_iter().enumerate() {
         let line = sealed(line);
-        if i == 0 {
+        if index == 0 {
             println!("{} {line}", t.paint(t.accent, t.glyphs.item));
         } else {
             println!("  {line}");
         }
     }
 }
-
-/// A numbered item: the number IS the marker. No second glyph.
 pub fn numbered(n: &str, text: &str) {
     let t = theme();
     let indent = " ".repeat(n.len() + 2);
     let mut lines = Vec::new();
-    for (index, line) in rt_wrap(text, content_width()).into_iter().enumerate() {
+    for (index, line) in wrap_styled(text, content_width()).into_iter().enumerate() {
+        let mut spans = Vec::new();
         if index == 0 {
-            lines.push(ratatui::text::Line::from(vec![
-                ratatui::text::Span::styled(format!("{n}. "), ratatui::style::Style::default().fg(rt_color(t.colors.accent))),
-                ratatui::text::Span::styled(line, ratatui::style::Style::default().fg(rt_color(t.colors.name))),
-            ]));
+            spans.push(ratatui::text::Span::styled(
+                format!("{n}. "),
+                ratatui::style::Style::default().fg(rt_color(t.colors.accent)),
+            ));
         } else {
-            lines.push(rt_line(format!("{indent}{line}"), t.colors.name, false));
+            spans.push(ratatui::text::Span::raw(indent.clone()));
         }
+        spans.extend(ansi_spans(
+            &line,
+            ratatui::style::Style::default().fg(rt_color(t.colors.name)),
+        ));
+        lines.push(ratatui::text::Line::from(spans));
     }
     if emit_lines(lines) {
         return;
@@ -638,16 +694,15 @@ pub fn numbered(n: &str, text: &str) {
 
     let t = theme();
     let indent = " ".repeat(n.len() + 2);
-    for (i, line) in wrap_styled(text, content_width()).into_iter().enumerate() {
+    for (index, line) in wrap_styled(text, content_width()).into_iter().enumerate() {
         let line = sealed(line);
-        if i == 0 {
+        if index == 0 {
             println!("{} {line}", t.paint(t.accent, &format!("{n}.")));
         } else {
             println!("{indent}{line}");
         }
     }
 }
-
 pub fn code(text: &str) -> String {
     let t = theme();
     t.paint(t.value, text)
@@ -722,8 +777,10 @@ pub fn header(kicker: &str, heading: &str, description: &str) {
     }
     lines.push(rt_line(heading.to_owned(), t.colors.name, true));
     if !description.is_empty() {
-        lines.extend(rt_wrap(description, content_width()).into_iter()
-            .map(|line| rt_line(format!("   {line}"), t.colors.name, false)));
+        let base = ratatui::style::Style::default().fg(rt_color(t.colors.name));
+        lines.extend(wrap_styled(description, content_width()).into_iter().flat_map(|line| {
+            ansi_lines(&format!("   {line}"), base)
+        }));
     }
     lines.push(ratatui::text::Line::default());
     if emit_lines(lines) {
@@ -740,8 +797,6 @@ pub fn header(kicker: &str, heading: &str, description: &str) {
     }
     blank();
 }
-
-/// A compact contextual callout. `kind` is one of note/info/success/warning/error.
 pub fn callout(kind: &str, message: &str) {
     let t = theme();
     let (marker, color) = match kind {
@@ -752,16 +807,20 @@ pub fn callout(kind: &str, message: &str) {
         _ => (t.glyphs.dot, t.colors.muted),
     };
     let prefix_width = 5;
+    let base = ratatui::style::Style::default().fg(rt_color(t.colors.name));
     let mut lines = Vec::new();
-    for (index, line) in rt_wrap(message, content_width().saturating_sub(2)).into_iter().enumerate() {
+    for (index, line) in wrap_styled(message, content_width().saturating_sub(2)).into_iter().enumerate() {
+        let mut spans = Vec::new();
         if index == 0 {
-            lines.push(ratatui::text::Line::from(vec![
-                ratatui::text::Span::styled(format!("   {marker} "), ratatui::style::Style::default().fg(rt_color(color))),
-                ratatui::text::Span::styled(line, ratatui::style::Style::default().fg(rt_color(t.colors.name))),
-            ]));
+            spans.push(ratatui::text::Span::styled(
+                format!("   {marker} "),
+                ratatui::style::Style::default().fg(rt_color(color)),
+            ));
         } else {
-            lines.push(rt_line(format!("{}{line}", " ".repeat(prefix_width)), t.colors.name, false));
+            spans.push(ratatui::text::Span::raw(" ".repeat(prefix_width)));
         }
+        spans.extend(ansi_spans(&line, base));
+        lines.push(ratatui::text::Line::from(spans));
     }
     if emit_lines(lines) {
         return;
@@ -785,9 +844,6 @@ pub fn callout(kind: &str, message: &str) {
         }
     }
 }
-
-/// Render a labelled fenced block. Language labels are intentionally subtle;
-/// code remains readable when ANSI colors are disabled.
 pub fn code_block_labeled(language: Option<&str>, text: &str) {
     if session_active() {
         let t = theme();
@@ -847,9 +903,9 @@ pub fn table(rows: &[Vec<String>]) {
                 for (row_index, row) in rows.iter().enumerate() {
                     let mut spans = Vec::new();
                     for column in 0..columns {
-                        let raw = row.get(column).map(|cell| strip_ansi(cell)).unwrap_or_default();
-                        let clipped = clip(&raw, widths[column]);
-                        let cell = pad(&clipped, widths[column]);
+                        let raw = row.get(column).map(String::as_str).unwrap_or("");
+                        let clipped = clip_visible(raw, widths[column]);
+                        let cell = pad_visible(&clipped, widths[column]);
                         if column > 0 {
                             spans.push(ratatui::text::Span::raw("  "));
                         }
@@ -858,7 +914,7 @@ pub fn table(rows: &[Vec<String>]) {
                         if row_index == 0 {
                             style = style.add_modifier(ratatui::style::Modifier::BOLD);
                         }
-                        spans.push(ratatui::text::Span::styled(cell, style));
+                        spans.extend(ansi_spans(&cell, style));
                     }
                     lines.push(ratatui::text::Line::from(spans));
                     if row_index == 0 && rows.len() > 1 {
@@ -1019,5 +1075,20 @@ mod ratatui_output_tests {
     fn wraps_terminal_output_without_counting_escape_sequences() {
         let wrapped = rt_wrap("\x1b[31mred\x1b[0m blue", 5);
         assert_eq!(wrapped, vec!["red".to_owned(), "blue".to_owned()]);
+    }
+    #[test]
+    fn converts_syntect_rgb_spans_into_ratatui_styles() {
+        use ratatui::style::{Color, Modifier, Style};
+
+        let spans = super::ansi_spans(
+            "\x1b[38;2;12;34;56;1mred\x1b[0mplain",
+            Style::default(),
+        );
+
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].content, "red");
+        assert_eq!(spans[0].style.fg, Some(Color::Rgb(12, 34, 56)));
+        assert!(spans[0].style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(spans[1].content, "plain");
     }
 }
