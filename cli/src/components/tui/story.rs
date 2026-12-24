@@ -641,3 +641,29 @@ mod tests {
         assert!(parse_story(source).is_err());
     }
 }
+
+#[cfg(test)]
+mod objective_checkpoint_tests {
+    use super::{Page, StoryScenePage};
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn objective_checkpoint_does_not_advance_on_enter() {
+        let mut page = StoryScenePage::new("Watchhouse", "Project objective pending.", vec![], true);
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            !page.handle_event(enter),
+            "Enter must not close an objective checkpoint as though it were an ending"
+        );
+    }
+
+    #[test]
+    fn ending_scene_still_accepts_enter() {
+        let mut page = StoryScenePage::new("The End", "The story is complete.", vec![], false);
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            page.handle_event(enter),
+            "ending scenes should retain their existing Enter-to-close behavior"
+        );
+    }
+}
