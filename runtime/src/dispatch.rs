@@ -6,7 +6,7 @@ use std::{
 
 use futures_util::FutureExt;
 use kernel::registry::{SystemHandle, SystemState, SystemsRegistry, Work, enqueue};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
 /// Resume replays dispatches. Discord's `s` is unique per session and
@@ -582,8 +582,8 @@ async fn dispatch_event_with_session(
 
 #[cfg(test)]
 mod tests {
-    use super::{Dedupe, dispatch_event_with_session};
-    use kernel::registry::{Lane, SystemHandle, SystemState, SystemsRegistry, Work};
+    use super::{Dedupe, dispatch_event_with_session, reject_interaction};
+    use kernel::registry::{Lane, SystemHandle, SystemState, SystemsRegistry};
     use manifest::resolve::{CommandRoute, Policy, RouteTable};
     use serde_json::{Map, Value, json};
     use std::{collections::HashMap, sync::Arc};
