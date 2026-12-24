@@ -520,6 +520,32 @@ mod tests {
     }
 
     #[test]
+    fn project_objective_must_be_completed_before_scene_choices_unlock() {
+        let campaign = bundled();
+        let mut state = campaign.new_state("Ada");
+        campaign.choose(&mut state, "follow-the-lantern").unwrap();
+        campaign.choose(&mut state, "offer-mira-help").unwrap();
+        campaign.choose(&mut state, "join-the-watch").unwrap();
+
+        let objective = campaign
+            .current_objective(&state)
+            .expect("watchhouse should assign a project objective");
+        assert_eq!(objective.id, "open-audit-listening-post");
+        assert!(
+            campaign.choose(&mut state, "keep-the-chronicle").is_err(),
+            "the story must not advance before the project check is recorded"
+        );
+
+        state
+            .completed_objectives
+            .insert(objective.id.clone());
+        campaign
+            .choose(&mut state, "keep-the-chronicle")
+            .expect("the verified objective should unlock story choices");
+        assert_eq!(state.current_scene, "the-first-record");
+    }
+
+    #[test]
     fn completed_runs_cannot_accept_additional_choices() {
         let campaign = bundled();
         let mut state = campaign.new_state("Ada");
