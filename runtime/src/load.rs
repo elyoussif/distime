@@ -39,8 +39,8 @@ pub async fn load_systems(
     // Compile the entire project against an isolated database before touching
     // the live database. Lint, doctor, boot, and reload now share this path.
     let (mut units, mut errors) = manifest::project::inspect(project_root);
+    errors.extend(manifest::project::resolve_apis(&mut units, project_root).await);
     errors.extend(manifest::project::check_collisions(&units));
-    errors.extend(manifest::project::resolve_apis(&mut units, std::path::Path::new(".")).await);
 
     if !errors.is_empty() {
         return Err(Error::batch(errors));
@@ -55,14 +55,30 @@ pub async fn load_systems(
                 "Inspect the named migration. Applied versioned migrations are immutable; create a new version or update a repeatable R__ migration.",
             )
         })?;
-    database::apis::apply_project_sources(&services.database, project_root)
-        .await
-        .map_err(|error| {
-            Error::api_source(
-                format!("Project API installation failed: {error}"),
-                "Check DEFINE API syntax, OVERWRITE, and the api/<kind>/ folder and its matching /<kind>/<route> path.",
-            )
-        })?;
+    let feature_sources = units
+        .first()
+        .map(|unit| unit.feature_sources.clone())
+        .unwrap_or_default();
+    if feature_sources.is_empty() {
+        database::apis::apply_project_sources(&services.database, project_root)
+            .await
+            .map_err(|error| {
+                Error::api_source(
+                    format!("Project API installation failed: {error}"),
+                    "Check DEFINE API syntax, OVERWRITE, and the api/<kind>/ folder and its matching /<kind>/<route> path.",
+                )
+            })?;
+    } else {
+        // Reuse the exact source strings already validated against memory.
+        database::apis::apply_feature_sources(&services.database, &feature_sources)
+            .await
+            .map_err(|error| {
+                Error::api_source(
+                    format!("Project feature-source installation failed: {error}"),
+                    "Check the feature declaration return value and its DEFINE API OVERWRITE definitions.",
+                )
+            })?;
+    }
 
     if units.is_empty() {
         return Err(Error::project(

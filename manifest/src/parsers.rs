@@ -20,8 +20,8 @@ pub fn parse_job_meta(
             file,
             src,
             span,
-            format!("job '{name}' metadata must be a JSON object"),
-            "put scheduler metadata in a JSON object inside the API COMMENT",
+            format!("job '{name}' declaration spec must be an object"),
+            "return declare::job(name, { cron: NONE or a five-field expression, params: { ... } })",
         ));
     };
 
@@ -79,7 +79,7 @@ pub fn parse_job_meta(
                 src,
                 span,
                 format!("job '{name}' cron must be a string"),
-                "use a valid 5-field cron expression or omit cron for a one-shot job",
+                "use a valid 5-field cron expression or set cron: NONE for a one-shot job",
             ));
         }
     };
