@@ -7,7 +7,7 @@
     {
       "id": "open-audit-listening-post",
       "title": "Open the audit listening post",
-      "instructions": "Create api/events/guild_audit_log_entry_create.surql and define a POST API at /events/guild_audit_log_entry_create with PERMISSIONS NONE. The incoming audit-log payload is available as $request.body.event. Distime derives the GUILD_MODERATION Gateway intent from this event; for live delivery, grant the bot VIEW_AUDIT_LOG in Discord. Then run 'distime story verify'.",
+      "instructions": "Create api/events/guild_audit_log_entry_create.surql and define an API accepting POST at /events/guild_audit_log_entry_create with PERMISSIONS NONE. The incoming audit-log payload is available as $request.body.event. Distime derives the GUILD_MODERATION Gateway intent from this event; for live delivery, grant the bot VIEW_AUDIT_LOG in Discord. Then run 'distime story verify'.",
       "check": {
         "kind": "gateway_event",
         "event": "guild_audit_log_entry_create"
@@ -177,6 +177,9 @@
         },
         {
           "text": "Orin points to a shelf of old reports. \"A warning without a record is only a rumor. A record without context is only a pile of ink.\""
+        },
+        {
+          "text": "The room grows quiet. Mira turns the blank ledger toward you. \"Begin with the guild's audit records. We need to know what has happened before we decide what it means.\""
         }
       ],
       "choices": [
