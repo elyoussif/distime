@@ -1,5 +1,6 @@
 mod engine;
 mod save;
+mod verify;
 
 use clap::Subcommand;
 use diagnostics::{Error, Result};
@@ -36,9 +37,11 @@ pub enum Action {
     },
     /// Validate the project's editable campaign file
     Validate,
+    /// Verify the current scene's project objective
+    Verify,
 }
 
-pub fn run(action: Option<Action>) -> Result<()> {
+pub async fn run(action: Option<Action>) -> Result<()> {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let store = StoryStore::new(root);
     let campaign = store.load_campaign().map_err(|error| {
@@ -79,6 +82,7 @@ pub fn run(action: Option<Action>) -> Result<()> {
             components::ui::note("Campaign source: .distime/story/campaigns/lantern-guild.json");
             Ok(())
         }
+        Some(Action::Verify) => verify_current_objective(&store, &campaign).await,
     }
 }
 
@@ -136,6 +140,41 @@ fn save_state(store: &StoryStore, state: &StoryState, campaign: &Campaign) -> Re
         .map_err(|error| Error::internal(format!("could not persist story progress: {error}")))
 }
 
+async fn verify_current_objective(store: &StoryStore, campaign: &Campaign) -> Result<()> {
+    let mut state = load_active(store)?.ok_or_else(|| {
+        Error::project(
+            "there is no active story run",
+            "start the Lantern Guild story with 'distime story begin'",
+        )
+    })?;
+    if !campaign.is_compatible_with(&state) {
+        return Err(Error::project(
+            "the active save belongs to a different campaign version",
+            "use 'distime story replay' to start a new run while preserving the older save",
+        ));
+    }
+
+    let objective = campaign.current_objective(&state).ok_or_else(|| {
+        Error::project(
+            "the current scene has no project objective",
+            "continue the story until you reach a scene that assigns a project objective",
+        )
+    })?;
+    if state.completed_objectives.contains(&objective.id) {
+        components::ui::ok(&format!("Objective '{}' was already verified.", objective.title));
+        return Ok(());
+    }
+
+    verify::check(std::path::Path::new("."), objective).await?;
+    campaign
+        .mark_current_objective_complete(&mut state)
+        .map_err(|error| Error::internal(format!("could not record objective completion: {error}")))?;
+    save_state(store, &state, campaign)?;
+    components::ui::ok(&format!("Objective '{}' verified.", objective.title));
+    components::ui::note("Continue with 'distime story resume'.");
+    Ok(())
+}
+
 fn resolve_player_name(name: Option<String>) -> Result<String> {
     match name {
         Some(name) => validate_player_name(&name),
@@ -187,17 +226,27 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
             ))
         })?;
 
-        let body = scene
+        let mut body = scene
             .paragraphs
             .iter()
             .filter(|paragraph| paragraph.visible(&state))
             .map(|paragraph| paragraph.text.replace("{player}", &state.player_name))
             .collect::<Vec<_>>()
             .join("\n\n");
+        let pending_objective = campaign
+            .current_objective(&state)
+            .filter(|objective| !state.completed_objectives.contains(&objective.id));
+        if let Some(objective) = pending_objective {
+            body.push_str(&format!(
+                "\n\nPROJECT OBJECTIVE: {}\n{}\n\nRun 'distime story verify' after implementing it. The choices in this scene unlock when the project check passes.",
+                objective.title, objective.instructions
+            ));
+        }
         let available: Vec<_> = scene
             .choices
             .iter()
             .filter(|choice| choice.available(&state))
+            .filter(|_| pending_objective.is_none())
             .collect();
 
         let selected = if tui::available() {
