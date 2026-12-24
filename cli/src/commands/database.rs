@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeSet,
     ffi::OsString,
     fs,
     path::{Component, Path, PathBuf},
@@ -31,31 +30,21 @@ fn ensure_runtime_stopped() -> Result<crate::components::runtime_status::Runtime
     })
 }
 
-/// System names are also used as local directory names. Never allow a name
-/// obtained from the database or CLI to escape `systems/` during inspection.
-fn system_directory(name: &str) -> Option<PathBuf> {
-    let path = Path::new(name);
-    let safe = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.ends_with('.')
-        && !name.ends_with(' ')
-        && !name.chars().any(|character| {
-            matches!(
-                character,
-                '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\0'
-            )
-        })
-        && path.components().count() == 1
-        && matches!(path.components().next(), Some(Component::Normal(_)));
-    safe.then(|| Path::new("systems").join(name))
+fn ensure_application_project() -> Result<()> {
+    if manifest::project::has_root_layout(Path::new(".")) {
+        Ok(())
+    } else {
+        Err(Error::project(
+            "no Distime application was found in the current directory",
+            "run this command from the project root containing commands/, api/, or migrations/",
+        ))
+    }
 }
 
 #[derive(clap::Subcommand)]
 pub enum Action {
-    /// Plan system migrations, or explicitly apply them to the configured store
+    /// Plan application migrations, or explicitly apply them to the configured store
     Migrate {
-        system: Option<String>,
         #[arg(long, requires = "yes")]
         apply: bool,
         #[arg(long, requires = "apply")]
@@ -63,24 +52,22 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect the configured database and all system scopes
+    /// Inspect the application database
     Status {
         #[arg(long)]
         json: bool,
     },
-    /// Compare migration files with the recorded migration ledger
+    /// Compare application migration files with the recorded ledger
     Migrations {
-        system: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Inspect tables, fields, and indexes in one system database
+    /// Inspect tables, fields, and indexes in the application database
     Schema {
-        system: String,
         #[arg(long)]
         json: bool,
     },
-    /// Export every database in the Distime namespace to a portable backup
+    /// Export the application database to a portable backup
     Backup {
         directory: PathBuf,
         #[arg(long)]
@@ -143,169 +130,107 @@ fn create_new_directory(path: &Path, purpose: &str) -> Result<()> {
 
 async fn status(json_output: bool) -> Result<()> {
     let _runtime_lock = ensure_runtime_stopped()?;
+    ensure_application_project()?;
     let path = database_path()?;
-    let local = local_systems(None)?;
     let database = connect_optional(&path).await?;
 
-    let Some(database) = database else {
-        let mut systems = Vec::with_capacity(local.len());
-        for (name, dir) in &local {
-            let files = migration_file_names(name)?;
-            systems.push(json!({
-                "name": name,
-                "database": "not_created",
-                "migration_files": files.len(),
-                "pending_migrations": files,
-                "path": dir,
-            }));
-        }
-        let pending_count: usize = systems
-            .iter()
-            .map(|item| item["migration_files"].as_u64().unwrap_or_default() as usize)
-            .sum();
-        let report = json!({
-            "path": path,
-            "namespace": "distime",
-            "initialized": false,
-            "database_count": 0,
-            "databases": [],
-            "local_systems": systems,
-            "pending_migration_count": pending_count,
-        });
-        if json_output {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).unwrap_or_default()
-            );
-        } else {
-            ui::rule("database status");
-            ui::warn("database store has not been initialized");
-            ui::fields(&[
-                ("path", &path),
-                ("namespace", "distime"),
-                ("local systems", &local.len().to_string()),
-                ("pending migrations", &pending_count.to_string()),
-            ]);
-            if local.is_empty() {
-                ui::note("No system folders were found under systems/.");
-            } else {
-                ui::section("local systems");
-                let mut rows = vec![vec![
-                    "System".to_string(),
-                    "Migration files".to_string(),
-                    "Database".to_string(),
-                ]];
-                for item in &systems {
-                    rows.push(vec![
-                        item["name"].as_str().unwrap_or("?").to_string(),
-                        item["migration_files"]
-                            .as_u64()
-                            .unwrap_or_default()
-                            .to_string(),
-                        "not created".into(),
-                    ]);
-                }
-                ui::table(&rows);
-            }
-            ui::note(
-                "Run `distime database migrate` to review the plan, or `distime database migrate --apply --yes` to apply it.",
-            );
-        }
-        return Ok(());
+    let (initialized, schema, migrations) = if let Some(database) = database.as_ref() {
+        let schema = database::schema::introspect(database)
+            .await
+            .map_err(Error::internal)?;
+        let migrations = database::inspect_migrations(database, Path::new("."), "app")
+            .await
+            .map_err(Error::internal)?;
+        (true, Some(schema), migrations)
+    } else {
+        (false, None, pending_migrations()?)
     };
 
-    let names = database::namespace_databases(&database)
-        .await
-        .map_err(Error::internal)?;
-    let mut databases = Vec::new();
-    for name in &names {
-        databases.push(inspect_database(&database, name).await?);
-    }
-
-    let mut uncreated = Vec::new();
-    for (name, _) in &local {
-        if !names.iter().any(|existing| existing == name) {
-            let files = migration_file_names(name)?;
-            uncreated.push(
-                json!({ "name": name, "database": "not_created", "pending_migrations": files }),
-            );
-        }
-    }
     let report = json!({
         "path": path,
         "namespace": "distime",
-        "initialized": true,
-        "database_count": names.len(),
-        "databases": databases,
-        "local_systems_not_created": uncreated,
+        "initialized": initialized,
+        "application": {
+            "name": "app",
+            "database": if initialized { "present" } else { "not_created" },
+            "table_count": schema.as_ref().map_or(0, |schema| schema.tables.len()),
+            "tables": schema.as_ref().map(|schema| schema.tables.iter().map(|table| json!({
+                "name": table.name,
+                "fields": table.fields.len(),
+                "indexes": table.indexes.len(),
+            })).collect::<Vec<_>>()).unwrap_or_default(),
+            "migration_counts": state_counts(&migrations),
+            "migrations": migrations,
+        },
     });
-    database
-        .shutdown()
-        .await
-        .map_err(|error| Error::internal(format!("could not close database cleanly: {error}")))?;
+
+    if let Some(database) = database {
+        database.shutdown().await.map_err(|error| {
+            Error::internal(format!("could not close database cleanly: {error}"))
+        })?;
+    }
+
     if json_output {
         println!(
             "{}",
             serde_json::to_string_pretty(&report).unwrap_or_default()
         );
+        return Ok(());
+    }
+
+    ui::rule("database status");
+    ui::fields(&[
+        ("path", &path),
+        ("namespace", "distime"),
+        ("application", "app"),
+        (
+            "database",
+            if initialized {
+                "present"
+            } else {
+                "not created"
+            },
+        ),
+        (
+            "tables",
+            &schema
+                .as_ref()
+                .map_or(0, |schema| schema.tables.len())
+                .to_string(),
+        ),
+        (
+            "pending migrations",
+            &migrations
+                .iter()
+                .filter(|migration| migration.state == "pending")
+                .count()
+                .to_string(),
+        ),
+    ]);
+    if !initialized {
+        ui::warn("application database has not been initialized");
+    }
+    if migrations.is_empty() {
+        ui::note("No migration files or ledger entries.");
     } else {
-        ui::rule("database status");
-        ui::fields(&[
-            ("path", &path),
-            ("namespace", "distime"),
-            ("databases", &names.len().to_string()),
-        ]);
-        if names.is_empty() {
-            ui::note("No database scopes exist in the Distime namespace yet.");
-        } else {
-            ui::section("system databases");
-            let mut rows = vec![vec![
-                "Database".to_string(),
-                "System folder".to_string(),
-                "Tables".to_string(),
-                "Applied".to_string(),
-                "Pending".to_string(),
-                "Drifted".to_string(),
-                "Legacy".to_string(),
-                "Orphaned".to_string(),
-            ]];
-            for item in &databases {
-                let counts = &item["migration_counts"];
-                rows.push(vec![
-                    item["name"].as_str().unwrap_or("?").to_string(),
-                    if item["local_system_directory"].as_bool().unwrap_or(false) {
-                        "present"
-                    } else {
-                        "missing"
-                    }
-                    .into(),
-                    item["table_count"].as_u64().unwrap_or_default().to_string(),
-                    counts["applied"].as_u64().unwrap_or_default().to_string(),
-                    counts["pending"].as_u64().unwrap_or_default().to_string(),
-                    counts["drifted"].as_u64().unwrap_or_default().to_string(),
-                    counts["legacy"].as_u64().unwrap_or_default().to_string(),
-                    counts["orphaned"].as_u64().unwrap_or_default().to_string(),
-                ]);
-            }
-            ui::table(&rows);
+        ui::section("application migrations");
+        let mut rows = vec![vec![
+            "File".to_string(),
+            "State".to_string(),
+            "Applied at".to_string(),
+        ]];
+        for migration in migrations {
+            rows.push(vec![
+                migration.file,
+                migration.state,
+                migration.applied_at.unwrap_or_else(|| "—".into()),
+            ]);
         }
-        if !uncreated.is_empty() {
-            ui::section("local systems without a database scope");
-            let mut rows = vec![vec!["System".to_string(), "Pending files".to_string()]];
-            for item in &uncreated {
-                rows.push(vec![
-                    item["name"].as_str().unwrap_or("?").to_string(),
-                    item["pending_migrations"]
-                        .as_array()
-                        .map(Vec::len)
-                        .unwrap_or_default()
-                        .to_string(),
-                ]);
-            }
-            ui::table(&rows);
-        }
+        ui::table(&rows);
+    }
+    if !initialized {
         ui::note(
-            "Use `distime database migrations` for file-level status or `distime database schema <system>` for table details.",
+            "Run distime database migrate to review the plan, then distime database migrate --apply --yes to apply it.",
         );
     }
     Ok(())
@@ -398,308 +323,124 @@ fn state_counts(migrations: &[database::MigrationStatus]) -> Value {
     Value::Object(counts)
 }
 
-async fn inspect_database(root: &database::Connection, name: &str) -> Result<Value> {
-    let scoped = database::scoped(root, name).await.map_err(|error| {
-        Error::internal(format!("could not open database scope '{name}': {error}"))
-    })?;
-    let schema = database::schema::introspect(&scoped)
-        .await
-        .map_err(|error| {
-            Error::internal(format!("could not inspect schema for '{name}': {error}"))
-        })?;
-    let local_system_dir = system_directory(name);
-    let migrations = database::inspect_migrations(
-        &scoped,
-        local_system_dir
-            .as_deref()
-            .unwrap_or_else(|| Path::new(".distime/no-local-system-directory")),
-        name,
-    )
-    .await
-    .map_err(|error| {
-        Error::internal(format!(
-            "could not inspect migrations for '{name}': {error}"
-        ))
-    })?;
-    Ok(json!({
-        "name": name,
-        "tables": schema.tables.iter().map(|table| json!({
-            "name": table.name,
-            "fields": table.fields.len(),
-            "indexes": table.indexes.len(),
-        })).collect::<Vec<_>>(),
-        "table_count": schema.tables.len(),
-        "local_system_directory": local_system_dir.as_deref().is_some_and(Path::is_dir),
-        "migration_counts": state_counts(&migrations),
-        "migrations": migrations,
-    }))
-}
-
-fn migration_file_names(system: &str) -> Result<Vec<String>> {
-    let Some(system_dir) = system_directory(system) else {
-        return Err(Error::project(
-            format!("'{system}' is not a safe system directory name"),
-            "use a single system folder name from `systems/`",
-        ));
-    };
-    let dir = system_dir.join("migrations");
-    if !dir.exists() {
+fn migration_file_names() -> Result<Vec<String>> {
+    let directory = Path::new("migrations");
+    if !directory.is_dir() {
         return Ok(Vec::new());
     }
-    let entries = fs::read_dir(&dir).map_err(|error| {
+
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|error| {
         Error::project(
-            format!("could not read {}: {error}", dir.display()),
+            format!("could not read {}: {error}", directory.display()),
             "check that the migrations directory is readable",
         )
-    })?;
-    let mut names = Vec::new();
-    for entry in entries {
+    })? {
         let path = entry
             .map_err(|error| Error::internal(format!("could not read migration entry: {error}")))?
             .path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("surql") {
-            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                names.push(name.to_string());
-            }
+        if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| {
+                    Error::project(
+                        format!(
+                            "migration filename in '{}' is not valid UTF-8",
+                            directory.display()
+                        ),
+                        "rename the migration file using a UTF-8 filename",
+                    )
+                })?;
+            files.push(name.to_owned());
         }
     }
-    names.sort();
-    Ok(names)
+    files.sort();
+    Ok(files)
 }
 
-fn local_systems(system: Option<&str>) -> Result<Vec<(String, PathBuf)>> {
-    if let Some(system) = system {
-        let dir = system_directory(system).ok_or_else(|| {
-            Error::project(
-                format!("'{system}' is not a safe system directory name"),
-                "use a single system folder name from `systems/`",
-            )
-        })?;
-        if !dir.is_dir() {
-            return Err(Error::project(
-                format!("system directory '{}' does not exist", dir.display()),
-                "choose a system folder from `systems/`",
-            ));
-        }
-        return Ok(vec![(system.to_string(), dir)]);
-    }
-
-    let root = Path::new("systems");
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(Error::project(
-                format!("could not read systems directory: {error}"),
-                "check that `systems/` is readable",
-            ));
-        }
-    };
-    let mut systems = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            Error::project(
-                format!("could not read an entry in systems/: {error}"),
-                "check that `systems/` is readable",
-            )
-        })?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(name) = entry.file_name().into_string().ok() else {
-            return Err(Error::project(
-                "a system directory has a non-UTF-8 name",
-                "rename the folder using a UTF-8 system identifier",
-            ));
-        };
-        if system_directory(&name).is_none() {
-            return Err(Error::project(
-                format!("system directory '{name}' is not a valid Distime system name"),
-                "rename the folder to a simple system identifier",
-            ));
-        }
-        systems.push((name, path));
-    }
-    systems.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(systems)
+fn pending_migrations() -> Result<Vec<database::MigrationStatus>> {
+    Ok(migration_file_names()?
+        .into_iter()
+        .map(|file| database::MigrationStatus {
+            file,
+            state: "pending".into(),
+            applied_at: None,
+        })
+        .collect())
 }
 
 async fn migration_status_for(
     database: Option<&database::Connection>,
-    existing: &[String],
-    system: &str,
-    system_dir: &Path,
 ) -> Result<Vec<database::MigrationStatus>> {
-    if let Some(database) = database.filter(|_| existing.iter().any(|name| name == system)) {
-        let scoped = database::scoped(database, system).await.map_err(|error| {
-            Error::internal(format!("could not open database scope '{system}': {error}"))
-        })?;
-        return database::inspect_migrations(&scoped, system_dir, system)
+    match database {
+        Some(database) => database::inspect_migrations(database, Path::new("."), "app")
             .await
-            .map_err(Error::internal);
+            .map_err(Error::internal),
+        None => pending_migrations(),
     }
-
-    let dir = system_dir.join("migrations");
-    let mut pending = Vec::new();
-    if dir.exists() {
-        for entry in fs::read_dir(&dir).map_err(|error| {
-            Error::project(
-                format!("could not read {}: {error}", dir.display()),
-                "check that the migrations directory is readable",
-            )
-        })? {
-            let path = entry
-                .map_err(|error| {
-                    Error::internal(format!("could not read migration entry: {error}"))
-                })?
-                .path();
-            if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
-                let file = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or_else(|| {
-                        Error::project(
-                            format!(
-                                "migration filename in '{}' is not valid UTF-8",
-                                dir.display()
-                            ),
-                            "rename the migration file using a UTF-8 filename",
-                        )
-                    })?;
-                pending.push(database::MigrationStatus {
-                    file: file.to_string(),
-                    state: "pending".into(),
-                    applied_at: None,
-                });
-            }
-        }
-    }
-    pending.sort_by(|a, b| a.file.cmp(&b.file));
-    Ok(pending)
 }
 
-async fn migrations(system: Option<&str>, json_output: bool) -> Result<()> {
+async fn migrations(json_output: bool) -> Result<()> {
     let _runtime_lock = ensure_runtime_stopped()?;
+    ensure_application_project()?;
     let path = database_path()?;
     let database = connect_optional(&path).await?;
-    let existing = if let Some(database) = database.as_ref() {
-        database::namespace_databases(database)
-            .await
-            .map_err(Error::internal)?
-    } else {
-        Vec::new()
-    };
-
-    let mut names = BTreeSet::new();
-    if let Some(system) = system {
-        let local_dir = system_directory(system);
-        let local_exists = local_dir.as_deref().is_some_and(Path::is_dir);
-        let database_exists = existing.iter().any(|name| name == system);
-        if !local_exists && !database_exists {
-            if let Some(database) = database.as_ref() {
-                database.shutdown().await.map_err(|error| {
-                    Error::internal(format!("could not close database cleanly: {error}"))
-                })?;
-            }
-            return Err(Error::project(
-                format!("no local system directory or database scope named '{system}' exists"),
-                "use a system folder from `systems/` or a scope shown by `distime database status`",
-            ));
-        }
-        names.insert(system.to_string());
-    } else {
-        names.extend(existing.iter().cloned());
-        names.extend(local_systems(None)?.into_iter().map(|(name, _)| name));
-    }
-
-    let mut result = Vec::new();
-    for name in names {
-        let dir = system_directory(&name)
-            .unwrap_or_else(|| PathBuf::from(".distime/no-local-system-directory"));
-        let entries = if dir.is_dir() {
-            migration_status_for(database.as_ref(), &existing, &name, &dir).await?
-        } else if let Some(database) = database
-            .as_ref()
-            .filter(|_| existing.iter().any(|item| item == &name))
-        {
-            let scoped = database::scoped(database, &name).await.map_err(|error| {
-                Error::internal(format!("could not open database scope '{name}': {error}"))
-            })?;
-            database::inspect_migrations(&scoped, &dir, &name)
-                .await
-                .map_err(Error::internal)?
-        } else {
-            Vec::new()
-        };
-        let database_state = if existing.iter().any(|item| item == &name) {
-            "present"
-        } else {
-            "not_created"
-        };
-        result.push(json!({
-            "system": name,
-            "database": database_state,
-            "migrations": entries,
-        }));
-    }
+    let initialized = database.is_some();
+    let migrations = migration_status_for(database.as_ref()).await?;
 
     if let Some(database) = database {
         database.shutdown().await.map_err(|error| {
             Error::internal(format!("could not close database cleanly: {error}"))
         })?;
     }
+
+    let report = json!({
+        "path": path,
+        "application": "app",
+        "database": if initialized { "present" } else { "not_created" },
+        "migrations": migrations,
+    });
     if json_output {
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({ "path": path, "systems": result }))
-                .unwrap_or_default()
+            serde_json::to_string_pretty(&report).unwrap_or_default()
         );
-    } else {
-        ui::rule("migration status");
-        ui::note(&format!("database: {path}"));
-        if result.is_empty() {
-            ui::note("No system databases or migration directories were found.");
-        }
-        for system in &result {
-            let name = system["system"].as_str().unwrap_or("?");
-            ui::section(name);
-            if system["database"] == "not_created" {
-                ui::warn("database scope has not been created; local migration files are pending");
-            }
-            let entries = system["migrations"].as_array().cloned().unwrap_or_default();
-            if entries.is_empty() {
-                ui::note("No migration files or ledger entries.");
-                continue;
-            }
-            let mut rows = vec![vec![
-                "File".to_string(),
-                "State".to_string(),
-                "Applied at".to_string(),
-            ]];
-            for entry in entries {
-                rows.push(vec![
-                    entry["file"].as_str().unwrap_or("?").to_string(),
-                    entry["state"].as_str().unwrap_or("?").to_string(),
-                    entry["applied_at"].as_str().unwrap_or("—").to_string(),
-                ]);
-            }
-            ui::table(&rows);
-        }
+        return Ok(());
     }
+
+    ui::rule("migration status");
+    ui::note(&format!("database: {path}"));
+    ui::section("app");
+    if !initialized {
+        ui::warn("application database has not been created; local migration files are pending");
+    }
+    if migrations.is_empty() {
+        ui::note("No migration files or ledger entries.");
+        return Ok(());
+    }
+
+    let mut rows = vec![vec![
+        "File".to_string(),
+        "State".to_string(),
+        "Applied at".to_string(),
+    ]];
+    for migration in migrations {
+        rows.push(vec![
+            migration.file,
+            migration.state,
+            migration.applied_at.unwrap_or_else(|| "—".into()),
+        ]);
+    }
+    ui::table(&rows);
     Ok(())
 }
 
-fn render_migration_report(path: &str, mode: &str, systems: &[Value], json_output: bool) {
-    let migration_count: usize = systems
-        .iter()
-        .map(|item| {
-            item["migrations"]
-                .as_array()
-                .map(Vec::len)
-                .unwrap_or_default()
-        })
-        .sum();
+fn render_migration_report(path: &str, mode: &str, application: &Value, json_output: bool) {
+    let migrations = application["migrations"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if json_output {
         println!(
             "{}",
@@ -707,166 +448,126 @@ fn render_migration_report(path: &str, mode: &str, systems: &[Value], json_outpu
                 "path": path,
                 "namespace": "distime",
                 "mode": mode,
-                "system_count": systems.len(),
-                "migration_count": migration_count,
-                "systems": systems,
+                "application": application,
+                "migration_count": migrations.len(),
             }))
             .unwrap_or_default()
         );
         return;
     }
 
-    ui::rule(match mode {
-        "applied" => "database migrations applied",
-        "noop" => "database migration plan",
-        _ => "database migration plan",
+    ui::rule(if mode == "applied" {
+        "database migrations applied"
+    } else {
+        "database migration plan"
     });
     ui::note(&format!("database: {path}"));
-    if systems.is_empty() {
-        ui::note("No local system directories were found.");
-        return;
-    }
-    if mode == "noop" {
-        ui::ok("no migration files need applying; the database store was left unchanged");
-    }
-    let mut pending_total = 0usize;
-    let mut drifted_total = 0usize;
-    for system in systems {
-        let name = system["system"].as_str().unwrap_or("?");
-        ui::section(name);
-        let state = system["database"].as_str().unwrap_or("unknown");
-        ui::note(&format!("database scope: {state}"));
-        let entries = system["migrations"].as_array().cloned().unwrap_or_default();
-        if entries.is_empty() {
-            ui::note("No migration files or ledger entries.");
-            continue;
+    ui::section("app");
+    ui::note(&format!(
+        "application database: {}",
+        application["database"].as_str().unwrap_or("unknown")
+    ));
+
+    let mut rows = vec![vec![
+        "File".to_string(),
+        "State".to_string(),
+        "Applied at".to_string(),
+    ]];
+    let mut pending = 0usize;
+    let mut drifted = 0usize;
+    for migration in migrations {
+        match migration["state"].as_str().unwrap_or("?") {
+            "pending" => pending += 1,
+            "drifted" => drifted += 1,
+            _ => {}
         }
-        let mut rows = vec![vec![
-            "File".to_string(),
-            "State".to_string(),
-            "Applied at".to_string(),
-        ]];
-        for entry in entries {
-            let state = entry["state"].as_str().unwrap_or("?");
-            if state == "pending" {
-                pending_total += 1;
-            } else if state == "drifted" {
-                drifted_total += 1;
-            }
-            rows.push(vec![
-                entry["file"].as_str().unwrap_or("?").to_string(),
-                state.to_string(),
-                entry["applied_at"].as_str().unwrap_or("—").to_string(),
-            ]);
-        }
+        rows.push(vec![
+            migration["file"].as_str().unwrap_or("?").to_string(),
+            migration["state"].as_str().unwrap_or("?").to_string(),
+            migration["applied_at"].as_str().unwrap_or("—").to_string(),
+        ]);
+    }
+    if rows.len() > 1 {
         ui::table(&rows);
-    }
-    if mode == "noop" {
-        return;
-    } else if mode == "applied" {
-        ui::ok(&format!(
-            "migration pass finished · {migration_count} file(s) verified"
-        ));
-    } else if drifted_total > 0 {
-        ui::warn(&format!(
-            "{drifted_total} applied versioned migration(s) have changed on disk"
-        ));
-        ui::note("Do not edit an applied versioned migration. Add a new migration instead.");
-    } else if pending_total == 0 {
-        ui::ok("all local migrations are current");
     } else {
-        ui::note(&format!(
-            "{pending_total} migration file(s) need applying or re-applying"
-        ));
-        ui::note(
-            "Review the plan, then run `distime database migrate --apply --yes` to apply all local systems.",
-        );
+        ui::note("No migration files or ledger entries.");
+    }
+
+    match mode {
+        "noop" => ui::ok("no migration files need applying; the database store was left unchanged"),
+        "applied" => ui::ok(&format!(
+            "migration pass finished · {} file(s) verified",
+            rows.len() - 1
+        )),
+        _ if drifted > 0 => {
+            ui::warn(&format!(
+                "{drifted} applied versioned migration(s) have changed on disk"
+            ));
+            ui::note("Do not edit an applied versioned migration. Add a new migration instead.");
+        }
+        _ if pending == 0 => ui::ok("all local migrations are current"),
+        _ => {
+            ui::note(&format!(
+                "{pending} migration file(s) need applying or re-applying"
+            ));
+            ui::note("Review the plan, then run distime database migrate --apply --yes.");
+        }
     }
 }
 
-async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result<()> {
+async fn migrate(apply: bool, json_output: bool) -> Result<()> {
     let _runtime_lock = ensure_runtime_stopped()?;
-    let systems = local_systems(system)?;
-    if systems.is_empty() {
-        return Err(Error::project(
-            "no local system directories were found",
-            "create a system under `systems/` before managing its migrations",
-        ));
-    }
+    ensure_application_project()?;
     let path = database_path()?;
-    let existing_database = connect_optional(&path).await?;
-    let existing_names = if let Some(database) = existing_database.as_ref() {
-        database::namespace_databases(database)
-            .await
-            .map_err(Error::internal)?
-    } else {
-        Vec::new()
-    };
-
-    let mut plans = Vec::with_capacity(systems.len());
-    for (name, directory) in &systems {
-        let migrations =
-            migration_status_for(existing_database.as_ref(), &existing_names, name, directory)
-                .await?;
-        plans.push(json!({
-            "system": name,
-            "database": if existing_names.iter().any(|item| item == name) { "present" } else { "not_created" },
-            "migrations": migrations,
-        }));
-    }
+    let mut existing_database = connect_optional(&path).await?;
+    let migrations = migration_status_for(existing_database.as_ref()).await?;
+    let plan = json!({
+        "application": "app",
+        "database": if existing_database.is_some() { "present" } else { "not_created" },
+        "migrations": migrations,
+    });
 
     if !apply {
-        if let Some(database) = existing_database.as_ref() {
+        if let Some(database) = existing_database.take() {
             database.shutdown().await.map_err(|error| {
                 Error::internal(format!("could not close database cleanly: {error}"))
             })?;
         }
-        render_migration_report(&path, "plan", &plans, json_output);
+        render_migration_report(&path, "plan", &plan, json_output);
         return Ok(());
     }
 
-    let drifted: Vec<String> = plans
+    let drifted: Vec<&str> = migrations
         .iter()
-        .filter_map(|system| {
-            let has_drift = system["migrations"]
-                .as_array()
-                .is_some_and(|entries| entries.iter().any(|entry| entry["state"] == "drifted"));
-            has_drift.then(|| system["system"].as_str().unwrap_or("?").to_string())
-        })
+        .filter(|migration| migration.state == "drifted")
+        .map(|migration| migration.file.as_str())
         .collect();
     if !drifted.is_empty() {
-        if let Some(database) = existing_database.as_ref() {
+        if let Some(database) = existing_database.take() {
             database.shutdown().await.map_err(|error| {
                 Error::internal(format!("could not close database cleanly: {error}"))
             })?;
         }
         return Err(Error::project(
             format!(
-                "refusing to apply migrations because versioned files have drifted in: {}",
+                "refusing to apply migrations because versioned files have drifted: {}",
                 drifted.join(", ")
             ),
             "never edit an applied versioned migration; add a new versioned file, or update a repeatable R__ migration",
         ));
     }
 
-    let mut files_by_system = Vec::with_capacity(systems.len());
-    for (name, directory) in &systems {
-        files_by_system.push((name.clone(), directory.clone(), migration_file_names(name)?));
-    }
-    let has_migration_files = files_by_system
-        .iter()
-        .any(|(_, _, files)| !files.is_empty());
-    if !has_migration_files {
-        if let Some(database) = existing_database.as_ref() {
+    if migration_file_names()?.is_empty() {
+        if let Some(database) = existing_database.take() {
             database.shutdown().await.map_err(|error| {
                 Error::internal(format!("could not close database cleanly: {error}"))
             })?;
         }
-        render_migration_report(&path, "noop", &plans, json_output);
+        render_migration_report(&path, "noop", &plan, json_output);
         return Ok(());
     }
 
-    let database = match existing_database {
+    let database = match existing_database.take() {
         Some(database) => database,
         None => {
             if let Some(parent) = Path::new(&path)
@@ -879,7 +580,7 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
                             "could not create database parent '{}': {error}",
                             parent.display()
                         ),
-                        "choose a writable database path with `distime set database <path>`",
+                        "choose a writable database path with distime set database",
                     )
                 })?;
             }
@@ -889,135 +590,85 @@ async fn migrate(system: Option<&str>, apply: bool, json_output: bool) -> Result
         }
     };
 
-    let mut applied_systems = Vec::new();
-    for (name, directory, files) in &files_by_system {
-        if files.is_empty() {
-            continue;
-        }
-        let scoped = match database::scoped(&database, name).await {
-            Ok(scoped) => scoped,
-            Err(error) => {
-                let _ = database.shutdown().await;
-                return Err(Error::internal(format!(
-                    "could not open database scope '{name}': {error}; previously processed systems: {}",
-                    applied_systems.join(", ")
-                )));
-            }
-        };
-        if let Err(error) = database::apply_schema(&scoped, directory, name).await {
-            drop(scoped);
-            let _ = database.shutdown().await;
-            let previous = if applied_systems.is_empty() {
-                "none".to_string()
-            } else {
-                applied_systems.join(", ")
-            };
-            return Err(Error::internal(format!(
-                "migration application failed for '{name}': {error}\nSystems already processed in this pass: {previous}. The current system may also contain partial changes if a migration manages its own transactions. Inspect `distime database migrations {name}` before retrying."
-            )));
-        }
-        drop(scoped);
-        applied_systems.push(name.clone());
+    if let Err(error) = database::apply_schema(&database, Path::new("."), "app").await {
+        let _ = database.shutdown().await;
+        return Err(Error::internal(format!(
+            "migration application failed: {error}. The database may contain partial changes if a migration manages its own transactions; inspect distime database migrations before retrying."
+        )));
     }
 
-    // Always shut down the embedded engine, even when post-apply inspection
-    // fails. A successful apply is only reported after the ledger is checked
-    // again, so a partially completed migration can never look green.
-    let refreshed_result: Result<Vec<Value>> = async {
-        let refreshed_names = database::namespace_databases(&database)
-            .await
-            .map_err(Error::internal)?;
-        let mut refreshed = Vec::with_capacity(systems.len());
-        for (name, directory) in &systems {
-            let migrations = migration_status_for(Some(&database), &refreshed_names, name, directory).await?;
-            refreshed.push(json!({
-                "system": name,
-                "database": if refreshed_names.iter().any(|item| item == name) { "present" } else { "not_created" },
-                "migrations": migrations,
-            }));
-        }
-        Ok(refreshed)
-    }
-    .await;
+    let refreshed_result = database::inspect_migrations(&database, Path::new("."), "app").await;
     let shutdown_result = database.shutdown().await;
-    let refreshed = refreshed_result?;
+    let refreshed = refreshed_result.map_err(Error::internal)?;
     shutdown_result.map_err(|error| {
         Error::internal(format!(
             "could not close database cleanly after migration: {error}"
         ))
     })?;
 
-    let unresolved: Vec<String> = refreshed
+    let unresolved: Vec<&str> = refreshed
         .iter()
-        .filter_map(|system| {
-            let name = system["system"].as_str().unwrap_or("?");
-            let states = system["migrations"].as_array()?;
-            let pending: Vec<&str> = states
-                .iter()
-                .filter(|entry| matches!(entry["state"].as_str(), Some("pending" | "drifted")))
-                .filter_map(|entry| entry["file"].as_str())
-                .collect();
-            (!pending.is_empty()).then(|| format!("{name}: {}", pending.join(", ")))
-        })
+        .filter(|migration| matches!(migration.state.as_str(), "pending" | "drifted"))
+        .map(|migration| migration.file.as_str())
         .collect();
     if !unresolved.is_empty() {
         return Err(Error::internal(format!(
-            "migration pass finished but some files are still pending or drifted:\n{}\nInspect `distime database migrations` before retrying.",
-            unresolved.join("\n")
+            "migration pass finished but some files are still pending or drifted: {}. Inspect distime database migrations before retrying.",
+            unresolved.join(", ")
         )));
     }
 
-    render_migration_report(&path, "applied", &refreshed, json_output);
+    let report = json!({
+        "application": "app",
+        "database": "present",
+        "migrations": refreshed,
+    });
+    render_migration_report(&path, "applied", &report, json_output);
     Ok(())
 }
 
-async fn schema(system: &str, json_output: bool) -> Result<()> {
+async fn schema(json_output: bool) -> Result<()> {
+    ensure_application_project()?;
     let (database, path, _runtime_lock) = connect_existing().await?;
-    let names = database::namespace_databases(&database)
+    let schema = database::schema::introspect(&database)
         .await
         .map_err(Error::internal)?;
-    if !names.iter().any(|name| name == system) {
-        return Err(Error::project(
-            format!("no database scope named '{system}' exists"),
-            "run `distime database status` to see the available scopes",
-        ));
-    }
-    let scoped = database::scoped(&database, system).await.map_err(|error| {
-        Error::internal(format!("could not open database scope '{system}': {error}"))
-    })?;
-    let schema = database::schema::introspect(&scoped)
-        .await
-        .map_err(Error::internal)?;
-
-    let body = json!({
-        "path": path,
-        "system": system,
-        "tables": schema.tables.iter().map(|table| json!({
-            "name": table.name,
-            "fields": table.fields.iter().map(|field| json!({
-                "name": field.name,
-                "type": field.kind,
-                "default": field.default,
-                "readonly": field.readonly,
-            })).collect::<Vec<_>>(),
-            "indexes": table.indexes,
-        })).collect::<Vec<_>>(),
-    });
-    drop(scoped);
     database
         .shutdown()
         .await
         .map_err(|error| Error::internal(format!("could not close database cleanly: {error}")))?;
+
+    let tables: Vec<Value> = schema
+        .tables
+        .iter()
+        .map(|table| {
+            json!({
+                "name": table.name,
+                "fields": table.fields.iter().map(|field| json!({
+                    "name": field.name,
+                    "type": field.kind,
+                    "default": field.default,
+                    "readonly": field.readonly,
+                })).collect::<Vec<_>>(),
+                "indexes": table.indexes,
+            })
+        })
+        .collect();
     if json_output {
         println!(
             "{}",
-            serde_json::to_string_pretty(&body).unwrap_or_default()
+            serde_json::to_string_pretty(&json!({
+                "path": path,
+                "application": "app",
+                "tables": tables,
+            }))
+            .unwrap_or_default()
         );
     } else {
-        ui::rule(&format!("database schema · {system}"));
+        ui::rule("database schema · app");
         ui::note(&format!("store: {path}"));
         if schema.tables.is_empty() {
-            ui::note("No tables are defined in this system database.");
+            ui::note("No tables are defined in this application database.");
         }
         for table in schema.tables {
             ui::section(&table.name);
@@ -1051,7 +702,7 @@ struct BackupManifest {
     format: String,
     namespace: String,
     created_at: String,
-    databases: Vec<BackupDatabase>,
+    application: BackupDatabase,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1061,6 +712,7 @@ struct BackupDatabase {
 }
 
 async fn backup(directory: &Path, json_output: bool) -> Result<()> {
+    ensure_application_project()?;
     let (database, source_path, _runtime_lock) = connect_existing().await?;
     if path_entry_exists(directory) {
         return Err(Error::project(
@@ -1071,6 +723,7 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
             "choose a new directory so an existing backup is never overwritten",
         ));
     }
+
     let source_absolute = fs::canonicalize(Path::new(&source_path)).map_err(|error| {
         Error::project(
             format!("could not resolve database directory '{source_path}': {error}"),
@@ -1092,15 +745,7 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
             "write backups outside the configured database directory so exports cannot interfere with the store",
         ));
     }
-    let names = database::namespace_databases(&database)
-        .await
-        .map_err(Error::internal)?;
-    if names.is_empty() {
-        return Err(Error::project(
-            "the Distime namespace contains no databases to back up",
-            "start the project once with `distime run` or restore an existing backup",
-        ));
-    }
+
     create_new_directory(directory, "backup")?;
     let created_absolute = fs::canonicalize(directory).map_err(|error| {
         let _ = fs::remove_dir_all(directory);
@@ -1120,36 +765,22 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
         ));
     }
 
-    let mut entries = Vec::new();
-    for (index, name) in names.iter().enumerate() {
-        let scoped = match database::scoped(&database, name).await {
-            Ok(scoped) => scoped,
-            Err(error) => {
-                let _ = fs::remove_dir_all(directory);
-                return Err(Error::internal(format!(
-                    "could not open database scope '{name}': {error}"
-                )));
-            }
-        };
-        let file = format!("database-{index:04}.surql");
-        let destination = directory.join(&file);
-        if let Err(error) = scoped.export(&destination).await {
-            let _ = fs::remove_dir_all(directory);
-            return Err(Error::internal(format!(
-                "failed to export database '{name}': {error}"
-            )));
-        }
-        entries.push(BackupDatabase {
-            name: name.clone(),
-            file,
-        });
+    let file = "application.surql".to_owned();
+    if let Err(error) = database.export(&directory.join(&file)).await {
+        let _ = fs::remove_dir_all(directory);
+        return Err(Error::internal(format!(
+            "failed to export application database: {error}"
+        )));
     }
 
     let manifest = BackupManifest {
-        format: "distime-surreal-backup-v1".into(),
+        format: "distime-surreal-backup-v2".into(),
         namespace: "distime".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
-        databases: entries,
+        application: BackupDatabase {
+            name: "app".into(),
+            file,
+        },
     };
     database.shutdown().await.map_err(|error| {
         let _ = fs::remove_dir_all(directory);
@@ -1157,17 +788,12 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
             "could not close database cleanly after backup: {error}"
         ))
     })?;
-    let manifest_path = directory.join("backup.json");
-    let body = match serde_json::to_vec_pretty(&manifest) {
-        Ok(body) => body,
-        Err(error) => {
-            let _ = fs::remove_dir_all(directory);
-            return Err(Error::internal(format!(
-                "could not encode backup manifest: {error}"
-            )));
-        }
-    };
-    if let Err(error) = fs::write(&manifest_path, body) {
+
+    let body = serde_json::to_vec_pretty(&manifest).map_err(|error| {
+        let _ = fs::remove_dir_all(directory);
+        Error::internal(format!("could not encode backup manifest: {error}"))
+    })?;
+    if let Err(error) = fs::write(directory.join("backup.json"), body) {
         let _ = fs::remove_dir_all(directory);
         return Err(Error::internal(format!(
             "could not write backup manifest: {error}"
@@ -1182,15 +808,13 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
                 "source": source_path,
                 "namespace": manifest.namespace,
                 "created_at": manifest.created_at,
-                "databases": manifest.databases.iter().map(|database| &database.name).collect::<Vec<_>>(),
+                "application": manifest.application.name,
+                "dump": manifest.application.file,
             }))
             .unwrap_or_default()
         );
     } else {
-        ui::ok(&format!(
-            "backed up {} database(s)",
-            manifest.databases.len()
-        ));
+        ui::ok("backed up the application database");
         ui::note(&format!("source: {source_path}"));
         ui::note(&format!("backup: {}", directory.display()));
         ui::note("Keep this directory somewhere safe; it contains your project data.");
@@ -1260,19 +884,31 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     let manifest: BackupManifest = serde_json::from_str(&source).map_err(|error| {
         Error::project(
             format!("backup manifest is invalid: {error}"),
-            "use a backup created by `distime database backup`",
+            "use a backup created by distime database backup",
         )
     })?;
-    if manifest.format != "distime-surreal-backup-v1" || manifest.namespace != "distime" {
+    if manifest.format != "distime-surreal-backup-v2"
+        || manifest.namespace != "distime"
+        || manifest.application.name != "app"
+    {
         return Err(Error::project(
-            "backup format or namespace is not supported",
-            "use a backup created by this version of Distime",
+            "backup format or application is not supported",
+            "create a fresh backup with this version of Distime",
         ));
     }
-    if manifest.databases.is_empty() {
+    if manifest.application.file.is_empty()
+        || Path::new(&manifest.application.file)
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some(manifest.application.file.as_str())
+        || Path::new(&manifest.application.file)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("surql")
+    {
         return Err(Error::project(
-            "backup contains no databases",
-            "create a fresh backup with `distime database backup`",
+            "backup manifest contains an unsafe dump path",
+            "the application dump must be a single .surql file in the backup directory",
         ));
     }
 
@@ -1298,9 +934,10 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
     if restore_absolute.starts_with(&configured_absolute) {
         return Err(Error::project(
             "restore destination is inside the currently configured database directory",
-            "restore outside the active store, inspect the result, then switch with `distime set database <path>`",
+            "restore outside the active store, inspect the result, then switch with distime set database",
         ));
     }
+
     let backup_absolute = fs::canonicalize(directory).map_err(|error| {
         Error::project(
             format!(
@@ -1322,48 +959,28 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
             "restore is deliberately non-destructive: choose a path that does not exist",
         ));
     }
-    let mut database_names = BTreeSet::new();
-    let mut file_names = BTreeSet::new();
-    if manifest.databases.iter().any(|entry| {
-        entry.name.is_empty()
-            || entry.file.is_empty()
-            || Path::new(&entry.file).file_name().and_then(|v| v.to_str())
-                != Some(entry.file.as_str())
-            || Path::new(&entry.file).extension().and_then(|v| v.to_str()) != Some("surql")
-            || !database_names.insert(entry.name.clone())
-            || !file_names.insert(entry.file.clone())
-    }) {
+
+    let dump = directory.join(&manifest.application.file);
+    if !dump.is_file() {
         return Err(Error::project(
-            "backup manifest contains an unsafe path or duplicate database entry",
-            "each database and each .surql dump filename must appear exactly once",
+            format!("backup file '{}' is missing", dump.display()),
+            "restore requires the application dump listed in backup.json",
         ));
     }
-    for entry in &manifest.databases {
-        let file = directory.join(&entry.file);
-        if !file.is_file() {
-            return Err(Error::project(
-                format!("backup file '{}' is missing", file.display()),
-                "restore requires every database dump listed in backup.json",
-            ));
-        }
-        let resolved_file = fs::canonicalize(&file).map_err(|error| {
-            Error::project(
-                format!(
-                    "could not resolve backup file '{}': {error}",
-                    file.display()
-                ),
-                "check that every dump file is readable",
-            )
-        })?;
-        if !resolved_file.starts_with(&backup_absolute) {
-            return Err(Error::project(
-                format!(
-                    "backup file '{}' resolves outside the backup directory",
-                    entry.file
-                ),
-                "backup dump files must not be symlinks to files outside the selected backup",
-            ));
-        }
+    let resolved_dump = fs::canonicalize(&dump).map_err(|error| {
+        Error::project(
+            format!(
+                "could not resolve backup file '{}': {error}",
+                dump.display()
+            ),
+            "check that the application dump is readable",
+        )
+    })?;
+    if !resolved_dump.starts_with(&backup_absolute) {
+        return Err(Error::project(
+            "backup dump resolves outside the backup directory",
+            "the application dump must not be a symlink to a file outside the selected backup",
+        ));
     }
 
     create_new_directory(into, "restore")?;
@@ -1385,30 +1002,20 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
             "restore into a separate directory outside both locations",
         ));
     }
+
     let target = into.to_string_lossy().to_string();
-    let database = database::connect(&target)
-        .await
-        .map_err(|error| Error::internal(format!(
+    let database = database::connect(&target).await.map_err(|error| {
+        Error::internal(format!(
             "could not initialize restore destination '{}': {error}; the new directory may be partially initialized and should be removed before retrying",
             into.display()
-        )))?;
-
-    for entry in &manifest.databases {
-        let scoped = database::scoped(&database, &entry.name)
-            .await
-            .map_err(|error| Error::internal(format!(
-                "could not create database scope '{}': {error}; the destination may be partially restored at '{}' and must be removed before retrying",
-                entry.name,
-                into.display()
-            )))?;
-        let file = directory.join(&entry.file);
-        scoped.import(&file).await.map_err(|error| {
-            Error::internal(format!(
-                "restore failed while importing database '{}': {error}; the destination is partially restored at '{}' and must be removed before retrying",
-                entry.name,
-                into.display()
-            ))
-        })?;
+        ))
+    })?;
+    if let Err(error) = database.import(&dump).await {
+        let _ = database.shutdown().await;
+        return Err(Error::internal(format!(
+            "restore failed while importing the application database: {error}; the destination is partially restored at '{}' and must be removed before retrying",
+            into.display()
+        )));
     }
     database.shutdown().await.map_err(|error| {
         Error::internal(format!(
@@ -1422,16 +1029,13 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
             serde_json::to_string_pretty(&json!({
                 "restored_to": into,
                 "namespace": manifest.namespace,
-                "databases": manifest.databases.iter().map(|database| &database.name).collect::<Vec<_>>(),
+                "application": manifest.application.name,
                 "next_step": format!("distime set database {}", into.display()),
             }))
             .unwrap_or_default()
         );
     } else {
-        ui::ok(&format!(
-            "restored {} database(s) into a new store",
-            manifest.databases.len()
-        ));
+        ui::ok("restored the application database into a new store");
         ui::note(&format!("destination: {}", into.display()));
         ui::note(&format!(
             "current database remains unchanged: {}",
@@ -1449,14 +1053,13 @@ pub async fn run(action: Option<Action>) -> Result<()> {
     match action {
         None => status(false).await,
         Some(Action::Migrate {
-            system,
             apply,
             yes: _,
             json,
-        }) => migrate(system.as_deref(), apply, json).await,
+        }) => migrate(apply, json).await,
         Some(Action::Status { json }) => status(json).await,
-        Some(Action::Migrations { system, json }) => migrations(system.as_deref(), json).await,
-        Some(Action::Schema { system, json }) => schema(&system, json).await,
+        Some(Action::Migrations { json }) => migrations(json).await,
+        Some(Action::Schema { json }) => schema(json).await,
         Some(Action::Backup { directory, json }) => backup(&directory, json).await,
         Some(Action::Restore {
             directory,
@@ -1468,17 +1071,22 @@ pub async fn run(action: Option<Action>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::system_directory;
     use clap::Parser;
 
     #[test]
-    fn system_directory_rejects_path_traversal_and_platform_specials() {
-        assert!(system_directory("economy").is_some());
-        assert!(system_directory("economy-v2").is_some());
-        assert!(system_directory("../secrets").is_none());
-        assert!(system_directory("a/b").is_none());
-        assert!(system_directory(r"a\b").is_none());
-        assert!(system_directory("C:store").is_none());
+    fn database_commands_no_longer_accept_application_selectors() {
+        assert!(
+            crate::Cli::try_parse_from(["distime", "database", "migrate", "--apply", "--yes"])
+                .is_ok()
+        );
+        assert!(
+            crate::Cli::try_parse_from([
+                "distime", "database", "migrate", "economy", "--apply", "--yes"
+            ])
+            .is_err()
+        );
+        assert!(crate::Cli::try_parse_from(["distime", "database", "schema"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["distime", "database", "schema", "economy"]).is_err());
     }
 
     #[cfg(unix)]
@@ -1514,7 +1122,7 @@ mod tests {
         );
         assert!(
             crate::Cli::try_parse_from([
-                "distime", "database", "migrate", "economy", "--apply", "--yes", "--json"
+                "distime", "database", "migrate", "--apply", "--yes", "--json"
             ])
             .is_ok()
         );

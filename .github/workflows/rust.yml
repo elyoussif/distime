@@ -1,0 +1,82 @@
+name: Rust CI
+
+on:
+  push:
+    branches:
+      - main
+      - "rearchitecture/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format changed Rust files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install stable Rust formatter
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE"
+          else
+            git fetch --no-tags origin main
+            base="$(git merge-base origin/main HEAD)"
+          fi
+
+          mapfile -d '' files < <(
+            git diff --name-only --diff-filter=ACMR -z "$base" "$GITHUB_SHA" -- '*.rs'
+          )
+
+          if (("${#files[@]}" == 0)); then
+            echo "No changed Rust files to format-check."
+            exit 0
+          fi
+
+          rustfmt --check --edition 2024 --config skip_children=true "${files[@]}"
+
+  checks:
+    name: Workspace checks
+    needs: format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust with Clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Resolve Cargo.lock from workspace manifests
+        run: cargo metadata --format-version 1 > /dev/null
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Test workspace
+        run: cargo test --workspace --all-targets --locked
+

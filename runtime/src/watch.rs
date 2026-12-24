@@ -1,5 +1,4 @@
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -12,23 +11,33 @@ pub struct Fingerprint {
     pub hash: u64,
 }
 
-fn push_if_file(out: &mut Vec<PathBuf>, path: PathBuf) {
-    if path.is_file() {
-        out.push(path);
+fn push_recursive_files(out: &mut Vec<PathBuf>, root: &Path, extension: &str) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+
+    for path in paths {
+        if path.is_dir() {
+            push_recursive_files(out, &path, extension);
+        } else if path.extension().and_then(|value| value.to_str()) == Some(extension) {
+            out.push(path);
+        }
     }
 }
 
-/// Content-aware change detection. DefaultHasher is not cryptographic and not
-/// stable across Rust versions -- it doesn't need to be: the baseline lives
-/// only in this process's memory.
-pub fn fingerprint(system_dir: &Path) -> Option<Fingerprint> {
-    let mut hasher = DefaultHasher::new();
+pub fn fingerprint(project_root: &Path) -> Option<Fingerprint> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut newest: Option<SystemTime> = None;
     let mut text_files = Vec::new();
     let mut asset_files = Vec::new();
 
-    if let Ok(entries) = fs::read_dir(system_dir.join("assets")) {
-        for entry in entries.filter_map(|e| e.ok()) {
+    if let Ok(entries) = fs::read_dir(project_root.join("assets")) {
+        for entry in entries.filter_map(|entry| entry.ok()) {
             let path = entry.path();
             if path.is_file() {
                 asset_files.push(path);
@@ -36,54 +45,44 @@ pub fn fingerprint(system_dir: &Path) -> Option<Fingerprint> {
         }
     }
 
-    for file in [system_dir.join("events.json"), system_dir.join("jobs.json")] {
-        push_if_file(&mut text_files, file);
-    }
-
-    for (subdir, ext) in [
+    for (directory, extension) in [
         ("migrations", "surql"),
         ("commands", "json"),
         ("views", "json"),
     ] {
-        let Ok(entries) = fs::read_dir(system_dir.join(subdir)) else {
-            continue;
-        };
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some(ext) {
-                text_files.push(path);
-            }
-        }
+        push_recursive_files(&mut text_files, &project_root.join(directory), extension);
     }
-
+    push_recursive_files(&mut text_files, &project_root.join("api"), "surql");
     text_files.sort();
     asset_files.sort();
 
     for path in &text_files {
-        let rel = path.strip_prefix(system_dir).unwrap_or(path);
-        rel.to_string_lossy().hash(&mut hasher);
-        let Ok(bytes) = fs::read(path) else { continue };
-        bytes.hash(&mut hasher);
-        if let Ok(meta) = fs::metadata(path)
-            && let Ok(m) = meta.modified()
+        path.strip_prefix(project_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .hash(&mut hasher);
+        fs::read(path).ok()?.hash(&mut hasher);
+        if let Ok(metadata) = fs::metadata(path)
+            && let Ok(modified) = metadata.modified()
         {
-            newest = Some(newest.map_or(m, |old| old.max(m)));
+            newest = Some(newest.map_or(modified, |old| old.max(modified)));
         }
     }
 
     for path in &asset_files {
-        let rel = path.strip_prefix(system_dir).unwrap_or(path);
-        rel.to_string_lossy().hash(&mut hasher);
-        let Ok(meta) = fs::metadata(path) else {
-            continue;
-        };
-        meta.len().hash(&mut hasher);
-        if let Ok(m) = meta.modified() {
-            m.duration_since(std::time::UNIX_EPOCH)
+        path.strip_prefix(project_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .hash(&mut hasher);
+        let metadata = fs::metadata(path).ok()?;
+        metadata.len().hash(&mut hasher);
+        if let Ok(modified) = metadata.modified() {
+            modified
+                .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos()
                 .hash(&mut hasher);
-            newest = Some(newest.map_or(m, |old| old.max(m)));
+            newest = Some(newest.map_or(modified, |old| old.max(modified)));
         }
     }
 
@@ -93,59 +92,45 @@ pub fn fingerprint(system_dir: &Path) -> Option<Fingerprint> {
     })
 }
 
-pub async fn watch_systems(
+pub async fn watch_application(
     services: std::sync::Arc<crate::Services>,
     registry: kernel::registry::SystemsRegistry,
     stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    let mut prints: HashMap<String, Fingerprint> = HashMap::new();
+    let root = Path::new(".");
+    let application = manifest::project::APPLICATION_NAME;
+    let mut previous = fingerprint(root);
+
     loop {
         tokio::select! {
             _ = kernel::shutdown::wait(stop.clone()) => {
-                tracing::info!("hot-reload watcher stopped");
+                tracing::info!("application hot-reload watcher stopped");
                 return;
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
         }
 
-        let Ok(dirs) = fs::read_dir("systems") else {
+        let Some(current) = fingerprint(root) else {
             continue;
         };
-        for entry in dirs.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let name = match path.file_name().and_then(|n| n.to_str()) {
-                Some(n) => n.to_string(),
-                None => continue,
-            };
-            let Some(fp) = fingerprint(&path) else {
-                continue;
-            };
-            let changed = match prints.get(&name) {
-                Some(prev) => *prev != fp,
-                None => {
-                    // First sighting: record the baseline, don't reload.
-                    // New systems need a restart anyway (command registration).
-                    prints.insert(name.clone(), fp);
-                    continue;
-                }
-            };
-            if changed {
-                prints.insert(name.clone(), fp);
-                if registry.read().await.contains_key(&name) {
-                    tracing::info!("changes detected in system '{name}', attempting hot-reload...");
-                    if let Err(e) =
-                        crate::reload::reload_system(&name, &path, services.clone(), &registry)
-                            .await
+        match previous {
+            None => previous = Some(current),
+            Some(old) if old != current => {
+                previous = Some(current);
+                if registry.read().await.contains_key(application) {
+                    tracing::info!(
+                        "project changes detected, attempting application hot-reload..."
+                    );
+                    if let Err(error) =
+                        crate::reload::reload_system(application, services.clone(), &registry).await
                     {
                         tracing::error!(
-                            "hot-reload for '{name}' failed, keeping old version alive: {e}"
+                            "application hot-reload failed, keeping old version alive: {error}"
                         );
                     }
                 }
             }
+            _ => {}
         }
     }
 }

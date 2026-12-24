@@ -166,15 +166,14 @@ fn defined_names(sql: &str) -> Vec<String> {
     out
 }
 
-/// A system's functions, derived only from its migrations on a fresh Mem db.
-pub async fn for_system(system_dir: &Path) -> Result<HashMap<String, FunctionRef>, String> {
-    let db = crate::connect_memory().await.map_err(|e| e.to_string())?;
-    let scoped = crate::scoped(&db, "functions")
+/// The application's functions, derived from root migrations on an isolated database.
+pub async fn for_application(project_root: &Path) -> Result<HashMap<String, FunctionRef>, String> {
+    let db = crate::connect_memory()
         .await
-        .map_err(|e| e.to_string())?;
-    crate::apply_schema(&scoped, system_dir, "functions").await?;
-    let mut fns = inventory(&scoped).await?;
-    let mdir = system_dir.join("migrations");
+        .map_err(|error| error.to_string())?;
+    crate::apply_schema(&db, project_root, "app").await?;
+    let mut fns = inventory(&db).await?;
+    let mdir = project_root.join("migrations");
     if let Ok(entries) = fs::read_dir(&mdir) {
         let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
         paths.sort();

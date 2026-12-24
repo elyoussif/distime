@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use diagnostics::{Error, Result};
+use diagnostics::Result;
 use kernel::registry::{SystemHandle, SystemState, SystemsRegistry, Work};
 use manifest::project::SystemUnit;
 use serde_json::{Value, json};
@@ -31,8 +31,12 @@ impl System {
         let budget = lane.budget();
 
         let outcome = match work {
-            Work::Interaction(payload) | Work::Autocomplete(payload) => {
-                if interaction_age_ms(&payload).is_some_and(|age| age > 3_000) {
+            Work::Interaction(payload, permit) | Work::Autocomplete(payload, permit) => {
+                // Keep the admission slot for the entire handler lifetime so
+                // the dispatcher never queues more interactions than there
+                // are workers capable of starting them immediately.
+                let _admission = permit;
+                if interaction_age_ms(&payload).is_some_and(|age| age >= 3_000) {
                     tracing::warn!(
                         system = %self.name,
                         lane = lane.as_str(),
@@ -59,20 +63,34 @@ impl System {
                     }
                 }
             }
-            Work::Event { name, payload } => {
-                match tokio::time::timeout(
+            Work::Event {
+                name,
+                payload,
+                delivery_id,
+            } => {
+                let result = tokio::time::timeout(
                     budget,
-                    crate::events::handle_event(self, &name, &payload),
+                    crate::events::handle_event(self, &name, &payload, delivery_id.as_deref()),
                 )
-                .await
-                {
-                    Ok(Ok(())) => return,
-                    Ok(Err(e)) => {
-                        tracing::error!(error = ?e, system = %self.name, event = %name, "event failed")
+                .await;
+                let failure = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => {
+                        tracing::error!(error = ?error, system = %self.name, event = %name, "event failed");
+                        Some(error.to_string())
                     }
                     Err(_) => {
-                        tracing::error!(system = %self.name, event = %name, "event timed out after {budget:?}")
+                        let message = format!("event timed out after {budget:?}");
+                        tracing::error!(system = %self.name, event = %name, "{message}");
+                        Some(message)
                     }
+                };
+                if let (Some(id), Some(error)) = (delivery_id.as_deref(), failure)
+                    && let Err(error) =
+                        crate::events::record_event_failure(&self.services.database, id, &error)
+                            .await
+                {
+                    tracing::error!(system = %self.name, event = %name, delivery = %id, %error, "could not persist observer event retry");
                 }
                 return;
             }
@@ -81,6 +99,7 @@ impl System {
                 params,
                 instance,
             } => {
+                let retry_instance = instance.clone();
                 match tokio::time::timeout(
                     budget,
                     crate::jobs::handle_job(self, &name, params, instance.as_deref()),
@@ -92,7 +111,33 @@ impl System {
                         tracing::error!(error = ?e, system = %self.name, job = %name, "job failed")
                     }
                     Err(_) => {
-                        tracing::error!(system = %self.name, job = %name, "job timed out after {budget:?}")
+                        tracing::error!(system = %self.name, job = %name, "job timed out after {budget:?}");
+                        if let Some(id) = retry_instance.as_deref() {
+                            let error = diagnostics::Error::job(
+                                self.name.clone(),
+                                name.clone(),
+                                format!("job timed out after {budget:?}"),
+                                "the durable one-shot will be retried with backoff unless its transaction already committed",
+                            );
+                            match crate::jobs::record_job_failure(self, &name, id, &error).await {
+                                Ok(()) => {
+                                    let _ = self
+                                        .services
+                                        .scheduler
+                                        .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
+                                            id: id.to_owned(),
+                                        })
+                                        .await;
+                                }
+                                Err(error) => tracing::error!(
+                                    system = %self.name,
+                                    job = %name,
+                                    instance = %id,
+                                    %error,
+                                    "could not recover timed-out durable job; keeping its in-flight marker"
+                                ),
+                            }
+                        }
                     }
                 }
                 return;
@@ -107,22 +152,29 @@ impl System {
     async fn report_interaction_failure(&self, payload: &Value, notice: &str) {
         // A fresh Core doesn't know whether the interaction was already deferred.
         // Try editing @original first; if that fails, fall back to a callback.
-        let edited = async {
-            let app_id = payload["application_id"].as_str()?;
-            let token = payload["token"].as_str()?;
-            let path = format!("/webhooks/{app_id}/{token}/messages/@original");
-            self.services
-                .client
-                .call(
-                    discord::http::Method::Patch,
-                    &path,
-                    Some(&json!({ "content": notice })),
-                    false,
-                )
-                .await
-                .ok()
-        }
-        .await;
+        // Autocomplete has no original message to edit; its error response
+        // is the empty choices callback. Other interactions may already have
+        // been deferred by the route policy, so try editing @original first.
+        let edited = if payload["type"].as_i64() == Some(4) {
+            None
+        } else {
+            async {
+                let app_id = payload["application_id"].as_str()?;
+                let token = payload["token"].as_str()?;
+                let path = format!("/webhooks/{app_id}/{token}/messages/@original");
+                self.services
+                    .client
+                    .call(
+                        discord::http::Method::Patch,
+                        &path,
+                        Some(&json!({ "content": notice })),
+                        false,
+                    )
+                    .await
+                    .ok()
+            }
+            .await
+        };
         if edited.is_some() {
             return;
         }
@@ -146,6 +198,25 @@ const DRAIN_BUDGET: Duration = Duration::from_secs(10);
 
 async fn run_one(system: &mut System, work: Work) {
     use futures_util::FutureExt;
+
+    // Preserve the durable one-shot identity before moving the work into the
+    // handler. A panic must not strand its scheduler in-flight key forever.
+    let durable_job = match &work {
+        Work::Job {
+            name,
+            instance: Some(instance),
+            ..
+        } => Some((name.clone(), instance.clone())),
+        _ => None,
+    };
+    let durable_event = match &work {
+        Work::Event {
+            delivery_id: Some(id),
+            ..
+        } => Some(id.clone()),
+        _ => None,
+    };
+
     if std::panic::AssertUnwindSafe(system.do_work(work))
         .catch_unwind()
         .await
@@ -155,7 +226,104 @@ async fn run_one(system: &mut System, work: Work) {
             system = %system.name,
             "worker survived a panic while handling a work item -- this is an engine bug"
         );
+
+        if let Some(id) = durable_event
+            && let Err(error) = crate::events::record_event_failure(
+                &system.services.database,
+                &id,
+                "event handler panicked",
+            )
+            .await
+        {
+            tracing::error!(system = %system.name, delivery = %id, %error, "could not recover observer event after worker panic");
+        }
+
+        if let Some((job, instance)) = durable_job {
+            let error = diagnostics::Error::job(
+                system.name.clone(),
+                job.clone(),
+                "job handler panicked",
+                "the runtime will retry the durable one-shot unless its API transaction already committed",
+            );
+            match crate::jobs::record_job_failure(system, &job, &instance, &error).await {
+                Ok(()) => {
+                    let _ = system
+                        .services
+                        .scheduler
+                        .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: instance })
+                        .await;
+                }
+                Err(error) => tracing::error!(
+                    system = %system.name,
+                    job = %job,
+                    instance = %instance,
+                    %error,
+                    "could not recover durable job after worker panic; leaving it in-flight until restart"
+                ),
+            }
+        }
     }
+}
+
+const WORKER_RESTART_BASE: Duration = Duration::from_millis(100);
+const WORKER_RESTART_MAX: Duration = Duration::from_secs(5);
+
+fn worker_restart_delay(failures: u32) -> Duration {
+    let exponent = failures.saturating_sub(1).min(6);
+    (WORKER_RESTART_BASE * 2u32.pow(exponent)).min(WORKER_RESTART_MAX)
+}
+
+/// Keep one worker slot alive across unexpected returns and panics. The
+/// receiver is retained by the supervisor, so a crashed drainer can be
+/// replaced without losing the lane queue.
+fn supervise_worker<F>(
+    name: String,
+    lane: kernel::registry::Lane,
+    rx: Arc<Mutex<mpsc::Receiver<Work>>>,
+    stop: tokio::sync::watch::Receiver<bool>,
+    restarts: Arc<std::sync::atomic::AtomicU64>,
+    mut spawn_once: F,
+) -> task::JoinHandle<()>
+where
+    F: FnMut() -> task::JoinHandle<()> + Send + 'static,
+{
+    task::spawn(async move {
+        let mut failures = 0u32;
+        loop {
+            if *stop.borrow() {
+                return;
+            }
+
+            let result = spawn_once().await;
+            if *stop.borrow() || rx.lock().await.is_closed() {
+                return;
+            }
+
+            failures = failures.saturating_add(1);
+            let total = restarts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            match result {
+                Ok(()) => tracing::error!(
+                    system = %name,
+                    lane = lane.as_str(),
+                    restarts = total,
+                    "worker exited before shutdown; replacing its slot"
+                ),
+                Err(error) => tracing::error!(
+                    system = %name,
+                    lane = lane.as_str(),
+                    restarts = total,
+                    %error,
+                    "worker task failed; replacing its slot"
+                ),
+            }
+
+            let delay = worker_restart_delay(failures);
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = kernel::shutdown::wait(stop.clone()) => return,
+            }
+        }
+    })
 }
 
 pub fn spawn_workers(
@@ -163,32 +331,38 @@ pub fn spawn_workers(
     receivers: [mpsc::Receiver<Work>; 4],
     stop: tokio::sync::watch::Receiver<bool>,
 ) -> Vec<task::JoinHandle<()>> {
-    let mut out = Vec::new();
-    for (i, rx) in receivers.into_iter().enumerate() {
-        let lane = kernel::registry::Lane::ALL[i];
-        let n = lane.concurrency();
-        if n == 1 {
-            out.push(spawn_lane_worker(system.clone(), rx, lane, stop.clone()));
-        } else {
-            // One queue, N drainers. The channel stays the backpressure;
-            // concurrency is bounded by the worker count, never by spawn.
-            let shared = Arc::new(Mutex::new(rx));
-            for _ in 0..n {
-                out.push(spawn_shared_worker(
-                    system.clone(),
-                    shared.clone(),
-                    lane,
-                    stop.clone(),
-                ));
-            }
+    let mut supervisors = Vec::new();
+    for (index, receiver) in receivers.into_iter().enumerate() {
+        let lane = kernel::registry::Lane::ALL[index];
+        let shared = Arc::new(Mutex::new(receiver));
+        let restart_counter = system.handle.lanes[index].worker_restarts.clone();
+        for _ in 0..lane.concurrency() {
+            let worker_system = system.clone();
+            let worker_receiver = shared.clone();
+            let worker_stop = stop.clone();
+            supervisors.push(supervise_worker(
+                system.name.clone(),
+                lane,
+                worker_receiver.clone(),
+                worker_stop.clone(),
+                restart_counter.clone(),
+                move || {
+                    spawn_shared_worker(
+                        worker_system.clone(),
+                        worker_receiver.clone(),
+                        lane,
+                        worker_stop.clone(),
+                    )
+                },
+            ));
         }
     }
-    out
+    supervisors
 }
 
-/// A concurrent lane worker. The lock guards ONLY the receive -- never the
-/// handler -- so N workers genuinely run N handlers. At most one worker
-/// waits on recv at a time; the rest are executing.
+/// A lane worker. The receiver lock guards ONLY the receive -- never the
+/// handler -- so interaction lanes can run N handlers concurrently while
+/// event, autocomplete, and job lanes remain sequential with N = 1.
 fn spawn_shared_worker(
     mut system: System,
     rx: Arc<Mutex<mpsc::Receiver<Work>>>,
@@ -237,44 +411,6 @@ fn spawn_shared_worker(
     })
 }
 
-/// The sequential lane worker: events, jobs, autocomplete. Order survives
-/// because exactly one task drains this queue.
-fn spawn_lane_worker(
-    mut system: System,
-    mut rx: mpsc::Receiver<Work>,
-    lane: kernel::registry::Lane,
-    stop: tokio::sync::watch::Receiver<bool>,
-) -> task::JoinHandle<()> {
-    let name = system.name.clone();
-    task::spawn(async move {
-        loop {
-            tokio::select! {
-                work = rx.recv() => match work {
-                    Some(work) => run_one(&mut system, work).await,
-                    None => break,
-                },
-                _ = kernel::shutdown::wait(stop.clone()) => {
-                    let deadline = Instant::now() + DRAIN_BUDGET;
-                    let mut drained = 0usize;
-                    while Instant::now() < deadline {
-                        match rx.try_recv() {
-                            Ok(work) => { run_one(&mut system, work).await; drained += 1; }
-                            Err(_) => break,
-                        }
-                    }
-                    let abandoned = rx.len();
-                    rx.close();
-                    if abandoned > 0 {
-                        tracing::warn!(system = %name, lane = lane.as_str(), abandoned, "queued work dropped");
-                    }
-                    tracing::info!(system = %name, lane = lane.as_str(), drained, "lane stopped");
-                    break;
-                }
-            }
-        }
-    })
-}
-
 pub struct BuildEnv<'a> {
     pub services: &'a Arc<Services>,
     pub registry: &'a SystemsRegistry,
@@ -284,20 +420,12 @@ pub async fn build_system(
     env: &BuildEnv<'_>,
     unit: &SystemUnit,
 ) -> Result<(System, [mpsc::Receiver<Work>; 4])> {
-    let system_db = database::scoped(&env.services.database, &unit.name)
-        .await
-        .map_err(|e| {
-            Error::internal(format!("failed to open database for '{}': {e}", unit.name))
-        })?;
-    database::apply_schema(&system_db, &unit.dir, &unit.name)
-        .await
-        .map_err(|e| {
-            Error::internal(format!("schema/migrations failed for '{}': {e}", unit.name))
-        })?;
+    // All systems execute against the same selected project database.
+    let system_db = env.services.database.clone();
 
     let state = Arc::new(SystemState {
         routes: unit.routes.clone(),
-        functions: unit.functions.clone(),
+        api_routes: unit.api_routes.clone(),
         commands: unit.commands.clone(),
         assets: unit.assets.clone(),
     });
@@ -329,4 +457,71 @@ fn interaction_age_ms(payload: &Value) -> Option<u64> {
         .ok()?
         .as_millis() as u64;
     Some(now.saturating_sub(created))
+}
+
+#[cfg(test)]
+mod worker_supervisor_tests {
+    use super::{WORKER_RESTART_BASE, WORKER_RESTART_MAX, supervise_worker, worker_restart_delay};
+    use kernel::registry::Lane;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    };
+    use tokio::sync::{Mutex, mpsc, watch};
+
+    #[test]
+    fn worker_restart_backoff_is_bounded() {
+        assert_eq!(worker_restart_delay(1), WORKER_RESTART_BASE);
+        assert_eq!(worker_restart_delay(2), WORKER_RESTART_BASE * 2);
+        assert_eq!(worker_restart_delay(7), WORKER_RESTART_MAX);
+        assert_eq!(worker_restart_delay(30), WORKER_RESTART_MAX);
+    }
+
+    #[tokio::test]
+    async fn supervisor_replaces_a_panicked_worker_and_stops_cleanly() {
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (queue_tx, receiver) = mpsc::channel(1);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let restart_count = Arc::new(AtomicU64::new(0));
+        let spawn_count = Arc::new(AtomicUsize::new(0));
+
+        let spawn_counter = spawn_count.clone();
+        let stop_for_workers = stop_tx.clone();
+        let supervisor = supervise_worker(
+            "test-app".to_owned(),
+            Lane::Event,
+            receiver,
+            stop_rx,
+            restart_count.clone(),
+            move || {
+                let attempt = spawn_counter.fetch_add(1, Ordering::Relaxed);
+                let worker_stop = stop_for_workers.subscribe();
+                tokio::spawn(async move {
+                    if attempt == 0 {
+                        panic!("simulated worker panic");
+                    }
+                    kernel::shutdown::wait(worker_stop).await;
+                })
+            },
+        );
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while restart_count.load(Ordering::Relaxed) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the supervisor should notice and count the worker panic");
+
+        assert_eq!(spawn_count.load(Ordering::Relaxed), 2);
+        stop_tx
+            .send(true)
+            .expect("supervisor should still be alive");
+        tokio::time::timeout(std::time::Duration::from_secs(2), supervisor)
+            .await
+            .expect("supervisor should stop promptly")
+            .expect("supervisor task should not panic");
+        assert_eq!(restart_count.load(Ordering::Relaxed), 1);
+        drop(queue_tx);
+    }
 }

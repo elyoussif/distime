@@ -1,0 +1,39 @@
+# Response helpers
+
+The response helpers in database/std/core.surql create the tagged result envelopes that the runtime understands. They return API response objects; they do not send Discord network requests from inside SurrealQL.
+
+## Available helpers
+
+| Helper | Behavior |
+|---|---|
+| fn::distime::reply($payload: any) -> object | Return a Discord message payload. |
+| fn::distime::render($view: string, $rows: any) -> object | Render a named view with data rows. |
+| fn::distime::modal($view: string, $params: object) -> object | Open a modal with pre-bound parameters. |
+| fn::distime::choices($choices: distime_choices) -> object | Return autocomplete choices (maximum 25). |
+| fn::distime::none() -> object | Complete without a Discord message. |
+| fn::distime::deny($status: distime_http_status, $message: string) -> object | Refuse and roll back the handler transaction. |
+| fn::distime::refuse($status: distime_http_status, $message: string) -> object | Refuse while committing refusal-related state. |
+
+## Transaction verdict
+
+Every tagged response includes tx: commit or tx: rollback. The runtime validates this marker. A missing or invalid verdict on a tagged response is an error and the invocation transaction is cancelled.
+
+An ordinary untagged response body remains business data and commits implicitly. A business property named tx in untagged data is not a Distime transaction instruction. HTTP status codes alone do not decide commit or rollback.
+
+Use deny() when writes made by the handler should disappear. Use refuse() when the refusal itself must persist, such as a cooldown bucket or attempt counter.
+
+## Example
+
+~~~surql
+DEFINE API OVERWRITE "/guild/commands/notice"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::reply({
+            content: "The notice board is open.",
+            ephemeral: true
+        })
+    };
+~~~
+
+Related: distime explain execute and distime explain api.

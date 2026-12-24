@@ -1,8 +1,8 @@
 //! `distime search` — one needle, every surface distime knows about.
 //!
-//! Four domains: the manual, the language, the command table, and the
-//! operator's own project. Project search walks `systems/` only, so the
-//! credentials in `.distime/` are structurally out of reach.
+//! Four domains: the guide, the explain library, the CLI command table, and
+//! the operator's own project. It walks only application source folders,
+//! keeping credentials, caches, and build output structurally out of reach.
 
 use std::{
     fs,
@@ -12,7 +12,6 @@ use std::{
 use crate::commands::{explain, guide};
 use crate::components::ui;
 use diagnostics::{Error, Result};
-use manifest::spec;
 
 const MAX_PER_DOMAIN: usize = 12;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -20,19 +19,19 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Domain {
     Guide,
-    Spec,
     Cli,
+    Explain,
     Project,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 4] = [Domain::Guide, Domain::Spec, Domain::Cli, Domain::Project];
+    pub const ALL: [Domain; 4] = [Domain::Guide, Domain::Cli, Domain::Explain, Domain::Project];
 
     fn parse(s: &str) -> Option<Domain> {
         Some(match s {
             "guide" => Domain::Guide,
-            "spec" => Domain::Spec,
             "cli" => Domain::Cli,
+            "explain" => Domain::Explain,
             "project" => Domain::Project,
             _ => return None,
         })
@@ -41,8 +40,8 @@ impl Domain {
     fn name(self) -> &'static str {
         match self {
             Domain::Guide => "guide",
-            Domain::Spec => "spec",
             Domain::Cli => "cli",
+            Domain::Explain => "explain",
             Domain::Project => "project",
         }
     }
@@ -50,8 +49,8 @@ impl Domain {
     fn title(self) -> &'static str {
         match self {
             Domain::Guide => "the manual",
-            Domain::Spec => "the language",
             Domain::Cli => "the commands",
+            Domain::Explain => "concepts and diagnostics",
             Domain::Project => "your project",
         }
     }
@@ -63,6 +62,38 @@ pub struct Hit {
     tag: String,
     line: usize,
     text: String,
+    source: String,
+}
+
+impl Hit {
+    fn relevance(&self, needle: &str) -> u16 {
+        u16::from(match_score(needle, &self.at)) * 4
+            + u16::from(match_score(needle, &self.tag)) * 2
+            + u16::from(match_score(needle, &self.source))
+    }
+}
+
+fn match_score(needle: &str, candidate: &str) -> u8 {
+    let needle = needle.trim().to_lowercase();
+    if needle.is_empty() {
+        return 0;
+    }
+    let candidate = candidate.to_lowercase();
+    if candidate == needle {
+        return 100;
+    }
+    if candidate.contains(&needle) {
+        return 80;
+    }
+    let terms: Vec<&str> = needle.split_whitespace().collect();
+    if !terms.is_empty() && terms.iter().all(|term| candidate.contains(term)) {
+        return 60;
+    }
+    0
+}
+
+fn matches_query(needle: &str, candidate: &str) -> bool {
+    match_score(needle, candidate) > 0
 }
 
 fn brief(s: &str) -> String {
@@ -88,14 +119,27 @@ fn hit(
         tag: tag.into(),
         line,
         text: brief(text),
+        source: text.to_string(),
     }
 }
 
 fn guide_hits(n: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for chapter in guide::CHAPTERS {
+        if matches_query(n, chapter.title) {
+            out.push(hit(Domain::Guide, chapter.slug, "title", 0, chapter.title));
+        }
+        if matches_query(n, chapter.summary) {
+            out.push(hit(
+                Domain::Guide,
+                chapter.slug,
+                "summary",
+                0,
+                chapter.summary,
+            ));
+        }
         for (i, line) in chapter.body.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(
                     Domain::Guide,
                     chapter.slug,
@@ -109,76 +153,27 @@ fn guide_hits(n: &str) -> Vec<Hit> {
     out
 }
 
-fn spec_hits(n: &str) -> Vec<Hit> {
-    let mut out = Vec::new();
-    let has = |s: &str| s.to_lowercase().contains(n);
-    for p in spec::PRIMITIVES {
-        if has(p.title) || has(p.blurb) || has(p.purpose) || has(p.behavior) || has(p.constraints) || has(p.example) || p.related.iter().any(|topic| has(topic)) {
-            for (section, body) in [
-                ("about", p.blurb),
-                ("purpose", p.purpose),
-                ("behavior", p.behavior),
-                ("constraints", p.constraints),
-                ("example", p.example),
-            ] {
-                if has(body) {
-                    out.push(hit(Domain::Spec, p.topic, section, 0, body));
-                }
-            }
-            for topic in p.related {
-                if has(topic) {
-                    out.push(hit(Domain::Spec, p.topic, "related", 0, topic));
-                }
-            }
-        }
-        for k in p.keys {
-            if has(k.name) || has(k.summary) {
-                out.push(hit(Domain::Spec, p.topic, k.name, 0, k.summary));
-            }
-        }
-    }
-    for f in spec::STEP_FIELDS {
-        if has(f.name) || has(f.note) {
-            out.push(hit(Domain::Spec, "ctx", f.name, 0, f.note));
-        }
-    }
-    for c in spec::CTX {
-        let at = format!("ctx {}", c.kind);
-        if has(c.blurb) {
-            out.push(hit(Domain::Spec, at.clone(), "about", 0, c.blurb));
-        }
-        for f in c.fields {
-            if has(f.name) || has(f.note) {
-                out.push(hit(Domain::Spec, at.clone(), f.name, 0, f.note));
-            }
-        }
-    }
-    for r in spec::RETURNS {
-        if has(r.name) || has(r.effect) {
-            out.push(hit(Domain::Spec, "returns", r.name, 0, r.effect));
-        }
-    }
-    out
-}
-
 fn cli_hits(n: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for c in explain::COMMANDS {
-        if c.name.contains(n) || c.summary.to_lowercase().contains(n) {
-            out.push(hit(Domain::Cli, c.name, c.args, 0, c.summary));
+        if matches_query(n, c.name) {
+            out.push(hit(Domain::Cli, c.name, "name", 0, c.name));
+        }
+        if matches_query(n, c.summary) {
+            out.push(hit(Domain::Cli, c.name, "summary", 0, c.summary));
         }
         for (i, line) in c.detail.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(Domain::Cli, c.name, format!("L{}", i + 1), i + 1, line));
             }
         }
         for example in c.examples {
-            if example.to_lowercase().contains(n) {
+            if matches_query(n, example) {
                 out.push(hit(Domain::Cli, c.name, "example", 0, example));
             }
         }
         for related in c.related {
-            if related.to_lowercase().contains(n) {
+            if matches_query(n, related) {
                 out.push(hit(Domain::Cli, c.name, "related", 0, related));
             }
         }
@@ -205,9 +200,97 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn explain_hits(n: &str) -> Vec<Hit> {
+    let mut out = Vec::new();
+    for topic in explain::library::TOPICS {
+        let heading = format!("{} {}", topic.namespace, topic.slug);
+        if matches_query(n, &topic.title) {
+            out.push(hit(
+                Domain::Explain,
+                heading.clone(),
+                "title",
+                0,
+                topic.title,
+            ));
+        }
+        if matches_query(n, &topic.summary) {
+            out.push(hit(
+                Domain::Explain,
+                heading.clone(),
+                "summary",
+                0,
+                topic.summary,
+            ));
+        }
+        for (i, line) in topic.body.lines().enumerate() {
+            if matches_query(n, line) {
+                out.push(hit(
+                    Domain::Explain,
+                    heading.clone(),
+                    format!("L{}", i + 1),
+                    i + 1,
+                    line,
+                ));
+            }
+        }
+    }
+    for diagnostic in explain::library::DIAGNOSTICS {
+        if matches_query(n, diagnostic.code) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "code",
+                0,
+                diagnostic.code,
+            ));
+        }
+        if matches_query(n, diagnostic.title) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "title",
+                0,
+                diagnostic.title,
+            ));
+        }
+        if matches_query(n, diagnostic.summary) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "summary",
+                0,
+                diagnostic.summary,
+            ));
+        }
+        if matches_query(n, diagnostic.family) {
+            out.push(hit(
+                Domain::Explain,
+                diagnostic.code,
+                "family",
+                0,
+                diagnostic.family,
+            ));
+        }
+        for (i, line) in diagnostic.body.lines().enumerate() {
+            if matches_query(n, line) {
+                out.push(hit(
+                    Domain::Explain,
+                    diagnostic.code,
+                    format!("L{}", i + 1),
+                    i + 1,
+                    line,
+                ));
+            }
+        }
+    }
+    out
+}
+
 fn project_hits(n: &str) -> Vec<Hit> {
     let mut files = Vec::new();
-    walk(Path::new("systems"), &mut files);
+    for directory in ["commands", "views", "api", "migrations"] {
+        walk(Path::new(directory), &mut files);
+    }
     let mut out = Vec::new();
     for path in files {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -221,8 +304,11 @@ fn project_hits(n: &str) -> Vec<Hit> {
             continue;
         };
         let at = path.display().to_string().replace('\\', "/");
+        if matches_query(n, &at) {
+            out.push(hit(Domain::Project, at.clone(), "path", 0, &at));
+        }
         for (i, line) in src.lines().enumerate() {
-            if line.to_lowercase().contains(n) {
+            if matches_query(n, line) {
                 out.push(hit(
                     Domain::Project,
                     at.clone(),
@@ -266,11 +352,16 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
     for d in domains {
         let mut found = match d {
             Domain::Guide => guide_hits(&needle),
-            Domain::Spec => spec_hits(&needle),
             Domain::Cli => cli_hits(&needle),
+            Domain::Explain => explain_hits(&needle),
             Domain::Project => project_hits(&needle),
         };
-        found.sort_by(|a, b| a.at.cmp(&b.at).then(a.line.cmp(&b.line)));
+        found.sort_by(|a, b| {
+            b.relevance(&needle)
+                .cmp(&a.relevance(&needle))
+                .then(a.at.cmp(&b.at))
+                .then(a.line.cmp(&b.line))
+        });
         let total = found.len();
         found.truncate(MAX_PER_DOMAIN);
         groups.push((d, found, total));
@@ -281,9 +372,16 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
         let body = serde_json::json!({
             "query": phrase,
             "count": count,
-            "hits": groups.iter().flat_map(|(d, hits, _)| hits.iter().map(move |h| serde_json::json!({
+            "domains": groups.iter().map(|(d, hits, total)| serde_json::json!({
                 "domain": d.name(),
+                "matches": total,
+                "returned": hits.len(),
+                "truncated": total > &hits.len(),
+            })).collect::<Vec<_>>(),
+            "hits": groups.iter().flat_map(|(_, hits, _)| hits.iter().map(|h| serde_json::json!({
+                "domain": h.domain.name(),
                 "at": h.at,
+                "tag": h.tag,
                 "line": h.line,
                 "text": h.text,
             }))).collect::<Vec<_>>(),
@@ -327,4 +425,62 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
     ui::blank();
     ui::note(&format!("{count} match(es)"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Domain, Hit, match_score, matches_query};
+
+    #[test]
+    fn phrase_matches_rank_above_token_matches() {
+        assert_eq!(match_score("guild balance", "guild balance"), 100);
+        assert_eq!(
+            match_score("guild balance", "The guild balance is ready"),
+            80
+        );
+        assert_eq!(match_score("guild balance", "balance in the guild"), 60);
+        assert_eq!(match_score("guild balance", "guild roster"), 0);
+    }
+
+    #[test]
+    fn search_is_case_insensitive_and_supports_all_query_terms() {
+        assert!(matches_query("Guild BALANCE", "Your guild balance"));
+        assert!(matches_query("balance guild", "the guild has a balance"));
+        assert!(!matches_query("balance guild", "the guild has a roster"));
+    }
+
+    #[test]
+    fn ranking_uses_the_full_source_line_not_the_shortened_snippet() {
+        let source = format!("{} guild balance", "context ".repeat(16));
+        let hit = Hit {
+            domain: Domain::Guide,
+            at: "chapter".to_string(),
+            tag: "L12".to_string(),
+            line: 12,
+            text: "context context context …".to_string(),
+            source,
+        };
+        assert!(hit.relevance("guild balance") > 0);
+    }
+
+    #[test]
+    fn resource_identity_outweighs_a_body_line_match() {
+        let title = Hit {
+            domain: Domain::Explain,
+            at: "api".to_string(),
+            tag: "title".to_string(),
+            line: 0,
+            text: "API routes".to_string(),
+            source: "API routes".to_string(),
+        };
+        let body = Hit {
+            domain: Domain::Explain,
+            at: "migration".to_string(),
+            tag: "L8".to_string(),
+            line: 8,
+            text: "The API returns a response".to_string(),
+            source: "The API returns a response".to_string(),
+        };
+        assert!(title.relevance("api") > body.relevance("api"));
+    }
 }

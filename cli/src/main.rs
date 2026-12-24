@@ -12,7 +12,7 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[derive(clap::Parser)]
 #[command(
     name = "distime",
-    about = "A Discord bot runtime — declare systems, distime runs them",
+    about = "A Discord bot runtime — declare one application, Distime runs it",
     disable_help_flag = true,
     disable_version_flag = true,
     disable_help_subcommand = true,
@@ -29,10 +29,28 @@ pub enum Command {
     Run,
     /// Inspect runtime health, Gateway state, and worker queues
     Status {
+        /// Emit the complete status snapshot as JSON
         #[arg(long)]
         json: bool,
+        /// Refresh every two seconds until Ctrl-C
+        #[arg(long)]
+        watch: bool,
     },
-    /// Inspect, migrate, back up, and restore local system databases
+    /// Inspect jobs registered with the live scheduler
+    Jobs {
+        #[command(subcommand)]
+        action: Option<commands::jobs::Action>,
+    },
+    /// Follow the live runtime log buffer
+    Tail {
+        /// Number of recent lines to print before following
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: usize,
+        /// Print the initial history and exit
+        #[arg(long)]
+        no_follow: bool,
+    },
+    /// Inspect, migrate, back up, and restore the application database
     Database {
         #[command(subcommand)]
         action: Option<commands::database::Action>,
@@ -49,14 +67,9 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// One command in depth
+    /// Explain Distime concepts, standard-library topics, diagnostics, or CLI commands
     Explain {
-        command: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// The language: primitives, $ctx, returns
-    Spec {
+        /// A CLI command, concept, standard-library topic, or DTM diagnostic code
         topic: Vec<String>,
         #[arg(long)]
         json: bool,
@@ -67,15 +80,19 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Search the manual, the language, the commands, and your project
+    /// Play the branching Lantern Guild story
+    Story {
+        #[command(subcommand)]
+        action: Option<commands::story::Action>,
+    },
+    /// Search the guide, reference library, CLI, and project files
     Search {
         args: Vec<String>,
         #[arg(long)]
         json: bool,
     },
-    /// The project at a glance
+    /// The application at a glance
     Overview {
-        system: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -85,12 +102,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Cross-system pub calls
+    /// Map executable routes to API endpoints
     Graph {
         #[arg(long)]
         json: bool,
     },
-    /// Validate every system
+    /// Validate the application
     Lint {
         #[arg(long)]
         json: bool,
@@ -103,13 +120,6 @@ pub enum Command {
     /// Run simulator cases
     Test {
         target: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Dry-run a pipeline; a test case file works as the fixture
-    Trace {
-        target: String,
-        fixture: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -155,21 +165,21 @@ fn init_tracing(command: &Command, log: Option<&str>, theme: components::theme::
     if full {
         tracing_subscriber::fmt()
             .with_env_filter(filter)
-            .with_writer(std::io::stderr)
+            .with_writer(components::log::LogBuffer::global())
             .with_ansi(theme.color)
             .with_span_events(FmtSpan::CLOSE)
             .init();
     } else {
         tracing_subscriber::fmt()
             .with_env_filter(filter)
-            .with_writer(std::io::stderr)
+            .with_writer(components::log::LogBuffer::global())
             .with_ansi(theme.color)
             .event_format(crate::components::log::DistimeFormat { theme })
             .init();
     }
 }
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() {
     if let Err(error) = run_cli().await {
         use std::io::Write;
@@ -206,7 +216,7 @@ async fn run_cli() -> diagnostics::Result<()> {
 
     // A bare program name introduces itself; it does not start a server.
     let Some(command) = cli.command else {
-        commands::explain::surface();
+        commands::explain::surface()?;
         return Ok(());
     };
     if matches!(command, Command::Lsp) {
@@ -216,33 +226,65 @@ async fn run_cli() -> diagnostics::Result<()> {
     init_tracing(&command, cfg.log.as_deref(), theme);
     install_panic_hook();
 
-    match command {
+    let wants_json = match &command {
+        Command::Status { json, .. }
+        | Command::Colors { json, .. }
+        | Command::Explain { json, .. }
+        | Command::Guide { json, .. }
+        | Command::Search { json, .. }
+        | Command::Overview { json }
+        | Command::Disasm { json, .. }
+        | Command::Graph { json }
+        | Command::Lint { json }
+        | Command::Doctor { json }
+        | Command::Test { json, .. } => *json,
+        Command::Story {
+            action: Some(commands::story::Action::Status { json }),
+        } => *json,
+        _ => false,
+    };
+    let streaming_or_prompted = matches!(
+        &command,
+        Command::Run
+            | Command::Tail { .. }
+            | Command::Status { watch: true, .. }
+            | Command::Database { .. }
+            | Command::Login
+            | Command::Colors { .. }
+            | Command::Guide { .. }
+            | Command::Story { .. }
+            | Command::Lsp
+    );
+    let use_ratatui_output = !wants_json && !streaming_or_prompted;
+    if use_ratatui_output {
+        components::ui::begin_session();
+    }
+    let result = match command {
         Command::Run => commands::run::run().await,
-        Command::Status { json } => commands::status::run(json),
+        Command::Status { json, watch } => commands::status::run(json, watch).await,
+        Command::Jobs { action } => commands::jobs::run(action).await,
+        Command::Tail { lines, no_follow } => commands::tail::run(lines, !no_follow).await,
         Command::Database { action } => commands::database::run(action).await,
         Command::New { name } => commands::scaffold::run(std::path::Path::new("."), &name),
         Command::Login => commands::login::run(None, None).await,
         Command::Set { key, value } => commands::set::run(&key, &value),
         Command::Colors { palette, json } => commands::colors::run(palette.as_deref(), json),
-        Command::Explain { command, json } => commands::explain::one(&command, json),
-        Command::Spec { topic, json } => commands::spec::run(&topic, json),
+        Command::Explain { topic, json } => commands::explain::one(&topic, json),
         Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
+        Command::Story { action } => commands::story::run(action),
         Command::Search { args, json } => commands::search::run(&args, json),
-        Command::Overview { system, json } => {
-            commands::overview::run(system.as_deref(), json).await
-        }
+        Command::Overview { json } => commands::overview::run(json).await,
         Command::Disasm { target, json } => commands::disasm::run(target.as_deref(), json).await,
         Command::Graph { json } => commands::graph::run(json).await,
         Command::Lint { json } => commands::lint::run(json).await,
         Command::Doctor { json } => commands::doctor::run(json).await,
         Command::Test { target, json } => commands::test::run(target.as_deref(), None, json).await,
-        Command::Trace {
-            target,
-            fixture,
-            json,
-        } => commands::trace::run(&target, fixture.as_deref(), None, json).await,
         Command::Lsp => unreachable!(),
+    };
+    if use_ratatui_output {
+        components::ui::finish_session();
     }
+    result
 }
 
 fn install_panic_hook() {

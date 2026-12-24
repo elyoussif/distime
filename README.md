@@ -1,6 +1,6 @@
 # Distime
 
-A small, declarative Rust runtime for single-guild Discord bots. Define commands, views, events, and jobs in JSON; write behavior and data operations in SurrealQL; let Distime validate, connect, and run the application.
+A declarative Rust runtime for single-guild Discord bots. Define Discord commands and views in JSON; implement executable command, event, and job routes with SurrealDB APIs and functions; let Distime validate and run one application against one database.
 
 > **Status: prototype.** Distime is evolving and is not production-ready yet.
 
@@ -37,15 +37,17 @@ distime run
 
 Distime includes three complementary documentation surfaces:
 
-- `distime guide` walks through concepts and complete workflows, from the first bot to operations and troubleshooting.
-- `distime spec` is the language reference for declarations, functions, `$ctx`, and return controls.
-- `distime explain <command>` documents the CLI with usage, behavior, examples, and related commands.
+- `distime guide` is the interactive narrative manual. **The Lantern Guild** follows one fictional guild through connected story episodes while building a real Distime application.
+- `distime explain` is the reference library for concepts, standard-library topics, CLI commands, and stable `DTM-xxxx` diagnostic explanations.
+- Guide chapters are Markdown files discovered at build time. To edit the story or add an episode, see [GUIDE_AUTHORING.md](GUIDE_AUTHORING.md) and start with [GUIDE_CHAPTER_TEMPLATE.md](GUIDE_CHAPTER_TEMPLATE.md). Run `distime guide validate` to check chapter metadata and objectives.
 
-Use `distime search <phrase>` to search the guide, language reference, CLI documentation, and project declarations. `distime overview` summarizes systems, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` help inspect the compiled project and its cross-system dependencies.
+Use `distime explain api`, `distime explain std effects`, or `distime explain DTM-5012` to open a reference. Use `distime search explain <phrase>` to search concepts and diagnostics; `distime search <phrase>` searches every documentation surface and the project. `distime overview` summarizes the application, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` inspect resolved routes and published-function dependencies.
+
+Ratatui powers the interactive home screen, chapter picker, story reader, and shared widgets used by finite command output. Normal command output remains in terminal scrollback; streaming logs and prompts keep their own I/O path, and redirected output plus `--json` remain script-friendly. See [the terminal rendering notes](cli/src/components/tui/README.md) for the page modes and shared UI contract.
 
 Documentation code fences support syntax highlighting for JSON, SurrealQL/SQL, shell, and other common languages. Diagnostics and source excerpts use the same semantic theme as the rest of the CLI. `distime set theme.mode light` switches the CLI's palette scheme; `distime colors` shows the available color scales.
 
-For operations, `distime status` reads runtime health, Gateway state, and queue metrics, and distinguishes a running process from a healthy Gateway/scheduler state. `distime db status`, `migrations`, and `schema` inspect local SurrealDB scopes; `distime db migrate` plans migration work and only applies it with the explicit `--apply --yes` flags, then verifies the migration ledger. `distime db backup` and `restore` provide portable exports and non-destructive restores into a new directory. Stop the bot before database inspection, migration, and backup commands. `distime run` and these maintenance commands share an OS-level project lock, held for the entire operation; it coordinates Distime processes on filesystems with advisory-lock support but does not constrain external programs that ignore the lock. `db restore` writes only to a separate destination and does not change the active database path.
+For operations, `distime status` reads runtime health, Gateway state, and queue metrics, and distinguishes a running process from a healthy Gateway/scheduler state. `distime database status`, `migrations`, and `schema` inspect the application database; `distime database migrate` plans migration work and only applies it with the explicit `--apply --yes` flags, then verifies the migration ledger. `distime database backup` and `restore` provide portable exports and non-destructive restores into a new directory. Stop the bot before database inspection, migration, and backup commands. `distime run` and these maintenance commands share an OS-level project lock, held for the entire operation; it coordinates Distime processes on filesystems with advisory-lock support but does not constrain external programs that ignore the lock. `database restore` writes only to a separate destination and does not change the active database path.
 
 Use `--json` on supported commands when a script, editor, or AI assistant needs structured output. Human terminal presentation is not intended to be a machine-readable interface.
 

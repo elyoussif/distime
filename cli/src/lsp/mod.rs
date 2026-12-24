@@ -64,7 +64,6 @@ pub async fn run() {
         client,
         documents: DashMap::new(),
         schemas: DashMap::new(),
-        kinds: DashMap::new(),
     });
     Server::new(stdin, stdout, socket).serve(service).await;
 }
@@ -73,7 +72,6 @@ pub struct Backend {
     client: Client,
     documents: DashMap<Uri, String>,
     schemas: DashMap<String, Arc<Schema>>,
-    kinds: DashMap<String, Vec<&'static str>>,
 }
 
 impl LanguageServer for Backend {
@@ -168,22 +166,24 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let items = match &kind {
-            DocKind::Migration { system } => {
+            DocKind::Surql => {
                 let text = self.buffer(uri);
                 let offset = position_to_offset(&text, params.text_document_position.position);
                 let chain = surql::chain_before(&text, offset);
                 let statement = surql::statement_before(&text, offset);
-                let schema = self.schema_for(system).await;
+                let schema = self.schema_for().await;
+                let api_kind = surql::api_kind_for_uri(uri);
                 match surql::function_at(&text, offset) {
-                    Some(f) if f.public => surql::param_completions(&chain, &f),
                     Some(f) => {
-                        let kinds = self.kinds_for(system, &f.name);
-                        surql::completions(&chain, &statement, schema.as_deref(), &kinds)
+                        let mut items =
+                            surql::completions(&chain, &statement, schema.as_deref(), None);
+                        items.extend(surql::param_completions(&chain, &f));
+                        items
                     }
-                    None => surql::completions(&chain, &statement, schema.as_deref(), &[]),
+                    None => surql::completions(&chain, &statement, schema.as_deref(), api_kind),
                 }
             }
-            other => spec_completions(other),
+            other => declaration_completions(other),
         };
         Ok(Some(CompletionResponse::Array(items)))
     }
@@ -191,7 +191,7 @@ impl LanguageServer for Backend {
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
         let pos = params.text_document_position_params;
         let uri = &pos.text_document.uri;
-        let Some(DocKind::Migration { system }) = classify_uri(uri) else {
+        let Some(DocKind::Surql) = classify_uri(uri) else {
             return Ok(None);
         };
         let text = self.buffer(uri);
@@ -201,17 +201,14 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let statement = surql::statement_before(&text, offset);
-        let schema = self.schema_for(&system).await;
+        let schema = self.schema_for().await;
         let scope = surql::function_at(&text, offset);
 
+        let api_kind = surql::api_kind_for_uri(uri);
         let markdown = match &scope {
-            Some(f) if f.public => surql::hover_param(&chain, f)
-                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), &[])),
-            Some(f) => {
-                let kinds = self.kinds_for(&system, &f.name);
-                surql::hover(&chain, &statement, schema.as_deref(), &kinds)
-            }
-            None => surql::hover(&chain, &statement, schema.as_deref(), &[]),
+            Some(f) => surql::hover_param(&chain, f)
+                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), None)),
+            None => surql::hover(&chain, &statement, schema.as_deref(), api_kind),
         };
         Ok(markdown.map(|value| Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -223,9 +220,11 @@ impl LanguageServer for Backend {
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        self.kinds.clear();
-        if let Some(DocKind::Migration { system }) = classify_uri(&params.text_document.uri) {
-            self.schemas.remove(&system);
+        if matches!(
+            classify_uri(&params.text_document.uri),
+            Some(DocKind::Surql)
+        ) {
+            self.schemas.remove(manifest::project::APPLICATION_NAME);
         }
     }
 }
@@ -236,28 +235,23 @@ impl Backend {
             return;
         };
         let diagnostics = match &kind {
-            DocKind::Migration { system } => {
-                let mut out = Vec::new();
-                for scope in surql::functions(src) {
-                    if scope.public {
-                        continue;
-                    } // endpoints have no $ctx
-                    let kinds = self.kinds_for(system, &scope.name);
-                    let body = &src[scope.body_start..scope.body_end.min(src.len())];
-                    for (s, e, message) in surql::ctx_diagnostics(body, &kinds) {
-                        out.push(Diagnostic {
-                            range: Range::new(
-                                offset_to_position(src, scope.body_start + s),
-                                offset_to_position(src, scope.body_start + e),
-                            ),
-                            severity: Some(DiagnosticSeverity::WARNING),
-                            source: Some("distime".to_string()),
-                            message,
-                            ..Default::default()
-                        });
-                    }
-                }
-                out
+            DocKind::Surql => {
+                let Some(api_kind) = surql::api_kind_for_uri(&uri) else {
+                    return;
+                };
+                surql::ctx_diagnostics(src, api_kind)
+                    .into_iter()
+                    .map(|(start, end, message)| Diagnostic {
+                        range: Range::new(
+                            offset_to_position(src, start),
+                            offset_to_position(src, end),
+                        ),
+                        severity: Some(DiagnosticSeverity::WARNING),
+                        source: Some("distime".to_string()),
+                        message,
+                        ..Default::default()
+                    })
+                    .collect()
             }
             other => match diagnostics::validate_source(other, src) {
                 Ok(()) => Vec::new(),
@@ -269,25 +263,17 @@ impl Backend {
             .await;
     }
 
-    async fn schema_for(&self, system: &str) -> Option<Arc<Schema>> {
-        if let Some(hit) = self.schemas.get(system) {
+    async fn schema_for(&self) -> Option<Arc<Schema>> {
+        let application = manifest::project::APPLICATION_NAME;
+        if let Some(hit) = self.schemas.get(application) {
             return Some(hit.clone());
         }
-        let dir = Path::new("systems").join(system);
-        let schema = database::schema::for_system(&dir).await.ok()?;
-        let arc = Arc::new(schema);
-        self.schemas.insert(system.to_string(), arc.clone());
-        Some(arc)
-    }
-
-    fn kinds_for(&self, system: &str, handler: &str) -> Vec<&'static str> {
-        let key = format!("{system}/{handler}");
-        if let Some(hit) = self.kinds.get(&key) {
-            return hit.clone();
-        }
-        let kinds = surql::kinds_for(system, handler);
-        self.kinds.insert(key, kinds.clone());
-        kinds
+        let schema = database::schema::for_application(Path::new("."))
+            .await
+            .ok()?;
+        let schema = Arc::new(schema);
+        self.schemas.insert(application.to_owned(), schema.clone());
+        Some(schema)
     }
 
     fn buffer(&self, uri: &Uri) -> String {
@@ -298,31 +284,95 @@ impl Backend {
     }
 }
 
-fn spec_completions(kind: &DocKind) -> Vec<CompletionItem> {
-    let topics: &[&str] = match kind {
-        DocKind::Command { .. } => &["command", "option"],
-        DocKind::View { .. } => &["view", "component"],
-        DocKind::Events { .. } => &["event"],
-        DocKind::Jobs { .. } => &["job"],
-        DocKind::Migration { .. } => unreachable!(),
+/// Top-level JSON declaration hints. Validation still comes from the
+/// same transformation functions used when the application is loaded.
+fn declaration_completions(kind: &DocKind) -> Vec<CompletionItem> {
+    let fields: &[(&str, &str)] = match kind {
+        DocKind::Command { .. } => &[
+            ("description", "Required Discord slash-command description"),
+            ("options", "Discord slash-command options or subcommands"),
+            ("render", "Optional view rendered from the API response"),
+            ("nsfw", "Discord-native age-restricted command flag"),
+            ("default_member_permissions", "Discord permission bitfield"),
+            (
+                "default_permission",
+                "Discord-native legacy permission flag",
+            ),
+            ("dm_permission", "Discord-native legacy DM permission flag"),
+            ("contexts", "Discord-native command contexts"),
+            ("integration_types", "Discord-native installation contexts"),
+        ],
+        DocKind::View { .. } => &[
+            (
+                "type",
+                "Root component type; defaults to container; modal is also supported",
+            ),
+            ("components", "Discord component tree"),
+            ("accent_color", "Container accent color"),
+            (
+                "empty",
+                "Optional fallback when the rendered row set is empty",
+            ),
+            ("title", "Required title for a modal view"),
+            ("id", "Required three-grapheme identifier for a modal view"),
+        ],
+        DocKind::Surql => return Vec::new(),
     };
-    let mut seen = std::collections::HashSet::new();
-    let mut items = Vec::new();
-    for topic in topics {
-        let Some(p) = manifest::spec::primitive(topic) else {
-            continue;
-        };
-        for key in p.keys {
-            if key.name.starts_with('<') || !seen.insert(key.name) {
-                continue;
-            }
-            items.push(CompletionItem {
-                label: key.name.to_string(),
-                kind: Some(CompletionItemKind::PROPERTY),
-                detail: Some(format!("[{}] {}", key.kind, key.summary)),
-                ..Default::default()
-            });
+
+    fields
+        .iter()
+        .map(|(name, description)| CompletionItem {
+            label: (*name).to_string(),
+            kind: Some(CompletionItemKind::PROPERTY),
+            detail: Some((*description).to_string()),
+            ..Default::default()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::declaration_completions;
+    use crate::lsp::classify::DocKind;
+
+    fn labels(kind: DocKind) -> Vec<String> {
+        declaration_completions(&kind)
+            .into_iter()
+            .map(|item| item.label)
+            .collect()
+    }
+
+    #[test]
+    fn command_completions_use_current_declaration_fields() {
+        let fields = labels(DocKind::Command {
+            name: "hello".to_owned(),
+        });
+        assert!(fields.contains(&"description".to_owned()));
+        assert!(fields.contains(&"options".to_owned()));
+        assert!(fields.contains(&"render".to_owned()));
+        for retired in ["steps", "defer", "cooldown"] {
+            assert!(!fields.contains(&retired.to_owned()));
         }
     }
-    items
+
+    #[test]
+    fn view_completions_use_current_declaration_fields() {
+        let fields = labels(DocKind::View {
+            name: "board".to_owned(),
+        });
+        assert!(fields.contains(&"type".to_owned()));
+        assert!(fields.contains(&"components".to_owned()));
+        assert!(fields.contains(&"empty".to_owned()));
+        for retired in [
+            "steps",
+            "params",
+            "defer",
+            "cooldown",
+            "owner_only",
+            "limit",
+            "ttl",
+        ] {
+            assert!(!fields.contains(&retired.to_owned()));
+        }
+    }
 }

@@ -1,51 +1,89 @@
-DEFINE TABLE OVERWRITE distime_outbox SCHEMAFULL;
-DEFINE FIELD OVERWRITE kind       ON distime_outbox TYPE string;
-DEFINE FIELD OVERWRITE payload    ON distime_outbox TYPE object;
-DEFINE FIELD OVERWRITE key        ON distime_outbox TYPE string DEFAULT rand::uuid::v4();
-DEFINE FIELD OVERWRITE state      ON distime_outbox TYPE string DEFAULT 'pending'
-    ASSERT $value IN ['pending','running','done','retry_wait','dead'];
-DEFINE FIELD OVERWRITE attempts   ON distime_outbox TYPE int DEFAULT 0;
-DEFINE FIELD OVERWRITE created_at ON distime_outbox TYPE datetime DEFAULT time::now();
-DEFINE FIELD OVERWRITE last_error ON distime_outbox TYPE option<string>;
-DEFINE INDEX OVERWRITE distime_outbox_key ON distime_outbox FIELDS key UNIQUE;
+DEFINE TABLE OVERWRITE distime_scheduled SCHEMAFULL;
+DEFINE FIELD OVERWRITE system       ON distime_scheduled TYPE string;
+DEFINE FIELD OVERWRITE job          ON distime_scheduled TYPE string;
+DEFINE FIELD OVERWRITE at           ON distime_scheduled TYPE datetime;
+DEFINE FIELD OVERWRITE params       ON distime_scheduled TYPE object DEFAULT {};
+DEFINE FIELD OVERWRITE state        ON distime_scheduled TYPE distime_schedule_state DEFAULT 'pending';
+DEFINE FIELD OVERWRITE available_at ON distime_scheduled TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE attempts     ON distime_scheduled TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE created_at   ON distime_scheduled TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE completed_at ON distime_scheduled TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_error   ON distime_scheduled TYPE option<string>;
+DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at;
+DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;
 
-DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: string, $payload: object, $key: option<string>) -> record<distime_outbox> {
+DEFINE TYPE OVERWRITE distime_event_state AS string
+    ASSERT $value IN ['pending', 'running', 'retry_wait', 'done', 'dead'];
+DEFINE TABLE OVERWRITE distime_event_deliveries SCHEMAFULL;
+DEFINE FIELD OVERWRITE system       ON distime_event_deliveries TYPE string;
+DEFINE FIELD OVERWRITE event        ON distime_event_deliveries TYPE string;
+DEFINE FIELD OVERWRITE payload      ON distime_event_deliveries TYPE object;
+DEFINE FIELD OVERWRITE session_id   ON distime_event_deliveries TYPE string;
+DEFINE FIELD OVERWRITE sequence     ON distime_event_deliveries TYPE int;
+DEFINE FIELD OVERWRITE state        ON distime_event_deliveries TYPE distime_event_state DEFAULT 'pending';
+DEFINE FIELD OVERWRITE attempts     ON distime_event_deliveries TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE created_at   ON distime_event_deliveries TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE available_at ON distime_event_deliveries TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE lease_until  ON distime_event_deliveries TYPE option<datetime>;
+DEFINE FIELD OVERWRITE completed_at ON distime_event_deliveries TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_error   ON distime_event_deliveries TYPE option<string>;
+DEFINE INDEX OVERWRITE distime_event_deliveries_due ON distime_event_deliveries FIELDS state, available_at;
+DEFINE INDEX OVERWRITE distime_event_deliveries_lease ON distime_event_deliveries FIELDS state, lease_until;
+DEFINE INDEX OVERWRITE distime_event_deliveries_owner ON distime_event_deliveries FIELDS system, event;
+
+DEFINE TABLE OVERWRITE distime_outbox SCHEMAFULL;
+DEFINE FIELD OVERWRITE kind         ON distime_outbox TYPE distime_effect_kind;
+DEFINE FIELD OVERWRITE payload      ON distime_outbox TYPE object;
+DEFINE FIELD OVERWRITE key          ON distime_outbox TYPE string DEFAULT rand::uuid::v4();
+DEFINE FIELD OVERWRITE state        ON distime_outbox TYPE distime_effect_state DEFAULT 'pending';
+DEFINE FIELD OVERWRITE attempts     ON distime_outbox TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE created_at   ON distime_outbox TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE available_at ON distime_outbox TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE lease_until  ON distime_outbox TYPE option<datetime>;
+DEFINE FIELD OVERWRITE locked_by    ON distime_outbox TYPE option<string>;
+DEFINE FIELD OVERWRITE delivered_at ON distime_outbox TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_error   ON distime_outbox TYPE option<string>;
+DEFINE INDEX OVERWRITE distime_outbox_key ON distime_outbox FIELDS key UNIQUE;
+DEFINE INDEX OVERWRITE distime_outbox_due ON distime_outbox FIELDS state, available_at;
+DEFINE INDEX OVERWRITE distime_outbox_lease ON distime_outbox FIELDS state, lease_until;
+
+DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: distime_effect_kind, $payload: object, $key: option<string>) -> record<distime_outbox> {
     LET $row = CREATE distime_outbox SET kind = $kind, payload = $payload, key = $key ?? rand::uuid::v4();
     RETURN $row.id;
 } COMMENT "Record an effect inside the caller's transaction. Returns a record id, NOT a result.";
 
-DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: string, $content: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: distime_channel_id, $content: distime_message_content) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.create', { channel: $channel, content: $content }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::edit($channel: string, $message: string, $content: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::edit($channel: distime_channel_id, $message: distime_message_id, $content: distime_message_content) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.edit', { channel: $channel, message: $message, content: $content }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::delete($channel: string, $message: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::delete($channel: distime_channel_id, $message: distime_message_id) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.delete', { channel: $channel, message: $message }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::react($channel: string, $message: string, $emoji: string) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::react($channel: distime_channel_id, $message: distime_message_id, $emoji: string) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.reaction.add', { channel: $channel, message: $message, emoji: $emoji }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::role_add($member: string, $role: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::role_add($member: distime_user_id, $role: distime_role_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.role.add', { member: $member, role: $role, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::role_remove($member: string, $role: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::role_remove($member: distime_user_id, $role: distime_role_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.role.remove', { member: $member, role: $role, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::timeout($member: string, $until: datetime, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::timeout($member: distime_user_id, $until: datetime, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.timeout', { member: $member, until: $until, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::kick($member: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::kick($member: distime_user_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.kick', { member: $member, reason: $reason }, NONE);
 };
-DEFINE FUNCTION OVERWRITE fn::distime::discord::ban($member: string, $reason: option<string>) -> record<distime_outbox> {
+DEFINE FUNCTION OVERWRITE fn::distime::discord::ban($member: distime_user_id, $reason: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.member.ban', { member: $member, reason: $reason }, NONE);
 };
 
-DEFINE FUNCTION OVERWRITE fn::distime::schedule($job: string, $at: datetime, $params: object, $key: option<string>) -> record<distime_outbox> {
-    RETURN fn::distime::emit('distime.job.schedule', { job: $job, at: $at, params: $params }, $key);
-} COMMENT "Schedule inside the transaction. Pass a stable key for idempotency.";
+DEFINE FUNCTION OVERWRITE fn::distime::schedule($system: string, $job: string, $at: datetime, $params: object, $key: option<string>) -> record<distime_outbox> {
+    RETURN fn::distime::emit('distime.job.schedule', { system: $system, job: $job, at: $at, params: $params }, $key);
+} COMMENT "Schedule a namespaced job inside the caller's transaction. Pass a stable key for idempotency.";
 
-DEFINE FUNCTION OVERWRITE fn::distime::schedule_in($job: string, $delay: duration, $params: object, $key: option<string>) -> record<distime_outbox> {
-    RETURN fn::distime::schedule($job, time::now() + $delay, $params, $key);
+DEFINE FUNCTION OVERWRITE fn::distime::schedule_in($system: string, $job: string, $delay: duration, $params: object, $key: option<string>) -> record<distime_outbox> {
+    RETURN fn::distime::schedule($system, $job, time::now() + $delay, $params, $key);
 };

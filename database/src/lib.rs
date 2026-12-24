@@ -18,10 +18,22 @@ pub type Connection = Surreal<Db>;
 /// is cooperative and cannot reach into the engine.
 const QUERY_HARD_CAP: Duration = Duration::from_secs(30);
 
+// Keep the embedded store's caches sized for a modest single-bot workload.
+// Smaller limits trade some disk I/O for a predictable resident footprint.
+const SURREALKV_BLOCK_CACHE_CAPACITY: usize = 64 * 1024 * 1024;
+const SURREALKV_MAX_MEMTABLE_SIZE: usize = 64 * 1024 * 1024;
+
 pub async fn connect(path: &str) -> Result<Connection, surrealdb::Error> {
     use surrealdb::engine::local::SurrealKv;
-    let db = Surreal::new::<SurrealKv>((path, Config::new().query_timeout(QUERY_HARD_CAP))).await?;
-    db.use_ns("distime").await?;
+    let config = Config::new()
+        .query_timeout(QUERY_HARD_CAP)
+        .datastore_option(
+            "surrealkv_block_cache_capacity",
+            SURREALKV_BLOCK_CACHE_CAPACITY,
+        )
+        .datastore_option("surrealkv_max_memtable_size", SURREALKV_MAX_MEMTABLE_SIZE);
+    let db = Surreal::new::<SurrealKv>((path, config)).await?;
+    db.use_ns("distime").use_db("distime").await?;
 
     Ok(db)
 }
@@ -33,14 +45,8 @@ pub async fn connect(path: &str) -> Result<Connection, surrealdb::Error> {
 pub async fn connect_memory() -> Result<Connection, surrealdb::Error> {
     use surrealdb::engine::local::Mem;
     let db = Surreal::new::<Mem>(Config::new().query_timeout(QUERY_HARD_CAP)).await?;
-    db.use_ns("distime").await?;
+    db.use_ns("distime").use_db("distime").await?;
     Ok(db)
-}
-
-pub async fn scoped(db: &Connection, name: &str) -> Result<Connection, surrealdb::Error> {
-    let clone = db.clone();
-    clone.use_ns("distime").use_db(name).await?;
-    Ok(clone)
 }
 
 async fn info(db: &Connection, structured: &str, plain: &str) -> Result<Value, String> {
@@ -226,6 +232,17 @@ pub async fn apply_schema(
     Ok(())
 }
 
+/// Apply the application's migrations to its single database.
+pub async fn apply_project_schema(
+    db: &Connection,
+    project_root: &std::path::Path,
+) -> Result<(), String> {
+    if !project_root.join("migrations").is_dir() {
+        return Ok(());
+    }
+    apply_schema(db, project_root, "app").await
+}
+
 fn manages_own_transactions(sql: &str) -> bool {
     let up = sql.to_ascii_uppercase();
     ["BEGIN", "COMMIT", "CANCEL"].iter().any(|kw| {
@@ -256,35 +273,6 @@ async fn record_migration(
         .check()
         .map_err(|e| format!("failed to finalize migration record for '{file_name}': {e}"))?;
     Ok(())
-}
-
-/// Database names owned by the currently selected namespace. This uses the
-/// public INFO result rather than inferring database names from project files,
-/// so a backup can include scopes whose system directory was later removed.
-pub async fn namespace_databases(db: &Connection) -> Result<Vec<String>, String> {
-    let mut response = db
-        .query("INFO FOR NS")
-        .await
-        .map_err(|e| format!("failed to inspect namespace: {e}"))?;
-    let root: Value = response
-        .take::<surrealdb::types::Value>(0)
-        .map_err(|e| format!("failed to read namespace information: {e}"))?
-        .into_json_value();
-
-    let mut names = Vec::new();
-    match root.get("databases") {
-        Some(Value::Object(map)) => names.extend(map.keys().cloned()),
-        Some(Value::Array(list)) => {
-            names
-                .extend(list.iter().filter_map(|item| {
-                    item.get("name").and_then(Value::as_str).map(str::to_owned)
-                }));
-        }
-        _ => {}
-    }
-    names.sort();
-    names.dedup();
-    Ok(names)
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -353,10 +341,10 @@ pub async fn inspect_migrations(
             .map_err(|e| format!("failed to read {}: {e}", migration_dir.display()))?
         {
             let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().and_then(|v| v.to_str()) == Some("surql") {
-                if let Some(name) = path.file_name().and_then(|v| v.to_str()) {
-                    files.push(name.to_string());
-                }
+            if path.extension().and_then(|v| v.to_str()) == Some("surql")
+                && let Some(name) = path.file_name().and_then(|v| v.to_str())
+            {
+                files.push(name.to_string());
             }
         }
     }

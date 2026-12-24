@@ -9,12 +9,23 @@ use discord::{
     http::{Method, Upload},
     interaction::{Core, message_payload},
 };
+use kernel::outcome::{Outcome, Response};
 use manifest::{MAX_MESSAGE_BYTES, types::Asset};
 use serde_json::{Value, json};
 
 enum Rendered {
     Message { payload: Value, assets: Vec<String> },
     Modal { definition: Value },
+}
+
+/// Suppress user, role, and everyone mentions unless the application explicitly
+/// supplies an allowed_mentions policy in its message payload.
+pub(crate) fn ensure_safe_allowed_mentions(payload: &mut Value) {
+    if let Some(object) = payload.as_object_mut() {
+        object
+            .entry("allowed_mentions")
+            .or_insert_with(|| json!({ "parse": [] }));
+    }
 }
 
 /// Renders a view and commits its state BEFORE anything goes out: a button
@@ -35,7 +46,7 @@ async fn render_view(
         )
     })?;
     if view.is_modal {
-        let (id, route) = view.modal_route.as_ref().ok_or_else(|| {
+        let (id, _legacy_route) = view.modal_route.as_ref().ok_or_else(|| {
             Error::render(
                 system.name.clone(),
                 view_name,
@@ -43,16 +54,26 @@ async fn render_view(
                 "add \"type\": \"modal\" and an \"id\"",
             )
         })?;
-        let bound = manifest::params::bind_declared_params(&system.name, &route.params, params)?;
+        let route = system.state.api_routes.modals.get(id).ok_or_else(|| {
+            Error::render(
+                system.name.clone(),
+                view_name,
+                format!("modal id '{id}' has no resolved API route"),
+                format!("define its API under api/modals/{id}.surql"),
+            )
+        })?;
+        let bound =
+            manifest::params::bind_declared_params(&system.name, &route.policy.params, params)?;
         let token = render::mint_token();
         commit_states(
             &system.db,
             &[render::PendingState {
+                system: system.name.clone(),
                 token: token.clone(),
                 params: bound,
-                owner_only: route.owner_only,
-                limit: route.limit,
-                ttl_secs: route.ttl_secs,
+                owner_only: route.policy.owner_only,
+                limit: route.policy.limit,
+                ttl_secs: route.policy.ttl_secs,
             }],
             owner,
         )
@@ -60,7 +81,8 @@ async fn render_view(
         let definition = render::render_modal(view, &format!("{id}:{token}"))?;
         return Ok(Rendered::Modal { definition });
     }
-    let (payload, pending) = render::render_message(view, rows).await?;
+    let (payload, pending) =
+        render::render_message(&system.name, view, rows, &system.state.api_routes).await?;
     commit_states(&system.db, &pending, owner).await?;
     Ok(Rendered::Message {
         payload,
@@ -70,7 +92,12 @@ async fn render_view(
 
 /// Explicit `rows` win; otherwise the pipeline thread becomes the rows.
 fn rows_for(directive: &Value, thread: &Value) -> Result<Vec<Value>> {
-    kernel::outcome::view_rows(directive.get("rows").unwrap_or(&Value::Null), Some(thread))
+    let rows = directive.get("rows").unwrap_or(thread);
+    match rows {
+        Value::Null => Ok(Vec::new()),
+        Value::Array(items) => Ok(items.clone()),
+        value => Ok(vec![value.clone()]),
+    }
 }
 
 /// Message sugar the author wrote on the directive, carried onto the payload.
@@ -98,6 +125,7 @@ pub async fn send_result(
     }
     let mut payload =
         message_payload(result).map_err(|e| Error::outbound(system, "message payload", e))?;
+    ensure_safe_allowed_mentions(&mut payload);
     let files = resolve_assets(system, assets, &names).await?;
     if !files.is_empty() {
         payload["attachments"] = attachment_metadata(&files);
@@ -106,6 +134,146 @@ pub async fn send_result(
         .await
         .map_err(|e| Error::outbound(system, "interaction reply", e))?;
     Ok(())
+}
+
+async fn respond_rendered(
+    system: &crate::system::System,
+    core: &Core,
+    view_name: &str,
+    rows: &[Value],
+    params: &Value,
+    owner: Option<&str>,
+) -> Result<()> {
+    match render_view(system, view_name, rows, params, owner).await? {
+        Rendered::Modal { definition } => {
+            core.modal(definition)
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "modal callback", error))?;
+        }
+        Rendered::Message {
+            payload: out,
+            assets,
+        } => {
+            let mut names = Vec::new();
+            for name in assets {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            let mut out = message_payload(out)
+                .map_err(|error| Error::outbound(system.name.clone(), "render payload", error))?;
+            ensure_safe_allowed_mentions(&mut out);
+            let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
+            if !files.is_empty() {
+                out["attachments"] = attachment_metadata(&files);
+            }
+            core.reply_with_files(out, &files)
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "render reply", error))?;
+        }
+    }
+    Ok(())
+}
+
+fn rows_from_data(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::Array(rows) => rows.clone(),
+        other => vec![other.clone()],
+    }
+}
+
+/// Apply the typed API response to an interaction. HTTP status does not choose
+/// transaction commit/rollback and is retained for diagnostics only.
+pub async fn respond_api(
+    system: &crate::system::System,
+    core: &Core,
+    route_render: Option<&str>,
+    outcome: Outcome,
+    payload: &Value,
+) -> Result<()> {
+    tracing::debug!(
+        system = %system.name,
+        status = outcome.status,
+        request_id = outcome.request_id.as_deref().unwrap_or("none"),
+        "API route completed"
+    );
+
+    let owner = user_id_of(payload);
+    match outcome.response {
+        Response::None => {
+            core.complete_deferred().await.map_err(|error| {
+                Error::outbound(system.name.clone(), "empty interaction completion", error)
+            })?;
+        }
+        Response::Data(data) => {
+            if let Some(view) = route_render {
+                let rows = rows_from_data(&data);
+                respond_rendered(system, core, view, &rows, &Value::Null, owner.as_deref()).await?;
+            } else if data.is_null() {
+                core.complete_deferred().await.map_err(|error| {
+                    Error::outbound(system.name.clone(), "empty interaction completion", error)
+                })?;
+            } else {
+                let mut result = data;
+                let names = take_attachment_names(&mut result)?;
+                send_result(core, &system.name, &system.state.assets, result, names).await?;
+            }
+        }
+        Response::Reply(mut result) => {
+            if result.is_null() {
+                core.complete_deferred().await.map_err(|error| {
+                    Error::outbound(system.name.clone(), "empty interaction completion", error)
+                })?;
+            } else {
+                let names = take_attachment_names(&mut result)?;
+                send_result(core, &system.name, &system.state.assets, result, names).await?;
+            }
+        }
+        Response::Render { view, rows, params } => {
+            let rows = rows_from_data(&rows);
+            respond_rendered(system, core, &view, &rows, &params, owner.as_deref()).await?;
+        }
+        Response::Deny { message } => {
+            let mut reply = json!({ "content": message, "ephemeral": true });
+            ensure_safe_allowed_mentions(&mut reply);
+            core.reply(reply)
+                .await
+                .map_err(|error| Error::outbound(system.name.clone(), "deny reply", error))?;
+        }
+    }
+    Ok(())
+}
+
+/// Non-interaction lanes have no Discord interaction token. Their API result
+/// may describe outbound channel messages, but cannot render a modal or deny a
+/// user-facing interaction.
+pub async fn dispatch_api_outcome(system: &crate::system::System, outcome: Outcome) -> Result<()> {
+    tracing::debug!(
+        system = %system.name,
+        status = outcome.status,
+        request_id = outcome.request_id.as_deref().unwrap_or("none"),
+        "API route completed"
+    );
+    match outcome.response {
+        Response::None => Ok(()),
+        Response::Data(result) | Response::Reply(result) => {
+            if result.is_null() {
+                Ok(())
+            } else {
+                send_outbound(system, result, &Value::Null).await
+            }
+        }
+        Response::Deny { message } => {
+            tracing::warn!(system = %system.name, %message, "non-interaction API returned a deny response");
+            Ok(())
+        }
+        Response::Render { .. } => Err(Error::outbound(
+            system.name.clone(),
+            "API render response",
+            "a view render response requires an interaction; return outbound channel messages from events and jobs",
+        )),
+    }
 }
 
 /// Splits distime's `attachments: ["name", ...]` sugar off a message object.
@@ -139,7 +307,7 @@ pub fn take_attachment_names(value: &mut Value) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Names → bytes, against the system's load-time whitelist. An unknown name
+/// Names → bytes, against the application's load-time asset whitelist. An unknown name
 /// is an error, never a path lookup.
 pub async fn resolve_assets(
     system: &str,
@@ -161,9 +329,7 @@ pub async fn resolve_assets(
             Error::outbound(
                 system,
                 "asset lookup",
-                format!(
-                    "unknown asset '{name}' -- add systems/{system}/assets/{name} or fix the name"
-                ),
+                format!("unknown asset '{name}' -- add assets/{name} or fix the name"),
             )
         })?;
         total += asset.size;
@@ -252,6 +418,7 @@ pub async fn send_outbound(
         apply_sugar(&mut payload, &msg);
         let mut payload = message_payload(payload)
             .map_err(|e| Error::outbound(system.name.clone(), "outbound payload", e))?;
+        ensure_safe_allowed_mentions(&mut payload);
         let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
         if !files.is_empty() {
             payload["attachments"] = attachment_metadata(&files);
@@ -281,79 +448,23 @@ pub async fn send_outbound(
     Ok(())
 }
 
-pub async fn respond_pipeline(
-    system: &crate::system::System,
-    core: &Core,
-    render: Option<&str>,
-    outcome: kernel::outcome::PipelineOutcome,
-    payload: &Value,
-) -> Result<()> {
-    if let Some(msg) = outcome.error {
-        core.reply(json!({ "content": msg, "ephemeral": true }))
-            .await
-            .map_err(|e| Error::outbound(system.name.clone(), "error reply", e))?;
-        return Ok(());
-    }
-    let owner = user_id_of(payload);
-    let mut result = outcome.result;
-    if result.get("modal").is_some() {
-        return Err(Error::outbound(
-            system.name.clone(),
-            "render",
-            "the `modal` return key was replaced by `render` — return { render: \"view_name\" }",
-        ));
-    }
-    let mut names = take_attachment_names(&mut result)?;
+#[cfg(test)]
+mod allowed_mentions_tests {
+    use super::ensure_safe_allowed_mentions;
+    use serde_json::json;
 
-    let (view_name, directive) = match (result.get("render").and_then(Value::as_str), render) {
-        (Some(name), _) => (name.to_string(), result.clone()),
-        (None, Some(name)) => (name.to_string(), json!({})),
-        (None, None) => {
-            return send_result(core, &system.name, &system.state.assets, result, names).await;
-        }
-    };
-
-    let rows = rows_for(&directive, &outcome.data)?;
-    let params = directive.get("params").cloned().unwrap_or(json!({}));
-    match render_view(system, &view_name, &rows, &params, owner.as_deref()).await? {
-        Rendered::Modal { definition } => {
-            if !names.is_empty() {
-                return Err(Error::outbound(
-                    system.name.clone(),
-                    "render",
-                    "a modal cannot carry attachments",
-                ));
-            }
-            core.modal(definition)
-                .await
-                .map_err(|e| Error::outbound(system.name.clone(), "modal callback", e))?;
-        }
-        Rendered::Message {
-            payload: mut out,
-            assets,
-        } => {
-            for name in assets {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-            apply_sugar(&mut out, &directive);
-            let mut out = message_payload(out).map_err(|e| {
-                Error::render(
-                    system.name.clone(),
-                    view_name.clone(),
-                    format!("message payload: {e}"),
-                    "check the view output",
-                )
-            })?;
-            let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
-            if !files.is_empty() {
-                out["attachments"] = attachment_metadata(&files);
-            }
-            core.reply_with_files(out, &files)
-                .await
-                .map_err(|e| Error::outbound(system.name.clone(), "render reply", e))?;
-        }
+    #[test]
+    fn outbound_messages_suppress_mentions_by_default() {
+        let mut payload = json!({ "content": "hello @everyone <@123>" });
+        ensure_safe_allowed_mentions(&mut payload);
+        assert_eq!(payload["allowed_mentions"], json!({ "parse": [] }));
     }
-    Ok(())
+
+    #[test]
+    fn explicit_allowed_mentions_policy_is_preserved() {
+        let policy = json!({ "parse": ["users"], "users": ["123"] });
+        let mut payload = json!({ "content": "hello", "allowed_mentions": policy.clone() });
+        ensure_safe_allowed_mentions(&mut payload);
+        assert_eq!(payload["allowed_mentions"], policy);
+    }
 }

@@ -7,9 +7,13 @@ DEFINE FIELD OVERWRITE at         ON distime_audit TYPE datetime DEFAULT time::n
 
 DEFINE FUNCTION OVERWRITE fn::distime::audit($req: object, $next: function) -> object {
     LET $res = $next($req);
+    LET $ctx = $req.body.ctx ?? {};
     CREATE distime_audit SET
-        route = $req.body.ctx.route,
+        route = $ctx.route,
         status = $res.status,
-        user_id = $req.body.ctx.user_id;
+        request_id = IF $ctx.request_id IS NONE OR $ctx.request_id IS NULL
+            THEN NONE ELSE $ctx.request_id END,
+        user_id = IF $ctx.user_id IS NONE OR $ctx.user_id IS NULL
+            THEN NONE ELSE $ctx.user_id END;
     RETURN $res;
-} COMMENT "Runs after the handler. Survives a handler failure — the savepoint rolls back the handler, not this.";
+} COMMENT "Transactional business audit. The row commits or rolls back with the API invocation; it does not record failures outside the middleware response.";

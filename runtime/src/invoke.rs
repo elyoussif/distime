@@ -20,6 +20,48 @@ fn inner_budget(lane: Lane) -> Duration {
 }
 
 pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) -> Result<Outcome> {
+    run_inner(services, lane, path, request, None, None).await
+}
+
+/// Complete the observer inbox receipt in the same transaction as API writes
+/// and effects emitted through the transactional outbox.
+pub async fn run_event(
+    services: &Services,
+    path: &str,
+    request: Value,
+    delivery_id: &str,
+) -> Result<Outcome> {
+    run_inner(
+        services,
+        Lane::Event,
+        path,
+        request,
+        None,
+        Some(delivery_id),
+    )
+    .await
+}
+
+/// A durable one-shot's completion marker participates in the same transaction
+/// as its API handler. If the handler commits, its writes, emitted outbox rows,
+/// and the scheduled row's `done` state commit atomically.
+pub async fn run_job(
+    services: &Services,
+    path: &str,
+    request: Value,
+    instance: &str,
+) -> Result<Outcome> {
+    run_inner(services, Lane::Job, path, request, Some(instance), None).await
+}
+
+async fn run_inner(
+    services: &Services,
+    lane: Lane,
+    path: &str,
+    request: Value,
+    job_instance: Option<&str>,
+    event_delivery: Option<&str>,
+) -> Result<Outcome> {
     let tx = services
         .database
         .clone()
@@ -48,9 +90,69 @@ pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) ->
         }
     };
 
-    let outcome = decode(reply);
+    let outcome = match decode(reply) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::internal(format!("invalid API response: {error}")));
+        }
+    };
     match outcome.verdict {
         Verdict::Commit => {
+            if let Some(instance) = job_instance {
+                let completion = async {
+                    let mut response = tx
+                        .query(
+                            "UPDATE type::record('distime_scheduled', $id) \
+                             SET state = 'done', completed_at = time::now() RETURN AFTER",
+                        )
+                        .bind(("id", instance.to_owned()))
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .check()
+                        .map_err(|error| error.to_string())?;
+                    let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
+                    if rows.is_empty() {
+                        return Err("the scheduled instance record does not exist".to_owned());
+                    }
+                    Ok::<(), String>(())
+                }
+                .await;
+                if let Err(error) = completion {
+                    let _ = tx.cancel().await;
+                    return Err(Error::internal(format!(
+                        "could not atomically complete scheduled job '{instance}': {error}"
+                    )));
+                }
+            }
+            if let Some(delivery_id) = event_delivery {
+                let completion = async {
+                    let mut response = tx
+                        .query(
+                            "UPDATE type::record('distime_event_deliveries', $id) \
+                             SET state = 'done', completed_at = time::now(), \
+                                 lease_until = NONE, last_error = NONE \
+                             WHERE state = 'running' RETURN AFTER",
+                        )
+                        .bind(("id", delivery_id.to_owned()))
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .check()
+                        .map_err(|error| error.to_string())?;
+                    let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
+                    if rows.is_empty() {
+                        return Err("event delivery is not running".to_owned());
+                    }
+                    Ok::<(), String>(())
+                }
+                .await;
+                if let Err(error) = completion {
+                    let _ = tx.cancel().await;
+                    return Err(Error::internal(format!(
+                        "could not atomically complete observer event '{delivery_id}': {error}"
+                    )));
+                }
+            }
             tx.commit()
                 .await
                 .map_err(|e| Error::internal(format!("commit failed: {e}")))?;
@@ -59,7 +161,300 @@ pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) ->
             tx.cancel()
                 .await
                 .map_err(|e| Error::internal(format!("cancel failed: {e}")))?;
+            // A deliberate rollback is still a completed invocation. There
+            // are no handler writes to pair with this marker, so record it
+            // after cancelling the handler transaction.
+            if let Some(instance) = job_instance {
+                complete_job_after_rollback(&services.database, instance).await?;
+            }
+            if let Some(delivery_id) = event_delivery {
+                complete_event_after_rollback(&services.database, delivery_id).await?;
+            }
         }
     }
     Ok(outcome)
+}
+
+async fn complete_event_after_rollback(db: &database::Connection, delivery_id: &str) -> Result<()> {
+    let mut response = db
+        .query(
+            "UPDATE type::record('distime_event_deliveries', $id) \
+             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE \
+             WHERE state = 'running' RETURN AFTER",
+        )
+        .bind(("id", delivery_id.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back observer event '{delivery_id}': {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back observer event '{delivery_id}': {error}"
+            ))
+        })?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
+            "could not read rolled-back observer event '{delivery_id}': {error}"
+        ))
+    })?;
+    if rows.is_empty() {
+        return Err(Error::internal(format!(
+            "observer event '{delivery_id}' is not running"
+        )));
+    }
+    Ok(())
+}
+
+async fn complete_job_after_rollback(db: &database::Connection, instance: &str) -> Result<()> {
+    let mut response = db
+        .query(
+            "UPDATE type::record('distime_scheduled', $id) \
+             SET state = 'done', completed_at = time::now() RETURN AFTER",
+        )
+        .bind(("id", instance.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back scheduled job '{instance}': {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back scheduled job '{instance}': {error}"
+            ))
+        })?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
+            "could not read rolled-back scheduled job '{instance}': {error}"
+        ))
+    })?;
+    if rows.is_empty() {
+        return Err(Error::internal(format!(
+            "scheduled job '{instance}' does not exist"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{run_event, run_job};
+    use crate::Services;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    async fn services() -> (Services, String) {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("Distime's standard schema should install");
+        db.query(
+            "CREATE type::record('distime_scheduled', 'job-one') \
+             SET system = 'test', job = 'run', at = time::now(), state = 'pending'",
+        )
+        .await
+        .expect("test job row should be created")
+        .check()
+        .expect("test job row should exist");
+
+        let client = Arc::new(
+            discord::http::DiscordClient::with_base(
+                "test-token".into(),
+                "http://127.0.0.1:1".into(),
+            )
+            .expect("test HTTP client should be constructed"),
+        );
+        let (scheduler, _receiver) = mpsc::channel(8);
+        (
+            Services {
+                database: db,
+                client,
+                scheduler,
+                guild_id: "12345678901234567".into(),
+            },
+            "job-one".into(),
+        )
+    }
+
+    async fn create_event_delivery(services: &Services, id: &str) {
+        services
+            .database
+            .query(
+                "CREATE type::record('distime_event_deliveries', $id) \
+                 SET system = 'audit', event = 'message_create', payload = {}, \
+                     session_id = 'session-a', sequence = 12, state = 'running'",
+            )
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("observer delivery should be created")
+            .check()
+            .expect("observer delivery should be valid");
+    }
+
+    async fn event_state(services: &Services, id: &str) -> String {
+        let mut response = services
+            .database
+            .query("SELECT state FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("observer delivery should be queryable")
+            .check()
+            .expect("observer delivery query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("observer delivery rows should decode");
+        rows.first()
+            .and_then(|row| row.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("missing")
+            .to_owned()
+    }
+
+    async fn scheduled_state(services: &Services, id: &str) -> String {
+        let mut response = services
+            .database
+            .query("SELECT state FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id)")
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("scheduled row should be queryable")
+            .check()
+            .expect("scheduled row query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("scheduled rows should decode");
+        rows.first()
+            .and_then(|row| row.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("missing")
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn committed_job_and_completion_marker_are_atomic() {
+        let (services, id) = services().await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/job"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test API should be defined")
+            .check()
+            .expect("test API definition should succeed");
+
+        let outcome = run_job(&services, "/test/job", json!({}), &id)
+            .await
+            .expect("test job API should run");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
+        assert_eq!(scheduled_state(&services, &id).await, "done");
+    }
+
+    #[tokio::test]
+    async fn committed_event_and_delivery_marker_are_atomic() {
+        let (services, _job_id) = services().await;
+        let delivery = "event-commit";
+        create_event_delivery(&services, delivery).await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/event"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test event API should be defined")
+            .check()
+            .expect("test event API definition should succeed");
+
+        let outcome = run_event(&services, "/test/event", json!({}), delivery)
+            .await
+            .expect("observer event API should run");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
+        assert_eq!(event_state(&services, delivery).await, "done");
+    }
+
+    #[tokio::test]
+    async fn rolled_back_event_is_completed_after_handler_transaction_is_cancelled() {
+        let (services, _job_id) = services().await;
+        let delivery = "event-rollback";
+        create_event_delivery(&services, delivery).await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/event"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 409,
+                            body: { "$distime": "deny", "tx": "rollback", message: "not applicable" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("rollback event API should be defined")
+            .check()
+            .expect("rollback event API definition should succeed");
+
+        let outcome = run_event(&services, "/test/event", json!({}), delivery)
+            .await
+            .expect("rollback is a completed observer event outcome");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);
+        assert_eq!(event_state(&services, delivery).await, "done");
+    }
+
+    #[tokio::test]
+    async fn rollback_job_is_completed_without_committing_handler_writes() {
+        let (services, id) = services().await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/job"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 409,
+                            body: { "$distime": "deny", "tx": "rollback", message: "not applicable" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test API should be defined")
+            .check()
+            .expect("test API definition should succeed");
+
+        let outcome = run_job(&services, "/test/job", json!({}), &id)
+            .await
+            .expect("rollback is a completed job outcome");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);
+        assert_eq!(scheduled_state(&services, &id).await, "done");
+    }
 }

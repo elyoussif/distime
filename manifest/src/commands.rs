@@ -1,9 +1,6 @@
 use diagnostics::{Error, Result, suggest};
 
-use crate::{
-    parsers::{harvest_cooldown, harvest_defer, harvest_steps},
-    types::{AutocompleteRef, CommandRoute, Defer, TransformedCommand, option_type_to_int},
-};
+use crate::types::{AutocompleteRef, CommandRoute, TransformedCommand, option_type_to_int};
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -29,7 +26,7 @@ pub fn transform_command(
     command_name: &str,
     file: &str,
     src: &str,
-    system_name: &str,
+    _system_name: &str,
 ) -> Result<TransformedCommand> {
     let mut command: Map<String, Value> = serde_json::from_str(src).map_err(|e| {
         Error::manifest(file, src)
@@ -58,12 +55,27 @@ pub fn transform_command(
     let mut routes = HashMap::new();
     let mut autocomplete = HashMap::new();
 
-    let root_steps = harvest_steps(system_name, &mut command, file, src, &[])?;
-    let root_render = command
-        .remove("render")
-        .and_then(|v| v.as_str().map(String::from));
-    let root_defer = harvest_defer(&mut command, false, file, src, &[])?;
-    let root_cooldown = harvest_cooldown(&mut command, file, src, &[])?;
+    let root_render = match command.remove("render") {
+        None => None,
+        Some(Value::String(view)) => Some(view),
+        Some(_) => {
+            return Err(Error::manifest(file, src)
+                .at(&["render"])
+                .message("render must be a view name string")
+                .label("invalid view")
+                .build());
+        }
+    };
+    for retired in ["steps", "defer", "cooldown"] {
+        if command.contains_key(retired) {
+            return Err(Error::manifest(file, src)
+                .at(&[retired])
+                .message(format!("'{retired}' is no longer command execution syntax"))
+                .label("retired pipeline syntax")
+                .help("declare executable behavior with DEFINE API; keep only the optional 'render' view name here")
+                .build());
+        }
+    }
 
     for key in command.keys() {
         if DISCORD_COMMAND_KEYS.contains(&key.as_str()) {
@@ -119,29 +131,13 @@ pub fn transform_command(
     };
 
     if has_subcommands {
-        if !root_steps.is_empty() {
+        if root_render.is_some() {
             return Err(Error::manifest(file, src)
-                .at(&["steps"])
-                .message("steps belong on a subcommand, not on the root of a subcommand tree")
+                .at(&["render"])
+                .message("render belongs on a leaf command or subcommand")
                 .label("misplaced")
-                .help("give each subcommand its own steps")
+                .help("move it to the subcommand whose API response should be rendered")
                 .build());
-        }
-        for (key, what) in [("render", "render"), ("cooldown", "cooldown")] {
-            let present = match key {
-                "render" => root_render.is_some(),
-                _ => root_cooldown.is_some(),
-            };
-            if present {
-                return Err(Error::manifest(file, src)
-                    .at(&[key])
-                    .message(format!(
-                        "{what} belongs on a subcommand, not on a subcommand tree"
-                    ))
-                    .label("misplaced")
-                    .help("move it onto the subcommand that actually runs")
-                    .build());
-            }
         }
         if let Some(bad) = mixed_at {
             return Err(Error::manifest(file, src)
@@ -154,34 +150,19 @@ pub fn transform_command(
         if let Some(Value::Array(options)) = command.get_mut("options") {
             walk_options_tree(
                 options,
-                system_name,
                 command_name,
                 &mut routes,
                 &mut autocomplete,
                 file,
                 src,
-                root_defer,
                 &["options".to_string()],
             )?;
         }
     } else {
-        if root_steps.is_empty() && root_render.is_none() {
-            return Err(Error::manifest(file, src)
-                .at(&["steps"])
-                .message(format!(
-                    "command '{command_name}' has no steps and no render"
-                ))
-                .label("nothing runs")
-                .help("add \"steps\": [{ \"name\": \"handler_name\" }], or a \"render\"")
-                .build());
-        }
         routes.insert(
             command_name.to_string(),
             CommandRoute {
-                defer: root_defer,
-                steps: root_steps,
                 render: root_render,
-                cooldown: root_cooldown,
             },
         );
         if let Some(Value::Array(options)) = command.get_mut("options") {
@@ -208,18 +189,15 @@ pub fn transform_command(
 }
 // ── Tree walking ────────────────────────────────────────────────────
 
-/// Recursively walks subcommand/group options, harvesting routes and
-/// replacing type strings with Discord integers.
+/// Recursively walks Discord subcommands and replaces type strings with integers.
 #[allow(clippy::too_many_arguments)]
 fn walk_options_tree(
     options: &mut [Value],
-    system_name: &str,
     path: &str,
     routes: &mut HashMap<String, CommandRoute>,
     autocomplete: &mut HashMap<String, AutocompleteRef>,
     file: &str,
     src: &str,
-    inherited_defer: Option<Defer>,
     json_path: &[String],
 ) -> Result<()> {
     for (i, opt) in options.iter_mut().enumerate() {
@@ -277,7 +255,6 @@ fn walk_options_tree(
         match type_str.as_str() {
             "subcommand_group" => {
                 obj.insert("type".into(), json!(2));
-                let group_defer = harvest_defer(obj, false, file, src, &opt_path)?;
                 let children = match obj.get_mut("options") {
                     Some(Value::Array(children)) if !children.is_empty() => children,
                     _ => {
@@ -291,43 +268,38 @@ fn walk_options_tree(
                 };
                 walk_options_tree(
                     children,
-                    system_name,
                     &current_path,
                     routes,
                     autocomplete,
                     file,
                     src,
-                    group_defer.or(inherited_defer),
                     &crate::sub(&opt_path, "options"),
                 )?;
             }
             "subcommand" => {
                 obj.insert("type".into(), json!(1));
-                let steps = harvest_steps(system_name, obj, file, src, &opt_path)?;
-                let defer = harvest_defer(obj, false, file, src, &opt_path)?;
-                let cooldown = harvest_cooldown(obj, file, src, &opt_path)?;
-                let render = obj
-                    .remove("render")
-                    .and_then(|v| v.as_str().map(String::from));
-
-                if steps.is_empty() && render.is_none() {
-                    return Err(Error::manifest(file, src)
-                        .at_path(&crate::sub(&opt_path, "steps"))
-                        .message(format!("subcommand '{name}' has no steps and no render"))
-                        .label("nothing runs")
-                        .help(r#"add "steps": [{ "name": "handler_name" }], or a "render""#)
-                        .build());
+                let render = match obj.remove("render") {
+                    None => None,
+                    Some(Value::String(view)) => Some(view),
+                    Some(_) => {
+                        return Err(Error::manifest(file, src)
+                            .at_path(&crate::sub(&opt_path, "render"))
+                            .message("render must be a view name string")
+                            .label("invalid view")
+                            .build());
+                    }
+                };
+                for retired in ["steps", "defer", "cooldown"] {
+                    if obj.contains_key(retired) {
+                        return Err(Error::manifest(file, src)
+                            .at_path(&crate::sub(&opt_path, retired))
+                            .message(format!("'{retired}' is no longer command execution syntax"))
+                            .label("retired pipeline syntax")
+                            .help("declare executable behavior with DEFINE API")
+                            .build());
+                    }
                 }
-
-                routes.insert(
-                    current_path.clone(),
-                    CommandRoute {
-                        defer: defer.or(inherited_defer),
-                        steps,
-                        render,
-                        cooldown,
-                    },
-                );
+                routes.insert(current_path.clone(), CommandRoute { render });
 
                 if let Some(Value::Array(params)) = obj.get_mut("options") {
                     walk_param_options(
@@ -353,8 +325,8 @@ fn walk_options_tree(
     Ok(())
 }
 
-/// Walks parameter options (non-subcommand), replacing type strings and
-/// harvesting autocomplete handlers.
+/// Walks parameter options, replacing type strings and preserving Discord's
+/// boolean autocomplete marker. The API resolver discovers the matching route.
 fn walk_param_options(
     options: &mut [Value],
     command_path: &str,
@@ -444,30 +416,16 @@ fn walk_param_options(
                     .build());
             }
 
-            let handler = match &ac_value {
-                Value::String(h) => h.clone(),
-                _ => {
-                    return Err(Error::manifest(file, src)
-                        .at_path(&crate::sub(&opt_path, "autocomplete"))
-                        .message("autocomplete must be a handler name string")
-                        .label("invalid autocomplete")
-                        .build());
-                }
-            };
-
-            if !database::functions::is_fn_name(&handler) || handler.contains("::") {
+            if ac_value.as_bool() != Some(true) {
                 return Err(Error::manifest(file, src)
                     .at_path(&crate::sub(&opt_path, "autocomplete"))
-                    .message(format!("'{handler}' is not a function name"))
-                    .label("invalid name")
-                    .help("lowercase letters, numbers and '_' — no hyphens")
+                    .message("autocomplete must be true")
+                    .label("invalid autocomplete")
+                    .help("define its behavior with DEFINE API OVERWRITE under api/autocomplete/<command>/<option>.surql")
                     .build());
             }
 
-            autocomplete.insert(
-                format!("{command_path}/{name}"),
-                AutocompleteRef { handler },
-            );
+            autocomplete.insert(format!("{command_path}/{name}"), AutocompleteRef);
             obj.insert("autocomplete".into(), json!(true));
         }
 

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::{
     net::TcpStream,
     select,
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     time::{Duration, Instant},
 };
 use tokio_tungstenite::{
@@ -19,6 +19,7 @@ use tokio_tungstenite::{
 /// Close codes after which reconnecting can never succeed (bad token,
 /// invalid or disallowed intents, ...). Retrying would just hammer Discord.
 const FATAL_CLOSE_CODES: [u16; 6] = [4004, 4010, 4011, 4012, 4013, 4014];
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Discord says these sessions are gone: resuming them can only fail again.
@@ -51,6 +52,15 @@ impl SessionInfo {
     pub fn invalidate(&mut self) {
         *self = SessionInfo::default();
     }
+
+    /// READY always starts a fresh session. Clear the previous sequence before
+    /// installing its new resume metadata so a failed READY acknowledgement
+    /// cannot resume this session with the previous session's sequence.
+    pub fn begin_ready(&mut self, session_id: Option<String>, resume_gateway_url: Option<String>) {
+        self.invalidate();
+        self.session_id = session_id;
+        self.resume_gateway_url = resume_gateway_url;
+    }
 }
 
 pub enum SessionEnd {
@@ -71,6 +81,8 @@ pub struct GatewayEvent {
     pub name: String,
     pub payload: Value,
     pub seq: Option<i64>,
+    pub session_id: Option<String>,
+    pub ack: Option<oneshot::Sender<bool>>,
 }
 
 /// The gateway's ONLY knowledge of the outside world. `emit` never awaits:
@@ -139,23 +151,34 @@ impl EventSink {
         }
     }
 
-    pub fn emit(&self, name: &str, payload: Value, seq: Option<i64>) {
+    /// Queue a gateway dispatch and wait for downstream confirmation. The
+    /// bounded inbox deliberately applies backpressure instead of dropping.
+    pub async fn emit_for_session(
+        &self,
+        session_id: Option<&str>,
+        name: &str,
+        payload: Value,
+        seq: Option<i64>,
+    ) -> Result<(), &'static str> {
         if matches!(name, "ready" | "resumed") {
             self.set_state(GatewayState::Ready);
         }
-        if self
-            .tx
-            .try_send(GatewayEvent {
-                name: name.to_owned(),
-                payload,
-                seq,
-            })
-            .is_err()
-        {
-            let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            if dropped == 1 || dropped.is_multiple_of(100) {
-                tracing::warn!("gateway inbox is saturated -- {dropped} event(s) dropped so far");
-            }
+        let (ack_tx, ack_rx) = oneshot::channel();
+        let event = GatewayEvent {
+            name: name.to_owned(),
+            payload,
+            seq,
+            session_id: session_id.map(str::to_owned),
+            ack: Some(ack_tx),
+        };
+        if self.tx.send(event).await.is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return Err("gateway dispatch inbox has closed");
+        }
+        match ack_rx.await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("a destination worker queue has closed"),
+            Err(_) => Err("gateway dispatcher stopped before acknowledging an event"),
         }
     }
 }
@@ -185,6 +208,32 @@ pub fn backoff_delay(failures: u32) -> Duration {
     exp + Duration::from_millis((nanos % 1000) as u64)
 }
 
+type GatewaySocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connect and complete the WebSocket upgrade within a bounded window.
+/// Shutdown remains responsive even while DNS, TCP, TLS, or the HTTP upgrade
+/// is stalled.
+async fn connect_gateway(
+    url: &str,
+    timeout: Duration,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> Result<GatewaySocket, SessionEnd> {
+    tokio::select! {
+        _ = kernel::shutdown::wait(stop) => Err(SessionEnd::Shutdown),
+        result = tokio::time::timeout(timeout, connect_async(url)) => match result {
+            Ok(Ok((socket, _))) => Ok(socket),
+            Ok(Err(error)) => {
+                tracing::error!(error = ?error, "failed to connect to the gateway");
+                Err(SessionEnd::Reconnect { reached_ready: false })
+            }
+            Err(_) => {
+                tracing::warn!(timeout = ?timeout, "gateway connection timed out");
+                Err(SessionEnd::Reconnect { reached_ready: false })
+            }
+        }
+    }
+}
+
 pub async fn run_session(
     token: &str,
     intents: u64,
@@ -195,15 +244,11 @@ pub async fn run_session(
     stop: tokio::sync::watch::Receiver<bool>,
 ) -> SessionEnd {
     let url = session.connect_url();
-    let (mut write, mut read) = match connect_async(&url).await {
-        Ok((ws, _)) => ws.split(),
-        Err(e) => {
-            tracing::error!(error = ?e, "failed to connect to the gateway");
-            return SessionEnd::Reconnect {
-                reached_ready: false,
-            };
-        }
+    let socket = match connect_gateway(&url, CONNECT_TIMEOUT, stop.clone()).await {
+        Ok(socket) => socket,
+        Err(end) => return end,
     };
+    let (mut write, mut read) = socket.split();
     tracing::info!("WebSocket handshake successful!");
 
     let started = Instant::now();
@@ -366,27 +411,50 @@ pub async fn run_session(
                 return end(reached_ready);
             }
             0 => {
-                if let Some(seq) = parsed["s"].as_i64() {
-                    session.sequence = Some(seq);
-                }
+                let dispatch_sequence = parsed["s"].as_i64();
                 if let Some(event) = parsed["t"].as_str() {
                     match event {
                         "READY" => {
                             reached_ready = true;
-                            session.session_id =
-                                parsed["d"]["session_id"].as_str().map(String::from);
-                            session.resume_gateway_url =
-                                parsed["d"]["resume_gateway_url"].as_str().map(String::from);
+                            session.begin_ready(
+                                parsed["d"]["session_id"].as_str().map(String::from),
+                                parsed["d"]["resume_gateway_url"].as_str().map(String::from),
+                            );
                         }
                         "RESUMED" => reached_ready = true,
                         _ => {}
                     }
-                    // Hand it off and move on. No locks, no awaits, no routing.
-                    out.emit(
-                        &event.to_lowercase(),
-                        parsed["d"].clone(),
-                        parsed["s"].as_i64(),
-                    );
+
+                    // Never checkpoint a dispatch before all matching system
+                    // queues accept it. If backpressure lasts until the next
+                    // heartbeat, reconnect from the previous sequence so this
+                    // event can be replayed rather than silently skipped.
+                    match tokio::time::timeout_at(
+                        next_heartbeat,
+                        out.emit_for_session(
+                            session.session_id.as_deref(),
+                            &event.to_lowercase(),
+                            parsed["d"].clone(),
+                            dispatch_sequence,
+                        ),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            tracing::error!(%error, "gateway dispatch was not acknowledged; reconnecting without advancing the resume sequence");
+                            return end(reached_ready);
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                "gateway dispatch backpressure reached the next heartbeat deadline; reconnecting to replay the unacknowledged dispatch"
+                            );
+                            return end(reached_ready);
+                        }
+                    }
+                }
+                if let Some(seq) = dispatch_sequence {
+                    session.sequence = Some(seq);
                 }
             }
             _ => {}
@@ -394,17 +462,124 @@ pub async fn run_session(
     }
 }
 
-
 #[cfg(test)]
 mod state_tests {
     use super::*;
 
     #[test]
-    fn ready_dispatch_updates_shared_gateway_state() {
+    fn fresh_ready_session_discards_the_previous_resume_sequence() {
+        let mut session = SessionInfo {
+            session_id: Some("old-session".into()),
+            resume_gateway_url: Some("wss://old-gateway.example".into()),
+            sequence: Some(91),
+        };
+
+        session.begin_ready(
+            Some("new-session".into()),
+            Some("wss://new-gateway.example".into()),
+        );
+
+        assert_eq!(session.session_id.as_deref(), Some("new-session"));
+        assert_eq!(
+            session.resume_gateway_url.as_deref(),
+            Some("wss://new-gateway.example")
+        );
+        assert_eq!(session.sequence, None);
+        assert!(!session.can_resume());
+    }
+
+    #[tokio::test]
+    async fn websocket_upgrade_timeout_releases_a_stalled_connection() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local test listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("client should connect");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(stream);
+        });
+        let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+
+        let result = connect_gateway(
+            &format!("ws://{address}"),
+            Duration::from_millis(20),
+            stop_rx,
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(SessionEnd::Reconnect {
+                reached_ready: false
+            })
+        ));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_a_stalled_websocket_upgrade() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local test listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
+        let (stop, stop_rx) = tokio::sync::watch::channel(false);
+        let connecting = tokio::spawn(async move {
+            connect_gateway(&format!("ws://{address}"), Duration::from_secs(30), stop_rx).await
+        });
+        let (_stream, _) = listener.accept().await.expect("client should connect");
+        stop.send(true).expect("shutdown receiver should be alive");
+
+        let result = connecting
+            .await
+            .expect("connector task should finish after shutdown");
+        assert!(matches!(result, Err(SessionEnd::Shutdown)));
+    }
+
+    #[tokio::test]
+    async fn ready_dispatch_updates_shared_gateway_state_after_acknowledgement() {
         let (sink, mut receiver) = EventSink::channel(1);
         assert_eq!(sink.state(), GatewayState::Connecting);
-        sink.emit("ready", serde_json::json!({}), None);
-        assert_eq!(sink.state(), GatewayState::Ready);
-        assert_eq!(receiver.try_recv().unwrap().name, "ready");
+        let state = sink.clone();
+
+        let sending = tokio::spawn(async move {
+            sink.emit_for_session(Some("session-a"), "ready", serde_json::json!({}), Some(1))
+                .await
+        });
+        let event = receiver.recv().await.unwrap();
+        assert_eq!(event.name, "ready");
+        assert_eq!(event.session_id.as_deref(), Some("session-a"));
+        assert_eq!(event.seq, Some(1));
+        event.ack.unwrap().send(true).unwrap();
+        assert_eq!(sending.await.unwrap(), Ok(()));
+        assert_eq!(state.state(), GatewayState::Ready);
+    }
+
+    #[tokio::test]
+    async fn rejected_dispatch_is_not_reported_as_accepted() {
+        let (sink, mut receiver) = EventSink::channel(1);
+        let sending = tokio::spawn(async move {
+            sink.emit_for_session(
+                Some("session-a"),
+                "message_create",
+                serde_json::json!({}),
+                Some(3),
+            )
+            .await
+        });
+        let event = receiver.recv().await.unwrap();
+        event.ack.unwrap().send(false).unwrap();
+        assert_eq!(
+            sending.await.unwrap(),
+            Err("a destination worker queue has closed")
+        );
     }
 }

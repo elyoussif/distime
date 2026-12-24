@@ -75,7 +75,7 @@ fn summary_of(body: &str) -> String {
         }
         found.push_str(t);
     }
-    let plain: String = found.replace("**", "").replace('`', "").replace('*', "");
+    let plain: String = found.replace("**", "").replace(['`', '*'], "");
     if plain.chars().count() > 96 {
         let cut: String = plain.chars().take(93).collect();
         format!("{cut}...")

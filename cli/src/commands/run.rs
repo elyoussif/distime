@@ -8,12 +8,18 @@ use std::sync::Arc;
 use crate::components;
 
 pub async fn run() -> diagnostics::Result<()> {
+    // Publish the control socket and acquire exclusive project ownership
+    // before touching the embedded database.
+    let runtime_control =
+        components::runtime_status::RuntimeControl::begin_boot().map_err(|error| {
+            Error::internal(format!(
+                "could not start the runtime control plane: {error}"
+            ))
+        })?;
     let config = components::config::load()?;
-    let status_marker = components::runtime_status::RuntimeMarker::begin_boot()
-        .map_err(|error| Error::internal(format!("could not acquire the runtime status marker: {error}")))?;
 
     if !sim::harness::receipt_is_fresh(std::path::Path::new(".")) {
-        tracing::warn!("no fresh test receipt -- run `distime test` before deploying");
+        tracing::warn!("no fresh test receipt -- run distime test before deploying");
     }
 
     let database = connect(&config.database_path)
@@ -30,6 +36,7 @@ pub async fn run() -> diagnostics::Result<()> {
         database,
         client,
         scheduler: scheduler_tx,
+        guild_id: config.guild_id.clone(),
     });
 
     let boot_started = std::time::Instant::now();
@@ -40,12 +47,14 @@ pub async fn run() -> diagnostics::Result<()> {
     tokio::task::spawn(shutdown::listen(shutdown.clone()));
 
     let (sink, gateway_rx) = gateway::EventSink::channel(256);
-    tokio::task::spawn(runtime::dispatch::dispatch_loop(
+    let mut dispatcher = runtime::dispatch::spawn_dispatcher(
         gateway_rx,
         registry.clone(),
+        services.database.clone(),
+        services.client.clone(),
         config.guild_id.clone(),
         shutdown.receiver(),
-    ));
+    );
     let scheduler_status = std::sync::Arc::new(tokio::sync::RwLock::new(
         scheduler::SchedulerSnapshot::default(),
     ));
@@ -56,22 +65,19 @@ pub async fn run() -> diagnostics::Result<()> {
         scheduler_status.clone(),
     ));
 
-    // The boot marker was acquired before opening the database. Start refreshing
-    // it before any further fallible registration so maintenance stays guarded
-    // throughout the entire runtime startup sequence.
-    let (status_stop, status_stop_rx) = tokio::sync::watch::channel(false);
-    let status_task = components::runtime_status::spawn(
-        registry.clone(),
-        sink.clone(),
-        scheduler_status.clone(),
-        &status_marker,
-        status_stop_rx,
-    )
-    .await
-    .map_err(|error| Error::internal(format!("could not start runtime status heartbeat: {error}")))?;
-
     runtime::register_recurring(&registry, &services.scheduler).await?;
     runtime::register_pending(&services.database, &registry, &services.scheduler).await?;
+    let pending_reconciler = runtime::spawn_pending_reconciler(
+        services.database.clone(),
+        registry.clone(),
+        services.scheduler.clone(),
+        shutdown.receiver(),
+    );
+    let effects_worker = tokio::task::spawn(runtime::effects::run(
+        services.clone(),
+        registry.clone(),
+        shutdown.receiver(),
+    ));
 
     let mut workers = Vec::new();
     for (system, rxs) in systems.into_iter().zip(receivers) {
@@ -81,11 +87,45 @@ pub async fn run() -> diagnostics::Result<()> {
             shutdown.receiver(),
         ));
     }
-    tokio::task::spawn(runtime::watch::watch_systems(
+    runtime::events::register_pending(&services.database, &registry)
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not restore observer event deliveries: {error}"
+            ))
+        })?;
+    let event_inbox_status = runtime::events::EventInboxStatus::default();
+    event_inbox_status
+        .refresh(&services.database)
+        .await
+        .map_err(|error| {
+            Error::internal(format!("could not read observer inbox status: {error}"))
+        })?;
+    let event_reconciler = runtime::spawn_event_reconciler(
+        services.database.clone(),
+        registry.clone(),
+        event_inbox_status.clone(),
+        shutdown.receiver(),
+    );
+    tokio::task::spawn(runtime::watch::watch_application(
         services.clone(),
         registry.clone(),
         shutdown.receiver(),
     ));
+
+    // The scheduler, recurring jobs, and workers are registered. The status
+    // snapshot now reports the actual runtime phase and full process uptime.
+    let (status_stop, status_stop_rx) = tokio::sync::watch::channel(false);
+    let status_task = components::runtime_status::spawn(
+        registry.clone(),
+        sink.clone(),
+        scheduler_status.clone(),
+        event_inbox_status.clone(),
+        runtime_control.started_at(),
+        runtime_control.status_sender(),
+        status_stop_rx,
+    )
+    .await;
 
     let mut session = gateway::SessionInfo::default();
     let mut consecutive_failures: u32 = 0;
@@ -104,6 +144,7 @@ pub async fn run() -> diagnostics::Result<()> {
         match end {
             gateway::SessionEnd::Fatal(reason) => {
                 sink.set_state(gateway::GatewayState::Failed);
+                shutdown.trigger();
                 break Err(Error::internal(format!(
                     "{reason}\nnot reconnecting: fix this and restart"
                 )));
@@ -129,6 +170,18 @@ pub async fn run() -> diagnostics::Result<()> {
         }
     };
 
+    // Stop the dispatcher before workers drain. Its receiver is shared
+    // across replacements, and shutdown closes it after the stop flag.
+    match tokio::time::timeout(std::time::Duration::from_secs(5), &mut dispatcher).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::error!(%error, "gateway dispatcher supervisor failed"),
+        Err(_) => {
+            tracing::warn!("gateway dispatcher did not stop within its budget");
+            dispatcher.abort();
+            let _ = dispatcher.await;
+        }
+    }
+
     // Workers already stopped accepting; give them their bounded drain.
     tracing::info!("draining workers");
     let drain = async {
@@ -148,8 +201,14 @@ pub async fn run() -> diagnostics::Result<()> {
             let dropped = handle.lanes[lane.idx()]
                 .dropped
                 .load(std::sync::atomic::Ordering::Relaxed);
+            let restarts = handle.lanes[lane.idx()]
+                .worker_restarts
+                .load(std::sync::atomic::Ordering::Relaxed);
             if dropped > 0 {
                 tracing::warn!(system = %name, lane = lane.as_str(), dropped, "work dropped over this run");
+            }
+            if restarts > 0 {
+                tracing::warn!(system = %name, lane = lane.as_str(), restarts, "worker slots recovered during this run");
             }
         }
     }
@@ -160,14 +219,25 @@ pub async fn run() -> diagnostics::Result<()> {
     }
 
     tracing::info!("distime stopped");
+    pending_reconciler.abort();
+    let _ = pending_reconciler.await;
+    event_reconciler.abort();
+    let _ = event_reconciler.await;
+    if tokio::time::timeout(std::time::Duration::from_secs(35), effects_worker)
+        .await
+        .is_err()
+    {
+        tracing::warn!("outbox dispatcher did not stop within its drain budget");
+    }
     let _ = status_stop.send(true);
     let _ = status_task.await;
+    runtime_control.shutdown().await;
     outcome?;
     done();
 }
 
 /// Immediate successful exit used after the long-running runtime has drained
-/// its workers. Short-lived database commands use `Surreal::shutdown()` and
+/// its workers. Short-lived database commands use Surreal::shutdown() and
 /// return normally, so machine-readable output and destructors remain intact.
 pub fn done() -> ! {
     use std::io::Write;

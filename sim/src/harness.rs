@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -21,20 +20,19 @@ use crate::{Mock, Recorded, client, mock, table_rows};
 
 pub struct Harness {
     pub services: Arc<Services>,
-    pub systems: HashMap<String, System>,
+    pub application: System,
     pub mock: Mock,
     scheduler: Mutex<mpsc::Receiver<ScheduleMsg>>,
     _lanes: Vec<[mpsc::Receiver<Work>; 4]>,
 }
 
 impl Harness {
-    /// Every system in the project, built into ONE registry so remote pub
-    /// calls resolve exactly as they do in production.
+    /// Build the single application against one in-memory database, matching
+    /// the production loader and its migration/API installation order.
     pub async fn new(root: &Path) -> Result<Self> {
-        let (mut units, mut errors) = manifest::project::inspect(&root.join("systems"));
-        errors.extend(manifest::project::resolve(&mut units).await);
-        errors.extend(manifest::project::check_all(&units));
-
+        let (mut units, mut errors) = manifest::project::inspect(root);
+        errors.extend(manifest::project::check_collisions(&units));
+        errors.extend(manifest::project::resolve_apis(&mut units, root).await);
         if !errors.is_empty() {
             return Err(Error::batch(errors));
         }
@@ -42,12 +40,32 @@ impl Harness {
         let database = database::connect_memory()
             .await
             .map_err(|e| Error::internal(format!("memory database: {e}")))?;
+        database::stdlib::bootstrap(&database)
+            .await
+            .map_err(|error| Error::internal(format!("standard-library bootstrap: {error}")))?;
+        database::apply_project_schema(&database, root)
+            .await
+            .map_err(|error| {
+                Error::migration(
+                    format!("project migrations failed: {error}"),
+                    "fix the migration source and rerun distime test",
+                )
+            })?;
+        database::apis::apply_project_sources(&database, root)
+            .await
+            .map_err(|error| {
+                Error::api_source(
+                    format!("project API sources failed: {error}"),
+                    "fix the API definitions and rerun distime test",
+                )
+            })?;
         let mock = mock(Vec::new()).await;
         let (tx, rx) = mpsc::channel(64);
         let services = Arc::new(Services {
             database,
             client: client(&mock),
             scheduler: tx,
+            guild_id: "G1".to_owned(),
         });
         let registry: SystemsRegistry = Default::default();
         let env = BuildEnv {
@@ -55,42 +73,37 @@ impl Harness {
             registry: &registry,
         };
 
-        let mut systems = HashMap::new();
-        let mut lanes = Vec::new();
-        for unit in &units {
-            let (system, rxs) = build_system(&env, unit).await?;
-            registry
-                .write()
-                .await
-                .insert(unit.name.clone(), system.handle.clone());
-            systems.insert(unit.name.clone(), system);
-            lanes.push(rxs);
-        }
+        let unit = units.into_iter().next().ok_or_else(|| {
+            Error::project(
+                "the application has no loadable resources",
+                "create commands/, views/, api/, or migrations/ at the project root",
+            )
+        })?;
+        let (application, lanes) = build_system(&env, &unit).await?;
+        registry
+            .write()
+            .await
+            .insert(unit.name, application.handle.clone());
 
         Ok(Self {
             services,
-            systems,
+            application,
             mock,
             scheduler: Mutex::new(rx),
-            _lanes: lanes,
+            _lanes: vec![lanes],
         })
     }
 
-    pub fn system(&self, name: &str) -> Result<&System> {
-        self.systems.get(name).ok_or_else(|| {
-            Error::project(
-                format!("no system named '{name}'"),
-                "the tests folder must live under systems/<system>/tests/",
-            )
-        })
+    pub fn application(&self) -> &System {
+        &self.application
     }
 
     pub async fn requests(&self) -> Vec<Recorded> {
         self.mock.requests().await
     }
 
-    /// One-shot instances the pipeline asked for, drained from the control
-    /// channel. Nothing fires: a test observes the promise, not the clock.
+    /// One-shot schedules enqueued by the application. Nothing fires: a test
+    /// observes the scheduling request, not the clock.
     pub async fn schedules(&self) -> Vec<Value> {
         let mut rx = self.scheduler.lock().await;
         let mut out = Vec::new();
@@ -98,17 +111,14 @@ impl Harness {
             if let ScheduleMsg::Add { system, job, spec } = msg
                 && let Spec::Once { params, .. } = *spec
             {
-                out.push(json!({ "system": system, "job": job, "params": params }));
+                out.push(json!({ "application": system, "job": job, "params": params }));
             }
         }
         out
     }
 
-    pub async fn rows(&self, system: &str, table: &str) -> Vec<Value> {
-        match database::scoped(&self.services.database, system).await {
-            Ok(db) => table_rows(&db, table).await,
-            Err(_) => Vec::new(),
-        }
+    pub async fn rows(&self, table: &str) -> Vec<Value> {
+        table_rows(&self.services.database, table).await
     }
 }
 
@@ -147,7 +157,6 @@ impl Kind {
 }
 
 pub struct Case {
-    pub system: String,
     pub kind: Kind,
     /// `admin.close.json` addresses the route `admin/close`.
     pub route: String,
@@ -157,54 +166,48 @@ pub struct Case {
 
 impl Case {
     pub fn label(&self) -> String {
-        format!("{} · {} {}", self.system, self.kind.as_str(), self.route)
+        format!("{} {}", self.kind.as_str(), self.route)
+    }
+}
+
+fn discover_directory(tests: &Path, out: &mut Vec<Case>) {
+    let Ok(kinds) = fs::read_dir(tests) else {
+        return;
+    };
+    for kind in kinds.filter_map(|entry| entry.ok()) {
+        let Some(kind_enum) = kind.file_name().to_str().and_then(Kind::from_dir) else {
+            continue;
+        };
+        let Ok(files) = fs::read_dir(kind.path()) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = files
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+            .collect();
+        files.sort();
+        for path in files {
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Ok(source) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let spec = serde_json::from_str(&source).unwrap_or(Value::Null);
+            out.push(Case {
+                kind: kind_enum,
+                route: stem.replace('.', "/"),
+                path,
+                spec,
+            });
+        }
     }
 }
 
 pub fn discover(root: &Path) -> Vec<Case> {
     let mut out = Vec::new();
-    let Ok(systems) = fs::read_dir(root.join("systems")) else {
-        return out;
-    };
-    for system in systems.filter_map(|e| e.ok()) {
-        let Some(system_name) = system.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let tests = system.path().join("tests");
-        let Ok(kinds) = fs::read_dir(&tests) else {
-            continue;
-        };
-        for kind in kinds.filter_map(|e| e.ok()) {
-            let Some(kind_enum) = kind.file_name().to_str().and_then(Kind::from_dir) else {
-                continue;
-            };
-            let Ok(files) = fs::read_dir(kind.path()) else {
-                continue;
-            };
-            let mut files: Vec<PathBuf> = files
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-                .collect();
-            files.sort();
-            for path in files {
-                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                let Ok(src) = fs::read_to_string(&path) else {
-                    continue;
-                };
-                let spec = serde_json::from_str(&src).unwrap_or(Value::Null);
-                out.push(Case {
-                    system: system_name.clone(),
-                    kind: kind_enum,
-                    route: stem.replace('.', "/"),
-                    path,
-                    spec,
-                });
-            }
-        }
-    }
+    discover_directory(&root.join("tests"), &mut out);
     out
 }
 
@@ -402,11 +405,10 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
 
     // Negative case: the manifest itself must fail to load.
     if let Some(want) = expect.get("load_error").and_then(Value::as_str) {
-        let dir = root.join("systems").join(&case.system);
         let outcome = async {
-            let mut units = vec![manifest::project::build_unit(&case.system, &dir)?];
-            let mut errs = manifest::project::resolve(&mut units).await;
-            errs.extend(manifest::project::check_all(&units));
+            let (mut units, mut errs) = manifest::project::inspect(root);
+            errs.extend(manifest::project::resolve_apis(&mut units, root).await);
+            errs.extend(manifest::project::check_collisions(&units));
             if errs.is_empty() {
                 Ok(())
             } else {
@@ -438,50 +440,58 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
         Ok(h) => h,
         Err(e) => return bad(case, format!("project did not load: {e}")),
     };
-    let system = match harness.system(&case.system) {
-        Ok(s) => s,
-        Err(e) => return bad(case, e.to_string()),
-    };
+    let application = harness.application();
 
     let mut actual = Map::new();
     let run: Result<()> = async {
         match case.kind {
             Kind::Command => {
-                runtime::router::route(system, &command_payload(case)).await?;
+                runtime::router::route(application, &command_payload(case)).await?;
             }
             Kind::Event => {
-                runtime::events::handle_event(system, &case.route, &event_payload(case)).await?;
+                runtime::events::handle_event(application, &case.route, &event_payload(case), None)
+                    .await?;
             }
             Kind::Job => {
                 let params = case.spec.get("params").cloned().unwrap_or(json!({}));
-                runtime::jobs::handle_job(system, &case.route, params, None).await?;
+                runtime::jobs::handle_job(application, &case.route, params, None).await?;
             }
             Kind::View => {
-                let view = system.state.routes.views.get(&case.route).ok_or_else(|| {
-                    Error::project(
-                        format!("no view named '{}'", case.route),
-                        "the file name addresses the view",
-                    )
-                })?;
+                let view = application
+                    .state
+                    .routes
+                    .views
+                    .get(&case.route)
+                    .ok_or_else(|| {
+                        Error::project(
+                            format!("no view named '{}'", case.route),
+                            "the file name addresses the view",
+                        )
+                    })?;
                 let rows = case
                     .spec
                     .get("rows")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let (payload, _) = runtime::render::render_message(view, &rows).await?;
+                let (payload, _) = runtime::render::render_message(
+                    &application.name,
+                    view,
+                    &rows,
+                    &application.state.api_routes,
+                )
+                .await?;
                 actual.insert("render".into(), payload);
             }
             Kind::Function => {
-                if !system.state.functions.contains_key(&case.route) {
-                    return Err(Error::project(
-                        format!("no function named '{}'", case.route),
-                        "the file name addresses fn::<name>",
-                    ));
-                }
                 let ctx = case.spec.get("ctx").cloned().unwrap_or(json!({}));
-                let value =
-                    database::call_function(&system.db, &case.system, &case.route, ctx).await?;
+                let value = database::call_function(
+                    &application.db,
+                    manifest::project::APPLICATION_NAME,
+                    &case.route,
+                    ctx,
+                )
+                .await?;
                 actual.insert("return".into(), value);
             }
         }
@@ -513,10 +523,7 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     if let Some(tables) = expect.get("db").and_then(Value::as_object) {
         let mut db = Map::new();
         for table in tables.keys() {
-            db.insert(
-                table.clone(),
-                Value::Array(harness.rows(&case.system, table).await),
-            );
+            db.insert(table.clone(), Value::Array(harness.rows(table).await));
         }
         actual.insert("db".into(), Value::Object(db));
     }
@@ -563,7 +570,9 @@ fn walk(hash: &mut u64, dir: &Path, root: &Path) {
 
 pub fn fingerprint(root: &Path) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
-    walk(&mut hash, &root.join("systems"), root);
+    for directory in ["commands", "views", "api", "migrations", "assets", "tests"] {
+        walk(&mut hash, &root.join(directory), root);
+    }
     format!("{hash:016x}")
 }
 

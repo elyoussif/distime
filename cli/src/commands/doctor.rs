@@ -19,11 +19,11 @@ pub async fn run(json: bool) -> Result<()> {
     };
 
     // 1. project root
-    match std::fs::read_dir("systems") {
-        Ok(_) => push(Level::Ok, "systems/ is readable".into(), ""),
+    match std::fs::read_dir(".") {
+        Ok(_) => push(Level::Ok, "project root is readable".into(), ""),
         Err(e) => push(
             Level::Fail,
-            format!("cannot read systems/: {e}"),
+            format!("cannot read project root: {e}"),
             "run distime from the project root",
         ),
     }
@@ -107,13 +107,13 @@ pub async fn run(json: bool) -> Result<()> {
     }
 
     // 5. manifests
-    let (mut units, mut errors) = project::inspect(Path::new("systems"));
-    errors.extend(project::resolve(&mut units).await);
-    errors.extend(project::check_all(&units));
+    let (mut units, mut errors) = project::inspect(Path::new("."));
+    errors.extend(project::resolve_apis(&mut units, Path::new(".")).await);
+    errors.extend(project::check_collisions(&units));
     if errors.is_empty() {
         push(
             Level::Ok,
-            format!("{} system(s) parse clean", units.len()),
+            format!("{} application resource set(s) parse clean", units.len()),
             "",
         );
     } else {
@@ -123,29 +123,6 @@ pub async fn run(json: bool) -> Result<()> {
             "run `distime lint` for spans",
         );
     }
-    for (system, handler) in project::unused_functions(&units) {
-        push(
-            Level::Warn,
-            format!("fn::{handler} in '{system}' is never run and not pub"),
-            "delete it, wire it into a step, or mark it pub",
-        );
-    }
-
-    for (system, name) in project::ghost_functions(&units) {
-        push(
-            Level::Warn,
-            format!("warning: fn::{name} in '{system}' is live but no migration defines it"),
-            "REMOVE it in a versioned migration",
-        );
-    }
-    for (system, file) in project::repeatable_without_overwrite(&units) {
-        push(
-            Level::Warn,
-            format!("warning: {file} in '{system}' defines without OVERWRITE"),
-            "a re-run will fail or silently keep the old body",
-        );
-    }
-
     let message_content = env::var("MESSAGE_CONTENT")
         .ok()
         .and_then(|v| v.parse::<bool>().ok())
@@ -161,10 +138,12 @@ pub async fn run(json: bool) -> Result<()> {
 
     let mut listens_messages = false;
     for unit in &units {
-        for route in &unit.routes.events {
-            bits |= intents::event_intents(&route.name).unwrap_or(0);
-            listens_messages |= route.name == "message_create" || route.name == "message_update";
-        }
+        bits |= unit.api_routes.intents;
+        listens_messages |= unit
+            .api_routes
+            .events
+            .iter()
+            .any(|route| route.name == "message_create" || route.name == "message_update");
     }
     for (bit, name) in intents::PRIVILEGED {
         if bits & bit != 0 {

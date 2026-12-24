@@ -1,0 +1,336 @@
+mod engine;
+mod save;
+
+use clap::Subcommand;
+use diagnostics::{Error, Result};
+use std::{
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+};
+
+use crate::components::{self, tui};
+use engine::{StoryState, campaign};
+use save::StoryStore;
+
+#[derive(clap::Subcommand)]
+pub enum Action {
+    /// Start a new Lantern Guild playthrough
+    Begin {
+        /// Name the villagers will use for your character
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Continue the active playthrough
+    Resume,
+    /// Start a fresh playthrough while preserving previous runs
+    Replay {
+        /// Use a different character name for the new run
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Inspect the active playthrough
+    Status {
+        /// Emit the complete story state as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate the built-in story graph
+    Validate,
+}
+
+pub fn run(action: Option<Action>) -> Result<()> {
+    campaign().validate().map_err(|error| {
+        Error::internal(format!("the built-in story campaign is invalid: {error}"))
+    })?;
+
+    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let store = StoryStore::new(root);
+
+    match action {
+        None => match load_active(&store)? {
+            Some(state) => play(state, &store),
+            None => begin(None, &store),
+        },
+        Some(Action::Begin { name }) => begin(name, &store),
+        Some(Action::Resume) => {
+            let state = load_active(&store)?.ok_or_else(|| {
+                Error::project(
+                    "there is no active story to resume",
+                    "start one with 'distime story begin'",
+                )
+            })?;
+            play(state, &store)
+        }
+        Some(Action::Replay { name }) => replay(name, &store),
+        Some(Action::Status { json }) => status(json, &store),
+        Some(Action::Validate) => {
+            components::ui::ok("The Lantern Guild story graph is valid.");
+            components::ui::note(
+                "Every scene is reachable, every choice has a destination, and every ending is terminal.",
+            );
+            Ok(())
+        }
+    }
+}
+
+fn begin(name: Option<String>, store: &StoryStore) -> Result<()> {
+    if load_active(store)?.is_some() {
+        return Err(Error::project(
+            "a story run already exists",
+            "continue it with 'distime story resume', or preserve it and start over with 'distime story replay'",
+        ));
+    }
+
+    let player_name = resolve_player_name(name)?;
+    let state = campaign().new_state(&player_name);
+    save_state(store, &state)?;
+    components::ui::note(&format!(
+        "The Lantern Guild will remember you as {}.",
+        state.player_name
+    ));
+    play(state, store)
+}
+
+fn replay(name: Option<String>, store: &StoryStore) -> Result<()> {
+    let previous = load_active(store)?;
+    let player_name = match name {
+        Some(name) => validate_player_name(&name)?,
+        None => match previous.as_ref() {
+            Some(previous) => previous.player_name.clone(),
+            None => resolve_player_name(None)?,
+        },
+    };
+
+    let state = campaign().new_state(&player_name);
+    save_state(store, &state)?;
+    if let Some(previous) = previous {
+        components::ui::note(&format!(
+            "Previous run {} is preserved in .distime/story/runs/.",
+            previous.run_id
+        ));
+    }
+    play(state, store)
+}
+
+fn load_active(store: &StoryStore) -> Result<Option<StoryState>> {
+    store.load_active().map_err(|error| {
+        Error::project(
+            format!("could not load the active story: {error}"),
+            "inspect .distime/story/ and restore a valid story save before continuing",
+        )
+    })
+}
+
+fn save_state(store: &StoryStore, state: &StoryState) -> Result<()> {
+    store
+        .save(state)
+        .map_err(|error| Error::internal(format!("could not persist story progress: {error}")))
+}
+
+fn resolve_player_name(name: Option<String>) -> Result<String> {
+    match name {
+        Some(name) => validate_player_name(&name),
+        None => {
+            if !io::stdin().is_terminal() {
+                return Err(Error::project(
+                    "starting the story needs a character name",
+                    "run 'distime story begin --name <name>' from a non-interactive terminal",
+                ));
+            }
+            print!("Before the journey begins, what should the villagers call you? ");
+            io::stdout().flush().map_err(|error| {
+                Error::internal(format!("could not prompt for a name: {error}"))
+            })?;
+            let mut name = String::new();
+            io::stdin().read_line(&mut name).map_err(|error| {
+                Error::internal(format!("could not read the character name: {error}"))
+            })?;
+            validate_player_name(&name)
+        }
+    }
+}
+
+fn validate_player_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    let length = name.chars().count();
+    if !(1..=32).contains(&length) || name.chars().any(char::is_control) {
+        return Err(Error::project(
+            "character names must contain 1–32 visible characters",
+            "choose a short name without control characters",
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
+    loop {
+        let scene = campaign().scene(&state.current_scene).ok_or_else(|| {
+            Error::internal(format!(
+                "story scene '{}' does not exist",
+                state.current_scene
+            ))
+        })?;
+
+        let body = scene
+            .paragraphs
+            .iter()
+            .filter(|paragraph| paragraph.visible(&state))
+            .map(|paragraph| paragraph.text.replace("{player}", &state.player_name))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let available: Vec<_> = scene
+            .choices
+            .iter()
+            .filter(|choice| choice.available(&state))
+            .collect();
+
+        let selected = if tui::available() {
+            let choices = available
+                .iter()
+                .map(|choice| tui::StoryChoice {
+                    id: choice.id.to_owned(),
+                    label: choice.label.to_owned(),
+                })
+                .collect();
+            let mut page = tui::StoryScenePage::new(scene.title, &body, choices);
+            tui::run(&mut page)
+                .map_err(|error| Error::internal(format!("story terminal UI failed: {error}")))?;
+            page.confirmed_choice().map(str::to_owned)
+        } else {
+            console_scene(scene.title, &body, &available)?
+        };
+
+        if scene.ending {
+            components::ui::ok("This chapter of the Lantern Guild story has reached an ending.");
+            components::ui::note(
+                "Your decisions are saved. Use 'distime story replay' to explore another path.",
+            );
+            return Ok(());
+        }
+
+        let Some(choice_id) = selected else {
+            return Ok(());
+        };
+        campaign()
+            .choose(&mut state, &choice_id)
+            .map_err(|error| Error::internal(format!("could not apply story choice: {error}")))?;
+        save_state(store, &state)?;
+    }
+}
+
+fn console_scene(title: &str, body: &str, choices: &[&engine::Choice]) -> Result<Option<String>> {
+    if !io::stdin().is_terminal() {
+        return Err(Error::project(
+            "the story needs an interactive terminal",
+            "run 'distime story' from a terminal that accepts keyboard input",
+        ));
+    }
+
+    components::ui::rule(title);
+    println!("\n{body}\n");
+
+    if choices.is_empty() {
+        print!("Press Enter to leave this scene: ");
+        io::stdout()
+            .flush()
+            .map_err(|error| Error::internal(format!("could not write story prompt: {error}")))?;
+        let mut ignored = String::new();
+        io::stdin()
+            .read_line(&mut ignored)
+            .map_err(|error| Error::internal(format!("could not read story input: {error}")))?;
+        return Ok(None);
+    }
+
+    for (index, choice) in choices.iter().enumerate() {
+        println!("  {}. {}", index + 1, choice.label);
+    }
+
+    loop {
+        print!("\nChoose 1–{} (or q to leave): ", choices.len());
+        io::stdout()
+            .flush()
+            .map_err(|error| Error::internal(format!("could not write story prompt: {error}")))?;
+        let mut input = String::new();
+        let read = io::stdin()
+            .read_line(&mut input)
+            .map_err(|error| Error::internal(format!("could not read story input: {error}")))?;
+        if read == 0 {
+            return Ok(None);
+        }
+        let input = input.trim();
+        if input.eq_ignore_ascii_case("q") {
+            return Ok(None);
+        }
+        if let Ok(number) = input.parse::<usize>()
+            && let Some(choice) = number.checked_sub(1).and_then(|index| choices.get(index))
+        {
+            return Ok(Some(choice.id.to_owned()));
+        }
+        components::ui::note("Choose one of the listed numbers, or q to leave the story.");
+    }
+}
+
+fn status(json: bool, store: &StoryStore) -> Result<()> {
+    let state = load_active(store)?.ok_or_else(|| {
+        Error::project(
+            "there is no active story run",
+            "start the Lantern Guild story with 'distime story begin'",
+        )
+    })?;
+    let scene = campaign()
+        .scene(&state.current_scene)
+        .ok_or_else(|| Error::internal("the active story references a missing scene"))?;
+
+    if json {
+        let value = serde_json::json!({
+            "campaign": state.campaign_id,
+            "campaign_version": state.campaign_version,
+            "run_id": state.run_id,
+            "player_name": state.player_name,
+            "current_scene": state.current_scene,
+            "current_scene_title": scene.title,
+            "visited_scenes": state.visited_scenes,
+            "decisions": state.decisions,
+            "flags": state.flags,
+            "completed": state.completed,
+            "created_at_unix_ms": state.created_at_unix_ms,
+            "updated_at_unix_ms": state.updated_at_unix_ms,
+            "completed_at_unix_ms": state.completed_at_unix_ms,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).unwrap_or_default()
+        );
+        return Ok(());
+    }
+
+    components::ui::header(
+        "story",
+        "The Lantern Guild",
+        "A village, an old kingdom, and the first steps toward a watch that remembers.",
+    );
+    components::ui::item(&format!("Character: {}", state.player_name));
+    components::ui::item(&format!("Current scene: {}", scene.title));
+    components::ui::item(&format!("Scenes visited: {}", state.visited_scenes.len()));
+    components::ui::item(&format!("Decisions recorded: {}", state.decisions.len()));
+    components::ui::item(if state.completed {
+        "Run status: ending reached"
+    } else {
+        "Run status: in progress"
+    });
+    components::ui::note("Continue with 'distime story resume'.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_player_name;
+
+    #[test]
+    fn player_names_are_trimmed_and_bounded() {
+        assert_eq!(validate_player_name("  Ada  ").unwrap(), "Ada");
+        assert!(validate_player_name("").is_err());
+        assert!(validate_player_name("a".repeat(33).as_str()).is_err());
+        assert!(validate_player_name("Ada\nMira").is_err());
+    }
+}

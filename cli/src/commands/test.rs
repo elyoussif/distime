@@ -7,26 +7,22 @@ use crate::components::ui;
 
 fn selected(case: &Case, target: Option<&str>, filter: Option<&str>) -> bool {
     if let Some(target) = target {
-        let mut parts = target.splitn(3, '/');
-        let system = parts.next().unwrap_or_default();
-        if case.system != system {
-            return false;
-        }
-        if let Some(kind) = parts.next()
-            && case.kind.as_str() != kind.trim_end_matches('s')
-        {
-            return false;
-        }
-        if let Some(route) = parts.next()
-            && case.route != route.replace('.', "/")
-        {
+        let target = target.strip_prefix('/').unwrap_or(target);
+        let (kind, route) = match target.split_once('/') {
+            Some(("commands", route)) => ("command", route),
+            Some(("events", route)) => ("event", route),
+            Some(("jobs", route)) => ("job", route),
+            Some(("views", route)) => ("view", route),
+            Some(("functions", route)) => ("function", route),
+            Some(_) => return false,
+            None => ("command", target),
+        };
+        if case.kind.as_str() != kind || case.route != route.replace('.', "/") {
             return false;
         }
     }
-    match filter {
-        Some(needle) => case.label().contains(needle),
-        None => true,
-    }
+
+    filter.is_none_or(|needle| case.label().contains(needle))
 }
 
 pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Result<()> {
@@ -45,7 +41,7 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
             return Ok(());
         }
         ui::rule("test");
-        ui::note("no test cases found — add systems/<system>/tests/commands/<name>.json");
+        ui::note("no test cases found — add tests/commands/<name>.json at the project root");
         return Ok(());
     }
 
@@ -73,13 +69,8 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
         );
     } else {
         ui::rule("test");
-        let mut current = String::new();
+        ui::section("application");
         for outcome in &outcomes {
-            let system = outcome.label.split(' ').next().unwrap_or("").to_owned();
-            if system != current {
-                ui::section(&system);
-                current = system;
-            }
             match &outcome.detail {
                 None => ui::ok(&outcome.label),
                 Some(detail) => {
@@ -106,5 +97,55 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
         Ok(())
     } else {
         crate::failed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::selected;
+    use sim::harness::{Case, Kind};
+    use std::path::PathBuf;
+
+    fn case(kind: Kind, route: &str) -> Case {
+        Case {
+            kind,
+            route: route.to_owned(),
+            path: PathBuf::new(),
+            spec: serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn selects_root_level_routes() {
+        assert!(selected(
+            &case(Kind::Command, "hello"),
+            Some("commands/hello"),
+            None
+        ));
+        assert!(selected(
+            &case(Kind::Event, "message_create"),
+            Some("events/message_create"),
+            None
+        ));
+        assert!(selected(
+            &case(Kind::Job, "daily-report"),
+            Some("jobs/daily-report"),
+            None
+        ));
+        assert!(selected(&case(Kind::Command, "hello"), Some("hello"), None));
+    }
+
+    #[test]
+    fn rejects_legacy_system_prefixed_routes() {
+        assert!(!selected(
+            &case(Kind::Command, "hello"),
+            Some("guild/command/hello"),
+            None
+        ));
+        assert!(!selected(
+            &case(Kind::Command, "hello"),
+            Some("app/commands/hello"),
+            None
+        ));
     }
 }

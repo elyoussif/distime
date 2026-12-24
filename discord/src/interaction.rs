@@ -34,6 +34,7 @@ impl Kind {
 enum State {
     Fresh,
     Deferred,
+    DeferredUpdate,
     Responded,
     Shown,
 }
@@ -145,7 +146,7 @@ impl Core {
                     return Err(e);
                 }
             }
-            State::Deferred => {
+            State::Deferred | State::DeferredUpdate => {
                 *self.state.write().await = State::Responded;
                 self.edit_original(&body, files).await?;
             }
@@ -174,10 +175,53 @@ impl Core {
         if *self.state.read().await != State::Fresh {
             return Err("defer_update() must be the first response".into());
         }
-        *self.state.write().await = State::Deferred;
+        *self.state.write().await = State::DeferredUpdate;
         if let Err(e) = self.callback(6, None, &[]).await {
             *self.state.write().await = State::Fresh;
             return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Complete an invocation whose API response intentionally contains no
+    /// Discord payload. A deferred command must end its loading state; a
+    /// deferred component update is already acknowledged without a new message.
+    pub async fn complete_deferred(&self) -> Result<(), String> {
+        let state = *self.state.read().await;
+        match state {
+            State::Fresh => match self.kind {
+                Kind::Autocomplete => {
+                    *self.state.write().await = State::Shown;
+                    if let Err(error) = self.callback(8, Some(json!({ "choices": [] })), &[]).await
+                    {
+                        *self.state.write().await = State::Fresh;
+                        return Err(error);
+                    }
+                }
+                Kind::Component => {
+                    *self.state.write().await = State::Responded;
+                    if let Err(error) = self.callback(6, None, &[]).await {
+                        *self.state.write().await = State::Fresh;
+                        return Err(error);
+                    }
+                }
+                Kind::Command | Kind::Modal => {
+                    *self.state.write().await = State::Deferred;
+                    if let Err(error) = self.callback(5, None, &[]).await {
+                        *self.state.write().await = State::Fresh;
+                        return Err(error);
+                    }
+                    self.edit_original(&json!({ "content": "" }), &[]).await?;
+                    *self.state.write().await = State::Responded;
+                }
+            },
+            State::Deferred => {
+                self.edit_original(&json!({ "content": "" }), &[]).await?;
+                *self.state.write().await = State::Responded;
+            }
+            State::DeferredUpdate | State::Responded | State::Shown => {
+                *self.state.write().await = State::Responded;
+            }
         }
         Ok(())
     }
@@ -236,7 +280,9 @@ impl Core {
                 )
                 .await
             }
-            (_, State::Deferred) => self.edit_original(&json!({ "content": notice }), &[]).await,
+            (_, State::Deferred | State::DeferredUpdate) => {
+                self.edit_original(&json!({ "content": notice }), &[]).await
+            }
             (_, State::Responded | State::Shown) => Ok(()),
         };
         if let Err(e) = result {

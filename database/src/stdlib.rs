@@ -4,6 +4,7 @@
 use crate::Connection;
 
 pub const MODULES: &[(&str, &str)] = &[
+    ("types", include_str!("../std/types.surql")),
     ("core", include_str!("../std/core.surql")),
     ("fmt", include_str!("../std/fmt.surql")),
     ("data", include_str!("../std/data.surql")),
@@ -25,22 +26,26 @@ pub fn reserved_api(path: &str) -> bool {
     path.starts_with("/distime/")
 }
 
-async fn installed(db: &Connection) -> Result<String, String> {
-    let mut r = db
-        .query("SELECT version FROM distime_meta:std")
-        .await
-        .map_err(|e| e.to_string())?;
-    let v: Vec<serde_json::Value> = r.take(0).map_err(|e| e.to_string())?;
-    Ok(v.first()
-        .and_then(|r| r["version"].as_str())
+async fn installed(db: &Connection) -> String {
+    // The first boot has no distime_meta record (and may not yet have the
+    // schemaless table). Treat that as "not installed"; bootstrap's write
+    // transaction will report any real database availability/schema failure.
+    let Ok(mut response) = db.query("SELECT version FROM distime_meta:std").await else {
+        return String::new();
+    };
+    let Ok(rows) = response.take::<Vec<serde_json::Value>>(0) else {
+        return String::new();
+    };
+    rows.first()
+        .and_then(|row| row["version"].as_str())
         .unwrap_or("")
-        .to_owned())
+        .to_owned()
 }
 
 /// Idempotent. Release builds skip when the installed version matches the
 /// binary; debug builds always re-apply so std edits take effect immediately.
 pub async fn bootstrap(db: &Connection) -> Result<(), String> {
-    if !cfg!(debug_assertions) && installed(db).await? == VERSION {
+    if !cfg!(debug_assertions) && installed(db).await == VERSION {
         return Ok(());
     }
     let tx = db.clone().begin().await.map_err(|e| e.to_string())?;
@@ -59,4 +64,371 @@ pub async fn bootstrap(db: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod bootstrap_tests {
+    use super::bootstrap;
+    use serde_json::Value;
+    use surrealdb::{Surreal, engine::local::Mem, opt::Config};
+
+    #[tokio::test]
+    async fn bootstrap_installs_types_functions_and_transactional_outbox() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+
+        let mut emitted = db
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '123', content: 'hello' }, 'test-effect-1')",
+            )
+            .await
+            .expect("the outbox helper should execute")
+            .check()
+            .expect("the outbox helper should succeed");
+        let _: Value = emitted
+            .take::<surrealdb::types::Value>(0)
+            .expect("the outbox helper should return its record")
+            .into_json_value();
+
+        let mut helper = db
+            .query("RETURN fn::distime::discord::send('12345678901234567', 'hello from the typed helper')")
+            .await
+            .expect("the typed Discord helper should execute")
+            .check()
+            .expect("the typed Discord helper should succeed");
+        let _: Value = helper
+            .take::<surrealdb::types::Value>(0)
+            .expect("the typed helper should return its outbox record")
+            .into_json_value();
+
+        let mut rows = db
+            .query("SELECT kind, payload, key, state FROM distime_outbox")
+            .await
+            .expect("outbox should be queryable")
+            .check()
+            .expect("outbox query should succeed");
+        let effects: Vec<Value> = rows.take(0).expect("outbox rows should decode");
+        assert_eq!(effects.len(), 2);
+        assert!(effects.iter().any(|effect| {
+            effect["kind"] == "discord.message.create"
+                && effect["key"] == "test-effect-1"
+                && effect["state"] == "pending"
+        }));
+        assert!(effects.iter().any(|effect| {
+            effect["kind"] == "discord.message.create"
+                && effect["payload"]["channel"] == "12345678901234567"
+                && effect["payload"]["content"] == "hello from the typed helper"
+        }));
+
+        // Reapplying the installed definitions must not erase durable outbox
+        // work. Debug builds deliberately bootstrap on every invocation.
+        bootstrap(&db)
+            .await
+            .expect("reapplying the standard library should succeed");
+        let mut rows = db
+            .query("SELECT key FROM distime_outbox")
+            .await
+            .expect("outbox should remain queryable")
+            .check()
+            .expect("outbox query should succeed");
+        let effects: Vec<Value> = rows.take(0).expect("outbox rows should remain readable");
+        assert_eq!(effects.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn bootstrap_overwrites_scalar_type_definitions() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        bootstrap(&db)
+            .await
+            .expect("initial bootstrap should succeed");
+        db.query("DEFINE TYPE OVERWRITE distime_message_content AS string CONSTRAINT temporary_test_limit ASSERT string::len($value) <= 3")
+            .await
+            .expect("test type override should execute")
+            .check()
+            .expect("test type override should succeed");
+        bootstrap(&db)
+            .await
+            .expect("bootstrap should reapply type definitions");
+
+        db.query("RETURN fn::distime::discord::send('12345678901234567', 'hello')")
+            .await
+            .expect("message helper should execute after type restoration")
+            .check()
+            .expect("the original type constraint should be restored");
+    }
+
+    #[tokio::test]
+    async fn counter_creates_missing_records_and_increments_existing_ones() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        db.query("DEFINE TABLE OVERWRITE counter_test SCHEMALESS")
+            .await
+            .expect("counter table should be defined")
+            .check()
+            .expect("counter table should be usable");
+
+        for (by, expected) in [(2, 2), (3, 5)] {
+            let mut response = db
+                .query("RETURN fn::distime::counter('counter_test', 'one', 'count', $by)")
+                .bind(("by", by))
+                .await
+                .expect("counter should execute")
+                .check()
+                .expect("counter should upsert the target row");
+            let actual: surrealdb::types::Value =
+                response.take(0).expect("counter result should decode");
+            assert_eq!(actual.into_json_value(), serde_json::json!(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn permission_guards_distinguish_any_and_all_bits() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/test/permissions_any"
+                FOR post
+                MIDDLEWARE fn::distime::guard::permissions_any("12")
+                THEN {
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                }
+                PERMISSIONS NONE;
+            DEFINE API OVERWRITE "/test/permissions_all"
+                FOR post
+                MIDDLEWARE fn::distime::guard::permissions_all("12")
+                THEN {
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                }
+                PERMISSIONS NONE;
+            "#,
+        )
+        .await
+        .expect("guard test APIs should be defined")
+        .check()
+        .expect("guard test API definitions should succeed");
+
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("any-permission transaction should begin");
+        let any = crate::apis::invoke(
+            &transaction,
+            "/test/permissions_any",
+            serde_json::json!({ "ctx": { "permissions": "8" } }),
+        )
+        .await
+        .expect("any-permission middleware should execute");
+        assert_eq!(any.status, 200);
+        assert_eq!(
+            any.body.into_json_value()["$distime"],
+            "none",
+            "one matching bit should satisfy permissions_any"
+        );
+        transaction
+            .commit()
+            .await
+            .expect("successful any-permission transaction should commit");
+
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("all-permission transaction should begin");
+        let all = crate::apis::invoke(
+            &transaction,
+            "/test/permissions_all",
+            serde_json::json!({ "ctx": { "permissions": "8" } }),
+        )
+        .await
+        .expect("all-permission middleware should execute");
+        let body = all.body.into_json_value();
+        assert_eq!(all.status, 403);
+        assert_eq!(body["$distime"], "deny");
+        assert_eq!(body["tx"], "rollback");
+        transaction
+            .cancel()
+            .await
+            .expect("denied all-permission transaction should roll back");
+    }
+
+    #[tokio::test]
+    async fn owner_guard_fails_closed_when_owner_is_missing() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/test/owner"
+                FOR post
+                MIDDLEWARE fn::distime::guard::owner_only()
+                THEN {
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                }
+                PERMISSIONS NONE;
+            "#,
+        )
+        .await
+        .expect("owner test API should be defined")
+        .check()
+        .expect("owner test API definition should succeed");
+
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("owner transaction should begin");
+        let reply = crate::apis::invoke(
+            &transaction,
+            "/test/owner",
+            serde_json::json!({
+                "ctx": {
+                    "user_id": "12345678901234567",
+                    "params": {}
+                }
+            }),
+        )
+        .await
+        .expect("owner middleware should execute");
+        let body = reply.body.into_json_value();
+        assert_eq!(reply.status, 403);
+        assert_eq!(body["$distime"], "deny");
+        assert_eq!(body["tx"], "rollback");
+        transaction
+            .cancel()
+            .await
+            .expect("owner rejection should roll back");
+    }
+
+    #[tokio::test]
+    async fn audit_normalizes_missing_context_ids_and_remains_transactional() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/test/audit_commit"
+                FOR post
+                MIDDLEWARE fn::distime::audit()
+                THEN {
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                }
+                PERMISSIONS NONE;
+            DEFINE API OVERWRITE "/test/audit_rollback"
+                FOR post
+                MIDDLEWARE fn::distime::audit()
+                THEN {
+                    { status: 409, body: { "$distime": "deny", "tx": "rollback", message: "no" } }
+                }
+                PERMISSIONS NONE;
+            "#,
+        )
+        .await
+        .expect("audit test APIs should be defined")
+        .check()
+        .expect("audit test API definitions should succeed");
+
+        let request = serde_json::json!({
+            "ctx": {
+                "route": "/test/audit_commit",
+                "request_id": null,
+                "user_id": null
+            }
+        });
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("audit commit transaction should begin");
+        let reply = crate::apis::invoke(&transaction, "/test/audit_commit", request)
+            .await
+            .expect("audit middleware should accept absent optional IDs");
+        assert_eq!(reply.status, 200);
+        transaction
+            .commit()
+            .await
+            .expect("audit row should commit with the handler transaction");
+
+        let request = serde_json::json!({
+            "ctx": {
+                "route": "/test/audit_rollback",
+                "request_id": null,
+                "user_id": null
+            }
+        });
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("audit rollback transaction should begin");
+        let reply = crate::apis::invoke(&transaction, "/test/audit_rollback", request)
+            .await
+            .expect("rollback audit middleware should execute");
+        assert_eq!(reply.status, 409);
+        transaction
+            .cancel()
+            .await
+            .expect("handler and transactional audit row should roll back");
+
+        let mut response = db
+            .query("SELECT route FROM distime_audit")
+            .await
+            .expect("audit table should be queryable")
+            .check()
+            .expect("audit query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("audit records should decode");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["route"], "/test/audit_commit");
+    }
 }
