@@ -161,6 +161,251 @@ pub async fn apply_project_sources(db: &Connection, project_root: &Path) -> Resu
     Ok(())
 }
 
+/// A self-contained feature source, relative to the application root.
+#[derive(Clone, Debug)]
+pub struct FeatureSource {
+    pub path: PathBuf,
+    pub source: String,
+}
+
+/// A declaration returned by a command or view feature source.
+#[derive(Clone, Debug)]
+pub struct FeatureDeclaration {
+    pub kind: String,
+    pub id: String,
+    pub spec: Value,
+}
+
+/// The result of installing one feature source into the project database.
+#[derive(Clone, Debug)]
+pub struct AppliedFeatureSource {
+    pub path: PathBuf,
+    pub api_definitions: Vec<crate::surql_scan::ApiDef>,
+    pub declaration: Option<FeatureDeclaration>,
+}
+
+fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
+    let mut components = path.components();
+    let folder = components
+        .next()
+        .and_then(|component| component.as_os_str().to_str())
+        .ok_or_else(|| format!("feature source '{}' has no resource folder", path.display()))?;
+    let file = components
+        .next()
+        .and_then(|component| component.as_os_str().to_str())
+        .ok_or_else(|| format!("feature source '{}' has no file name", path.display()))?;
+    if components.next().is_some() {
+        return Err(format!(
+            "feature source '{}' must be a direct child of commands/, views/, events/, or jobs/",
+            path.display()
+        ));
+    }
+    if !matches!(folder, "commands" | "views" | "events" | "jobs") {
+        return Err(format!(
+            "feature source '{}' must live under commands/, views/, events/, or jobs/",
+            path.display()
+        ));
+    }
+    if path.extension().and_then(|extension| extension.to_str()) != Some("surql") {
+        return Err(format!(
+            "feature source '{}' must use the .surql extension",
+            path.display()
+        ));
+    }
+    let id = Path::new(file)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| format!("feature source '{}' has no usable identifier", path.display()))?;
+    Ok((folder, id))
+}
+
+fn feature_api_path_allowed(folder: &str, path: &str) -> bool {
+    let prefixes: &[&str] = match folder {
+        "commands" => &["/commands/", "/autocomplete/"],
+        "views" => &["/components/", "/modals/"],
+        "events" => &["/events/"],
+        "jobs" => &["/jobs/"],
+        _ => return false,
+    };
+    prefixes.iter().any(|prefix| {
+        path.strip_prefix(prefix)
+            .is_some_and(|route| !route.is_empty() && !route.ends_with('/') && !route.contains("//"))
+    })
+}
+
+fn feature_declaration(
+    folder: &str,
+    id: &str,
+    path: &Path,
+    response: &mut surrealdb::Response,
+) -> Result<Option<FeatureDeclaration>, String> {
+    if !matches!(folder, "commands" | "views") {
+        return Ok(None);
+    }
+    let expected_kind = if folder == "commands" {
+        "command"
+    } else {
+        "view"
+    };
+    let statement_count = response.num_statements();
+    let Some(last_statement) = statement_count.checked_sub(1) else {
+        return Err(format!(
+            "feature source '{}' did not return a declaration",
+            path.display()
+        ));
+    };
+    let value: surrealdb::types::Value = response
+        .take(last_statement)
+        .map_err(|error| {
+            format!(
+                "could not read the final declaration from '{}': {error}",
+                path.display()
+            )
+        })?;
+    let value = value.into_json_value();
+
+    if value.get("$distime").and_then(Value::as_str) != Some("declaration") {
+        return Err(format!(
+            "feature source '{}' must end with RETURN fn::distime::declare::{expected_kind}("{id}", {{ ... }})",
+            path.display()
+        ));
+    }
+    let actual_kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
+    if actual_kind != expected_kind {
+        return Err(format!(
+            "feature source '{}' returned a '{actual_kind}' declaration; expected '{expected_kind}'",
+            path.display()
+        ));
+    }
+    let actual_id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    if actual_id != id {
+        return Err(format!(
+            "feature source '{}' declares id '{actual_id}', but its file name declares '{id}'",
+            path.display()
+        ));
+    }
+    let spec = value.get("spec").cloned().ok_or_else(|| {
+        format!(
+            "feature source '{}' returned a declaration without a spec object",
+            path.display()
+        )
+    })?;
+    if !spec.is_object() {
+        return Err(format!(
+            "feature source '{}' returned a non-object declaration spec",
+            path.display()
+        ));
+    }
+
+    Ok(Some(FeatureDeclaration {
+        kind: expected_kind.to_owned(),
+        id: id.to_owned(),
+        spec,
+    }))
+}
+
+/// Install feature sources as one atomic database change.
+///
+/// Commands and views return their manifest payload through the final RETURN
+/// statement. Events and jobs are API-only sources whose route metadata lives
+/// on DEFINE API COMMENT. Every source is executed once, and the returned API
+/// paths and declaration values are retained for the manifest resolver.
+pub async fn apply_feature_sources(
+    db: &Connection,
+    sources: &[FeatureSource],
+) -> Result<Vec<AppliedFeatureSource>, String> {
+    let mut ordered: Vec<&FeatureSource> = sources.iter().collect();
+    ordered.sort_by(|left, right| left.path.cmp(&right.path));
+
+    let mut prepared = Vec::with_capacity(ordered.len());
+    let mut api_paths: HashMap<String, PathBuf> = HashMap::new();
+
+    for feature in ordered {
+        let (folder, id) = feature_identity(&feature.path)?;
+        let definitions = crate::surql_scan::api_definitions(&feature.source);
+
+        if matches!(folder, "events" | "jobs") && definitions.is_empty() {
+            return Err(format!(
+                "feature source '{}' contains no DEFINE API statement",
+                feature.path.display()
+            ));
+        }
+        for definition in &definitions {
+            if !feature_api_path_allowed(folder, &definition.path) {
+                return Err(format!(
+                    "API '{}' in '{}' does not match the feature folder '{folder}/'",
+                    definition.path,
+                    feature.path.display()
+                ));
+            }
+            if !definition.overwrite {
+                return Err(format!(
+                    "API '{}' in '{}' must use DEFINE API OVERWRITE for idempotent installation",
+                    definition.path,
+                    feature.path.display()
+                ));
+            }
+            if let Some(previous) = api_paths.insert(definition.path.clone(), feature.path.clone()) {
+                return Err(format!(
+                    "API '{}' is declared in both '{}' and '{}'",
+                    definition.path,
+                    previous.display(),
+                    feature.path.display()
+                ));
+            }
+        }
+
+        prepared.push((feature, folder.to_owned(), id.to_owned(), definitions));
+    }
+
+    let transaction = db
+        .clone()
+        .begin()
+        .await
+        .map_err(|error| format!("could not begin feature-source installation: {error}"))?;
+    let mut applied = Vec::with_capacity(prepared.len());
+
+    for (feature, folder, id, definitions) in prepared {
+        let mut response = transaction
+            .query(&feature.source)
+            .await
+            .map_err(|error| {
+                format!(
+                    "feature source '{}' transport failed: {error}",
+                    feature.path.display()
+                )
+            })?
+            .check()
+            .map_err(|error| {
+                format!(
+                    "feature source '{}' failed: {error}",
+                    feature.path.display()
+                )
+            })?;
+
+        let declaration = feature_declaration(
+            &folder,
+            &id,
+            &feature.path,
+            &mut response,
+        )?;
+
+        applied.push(AppliedFeatureSource {
+            path: feature.path.clone(),
+            api_definitions: definitions,
+            declaration,
+        });
+    }
+
+    transaction
+        .commit()
+        .await
+        .map_err(|error| format!("could not commit feature-source installation: {error}"))?;
+
+    Ok(applied)
+}
+
 pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, String> {
     let root = crate::info(db, "INFO FOR DB STRUCTURE", "INFO FOR DB").await?;
     let mut out = HashMap::new();
@@ -401,5 +646,152 @@ mod invoke_tests {
             .cancel()
             .await
             .expect("transaction should cancel");
+    }
+}
+
+
+#[cfg(test)]
+mod feature_source_tests {
+    use super::{FeatureSource, apply_feature_sources, inventory};
+    use std::path::PathBuf;
+
+    async fn database() -> crate::Connection {
+        let db = crate::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        crate::stdlib::bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+        db
+    }
+
+    #[tokio::test]
+    async fn installs_command_and_view_sources_and_returns_declarations() {
+        let db = database().await;
+        let sources = vec![
+            FeatureSource {
+                path: PathBuf::from("views/shop.surql"),
+                source: r#"
+                    RETURN fn::distime::declare::view("shop", {
+                        type: "container",
+                        components: []
+                    });
+                "#
+                .to_owned(),
+            },
+            FeatureSource {
+                path: PathBuf::from("commands/hello.surql"),
+                source: r#"
+                    DEFINE FUNCTION OVERWRITE fn::app::greet() -> string {
+                        RETURN "Hello from a feature source";
+                    };
+
+                    DEFINE API OVERWRITE "/commands/hello"
+                        FOR post
+                        THEN {
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                        }
+                        PERMISSIONS NONE;
+
+                    RETURN fn::distime::declare::command("hello", {
+                        description: "Say hello",
+                        options: []
+                    });
+                "#
+                .to_owned(),
+            },
+        ];
+
+        let applied = apply_feature_sources(&db, &sources)
+            .await
+            .expect("feature source installation should succeed");
+        assert_eq!(applied.len(), 2);
+
+        let command = applied
+            .iter()
+            .find_map(|source| source.declaration.as_ref())
+            .filter(|declaration| declaration.kind == "command")
+            .expect("the command source should return a declaration");
+        assert_eq!(command.id, "hello");
+        assert_eq!(command.spec["description"], "Say hello");
+
+        let view = applied
+            .iter()
+            .filter_map(|source| source.declaration.as_ref())
+            .find(|declaration| declaration.kind == "view")
+            .expect("the view source should return a declaration");
+        assert_eq!(view.id, "shop");
+        assert_eq!(view.spec["type"], "container");
+
+        let apis = inventory(&db)
+            .await
+            .expect("the installed API inventory should be readable");
+        assert!(
+            apis.contains_key("/commands/hello"),
+            "the feature source should install its API definition"
+        );
+    }
+
+    #[tokio::test]
+    async fn validates_feature_folder_api_path_before_installation() {
+        let db = database().await;
+        let sources = vec![FeatureSource {
+            path: PathBuf::from("commands/hello.surql"),
+            source: r#"
+                DEFINE API OVERWRITE "/components/hello"
+                    FOR post
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                    }
+                    PERMISSIONS NONE;
+                RETURN fn::distime::declare::command("hello", {
+                    description: "Say hello",
+                    options: []
+                });
+            "#
+            .to_owned(),
+        }];
+
+        let error = apply_feature_sources(&db, &sources)
+            .await
+            .expect_err("a command source must not own component routes");
+        assert!(error.contains("/components/hello"));
+        assert!(error.contains("commands"));
+
+        let apis = inventory(&db)
+            .await
+            .expect("the API inventory should remain readable");
+        assert!(!apis.contains_key("/components/hello"));
+    }
+
+    #[tokio::test]
+    async fn event_sources_can_be_api_only_without_a_declaration_return() {
+        let db = database().await;
+        let sources = vec![FeatureSource {
+            path: PathBuf::from("events/message_create.surql"),
+            source: r#"
+                DEFINE FUNCTION OVERWRITE fn::app::observe_message($ctx: object) {
+                    RETURN NONE;
+                };
+
+                DEFINE API OVERWRITE "/events/message_create"
+                    FOR post
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                    }
+                    PERMISSIONS NONE;
+            "#
+            .to_owned(),
+        }];
+
+        let applied = apply_feature_sources(&db, &sources)
+            .await
+            .expect("event sources should not need command/view declarations");
+        assert_eq!(applied.len(), 1);
+        assert!(applied[0].declaration.is_none());
+        assert_eq!(
+            applied[0].api_definitions[0].path,
+            "/events/message_create"
+        );
     }
 }
