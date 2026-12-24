@@ -587,7 +587,9 @@ pub async fn resolve_feature_sources(
         Err(error) => {
             return (
                 table,
-                vec![Error::internal(format!("could not read API inventory: {error}"))],
+                vec![Error::internal(format!(
+                    "could not read API inventory: {error}"
+                ))],
             );
         }
     };
@@ -681,15 +683,31 @@ pub async fn resolve_feature_sources(
     for id in declarations.components.keys() {
         let expected = convention(crate::project::APPLICATION_NAME, "components", id);
         resolve_interaction_route(
-            &expected, "components", id, &apis, &locations, sources, project_root,
-            &mut table, &mut used_apis, &mut errors,
+            &expected,
+            "components",
+            id,
+            &apis,
+            &locations,
+            sources,
+            project_root,
+            &mut table,
+            &mut used_apis,
+            &mut errors,
         );
     }
     for id in declarations.modals.keys() {
         let expected = convention(crate::project::APPLICATION_NAME, "modals", id);
         resolve_interaction_route(
-            &expected, "modals", id, &apis, &locations, sources, project_root,
-            &mut table, &mut used_apis, &mut errors,
+            &expected,
+            "modals",
+            id,
+            &apis,
+            &locations,
+            sources,
+            project_root,
+            &mut table,
+            &mut used_apis,
+            &mut errors,
         );
     }
 
@@ -714,12 +732,21 @@ pub async fn resolve_feature_sources(
         let source = &sources[source_index];
         let file = project_root.join(&source.path);
         if !validate_invocation_contract_source(
-            &expected, api, &file, &source.source, span, &mut errors,
+            &expected,
+            api,
+            &file,
+            &source.source,
+            span,
+            &mut errors,
         ) {
             continue;
         }
         used_apis.insert(expected.clone());
-        if table.autocomplete.insert(route.clone(), expected.clone()).is_some() {
+        if table
+            .autocomplete
+            .insert(route.clone(), expected.clone())
+            .is_some()
+        {
             errors.push(Error::project(
                 format!("duplicate autocomplete route '{route}'"),
                 "autocomplete routes must be unique",
@@ -734,11 +761,7 @@ pub async fn resolve_feature_sources(
             "job" => "jobs",
             _ => continue,
         };
-        let expected = convention(
-            crate::project::APPLICATION_NAME,
-            kind,
-            &declaration.id,
-        );
+        let expected = convention(crate::project::APPLICATION_NAME, kind, &declaration.id);
         let Some(api) = apis.get(&expected) else {
             errors.push(Error::api_resolution(
                 format!("no API handler is defined at '{expected}'"),
@@ -748,7 +771,9 @@ pub async fn resolve_feature_sources(
             ));
             continue;
         };
-        let Some(definition) = source.api_definitions.iter()
+        let Some(definition) = source
+            .api_definitions
+            .iter()
             .find(|definition| definition.path == expected)
         else {
             errors.push(Error::api_resolution(
@@ -759,7 +784,12 @@ pub async fn resolve_feature_sources(
         };
         let file = project_root.join(&source.path);
         if !validate_invocation_contract_source(
-            &expected, api, &file, &source.source, definition.span, &mut errors,
+            &expected,
+            api,
+            &file,
+            &source.source,
+            definition.span,
+            &mut errors,
         ) {
             continue;
         }
@@ -782,7 +812,10 @@ pub async fn resolve_feature_sources(
                         &file,
                         &source.source,
                         definition.span,
-                        format!("event declaration '{}' is invalid: {message}", declaration.id),
+                        format!(
+                            "event declaration '{}' is invalid: {message}",
+                            declaration.id
+                        ),
                         "use ignore_bots: bool and channels: array<distime_snowflake>",
                     ));
                     continue;
@@ -874,9 +907,7 @@ fn resolve_interaction_route(
     };
     let source = &sources[source_index];
     let file = project_root.join(&source.path);
-    if !validate_invocation_contract_source(
-        expected, api, &file, &source.source, span, errors,
-    ) {
+    if !validate_invocation_contract_source(expected, api, &file, &source.source, span, errors) {
         return;
     }
     let (policy, _) = match policy_of_source(api, &file, &source.source, span) {

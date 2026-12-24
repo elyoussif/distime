@@ -6,7 +6,7 @@ use std::{
 use diagnostics::{Error, Result};
 use serde_json::Value;
 
-use crate::build::{build_manifest, build_feature_manifest};
+use crate::build::{build_feature_manifest, build_manifest};
 
 /// One system's Discord declarations, views, assets, and its filtered view of
 /// the project-wide native API route table.
@@ -80,9 +80,14 @@ fn reject_mixed_feature_layout(dir: &Path) -> Result<()> {
                 )
             })?;
             let path = entry.path();
-            if path.is_file() && path.extension().and_then(|extension| extension.to_str()) == Some("json") {
+            if path.is_file()
+                && path.extension().and_then(|extension| extension.to_str()) == Some("json")
+            {
                 return Err(Error::project(
-                    format!("'{}' uses the legacy JSON declaration format", path.display()),
+                    format!(
+                        "'{}' uses the legacy JSON declaration format",
+                        path.display()
+                    ),
                     "move the declaration into a self-contained .surql feature source; do not mix JSON and feature declarations",
                 ));
             }
@@ -102,9 +107,18 @@ fn reject_mixed_feature_layout(dir: &Path) -> Result<()> {
 pub const APPLICATION_NAME: &str = "app";
 
 pub fn has_root_layout(project_root: &Path) -> bool {
-    ["commands", "views", "events", "jobs", "api", "migrations", "assets", "tests"]
-        .iter()
-        .any(|name| project_root.join(name).is_dir())
+    [
+        "commands",
+        "views",
+        "events",
+        "jobs",
+        "api",
+        "migrations",
+        "assets",
+        "tests",
+    ]
+    .iter()
+    .any(|name| project_root.join(name).is_dir())
 }
 
 pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
@@ -172,15 +186,11 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
         };
 
         for unit in units.iter_mut() {
-            let manifest = match build_feature_manifest(
-                &unit.name,
-                &unit.dir,
-                &applied,
-                &unit.assets,
-            ) {
-                Ok(manifest) => manifest,
-                Err(error) => return vec![error],
-            };
+            let manifest =
+                match build_feature_manifest(&unit.name, &unit.dir, &applied, &unit.assets) {
+                    Ok(manifest) => manifest,
+                    Err(error) => return vec![error],
+                };
             unit.routes = manifest.routes;
             unit.commands = manifest.commands;
         }
@@ -192,7 +202,8 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
             )];
         };
         let (routes, errors) =
-            crate::resolve::resolve_feature_sources(&unit.routes, &applied, project_root, &db).await;
+            crate::resolve::resolve_feature_sources(&unit.routes, &applied, project_root, &db)
+                .await;
         for unit in units {
             unit.api_routes = routes.clone();
         }
@@ -264,7 +275,6 @@ pub fn check_collisions(units: &[SystemUnit]) -> Vec<Error> {
 
     errors
 }
-
 
 #[cfg(test)]
 mod feature_project_tests {
@@ -356,7 +366,10 @@ mod feature_project_tests {
             .expect("job feature source should be written");
 
         let (mut units, inspect_errors) = inspect(&root);
-        assert!(inspect_errors.is_empty(), "inspect errors: {inspect_errors:#?}");
+        assert!(
+            inspect_errors.is_empty(),
+            "inspect errors: {inspect_errors:#?}"
+        );
         assert_eq!(units.len(), 1);
         assert_eq!(
             units[0].feature_sources.len(),
@@ -413,14 +426,19 @@ mod feature_project_tests {
         let (units, errors) = inspect(&root);
         assert!(units.is_empty());
         assert!(
-            errors.iter().any(|error| error.to_string().contains("api/")),
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("api/")),
             "mixed layout should be explained: {errors:#?}"
         );
 
         fs::remove_file(root.join("commands/hello.surql"))
             .expect("feature source should be removed");
-        fs::write(root.join("commands/hello.json"), r#"{"description":"Hello"}"#)
-            .expect("legacy command declaration should be written");
+        fs::write(
+            root.join("commands/hello.json"),
+            r#"{"description":"Hello"}"#,
+        )
+        .expect("legacy command declaration should be written");
         fs::create_dir_all(root.join("events")).expect("events directory should be created");
         fs::write(root.join("events/message_create.surql"), "RETURN NONE;")
             .expect("event feature source should be written");
@@ -428,7 +446,9 @@ mod feature_project_tests {
         let (units, errors) = inspect(&root);
         assert!(units.is_empty());
         assert!(
-            errors.iter().any(|error| error.to_string().contains("legacy JSON")),
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("legacy JSON")),
             "mixed declaration formats should be explained: {errors:#?}"
         );
 

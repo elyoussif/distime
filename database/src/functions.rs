@@ -183,7 +183,10 @@ pub async fn for_application(project_root: &Path) -> Result<HashMap<String, Func
     let mut fns = inventory(&db).await?;
     let migrations_dir = project_root.join("migrations");
     if let Ok(entries) = fs::read_dir(&migrations_dir) {
-        let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .collect();
         paths.sort();
         for path in paths {
             if path.extension().and_then(|extension| extension.to_str()) != Some("surql") {

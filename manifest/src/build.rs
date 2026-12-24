@@ -99,7 +99,11 @@ pub fn build_feature_manifest(
                     }
                 }
                 for (route_path, autocomplete) in transformed.autocomplete {
-                    if routes.autocomplete.insert(route_path.clone(), autocomplete).is_some() {
+                    if routes
+                        .autocomplete
+                        .insert(route_path.clone(), autocomplete)
+                        .is_some()
+                    {
                         return Err(Error::project(
                             format!("duplicate autocomplete route '{route_path}'"),
                             "autocomplete option routes must be unique",
