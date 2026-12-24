@@ -262,12 +262,22 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
                     label: choice.label.clone(),
                 })
                 .collect();
-            let mut page = tui::StoryScenePage::new(&scene.title, &body, choices);
+            let mut page = tui::StoryScenePage::new(
+                &scene.title,
+                &body,
+                choices,
+                pending_objective.is_some(),
+            );
             tui::run(&mut page)
                 .map_err(|error| Error::internal(format!("story terminal UI failed: {error}")))?;
             page.confirmed_choice().map(str::to_owned)
         } else {
-            console_scene(&scene.title, &body, &available)?
+            console_scene(
+                &scene.title,
+                &body,
+                &available,
+                pending_objective.is_some(),
+            )?
         };
 
         if scene.ending {
@@ -288,7 +298,12 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
     }
 }
 
-fn console_scene(title: &str, body: &str, choices: &[&engine::Choice]) -> Result<Option<String>> {
+fn console_scene(
+    title: &str,
+    body: &str,
+    choices: &[&engine::Choice],
+    waiting_for_objective: bool,
+) -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         return Err(Error::project(
             "the story needs an interactive terminal",
@@ -298,6 +313,13 @@ fn console_scene(title: &str, body: &str, choices: &[&engine::Choice]) -> Result
 
     components::ui::rule(title);
     println!("\n{body}\n");
+
+    if choices.is_empty() && waiting_for_objective {
+        components::ui::note(
+            "This checkpoint is waiting for a verified project objective. Run 'distime story verify' after implementing it, then resume the story.",
+        );
+        return Ok(None);
+    }
 
     if choices.is_empty() {
         print!("Press Enter to leave this scene: ");
