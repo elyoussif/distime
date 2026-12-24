@@ -11,6 +11,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("effects", include_str!("../std/effects.surql")),
     ("guards", include_str!("../std/guards.surql")),
     ("audit", include_str!("../std/audit.surql")),
+    ("declare", include_str!("../std/declare.surql")),
 ];
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -71,6 +72,64 @@ mod bootstrap_tests {
     use super::bootstrap;
     use serde_json::Value;
     use surrealdb::{Surreal, engine::local::Mem, opt::Config};
+
+    #[tokio::test]
+    async fn declaration_helpers_return_pure_tagged_values() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+
+        let mut response = db
+            .query(
+                "RETURN fn::distime::declare::command('hello', { description: 'Say hello', options: [] }); RETURN fn::distime::declare::view('shop', { components: [] });",
+            )
+            .await
+            .expect("declaration helpers should execute")
+            .check()
+            .expect("declaration helpers should return values");
+
+        assert_eq!(response.num_statements(), 2);
+        let command: Value = response
+            .take::<surrealdb::types::Value>(0)
+            .expect("command declaration should be returned")
+            .into_json_value();
+        let view: Value = response
+            .take::<surrealdb::types::Value>(1)
+            .expect("view declaration should be returned")
+            .into_json_value();
+
+        assert_eq!(
+            command,
+            serde_json::json!({
+                "$distime": "declaration",
+                "kind": "command",
+                "id": "hello",
+                "spec": {
+                    "description": "Say hello",
+                    "options": []
+                }
+            })
+        );
+        assert_eq!(
+            view,
+            serde_json::json!({
+                "$distime": "declaration",
+                "kind": "view",
+                "id": "shop",
+                "spec": {
+                    "components": []
+                }
+            })
+        );
+    }
 
     #[tokio::test]
     async fn bootstrap_installs_types_functions_and_transactional_outbox() {
