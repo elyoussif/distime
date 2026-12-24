@@ -303,17 +303,24 @@ pub struct StoryScenePage {
     title: String,
     body: String,
     choices: Vec<StoryChoice>,
+    waiting_for_objective: bool,
     selected: usize,
     confirmed: Option<usize>,
     palette: Palette,
 }
 
 impl StoryScenePage {
-    pub fn new(title: impl Into<String>, markdown: &str, choices: Vec<StoryChoice>) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        markdown: &str,
+        choices: Vec<StoryChoice>,
+        waiting_for_objective: bool,
+    ) -> Self {
         Self {
             title: title.into(),
             body: markdown_to_plain_text(markdown),
             choices,
+            waiting_for_objective,
             selected: 0,
             confirmed: None,
             palette: palette(),
@@ -374,16 +381,29 @@ impl Page for StoryScenePage {
         frame.render_widget(story, chunks[1]);
 
         if self.choices.is_empty() {
-            let ending = Paragraph::new("This scene has reached its ending.")
+            let (message, title, color) = if self.waiting_for_objective {
+                (
+                    "Complete the project objective and run 'distime story verify' to unlock the choices.",
+                    " Objective required ",
+                    self.palette.warning,
+                )
+            } else {
+                (
+                    "This scene has reached its ending.",
+                    " The end ",
+                    self.palette.success,
+                )
+            };
+            let empty_state = Paragraph::new(message)
                 .block(
                     Block::default()
-                        .title(" The end ")
+                        .title(title)
                         .borders(Borders::ALL)
                         .border_style(self.palette.accent),
                 )
-                .style(Style::default().fg(self.palette.success))
+                .style(Style::default().fg(color))
                 .wrap(Wrap { trim: true });
-            frame.render_widget(ending, chunks[2]);
+            frame.render_widget(empty_state, chunks[2]);
         } else {
             let items: Vec<ListItem> = self
                 .choices
@@ -419,7 +439,9 @@ impl Page for StoryScenePage {
             frame.render_stateful_widget(list, chunks[2], &mut state);
         }
 
-        let footer = if self.choices.is_empty() {
+        let footer = if self.choices.is_empty() && self.waiting_for_objective {
+            "Complete the objective, then run 'distime story verify'   q leave story"
+        } else if self.choices.is_empty() {
             "Enter continue   q leave story"
         } else {
             "↑/↓ choose   Enter confirm   q leave story"
@@ -444,7 +466,7 @@ impl Page for StoryScenePage {
             return true;
         }
         if self.choices.is_empty() {
-            return key.code == KeyCode::Enter;
+            return !self.waiting_for_objective && key.code == KeyCode::Enter;
         }
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => {
