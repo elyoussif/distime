@@ -363,6 +363,7 @@ fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {
             "visited_scenes": state.visited_scenes,
             "decisions": state.decisions,
             "flags": state.flags,
+            "completed_objectives": state.completed_objectives,
             "completed": state.completed,
             "created_at_unix_ms": state.created_at_unix_ms,
             "updated_at_unix_ms": state.updated_at_unix_ms,
@@ -384,6 +385,17 @@ fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {
     components::ui::item(&format!("Current scene: {}", scene.title));
     components::ui::item(&format!("Scenes visited: {}", state.visited_scenes.len()));
     components::ui::item(&format!("Decisions recorded: {}", state.decisions.len()));
+    components::ui::item(&format!(
+        "Project objectives completed: {}",
+        state.completed_objectives.len()
+    ));
+    if let Some(objective) = campaign.current_objective(&state) {
+        components::ui::item(if state.completed_objectives.contains(&objective.id) {
+            "Current project objective: verified"
+        } else {
+            "Current project objective: pending"
+        });
+    }
     components::ui::item(if state.completed {
         "Run status: ending reached"
     } else {
