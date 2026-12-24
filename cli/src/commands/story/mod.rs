@@ -161,14 +161,19 @@ async fn verify_current_objective(store: &StoryStore, campaign: &Campaign) -> Re
         )
     })?;
     if state.completed_objectives.contains(&objective.id) {
-        components::ui::ok(&format!("Objective '{}' was already verified.", objective.title));
+        components::ui::ok(&format!(
+            "Objective '{}' was already verified.",
+            objective.title
+        ));
         return Ok(());
     }
 
     verify::check(std::path::Path::new("."), objective).await?;
     campaign
         .mark_current_objective_complete(&mut state)
-        .map_err(|error| Error::internal(format!("could not record objective completion: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("could not record objective completion: {error}"))
+        })?;
     save_state(store, &state, campaign)?;
     components::ui::ok(&format!("Objective '{}' verified.", objective.title));
     components::ui::note("Continue with 'distime story resume'.");
