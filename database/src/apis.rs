@@ -238,7 +238,6 @@ fn feature_declaration(
     folder: &str,
     id: &str,
     path: &Path,
-    source: &str,
     response: &mut surrealdb::Response,
 ) -> Result<Option<FeatureDeclaration>, String> {
     if !matches!(folder, "commands" | "views") {
@@ -299,10 +298,6 @@ fn feature_declaration(
         ));
     }
 
-    // The source text is included in all errors above; keep this parameter in
-    // the function contract so later declaration validation can add spans
-    // without reading the file a second time.
-    let _ = source;
     Ok(Some(FeatureDeclaration {
         kind: expected_kind.to_owned(),
         id: id.to_owned(),
@@ -393,7 +388,6 @@ pub async fn apply_feature_sources(
             &folder,
             &id,
             &feature.path,
-            &feature.source,
             &mut response,
         )?;
 
