@@ -1,0 +1,285 @@
+{
+  "format_version": 1,
+  "id": "lantern-guild",
+  "version": 1,
+  "start_scene": "the-old-road",
+  "scenes": [
+    {
+      "id": "the-old-road",
+      "title": "The Road Beneath the Lantern",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "By late afternoon, the old king's road descends into a quiet valley. Weathered milestones still bear the crown that ruled here generations ago. At the end of the road sits a village of a few dozen houses, gathered around a hall with a single lantern burning in daylight."
+        },
+        {
+          "text": "A gatekeeper steps out from beneath the arch. \"We were told someone might come. What should we call you, {player}?\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "follow-the-lantern",
+          "label": "Follow the lantern toward the guild hall.",
+          "target": "the-guild-hall",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "met_mira",
+            "value": true
+          }
+        },
+        {
+          "id": "climb-the-watchtower",
+          "label": "Take the steep path to the old watchtower.",
+          "target": "the-watchtower",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "met_orin",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "the-guild-hall",
+      "title": "The Lantern Guild",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The hall smells of rain-soaked timber and lamp oil. Mira, the guild's young keeper, is trying to organize three open ledgers while a dozen scraps of paper slide across the table."
+        },
+        {
+          "text": "\"A kingdom once kept its history here,\" she says, brushing dust from an empty shelf. \"Now we can barely remember who came through the gate yesterday.\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "offer-mira-help",
+          "label": "Offer to help Mira bring order to the ledgers.",
+          "target": "the-first-light",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "trusted_mira",
+            "value": true
+          }
+        },
+        {
+          "id": "ask-mira-about-the-kingdom",
+          "label": "Ask Mira what happened to the old kingdom.",
+          "target": "the-first-light",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "asked_about_history",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "the-watchtower",
+      "title": "The Watch Above the Village",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The watchtower leans over the valley. Orin, its last keeper, is repairing a lantern whose glass has gone cloudy. He looks surprised to see anyone make the climb."
+        },
+        {
+          "text": "\"The watch used to see everything from up here,\" he says. \"These days, we notice trouble only after it has already passed through the village.\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "help-orin-repair-the-lantern",
+          "label": "Help Orin repair the watchtower lantern.",
+          "target": "the-first-light",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "helped_orin",
+            "value": true
+          }
+        },
+        {
+          "id": "ask-orin-about-the-kingdom",
+          "label": "Ask Orin why the old kingdom fell.",
+          "target": "the-first-light",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "asked_about_history",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "the-first-light",
+      "title": "A Village Waking Up",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "Morning finds the village under a pale gold sky. The people you met yesterday have begun to gather around a table outside the hall. Something has happened during the night: a cluster of unfamiliar invitations has appeared on the noticeboard."
+        },
+        {
+          "text": "Mira brings you a half-written ledger and asks you to help keep a careful record. She remembers that you offered to help.",
+          "when": {
+            "flag": "trusted_mira",
+            "value": true
+          }
+        },
+        {
+          "text": "Orin leaves a small brass key beside your cup. It opens the watchtower's old record cabinet. He trusts you with it after you helped repair the lantern.",
+          "when": {
+            "flag": "helped_orin",
+            "value": true
+          }
+        },
+        {
+          "text": "The story of the old kingdom is not a simple tale of one battle. Its records were scattered during a long succession of wars, and the village was once a seat of power before the crown abandoned the valley.",
+          "when": {
+            "flag": "asked_about_history",
+            "value": true
+          }
+        },
+        {
+          "text": "Mira studies the invitations. \"We could guess at what they mean,\" she says, \"or we could start by noticing what is actually happening.\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "join-the-watch",
+          "label": "Join the Watch and begin observing the village.",
+          "target": "the-watchhouse"
+        },
+        {
+          "id": "visit-the-market",
+          "label": "Visit the market and learn where the invitations came from.",
+          "target": "the-market"
+        }
+      ]
+    },
+    {
+      "id": "the-watchhouse",
+      "title": "The Watchhouse",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The watchhouse is little more than a room beneath the tower. Mira places a blank ledger on the desk. \"We are not here to decide who is guilty,\" she says. \"First, we need to understand what is happening, and keep enough evidence to explain what we find.\""
+        },
+        {
+          "text": "Orin points to a shelf of old reports. \"A warning without a record is only a rumor. A record without context is only a pile of ink.\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "keep-the-chronicle",
+          "label": "Start a careful chronicle of observed activity.",
+          "target": "the-first-record",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "kept_chronicle",
+            "value": true
+          }
+        },
+        {
+          "id": "sound-the-alarm",
+          "label": "Sound the alarm before gathering more evidence.",
+          "target": "the-false-alarm",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "raised_alarm",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "the-market",
+      "title": "The Market of Stories",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The market is already busy. Shopkeepers have seen invitations arrive in sudden bursts, disappear, and return under different names. Nobody agrees on what it means. The stories are useful clues, but none of them is evidence yet."
+        },
+        {
+          "text": "A trader offers you a bundle of yesterday's notices. \"Keep these,\" she says. \"If the same pattern returns, you'll have something to compare.\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "record-invitation-patterns",
+          "label": "Preserve the notices and record invitation patterns.",
+          "target": "the-first-record",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "tracked_invites",
+            "value": true
+          }
+        },
+        {
+          "id": "leave-the-rumors-alone",
+          "label": "Leave the rumors alone and wait for clearer evidence.",
+          "target": "the-quiet-ending",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "ignored_rumor",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "the-first-record",
+      "title": "The First Record",
+      "ending": true,
+      "paragraphs": [
+        {
+          "text": "By evening, the Watch has its first reliable record. No one has been accused, and no one has been punished. The village has something better than a guess: a memory it can revisit, question, and build upon."
+        },
+        {
+          "text": "Mira opens a fresh ledger. \"One day, this may become more than a village watch. It may help us understand the whole kingdom.\""
+        },
+        {
+          "text": "The chronicle begins with a careful account of the day's events.",
+          "when": {
+            "flag": "kept_chronicle",
+            "value": true
+          }
+        },
+        {
+          "text": "The preserved invitations give the Watch its first comparison point. A pattern can now be tested instead of merely suspected.",
+          "when": {
+            "flag": "tracked_invites",
+            "value": true
+          }
+        }
+      ],
+      "choices": []
+    },
+    {
+      "id": "the-false-alarm",
+      "title": "The Alarm Without Evidence",
+      "ending": true,
+      "paragraphs": [
+        {
+          "text": "The alarm sends the village running. Doors close, traders abandon their stalls, and the watchtower fills with frightened voices. But the Watch has no record to explain what happened, and the invitations turn out to be ordinary festival notices."
+        },
+        {
+          "text": "Orin does not scold you. He only asks that next time, the Watch should learn to observe before it warns. The village can recover, but trust will have to be rebuilt."
+        }
+      ],
+      "choices": []
+    },
+    {
+      "id": "the-quiet-ending",
+      "title": "A Rumor Left Unwritten",
+      "ending": true,
+      "paragraphs": [
+        {
+          "text": "The market settles into its usual rhythm. The invitations are forgotten by the next morning, and nobody can say whether they were harmless or the beginning of something important."
+        },
+        {
+          "text": "The village is peaceful for now. Yet when the same pattern returns, the Watch will have nothing to compare it with. Some opportunities disappear simply because nobody thought to write them down."
+        }
+      ],
+      "choices": []
+    }
+  ]
+}
