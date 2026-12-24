@@ -551,7 +551,12 @@ mod tests {
     use manifest::resolve::{CommandRoute, Policy, RouteTable};
     use serde_json::{Map, Value, json};
     use std::{collections::HashMap, sync::Arc};
-    use tokio::sync::RwLock;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::RwLock,
+        task::JoinHandle,
+    };
 
     fn route() -> CommandRoute {
         CommandRoute {
@@ -563,23 +568,115 @@ mod tests {
         }
     }
 
-    async fn dispatch_with_full_lane(routes: RouteTable, lane: Lane, payload: Value) -> bool {
+    async fn callback_server(
+        expected: usize,
+    ) -> (
+        Arc<discord::http::DiscordClient>,
+        JoinHandle<Vec<Value>>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mock callback server should bind");
+        let address = listener
+            .local_addr()
+            .expect("mock callback server should have an address");
+
+        let task = tokio::spawn(async move {
+            let mut callbacks = Vec::with_capacity(expected);
+            for _ in 0..expected {
+                let (mut stream, _) = listener
+                    .accept()
+                    .await
+                    .expect("Discord client should connect to the mock server");
+                let mut request = Vec::new();
+                let (body_start, body_length) = loop {
+                    let mut buffer = [0u8; 4096];
+                    let read = stream
+                        .read(&mut buffer)
+                        .await
+                        .expect("mock server should read the callback request");
+                    assert_ne!(read, 0, "callback request ended before its body arrived");
+                    request.extend_from_slice(&buffer[..read]);
+
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\\r\\n\\r\\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .expect("callback request should include Content-Length");
+                        let body_start = header_end + 4;
+                        if request.len() >= body_start + length {
+                            break (body_start, length);
+                        }
+                    }
+                };
+
+                callbacks.push(
+                    serde_json::from_slice(&request[body_start..body_start + body_length])
+                        .expect("callback request should contain valid JSON"),
+                );
+                stream
+                    .write_all(
+                        b"HTTP/1.1 204 No Content\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n",
+                    )
+                    .await
+                    .expect("mock server should finish the callback response");
+            }
+            callbacks
+        });
+
+        let client = Arc::new(
+            discord::http::DiscordClient::with_base(
+                "test-token".into(),
+                format!("http://{address}"),
+            )
+            .expect("mock Discord client should be constructed"),
+        );
+        (client, task)
+    }
+
+    fn interaction_payload(interaction_type: i64) -> Value {
+        let data = match interaction_type {
+            3 | 5 => json!({ "custom_id": "panel:state-token" }),
+            _ => json!({ "name": "inspect" }),
+        };
+        json!({
+            "id": "123456789012345678",
+            "application_id": "123456789012345678",
+            "token": "interaction-token",
+            "guild_id": "guild-1",
+            "type": interaction_type,
+            "data": data
+        })
+    }
+
+    async fn dispatch_with_full_lane(
+        routes: RouteTable,
+        lane: Lane,
+        payload: Value,
+        client: &Arc<discord::http::DiscordClient>,
+    ) -> bool {
         let state = Arc::new(SystemState {
             api_routes: routes,
             ..SystemState::default()
         });
         let (handle, receivers) = SystemHandle::channel(state);
-        let queue = &handle.lanes[lane.idx()];
-        for _ in 0..lane.capacity() {
-            let work = match lane {
-                Lane::Autocomplete => Work::Autocomplete(json!({}), None),
-                _ => Work::Interaction(json!({}), None),
-            };
-            assert!(queue.tx.try_send(work).is_ok(), "test lane should fill");
-        }
+        let _admissions: Vec<_> = (0..lane.concurrency())
+            .map(|_| {
+                handle
+                    .try_admit(lane)
+                    .expect("test should occupy every worker admission slot")
+            })
+            .collect();
 
-        // Keep the receiving side alive so admission fails because the bounded
-        // queue is full, not because its worker has been closed.
+        // Keep receivers alive while all worker slots are held by the test.
         let _receivers = receivers;
         let registry: SystemsRegistry =
             Arc::new(RwLock::new(HashMap::from([("app".to_owned(), handle)])));
@@ -587,7 +684,7 @@ mod tests {
 
         dispatch_event_with_session(
             &registry,
-            None,
+            Some(client),
             None,
             "interaction_create",
             &payload,
@@ -600,52 +697,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saturated_interaction_lanes_do_not_acknowledge_unqueued_work() {
+    async fn saturated_interaction_lanes_use_protocol_correct_rejection_callbacks() {
+        let (client, callbacks) = callback_server(3).await;
+
         let mut commands = RouteTable::default();
         commands.commands.insert("inspect".into(), route());
         assert!(
-            !dispatch_with_full_lane(
+            dispatch_with_full_lane(
                 commands.clone(),
                 Lane::Interaction,
-                json!({
-                    "guild_id": "guild-1",
-                    "type": 2,
-                    "data": { "name": "inspect" }
-                }),
+                interaction_payload(2),
+                &client,
             )
             .await,
-            "a rejected command must leave the Gateway sequence replayable"
+            "a command rejected for overload is delivered once Discord accepts its response"
         );
 
         assert!(
-            !dispatch_with_full_lane(
+            dispatch_with_full_lane(
                 commands,
                 Lane::Autocomplete,
-                json!({
-                    "guild_id": "guild-1",
-                    "type": 4,
-                    "data": { "name": "inspect" }
-                }),
+                interaction_payload(4),
+                &client,
             )
             .await,
-            "a rejected autocomplete interaction must leave the Gateway sequence replayable"
+            "an autocomplete rejected for overload is delivered once Discord accepts its response"
         );
 
         let mut components = RouteTable::default();
         components.components.insert("panel".into(), route());
         assert!(
-            !dispatch_with_full_lane(
+            dispatch_with_full_lane(
                 components,
                 Lane::Interaction,
-                json!({
-                    "guild_id": "guild-1",
-                    "type": 3,
-                    "data": { "custom_id": "panel:state-token" }
-                }),
+                interaction_payload(3),
+                &client,
             )
             .await,
-            "a rejected component interaction must leave the Gateway sequence replayable"
+            "a component rejected for overload is delivered once Discord accepts its response"
         );
+
+        let callbacks = callbacks
+            .await
+            .expect("mock Discord callback server should finish");
+        assert_eq!(callbacks.len(), 3);
+        assert_eq!(callbacks[0]["type"], 4);
+        assert_eq!(callbacks[0]["data"]["content"], "Distime is busy right now. Please try again in a moment.");
+        assert_eq!(
+            callbacks[0]["data"]["flags"].as_u64().unwrap() & (1 << 6),
+            1 << 6,
+            "command overload responses should be ephemeral"
+        );
+        assert_eq!(callbacks[1]["type"], 8);
+        assert_eq!(callbacks[1]["data"]["choices"], json!([]));
+        assert_eq!(callbacks[2]["type"], 4);
+        assert_eq!(callbacks[2]["data"]["content"], "Distime is busy right now. Please try again in a moment.");
     }
 
     #[test]
