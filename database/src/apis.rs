@@ -454,13 +454,12 @@ pub async fn apply_feature_sources(
                 feature.path.display()
             ));
         };
-        let returned: surrealdb::types::Value =
-            response.take(last_statement).map_err(|error| {
-                format!(
-                    "could not read the final declaration from '{}': {error}",
-                    feature.path.display()
-                )
-            })?;
+        let returned: surrealdb::types::Value = response.take(last_statement).map_err(|error| {
+            format!(
+                "could not read the final declaration from '{}': {error}",
+                feature.path.display()
+            )
+        })?;
         let declaration = feature_declaration(&folder, &id, &feature.path, returned)?;
 
         applied.push(AppliedFeatureSource {
