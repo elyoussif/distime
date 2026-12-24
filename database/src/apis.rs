@@ -828,7 +828,7 @@ mod feature_source_tests {
             .find(|declaration| declaration.kind == "event")
             .expect("event declaration should be retained");
         assert_eq!(event.id, "message_create");
-        assert_eq!(event.spec["ignore_bots"], true);
+        assert!(event.spec["ignore_bots"].as_bool().unwrap_or(false));
         assert_eq!(event.spec["channels"][0], "12345678901234567");
 
         let job = applied.iter().map(|source| &source.declaration)

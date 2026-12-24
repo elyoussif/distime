@@ -174,7 +174,7 @@ mod bootstrap_tests {
             .into_json_value();
 
         assert_eq!(event["kind"], "event");
-        assert_eq!(event["spec"]["ignore_bots"], true);
+        assert!(event["spec"]["ignore_bots"].as_bool().unwrap_or(false));
         assert_eq!(event["spec"]["channels"][0], "12345678901234567");
         assert_eq!(job["kind"], "job");
         assert_eq!(job["spec"]["cron"], "*/5 * * * *");
