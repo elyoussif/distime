@@ -255,6 +255,28 @@ const MODAL_CTX: &[CtxField] = &[
         note: "submitted text-input values keyed by component ID",
     },
 ];
+const VIEW_CTX: &[CtxField] = &[
+    CtxField {
+        name: "params",
+        kind: "object",
+        note: "values bound when the view was rendered or modal was opened",
+    },
+    CtxField {
+        name: "resolved",
+        kind: "object",
+        note: "Discord resolved interaction data",
+    },
+    CtxField {
+        name: "values",
+        kind: "array<any>",
+        note: "selected values from a select component",
+    },
+    CtxField {
+        name: "fields",
+        kind: "object",
+        note: "submitted modal text-input values keyed by component ID",
+    },
+];
 const AUTOCOMPLETE_CTX: &[CtxField] = &[
     CtxField {
         name: "input",
@@ -297,19 +319,24 @@ const JOB_CTX: &[CtxField] = &[
     },
 ];
 
-/// The API source folder selects its request context; migrations have none.
+/// The feature source folder selects its request context. A view file may
+/// define both component and modal APIs, so its completions include both shapes.
 pub fn api_kind_for_uri(uri: &Uri) -> Option<&'static str> {
     let path = uri.to_string();
     [
-        ("commands", "command"),
-        ("components", "component"),
-        ("modals", "modal"),
-        ("autocomplete", "autocomplete"),
-        ("events", "event"),
-        ("jobs", "job"),
+        ("/commands/", "command"),
+        ("/views/", "view"),
+        ("/events/", "event"),
+        ("/jobs/", "job"),
+        ("/api/commands/", "command"),
+        ("/api/components/", "component"),
+        ("/api/modals/", "modal"),
+        ("/api/autocomplete/", "autocomplete"),
+        ("/api/events/", "event"),
+        ("/api/jobs/", "job"),
     ]
     .into_iter()
-    .find_map(|(folder, kind)| path.contains(&format!("/api/{folder}/")).then_some(kind))
+    .find_map(|(folder, kind)| path.contains(folder).then_some(kind))
 }
 
 pub fn ctx_fields(kind: &str) -> Vec<CtxField> {
@@ -317,6 +344,7 @@ pub fn ctx_fields(kind: &str) -> Vec<CtxField> {
         "command" => COMMAND_CTX,
         "component" => COMPONENT_CTX,
         "modal" => MODAL_CTX,
+        "view" => VIEW_CTX,
         "autocomplete" => AUTOCOMPLETE_CTX,
         "event" => EVENT_CTX,
         "job" => JOB_CTX,
