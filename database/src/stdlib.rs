@@ -174,7 +174,7 @@ mod bootstrap_tests {
     }
 
     #[tokio::test]
-    async fn counter_creates_missing_records_and_increments_existing_ones() {
+    async fn counters_are_durable_and_scoped_by_table_record_and_field() {
         let db = Surreal::new::<Mem>(Config::default())
             .await
             .expect("in-memory database should start");
@@ -186,24 +186,45 @@ mod bootstrap_tests {
             .await
             .expect("standard library should install");
 
-        db.query("DEFINE TABLE OVERWRITE counter_test SCHEMALESS")
-            .await
-            .expect("counter table should be defined")
-            .check()
-            .expect("counter table should be usable");
-
-        for (by, expected) in [(2, 2), (3, 5)] {
+        for (table, id, field, by, expected) in [
+            ("counter_test", "one", "count", 2, 2),
+            ("counter_test", "one", "count", 3, 5),
+            ("counter_test", "one", "visits", 4, 4),
+            ("counter_test", "two", "count", 7, 7),
+            ("other_table", "one", "count", 11, 11),
+        ] {
             let mut response = db
-                .query("RETURN fn::distime::counter('counter_test', 'one', 'count', $by)")
+                .query("RETURN fn::distime::counter($table, $id, $field, $by)")
+                .bind(("table", table))
+                .bind(("id", id))
+                .bind(("field", field))
                 .bind(("by", by))
                 .await
                 .expect("counter should execute")
                 .check()
-                .expect("counter should upsert the target row");
+                .expect("counter should upsert its dedicated record");
             let actual: surrealdb::types::Value =
                 response.take(0).expect("counter result should decode");
             assert_eq!(actual.into_json_value(), serde_json::json!(expected));
         }
+
+        let mut rows = db
+            .query("SELECT table_name, record_id, field_name, value FROM distime_counter")
+            .await
+            .expect("counter records should be queryable")
+            .check()
+            .expect("counter query should succeed");
+        let rows: Vec<Value> = rows.take(0).expect("counter records should decode");
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter().any(|row| {
+                row["table_name"] == "counter_test"
+                    && row["record_id"] == "one"
+                    && row["field_name"] == "count"
+                    && row["value"] == 5
+            }),
+            "the counter should retain its accumulated value"
+        );
     }
 
     #[tokio::test]
