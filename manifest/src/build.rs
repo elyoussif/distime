@@ -47,6 +47,146 @@ pub fn build_manifest(system_name: &str, dir: &Path) -> Result<Manifest> {
 
 /// Flat directory, one file per asset. Subdirectories are a load error rather
 /// than a silent skip -- nothing in distime disappears without saying so.
+/// Build Discord-facing manifests from the declarations returned by unified
+/// feature sources. Existing transformers remain the single source of truth for
+/// command and view schema validation and Discord payload shaping.
+pub fn build_feature_manifest(
+    system_name: &str,
+    dir: &Path,
+    sources: &[database::apis::AppliedFeatureSource],
+    assets: &HashMap<String, Asset>,
+) -> Result<Manifest> {
+    let mut routes = Routes::default();
+    let mut commands = Vec::new();
+
+    for source in sources {
+        let declaration = &source.declaration;
+        let file = dir.join(&source.path).to_string_lossy().into_owned();
+        let spec = serde_json::to_string(&declaration.spec).map_err(|error| {
+            Error::internal(format!(
+                "could not serialize the '{}' declaration in '{}': {error}",
+                declaration.kind,
+                source.path.display()
+            ))
+        })?;
+
+        match declaration.kind.as_str() {
+            "command" => {
+                let transformed = crate::commands::transform_command(
+                    &declaration.id,
+                    &file,
+                    &spec,
+                    system_name,
+                )
+                .map_err(|error| {
+                    Error::project(
+                        format!(
+                            "invalid command declaration '{}' in '{}': {error}",
+                            declaration.id,
+                            source.path.display()
+                        ),
+                        "fix the returned command spec; it must satisfy the same Discord command schema as the legacy JSON declaration",
+                    )
+                })?;
+
+                commands.push(transformed.payload);
+                for (route_path, route) in transformed.routes {
+                    if routes.commands.insert(route_path.clone(), route).is_some() {
+                        return Err(Error::project(
+                            format!("duplicate command route '{route_path}'"),
+                            "command and subcommand route names must be unique",
+                        ));
+                    }
+                }
+                for (route_path, autocomplete) in transformed.autocomplete {
+                    if routes.autocomplete.insert(route_path.clone(), autocomplete).is_some() {
+                        return Err(Error::project(
+                            format!("duplicate autocomplete route '{route_path}'"),
+                            "autocomplete option routes must be unique",
+                        ));
+                    }
+                }
+            }
+            "view" => {
+                let transformed = crate::views::transform_view(
+                    &declaration.id,
+                    &file,
+                    &spec,
+                    system_name,
+                    assets,
+                )
+                .map_err(|error| {
+                    Error::project(
+                        format!(
+                            "invalid view declaration '{}' in '{}': {error}",
+                            declaration.id,
+                            source.path.display()
+                        ),
+                        "fix the returned view spec; it must satisfy the same component and modal schema as the legacy JSON view",
+                    )
+                })?;
+
+                if let Some((id, route)) = &transformed.modal_route
+                    && routes.modals.insert(id.clone(), *route).is_some()
+                {
+                    return Err(Error::project(
+                        format!("duplicate modal id '{id}'"),
+                        "modal IDs must be unique across the application",
+                    ));
+                }
+                for (id, route) in &transformed.component_routes {
+                    if routes.components.insert(id.clone(), *route).is_some() {
+                        return Err(Error::project(
+                            format!("duplicate component id '{id}'"),
+                            "component IDs must be unique across the application",
+                        ));
+                    }
+                }
+                if routes
+                    .views
+                    .insert(declaration.id.clone(), transformed)
+                    .is_some()
+                {
+                    return Err(Error::project(
+                        format!("duplicate view name '{}'", declaration.id),
+                        "view file names must be unique",
+                    ));
+                }
+            }
+            "event" | "job" => {
+                // Trigger metadata is resolved from the typed declaration by
+                // the API resolver; it does not contribute to Discord payloads.
+            }
+            other => {
+                return Err(Error::project(
+                    format!(
+                        "feature source '{}' returned unsupported declaration kind '{other}'",
+                        source.path.display()
+                    ),
+                    "use declare::command, declare::view, declare::event, or declare::job according to the feature folder",
+                ));
+            }
+        }
+    }
+
+    for (route, declaration) in &routes.commands {
+        if let Some(view_name) = &declaration.render
+            && !routes.views.contains_key(view_name)
+        {
+            return Err(Error::project(
+                format!("command '{route}' renders unknown view '{view_name}'"),
+                format!("create views/{view_name}.surql or fix the view name"),
+            ));
+        }
+    }
+
+    Ok(Manifest {
+        routes,
+        commands,
+        assets: assets.clone(),
+    })
+}
+
 pub fn scan_assets(dir: &Path, system_name: &str) -> Result<HashMap<String, Asset>> {
     let assets_dir = dir.join("assets");
     if !assets_dir.exists() {
