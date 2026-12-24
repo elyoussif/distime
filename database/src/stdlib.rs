@@ -206,7 +206,10 @@ mod bootstrap_tests {
             .await
             .expect("invalid cron call should reach type validation")
             .check();
-        assert!(invalid_cron.is_err(), "empty cron expressions must be rejected");
+        assert!(
+            invalid_cron.is_err(),
+            "empty cron expressions must be rejected"
+        );
     }
 
     #[tokio::test]

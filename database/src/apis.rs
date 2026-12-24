@@ -183,11 +183,23 @@ pub fn collect_feature_sources(project_root: &Path) -> Result<Vec<FeatureSource>
         .map(|file| {
             let relative = file
                 .strip_prefix(project_root)
-                .map_err(|error| format!("could not relativize feature source '{}': {error}", file.display()))?
+                .map_err(|error| {
+                    format!(
+                        "could not relativize feature source '{}': {error}",
+                        file.display()
+                    )
+                })?
                 .to_path_buf();
-            let source = fs::read_to_string(&file)
-                .map_err(|error| format!("could not read feature source '{}': {error}", file.display()))?;
-            Ok(FeatureSource { path: relative, source })
+            let source = fs::read_to_string(&file).map_err(|error| {
+                format!(
+                    "could not read feature source '{}': {error}",
+                    file.display()
+                )
+            })?;
+            Ok(FeatureSource {
+                path: relative,
+                source,
+            })
         })
         .collect()
 }
@@ -196,10 +208,16 @@ fn collect_feature_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Strin
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("could not read feature directory '{}': {error}", dir.display())),
+        Err(error) => {
+            return Err(format!(
+                "could not read feature directory '{}': {error}",
+                dir.display()
+            ));
+        }
     };
     for entry in entries {
-        let entry = entry.map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))?;
+        let entry = entry
+            .map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))?;
         let path = entry.path();
         if path.is_dir() {
             collect_feature_files(&path, out)?;
@@ -260,7 +278,12 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
-        .ok_or_else(|| format!("feature source '{}' has no usable identifier", path.display()))?;
+        .ok_or_else(|| {
+            format!(
+                "feature source '{}' has no usable identifier",
+                path.display()
+            )
+        })?;
     Ok((folder, id))
 }
 
@@ -273,8 +296,9 @@ fn feature_api_path_allowed(folder: &str, path: &str) -> bool {
         _ => return false,
     };
     prefixes.iter().any(|prefix| {
-        path.strip_prefix(prefix)
-            .is_some_and(|route| !route.is_empty() && !route.ends_with('/') && !route.contains("//"))
+        path.strip_prefix(prefix).is_some_and(|route| {
+            !route.is_empty() && !route.ends_with('/') && !route.contains("//")
+        })
     })
 }
 
@@ -298,14 +322,12 @@ fn feature_declaration(
             path.display()
         ));
     };
-    let value: surrealdb::types::Value = response
-        .take(last_statement)
-        .map_err(|error| {
-            format!(
-                "could not read the final declaration from '{}': {error}",
-                path.display()
-            )
-        })?;
+    let value: surrealdb::types::Value = response.take(last_statement).map_err(|error| {
+        format!(
+            "could not read the final declaration from '{}': {error}",
+            path.display()
+        )
+    })?;
     let value = value.into_json_value();
 
     if value.get("$distime").and_then(Value::as_str) != Some("declaration") {
@@ -314,7 +336,10 @@ fn feature_declaration(
             path.display()
         ));
     }
-    let actual_kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
+    let actual_kind = value
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if actual_kind != expected_kind {
         return Err(format!(
             "feature source '{}' returned a '{actual_kind}' declaration; expected '{expected_kind}'",
@@ -370,7 +395,10 @@ pub async fn apply_feature_sources(
         if matches!(folder, "events" | "jobs") {
             let expected_path = format!("/{folder}/{id}");
             if definitions.len() != 1
-                || definitions.first().map(|definition| definition.path.as_str()) != Some(expected_path.as_str())
+                || definitions
+                    .first()
+                    .map(|definition| definition.path.as_str())
+                    != Some(expected_path.as_str())
             {
                 return Err(format!(
                     "feature source '{}' must define exactly one API at '{expected_path}'",
@@ -393,7 +421,8 @@ pub async fn apply_feature_sources(
                     feature.path.display()
                 ));
             }
-            if let Some(previous) = api_paths.insert(definition.path.clone(), feature.path.clone()) {
+            if let Some(previous) = api_paths.insert(definition.path.clone(), feature.path.clone())
+            {
                 return Err(format!(
                     "API '{}' is declared in both '{}' and '{}'",
                     definition.path,
@@ -431,12 +460,7 @@ pub async fn apply_feature_sources(
                 )
             })?;
 
-        let declaration = feature_declaration(
-            &folder,
-            &id,
-            &feature.path,
-            &mut response,
-        )?;
+        let declaration = feature_declaration(&folder, &id, &feature.path, &mut response)?;
 
         applied.push(AppliedFeatureSource {
             path: feature.path.clone(),
@@ -697,7 +721,6 @@ mod invoke_tests {
     }
 }
 
-
 #[cfg(test)]
 mod feature_source_tests {
     use super::{FeatureSource, apply_feature_sources, collect_feature_sources, inventory};
@@ -824,21 +847,27 @@ mod feature_source_tests {
             .expect("event and job declarations should install");
         assert_eq!(applied.len(), 2);
 
-        let event = applied.iter().map(|source| &source.declaration)
+        let event = applied
+            .iter()
+            .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "event")
             .expect("event declaration should be retained");
         assert_eq!(event.id, "message_create");
         assert!(event.spec["ignore_bots"].as_bool().unwrap_or(false));
         assert_eq!(event.spec["channels"][0], "12345678901234567");
 
-        let job = applied.iter().map(|source| &source.declaration)
+        let job = applied
+            .iter()
+            .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "job")
             .expect("job declaration should be retained");
         assert_eq!(job.id, "refresh_prices");
         assert_eq!(job.spec["cron"], "*/5 * * * *");
         assert_eq!(job.spec["params"]["market"]["type"], "string");
 
-        let apis = inventory(&db).await.expect("API inventory should be readable");
+        let apis = inventory(&db)
+            .await
+            .expect("API inventory should be readable");
         assert!(apis.contains_key("/events/message_create"));
         assert!(apis.contains_key("/jobs/refresh_prices"));
     }
@@ -890,7 +919,9 @@ mod feature_source_tests {
             .await
             .expect_err("invalid channel IDs must be rejected by the event type");
         assert!(error.contains("failed"));
-        let apis = inventory(&db).await.expect("API inventory should remain readable");
+        let apis = inventory(&db)
+            .await
+            .expect("API inventory should remain readable");
         assert!(!apis.contains_key("/events/message_create"));
     }
 
@@ -902,10 +933,12 @@ mod feature_source_tests {
             .as_nanos();
         let root = std::env::temp_dir().join(format!("distime-features-{nonce}"));
         fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
-        fs::create_dir_all(root.join("views/nested")).expect("nested views directory should be created");
+        fs::create_dir_all(root.join("views/nested"))
+            .expect("nested views directory should be created");
         fs::write(root.join("commands/z.surql"), "RETURN 2;").expect("z source should be written");
         fs::write(root.join("commands/a.surql"), "RETURN 1;").expect("a source should be written");
-        fs::write(root.join("views/nested/b.surql"), "RETURN 3;").expect("nested source should be written");
+        fs::write(root.join("views/nested/b.surql"), "RETURN 3;")
+            .expect("nested source should be written");
 
         let sources = collect_feature_sources(&root).expect("sources should be read");
         assert_eq!(sources.len(), 3);
