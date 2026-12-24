@@ -192,7 +192,7 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
             )];
         };
         let (routes, errors) =
-            crate::resolve::resolve_feature_sources(&unit.routes, &applied, &db).await;
+            crate::resolve::resolve_feature_sources(&unit.routes, &applied, project_root, &db).await;
         for unit in units {
             unit.api_routes = routes.clone();
         }
@@ -263,4 +263,175 @@ pub fn check_collisions(units: &[SystemUnit]) -> Vec<Error> {
     }
 
     errors
+}
+
+
+#[cfg(test)]
+mod feature_project_tests {
+    use super::{check_collisions, inspect, resolve_apis};
+    use std::{fs, time::SystemTime};
+
+    fn temporary_project() -> std::path::PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!("distime-feature-project-{nonce}"))
+    }
+
+    fn api(path: &str) -> String {
+        format!(
+            r#"
+            DEFINE API OVERWRITE "{path}"
+                FOR post
+                THEN {{
+                    {{ status: 200, body: {{ "$distime": "none", "tx": "commit" }} }}
+                }}
+                PERMISSIONS NONE;
+            "#
+        )
+    }
+
+    #[tokio::test]
+    async fn typed_feature_sources_resolve_commands_views_events_and_jobs() {
+        let root = temporary_project();
+        for folder in ["commands", "views", "events", "jobs"] {
+            fs::create_dir_all(root.join(folder)).expect("feature directory should be created");
+        }
+
+        let mut command = String::from(
+            r#"
+            DEFINE FUNCTION OVERWRITE fn::app::greet($name: string) -> string {
+                RETURN "Hello, " + $name;
+            };
+            "#,
+        );
+        command.push_str(&api("/commands/hello"));
+        command.push_str(
+            r#"
+            RETURN fn::distime::declare::command("hello", {
+                description: "Say hello",
+                options: []
+            });
+            "#,
+        );
+        fs::write(root.join("commands/hello.surql"), command)
+            .expect("command feature source should be written");
+
+        fs::write(
+            root.join("views/shop.surql"),
+            r#"
+            RETURN fn::distime::declare::view("shop", {
+                type: "container",
+                components: []
+            });
+            "#,
+        )
+        .expect("view feature source should be written");
+
+        let mut event = api("/events/message_create");
+        event.push_str(
+            r#"
+            RETURN fn::distime::declare::event("message_create", {
+                ignore_bots: true,
+                channels: ["12345678901234567"]
+            });
+            "#,
+        );
+        fs::write(root.join("events/message_create.surql"), event)
+            .expect("event feature source should be written");
+
+        let mut job = api("/jobs/refresh_prices");
+        job.push_str(
+            r#"
+            RETURN fn::distime::declare::job("refresh_prices", {
+                cron: "*/5 * * * *",
+                params: {
+                    market: { type: "string", default: "general" }
+                }
+            });
+            "#,
+        );
+        fs::write(root.join("jobs/refresh_prices.surql"), job)
+            .expect("job feature source should be written");
+
+        let (mut units, inspect_errors) = inspect(&root);
+        assert!(inspect_errors.is_empty(), "inspect errors: {inspect_errors:#?}");
+        assert_eq!(units.len(), 1);
+        assert_eq!(
+            units[0].feature_sources.len(),
+            4,
+            "all feature SQL should be read into the project snapshot"
+        );
+
+        let errors = resolve_apis(&mut units, &root).await;
+        assert!(errors.is_empty(), "feature resolution errors: {errors:#?}");
+        assert!(check_collisions(&units).is_empty());
+
+        let unit = &units[0];
+        assert_eq!(unit.commands.len(), 1);
+        assert_eq!(unit.commands[0]["name"], "hello");
+        assert!(unit.routes.views.contains_key("shop"));
+        assert_eq!(
+            unit.api_routes
+                .commands
+                .get("hello")
+                .and_then(|route| route.api.as_deref()),
+            Some("/commands/hello")
+        );
+        assert_eq!(unit.api_routes.events.len(), 1);
+        assert_eq!(unit.api_routes.events[0].name, "message_create");
+        assert!(unit.api_routes.events[0].ignore_bots);
+        assert_eq!(
+            unit.api_routes.events[0].channels,
+            vec!["12345678901234567".to_owned()]
+        );
+        let job = unit
+            .api_routes
+            .jobs
+            .get("refresh_prices")
+            .expect("typed job declaration should become a scheduled route");
+        assert!(job.cron.is_some());
+        assert_eq!(job.params.len(), 1);
+        assert_eq!(
+            job.params["market"].default,
+            Some(serde_json::Value::String("general".into()))
+        );
+
+        fs::remove_dir_all(&root).expect("temporary project should be removed");
+    }
+
+    #[tokio::test]
+    async fn unified_feature_layout_rejects_legacy_json_or_api_directories() {
+        let root = temporary_project();
+        fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
+        fs::create_dir_all(root.join("api/commands"))
+            .expect("legacy API directory should be created");
+        fs::write(root.join("commands/hello.surql"), "RETURN NONE;")
+            .expect("feature source should be written");
+
+        let (units, errors) = inspect(&root);
+        assert!(units.is_empty());
+        assert!(
+            errors.iter().any(|error| error.to_string().contains("api/")),
+            "mixed layout should be explained: {errors:#?}"
+        );
+
+        fs::remove_file(root.join("commands/hello.surql"))
+            .expect("feature source should be removed");
+        fs::write(root.join("commands/hello.json"), r#"{"description":"Hello"}"#)
+            .expect("legacy command declaration should be written");
+        fs::create_dir_all(root.join("events")).expect("events directory should be created");
+        fs::write(root.join("events/message_create.surql"), "RETURN NONE;")
+            .expect("event feature source should be written");
+
+        let (units, errors) = inspect(&root);
+        assert!(units.is_empty());
+        assert!(
+            errors.iter().any(|error| error.to_string().contains("legacy JSON")),
+            "mixed declaration formats should be explained: {errors:#?}"
+        );
+
+        fs::remove_dir_all(&root).expect("temporary project should be removed");
+    }
 }
