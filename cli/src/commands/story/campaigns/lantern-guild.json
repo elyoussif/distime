@@ -3,6 +3,17 @@
   "id": "lantern-guild",
   "version": 1,
   "start_scene": "the-old-road",
+  "objectives": [
+    {
+      "id": "open-audit-listening-post",
+      "title": "Open the audit listening post",
+      "instructions": "Create api/events/guild_audit_log_entry_create.surql and define a POST API at /events/guild_audit_log_entry_create with PERMISSIONS NONE. The incoming audit-log payload is available as $request.body.event. Distime derives the GUILD_MODERATION Gateway intent from this event; for live delivery, grant the bot VIEW_AUDIT_LOG in Discord. Then run 'distime story verify'.",
+      "check": {
+        "kind": "gateway_event",
+        "event": "guild_audit_log_entry_create"
+      }
+    }
+  ],
   "scenes": [
     {
       "id": "the-old-road",
@@ -159,6 +170,7 @@
       "id": "the-watchhouse",
       "title": "The Watchhouse",
       "ending": false,
+      "objective": "open-audit-listening-post",
       "paragraphs": [
         {
           "text": "The watchhouse is little more than a room beneath the tower. Mira places a blank ledger on the desk. \"We are not here to decide who is guilty,\" she says. \"First, we need to understand what is happening, and keep enough evidence to explain what we find.\""
