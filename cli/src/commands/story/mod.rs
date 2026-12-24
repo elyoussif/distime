@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::components::{self, tui};
-use engine::{StoryState, campaign};
+use engine::{Campaign, StoryState};
 use save::StoryStore;
 
 #[derive(clap::Subcommand)]
@@ -34,24 +34,26 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Validate the built-in story graph
+    /// Validate the project's editable campaign file
     Validate,
 }
 
 pub fn run(action: Option<Action>) -> Result<()> {
-    campaign().validate().map_err(|error| {
-        Error::internal(format!("the built-in story campaign is invalid: {error}"))
-    })?;
-
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let store = StoryStore::new(root);
+    let campaign = store.load_campaign().map_err(|error| {
+        Error::project(
+            format!("could not load the Lantern Guild campaign: {error}"),
+            "repair .distime/story/campaigns/lantern-guild.json or restore a valid campaign file",
+        )
+    })?;
 
     match action {
         None => match load_active(&store)? {
-            Some(state) => play(state, &store),
-            None => begin(None, &store),
+            Some(state) => play(state, &store, &campaign),
+            None => begin(None, &store, &campaign),
         },
-        Some(Action::Begin { name }) => begin(name, &store),
+        Some(Action::Begin { name }) => begin(name, &store, &campaign),
         Some(Action::Resume) => {
             let state = load_active(&store)?.ok_or_else(|| {
                 Error::project(
@@ -59,21 +61,25 @@ pub fn run(action: Option<Action>) -> Result<()> {
                     "start one with 'distime story begin'",
                 )
             })?;
-            play(state, &store)
+            play(state, &store, &campaign)
         }
-        Some(Action::Replay { name }) => replay(name, &store),
-        Some(Action::Status { json }) => status(json, &store),
+        Some(Action::Replay { name }) => replay(name, &store, &campaign),
+        Some(Action::Status { json }) => status(json, &store, &campaign),
         Some(Action::Validate) => {
-            components::ui::ok("The Lantern Guild story graph is valid.");
+            campaign
+                .validate()
+                .map_err(|error| Error::project(format!("campaign validation failed: {error}"), "edit the JSON campaign, then rerun distime story validate"))?;
+            components::ui::ok("The Lantern Guild campaign is valid.");
             components::ui::note(
                 "Every scene is reachable, every choice has a destination, and every ending is terminal.",
             );
+            components::ui::note("Campaign source: .distime/story/campaigns/lantern-guild.json");
             Ok(())
         }
     }
 }
 
-fn begin(name: Option<String>, store: &StoryStore) -> Result<()> {
+fn begin(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Result<()> {
     if load_active(store)?.is_some() {
         return Err(Error::project(
             "a story run already exists",
@@ -82,16 +88,16 @@ fn begin(name: Option<String>, store: &StoryStore) -> Result<()> {
     }
 
     let player_name = resolve_player_name(name)?;
-    let state = campaign().new_state(&player_name);
-    save_state(store, &state)?;
+    let state = campaign.new_state(&player_name);
+    save_state(store, &state, campaign)?;
     components::ui::note(&format!(
         "The Lantern Guild will remember you as {}.",
         state.player_name
     ));
-    play(state, store)
+    play(state, store, campaign)
 }
 
-fn replay(name: Option<String>, store: &StoryStore) -> Result<()> {
+fn replay(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Result<()> {
     let previous = load_active(store)?;
     let player_name = match name {
         Some(name) => validate_player_name(&name)?,
@@ -101,15 +107,15 @@ fn replay(name: Option<String>, store: &StoryStore) -> Result<()> {
         },
     };
 
-    let state = campaign().new_state(&player_name);
-    save_state(store, &state)?;
+    let state = campaign.new_state(&player_name);
+    save_state(store, &state, campaign)?;
     if let Some(previous) = previous {
         components::ui::note(&format!(
             "Previous run {} is preserved in .distime/story/runs/.",
             previous.run_id
         ));
     }
-    play(state, store)
+    play(state, store, campaign)
 }
 
 fn load_active(store: &StoryStore) -> Result<Option<StoryState>> {
@@ -121,9 +127,9 @@ fn load_active(store: &StoryStore) -> Result<Option<StoryState>> {
     })
 }
 
-fn save_state(store: &StoryStore, state: &StoryState) -> Result<()> {
+fn save_state(store: &StoryStore, state: &StoryState, campaign: &Campaign) -> Result<()> {
     store
-        .save(state)
+        .save(state, campaign)
         .map_err(|error| Error::internal(format!("could not persist story progress: {error}")))
 }
 
@@ -162,14 +168,18 @@ fn validate_player_name(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
+fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Result<()> {
+    if !campaign.is_compatible_with(&state) {
+        return Err(Error::project(
+            "the active save belongs to a different campaign version",
+            "the campaign was edited in a save-incompatible way; use 'distime story replay' to start a new run while preserving the old one",
+        ));
+    }
+
     loop {
-        let scene = campaign().scene(&state.current_scene).ok_or_else(|| {
-            Error::internal(format!(
-                "story scene '{}' does not exist",
-                state.current_scene
-            ))
-        })?;
+        let scene = campaign
+            .scene(&state.current_scene)
+            .ok_or_else(|| Error::internal(format!("story scene '{}' does not exist", state.current_scene)))?;
 
         let body = scene
             .paragraphs
@@ -188,16 +198,16 @@ fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
             let choices = available
                 .iter()
                 .map(|choice| tui::StoryChoice {
-                    id: choice.id.to_owned(),
-                    label: choice.label.to_owned(),
+                    id: choice.id.clone(),
+                    label: choice.label.clone(),
                 })
                 .collect();
-            let mut page = tui::StoryScenePage::new(scene.title, &body, choices);
+            let mut page = tui::StoryScenePage::new(&scene.title, &body, choices);
             tui::run(&mut page)
                 .map_err(|error| Error::internal(format!("story terminal UI failed: {error}")))?;
             page.confirmed_choice().map(str::to_owned)
         } else {
-            console_scene(scene.title, &body, &available)?
+            console_scene(&scene.title, &body, &available)?
         };
 
         if scene.ending {
@@ -211,10 +221,10 @@ fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
         let Some(choice_id) = selected else {
             return Ok(());
         };
-        campaign()
+        campaign
             .choose(&mut state, &choice_id)
             .map_err(|error| Error::internal(format!("could not apply story choice: {error}")))?;
-        save_state(store, &state)?;
+        save_state(store, &state, campaign)?;
     }
 }
 
@@ -264,20 +274,26 @@ fn console_scene(title: &str, body: &str, choices: &[&engine::Choice]) -> Result
         if let Ok(number) = input.parse::<usize>()
             && let Some(choice) = number.checked_sub(1).and_then(|index| choices.get(index))
         {
-            return Ok(Some(choice.id.to_owned()));
+            return Ok(Some(choice.id.clone()));
         }
         components::ui::note("Choose one of the listed numbers, or q to leave the story.");
     }
 }
 
-fn status(json: bool, store: &StoryStore) -> Result<()> {
+fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {
     let state = load_active(store)?.ok_or_else(|| {
         Error::project(
             "there is no active story run",
             "start the Lantern Guild story with 'distime story begin'",
         )
     })?;
-    let scene = campaign()
+    if !campaign.is_compatible_with(&state) {
+        return Err(Error::project(
+            "the active save belongs to a different campaign version",
+            "use 'distime story replay' to start a new run while preserving the older save",
+        ));
+    }
+    let scene = campaign
         .scene(&state.current_scene)
         .ok_or_else(|| Error::internal("the active story references a missing scene"))?;
 
