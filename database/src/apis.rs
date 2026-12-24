@@ -306,7 +306,7 @@ fn feature_declaration(
     folder: &str,
     id: &str,
     path: &Path,
-    response: &mut surrealdb::Response,
+    returned: surrealdb::types::Value,
 ) -> Result<FeatureDeclaration, String> {
     let expected_kind = match folder {
         "commands" => "command",
@@ -316,19 +316,7 @@ fn feature_declaration(
         _ => return Err(format!("unsupported feature folder '{folder}'")),
     };
 
-    let Some(last_statement) = response.num_statements().checked_sub(1) else {
-        return Err(format!(
-            "feature source '{}' did not return a declaration",
-            path.display()
-        ));
-    };
-    let value: surrealdb::types::Value = response.take(last_statement).map_err(|error| {
-        format!(
-            "could not read the final declaration from '{}': {error}",
-            path.display()
-        )
-    })?;
-    let value = value.into_json_value();
+    let value = returned.into_json_value();
 
     if value.get("$distime").and_then(Value::as_str) != Some("declaration") {
         return Err(format!(
@@ -460,7 +448,20 @@ pub async fn apply_feature_sources(
                 )
             })?;
 
-        let declaration = feature_declaration(&folder, &id, &feature.path, &mut response)?;
+        let Some(last_statement) = response.num_statements().checked_sub(1) else {
+            return Err(format!(
+                "feature source '{}' did not return a declaration",
+                feature.path.display()
+            ));
+        };
+        let returned: surrealdb::types::Value =
+            response.take(last_statement).map_err(|error| {
+                format!(
+                    "could not read the final declaration from '{}': {error}",
+                    feature.path.display()
+                )
+            })?;
+        let declaration = feature_declaration(&folder, &id, &feature.path, returned)?;
 
         applied.push(AppliedFeatureSource {
             path: feature.path.clone(),
