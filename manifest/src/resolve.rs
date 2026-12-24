@@ -14,7 +14,6 @@ use std::{
 pub struct Policy {
     pub defer: Option<Defer>,
     pub cooldown: Option<CooldownDef>,
-    pub owner_only: bool,
     pub limit: Option<u64>,
     pub ttl_secs: Option<i64>,
     pub params: HashMap<String, ParamSchema>,
@@ -511,12 +510,6 @@ fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
         }
     };
 
-    let owner_only = match object.get("owner_only") {
-        None => false,
-        Some(Value::Bool(value)) => *value,
-        Some(_) => return Err("owner_only must be a boolean".into()),
-    };
-
     let limit = match object.get("limit") {
         None | Some(Value::Null) => None,
         Some(value) => match value.as_u64() {
@@ -551,7 +544,6 @@ fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
     Ok(Policy {
         defer,
         cooldown,
-        owner_only,
         limit,
         ttl_secs,
         params,

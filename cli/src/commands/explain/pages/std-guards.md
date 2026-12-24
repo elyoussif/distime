@@ -1,26 +1,21 @@
-# Guard and middleware helpers
+# Operational middleware
 
-The standard library includes API middleware for authorization and request shaping. A guard either calls the next middleware/handler or returns a Distime denial envelope.
+Distime's standard library provides two operational safeguards for API handlers. They shape request lifecycle behavior; they do not implement Discord authorization or moderation policy.
 
-## Permission and role checks
+## Cooldowns
 
-| Helper | Behavior |
-|---|---|
-| permissions_any($bits: string) | Requires at least one requested permission bit. |
-| permissions_all($bits: string) | Requires every requested permission bit. |
-| permissions($bits: string) | Compatibility alias for permissions_any. |
-| roles_any($ids: array<string>) | Requires at least one matching role. |
-| roles_all($ids: array<string>) | Requires every listed role. |
-| roles($ids: array<string>) | Compatibility alias for roles_any. |
+`cooldown($scope: distime_cooldown_scope, $window: duration)` supports user, channel, and guild scopes and stores expiry in the database. The selected subject must exist on the current request; a DM interaction cannot use a guild-scoped cooldown.
 
-Each API middleware function receives $req and $next before its configured arguments. Permission bitfields are passed as strings because Discord serializes them that way. Do not confuse the any-bit and all-bits variants.
+A cooldown is a reliability/rate-shaping primitive. It does not decide whether a user is allowed to invoke a feature based on their Discord permissions or roles.
 
-## Ownership, cooldown, and one-time use
+## One-time use
 
-owner_only() compares the actor in the request context with an explicit owner in ctx.params.owner or ctx.options.owner. It fails closed if either value is missing.
+`once($key: string)` inserts a durable key protected by a unique index. Its keys are permanent in the current implementation: there is no automatic expiry or cleanup. A duplicate key fails the middleware and rolls back the handler's database writes.
 
-cooldown($scope: distime_cooldown_scope, $window: duration) supports user, channel, and guild scopes and stores expiry in the database. The selected subject must exist on the current request; a DM interaction cannot use a guild-scoped cooldown.
+Use it when a state transition must be idempotent, not as a user authorization check.
 
-once($key: string) inserts a durable key protected by a unique index. Its keys are permanent in the current implementation: there is no automatic expiry or cleanup. A duplicate key fails the middleware and rolls back the handler's database writes.
+## Discord authorization belongs to Discord
 
-Middleware belongs on the executable API route. See distime explain api and distime explain std audit.
+Distime passes Discord context through to handlers as data. It does not interpret member permissions, role membership, or ownership as an application access-control policy. Use Discord-native controls where an action needs to be restricted.
+
+Middleware belongs on the executable API route. See `distime explain api` and `distime explain std audit`.

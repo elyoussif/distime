@@ -139,22 +139,6 @@ async fn route_component(
         }
     }
 
-    if state.get("owner_only").and_then(Value::as_bool) == Some(true) {
-        let clicker = user_id_of(payload).unwrap_or_default();
-        let owner = state
-            .get("owner")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if clicker != owner {
-            state_reply(
-                core,
-                &system.name,
-                "Only the person who started this can use it.",
-            )
-            .await?;
-            return Ok(());
-        }
-    }
     if !claim_click(&system.db, &system.name, token).await? {
         state_reply(core, &system.name, "This button has reached its limit.").await?;
         return Ok(());
@@ -245,22 +229,6 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
         }
     }
 
-    if state.get("owner_only").and_then(Value::as_bool) == Some(true) {
-        let clicker = user_id_of(payload).unwrap_or_default();
-        let owner = state
-            .get("owner")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if clicker != owner {
-            state_reply(
-                core,
-                &system.name,
-                "Only the person who started this can use it.",
-            )
-            .await?;
-            return Ok(());
-        }
-    }
     if !claim_click(&system.db, &system.name, token).await? {
         state_reply(core, &system.name, "This form has reached its limit.").await?;
         return Ok(());

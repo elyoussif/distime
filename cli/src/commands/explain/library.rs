@@ -112,8 +112,8 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         namespace: "std",
         slug: "guards",
-        title: "Standard library: guards",
-        summary: "Permission, role, owner, cooldown, and one-time-use middleware.",
+        title: "Standard library: operational guards",
+        summary: "Cooldown and idempotency middleware for operational safeguards.",
         body: include_str!("pages/std-guards.md"),
     },
     Topic {

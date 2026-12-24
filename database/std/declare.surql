@@ -5,7 +5,6 @@ DEFINE FIELD OVERWRITE system      ON distime_route TYPE distime_identifier;
 DEFINE FIELD OVERWRITE defer       ON distime_route TYPE option<distime_defer>;
 DEFINE FIELD OVERWRITE render      ON distime_route TYPE option<distime_identifier>;
 DEFINE FIELD OVERWRITE cron        ON distime_route TYPE option<distime_cron>;
-DEFINE FIELD OVERWRITE owner_only  ON distime_route TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE use_limit   ON distime_route TYPE option<distime_count>;
 DEFINE FIELD OVERWRITE ttl_secs    ON distime_route TYPE option<distime_count>;
 DEFINE FIELD OVERWRITE params      ON distime_route TYPE option<object>;
@@ -19,7 +18,6 @@ DEFINE FUNCTION OVERWRITE fn::distime::declare($path: string, $spec: object) -> 
     LET $row = UPSERT type::record('distime_route', crypto::md5($path))
         SET path = $path, kind = $split.1, system = $split.0,
             defer = $spec.defer, render = $spec.render, cron = $spec.cron,
-            owner_only = $spec.owner_only ?? false,
             use_limit = $spec.use_limit, ttl_secs = $spec.ttl_secs,
             params = $spec.params,
             ignore_bots = $spec.ignore_bots ?? false,
