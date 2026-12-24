@@ -277,6 +277,27 @@ mod tests {
     }
 
     #[test]
+    fn saves_from_before_objectives_default_to_no_completed_objectives() {
+        use crate::commands::story::engine::{Campaign, StoryState, bundled_campaign_source};
+
+        let campaign =
+            Campaign::parse(bundled_campaign_source()).expect("bundled campaign should parse");
+        let state = campaign.new_state("Ada");
+        let mut serialized = serde_json::to_value(state).expect("story state should serialize");
+        serialized
+            .as_object_mut()
+            .expect("story state should serialize as an object")
+            .remove("completed_objectives");
+
+        let restored: StoryState =
+            serde_json::from_value(serialized).expect("legacy save should remain readable");
+        assert!(
+            restored.completed_objectives.is_empty(),
+            "legacy saves should not invent completed objectives"
+        );
+    }
+
+    #[test]
     fn active_save_round_trips_and_previous_runs_are_preserved() {
         let root = temporary_root("roundtrip");
         fs::create_dir(&root).expect("temporary project root should be created");
