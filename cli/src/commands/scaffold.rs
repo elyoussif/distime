@@ -15,8 +15,9 @@ pub fn run(root: &Path, name: &str) -> Result<()> {
     for directory in [
         "migrations",
         "commands",
-        "api/commands",
         "views",
+        "events",
+        "jobs",
         "assets",
         "tests/commands",
     ] {
@@ -27,24 +28,27 @@ pub fn run(root: &Path, name: &str) -> Result<()> {
     }
 
     write_file(
-        &dir.join("migrations/R__functions.surql"),
-        "DEFINE FUNCTION OVERWRITE fn::app::greet($name: string) -> string {\n    \
-             RETURN \"Hello from Distime, \" + $name + \"!\";\n};\n",
-        "write the application function",
-    )?;
-    write_file(
-        &dir.join("commands/hello.json"),
-        "{\n  \"description\": \"Say hello\"\n}\n",
-        "write the command declaration",
-    )?;
-    write_file(
-        &dir.join("api/commands/hello.surql"),
-        "DEFINE API OVERWRITE \"/commands/hello\"\n    \
-             FOR post\n    PERMISSIONS NONE\n    THEN {\n        \
-             fn::distime::reply({\n            \
-             content: fn::app::greet(\"adventurer\"),\n            \
-             ephemeral: true\n        })\n    };\n",
-        "write the example API route",
+        &dir.join("commands/hello.surql"),
+        r#"DEFINE FUNCTION OVERWRITE fn::app::greet($name: string) -> string {
+    RETURN "Hello from Distime, " + $name + "!";
+};
+
+DEFINE API OVERWRITE "/commands/hello"
+    FOR post
+    THEN {
+        fn::distime::reply({
+            content: fn::app::greet("adventurer"),
+            ephemeral: true
+        })
+    }
+    PERMISSIONS NONE;
+
+RETURN fn::distime::declare::command("hello", {
+    description: "Say hello",
+    options: []
+});
+"#,
+        "write the self-contained hello command",
     )?;
 
     crate::components::config::write(
@@ -96,7 +100,7 @@ mod tests {
     use std::{fs, time::SystemTime};
 
     #[tokio::test]
-    async fn scaffold_creates_a_root_application_that_passes_the_api_resolver() {
+    async fn scaffold_creates_a_feature_source_application_that_passes_the_resolver() {
         let nonce = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
@@ -107,29 +111,25 @@ mod tests {
         run(&root, "lantern").expect("scaffolding should succeed");
 
         let project = root.join("lantern");
-        let command = fs::read_to_string(project.join("commands/hello.json"))
-            .expect("the starter command should exist");
-        let migration = fs::read_to_string(project.join("migrations/R__functions.surql"))
-            .expect("the starter migration should exist");
-        let api = fs::read_to_string(project.join("api/commands/hello.surql"))
-            .expect("the starter API should exist");
+        let command = fs::read_to_string(project.join("commands/hello.surql"))
+            .expect("the self-contained command should exist");
 
-        assert!(
-            !command.contains("steps"),
-            "retired pipeline syntax must not be scaffolded"
-        );
-        assert!(migration.contains("fn::app::greet"));
-        assert!(api.contains("/commands/hello"));
-        assert!(api.contains("fn::distime::reply"));
+        assert!(command.contains("fn::app::greet"));
+        assert!(command.contains("/commands/hello"));
+        assert!(command.contains("fn::distime::reply"));
+        assert!(command.contains("fn::distime::declare::command"));
+        assert!(!project.join("api").exists());
+        assert!(!project.join("commands/hello.json").exists());
 
         let (mut units, errors) = manifest::project::inspect(&project);
         assert!(errors.is_empty(), "scaffold manifest errors: {errors:#?}");
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].feature_sources.len(), 1);
         let errors = manifest::project::resolve_apis(&mut units, &project).await;
         assert!(
             errors.is_empty(),
-            "scaffold API resolution errors: {errors:#?}"
+            "scaffold feature-source resolution errors: {errors:#?}"
         );
-        assert_eq!(units.len(), 1);
         assert_eq!(units[0].name, manifest::project::APPLICATION_NAME);
         assert_eq!(
             units[0]
