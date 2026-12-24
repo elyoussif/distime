@@ -74,12 +74,28 @@ impl Choice {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct Objective {
+    pub id: String,
+    pub title: String,
+    pub instructions: String,
+    pub check: ObjectiveCheck,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ObjectiveCheck {
+    GatewayEvent { event: String },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Scene {
     pub id: String,
     pub title: String,
     pub paragraphs: Vec<Paragraph>,
     pub choices: Vec<Choice>,
     pub ending: bool,
+    pub objective: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -89,6 +105,8 @@ pub struct Campaign {
     pub id: String,
     pub version: u32,
     pub start_scene: String,
+    #[serde(default)]
+    pub objectives: Vec<Objective>,
     pub scenes: Vec<Scene>,
 }
 
@@ -104,6 +122,8 @@ pub struct StoryState {
     pub visited_scenes: BTreeSet<String>,
     pub decisions: BTreeMap<String, String>,
     pub flags: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub completed_objectives: BTreeSet<String>,
     pub completed: bool,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
@@ -201,6 +221,60 @@ impl Campaign {
             }
         }
 
+        let mut objective_ids = HashSet::new();
+        for objective in &self.objectives {
+            if !valid_slug(&objective.id) || !objective_ids.insert(objective.id.as_str()) {
+                return Err(format!(
+                    "empty, invalid, or duplicate objective ID '{}'",
+                    objective.id
+                ));
+            }
+            if objective.title.trim().is_empty() || objective.instructions.trim().is_empty() {
+                return Err(format!(
+                    "objective '{}' needs a title and instructions",
+                    objective.id
+                ));
+            }
+            match &objective.check {
+                ObjectiveCheck::GatewayEvent { event } => {
+                    if manifest::intents::event_intents(event).is_none() {
+                        return Err(format!(
+                            "objective '{}' references an unknown Gateway event '{}'",
+                            objective.id, event
+                        ));
+                    }
+                }
+            }
+        }
+
+        let mut used_objectives = HashSet::new();
+        for scene in &self.scenes {
+            if let Some(objective_id) = scene.objective.as_deref() {
+                if !objective_ids.contains(objective_id) {
+                    return Err(format!(
+                        "scene '{}' references missing objective '{}'",
+                        scene.id, objective_id
+                    ));
+                }
+                if scene.ending {
+                    return Err(format!(
+                        "ending scene '{}' cannot require an objective",
+                        scene.id
+                    ));
+                }
+                if !used_objectives.insert(objective_id) {
+                    return Err(format!(
+                        "objective '{}' is assigned to more than one scene",
+                        objective_id
+                    ));
+                }
+            }
+        }
+        if used_objectives.len() != objective_ids.len() {
+            let unused: Vec<_> = objective_ids.difference(&used_objectives).copied().collect();
+            return Err(format!("unassigned objective(s): {}", unused.join(", ")));
+        }
+
         if !scene_ids.contains(self.start_scene.as_str()) {
             return Err(format!("start scene '{}' does not exist", self.start_scene));
         }
@@ -270,6 +344,7 @@ impl Campaign {
             visited_scenes: BTreeSet::from([self.start_scene.clone()]),
             decisions: BTreeMap::new(),
             flags: BTreeMap::new(),
+            completed_objectives: BTreeSet::new(),
             completed: false,
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
@@ -282,6 +357,40 @@ impl Campaign {
             && state.campaign_id == self.id
             && state.campaign_version == self.version
             && self.scene(&state.current_scene).is_some()
+            && state
+                .completed_objectives
+                .iter()
+                .all(|objective_id| self.objective(objective_id).is_some())
+    }
+
+    pub fn objective(&self, id: &str) -> Option<&Objective> {
+        self.objectives.iter().find(|objective| objective.id == id)
+    }
+
+    pub fn current_objective<'a>(&'a self, state: &StoryState) -> Option<&'a Objective> {
+        self.scene(&state.current_scene)
+            .and_then(|scene| scene.objective.as_deref())
+            .and_then(|id| self.objective(id))
+    }
+
+    pub(crate) fn mark_current_objective_complete(
+        &self,
+        state: &mut StoryState,
+    ) -> Result<(), String> {
+        if !self.is_compatible_with(state) {
+            return Err("this save is not compatible with the active campaign".into());
+        }
+        let objective_id = self
+            .scene(&state.current_scene)
+            .and_then(|scene| scene.objective.as_deref())
+            .ok_or_else(|| "the current scene has no project objective".to_owned())?
+            .to_owned();
+        if self.objective(&objective_id).is_none() {
+            return Err(format!("objective '{objective_id}' no longer exists"));
+        }
+        state.completed_objectives.insert(objective_id);
+        state.updated_at_unix_ms = unix_time_ms();
+        Ok(())
     }
 
     pub fn choose(&self, state: &mut StoryState, choice_id: &str) -> Result<(), String> {
@@ -295,6 +404,14 @@ impl Campaign {
         let scene = self
             .scene(&state.current_scene)
             .ok_or_else(|| format!("saved scene '{}' no longer exists", state.current_scene))?;
+        if let Some(objective_id) = scene.objective.as_deref()
+            && !state.completed_objectives.contains(objective_id)
+        {
+            return Err(format!(
+                "objective '{objective_id}' must be verified before this scene can continue"
+            ));
+        }
+
         let choice = scene
             .choices
             .iter()
