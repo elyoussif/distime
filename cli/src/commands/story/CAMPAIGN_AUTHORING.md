@@ -62,7 +62,7 @@ The optional top-level `objectives` array defines project work that must be veri
 
 A scene may refer to one objective with its optional `objective` field. Every objective must be assigned to exactly one non-ending scene. The validator rejects duplicate IDs, missing references, unassigned objectives, and unknown Gateway event names.
 
-When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and API-resolution pipeline used by `distime lint`, then checks the resolved route table. A successful `gateway_event` check therefore confirms that the event name is recognized and its API route satisfies Distime's declaration contract.
+When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and API-resolution pipeline used by `distime lint`, then checks the resolved route table. A successful `gateway_event` check therefore confirms that the typed event declaration uses a recognized event name and that its API route satisfies Distime's invocation contract.
 
 A project objective is intentionally not a runtime or Discord-configuration test. It does not prove the handler's business logic, that the Gateway is connected, or that the bot has the Discord permissions needed to receive an event. For example, the audit-log objective still requires the bot to have `VIEW_AUDIT_LOG` in Discord. Distime derives the `GUILD_MODERATION` intent from the event declaration; it does not manage the bot's Discord permissions.
 

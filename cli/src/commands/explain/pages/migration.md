@@ -1,6 +1,6 @@
 # Migrations
 
-Migrations are the durable history of the application's database schema and SurrealQL function definitions. Distime applies migration files from the project's top-level migrations/ directory and records the applied source in one migration ledger in the same database.
+Migrations are the durable history of the application's shared database schema and SurrealQL function definitions. Distime applies migration files from the project's top-level migrations/ directory and records the applied source in one migration ledger in the same database. Feature-local functions and executable APIs can live beside their command, view, event, or job declaration in the corresponding `.surql` feature source.
 
 ## Versioned migrations
 
@@ -28,6 +28,6 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: string) -> int {
 
 Removing a definition from a repeatable file does not automatically remove the stored database object. Retire it explicitly with the appropriate REMOVE statement in a new migration.
 
-distime lint uses an isolated in-memory database to validate standard-library bootstrap, project migrations, API definitions, and route resolution. distime run applies project migrations to the one configured application database at startup.
+distime lint uses an isolated in-memory database to validate standard-library bootstrap, project migrations, feature-source definitions, and route resolution. distime run applies project migrations and the same validated feature-source snapshot to the one configured application database at startup.
 
 See distime explain DTM-5012 for the immutable-migration diagnostic.

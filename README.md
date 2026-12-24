@@ -1,6 +1,6 @@
 # Distime
 
-A declarative Rust runtime for single-guild Discord bots. Define Discord commands and views in JSON; implement executable command, event, and job routes with SurrealDB APIs and functions; let Distime validate and run one application against one database.
+A declarative Rust runtime for single-guild Discord bots. Define commands, views, Gateway observers, and jobs in self-contained SurrealQL feature files: each feature owns its helpers, API endpoints, and typed declaration. Keep shared schema and reusable application functions in migrations; Distime validates and runs one application against one database.
 
 > **Status: prototype.** Distime is evolving and is not production-ready yet.
 
@@ -23,6 +23,8 @@ distime new my-bot
 cd my-bot
 distime login
 ```
+
+Each feature lives in one file under `commands/`, `views/`, `events/`, or `jobs/`. For example, `commands/hello.surql` contains its helper functions, `DEFINE API OVERWRITE "/commands/hello"`, and a final `RETURN fn::distime::declare::command("hello", { ... })`. Event and job files use `declare::event` and `declare::job` with typed metadata; they do not put runtime filters or schedules in API comments.
 
 Then validate the project and local setup before starting the runtime:
 

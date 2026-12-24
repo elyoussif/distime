@@ -7,7 +7,7 @@
     {
       "id": "open-audit-listening-post",
       "title": "Open the audit listening post",
-      "instructions": "Create api/events/guild_audit_log_entry_create.surql and define an API accepting POST at /events/guild_audit_log_entry_create with PERMISSIONS NONE. The incoming audit-log payload is available as $request.body.event. Distime derives the GUILD_MODERATION Gateway intent from this event; for live delivery, grant the bot VIEW_AUDIT_LOG in Discord. Then run 'distime story verify'.",
+      "instructions": "Create events/guild_audit_log_entry_create.surql. Keep its helper functions and DEFINE API OVERWRITE "/events/guild_audit_log_entry_create" FOR post PERMISSIONS NONE in that file, then finish with RETURN fn::distime::declare::event("guild_audit_log_entry_create", { ignore_bots: false, channels: [] });. The incoming audit-log payload is available as $request.body.event. Distime derives the GUILD_MODERATION Gateway intent from this event; for live delivery, grant the bot VIEW_AUDIT_LOG in Discord. Then run 'distime story verify'.",
       "check": {
         "kind": "gateway_event",
         "event": "guild_audit_log_entry_create"

@@ -1,6 +1,6 @@
 # SurrealQL functions
 
-Functions hold reusable database behavior. Distime installs project functions from SurrealQL migration files, then executes them from API handlers or other functions.
+Functions hold reusable database behavior. Put shared schema and functions used across multiple features in SurrealQL migrations. Put feature-specific helper functions beside the feature's API and declaration in its `.surql` source file. Distime installs both before executing the application.
 
 ~~~surql
 DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: string) -> int {
@@ -15,7 +15,29 @@ Local functions are implementation details of the application. Published functio
 
 Function signatures are authoritative. A caller must supply the required arguments and values accepted by their declared types. Optional arguments should be represented explicitly with SurrealDB option types.
 
-An API handler can call a function to keep the route body small:
+A feature-local helper can sit directly above its API definition in the same file. The final statement returns the feature's typed declaration:
+
+~~~surql
+DEFINE FUNCTION OVERWRITE fn::app::balance($user_id: string) -> int {
+    RETURN 0;
+};
+
+DEFINE API OVERWRITE "/commands/balance"
+    FOR post
+    THEN {
+        fn::distime::reply({
+            content: "Balance: " + <string>fn::app::balance($request.body.ctx.user_id)
+        })
+    }
+    PERMISSIONS NONE;
+
+RETURN fn::distime::declare::command("balance", {
+    description: "View your balance",
+    options: []
+});
+~~~
+
+An API handler can call a shared or feature-local function to keep the route body small:
 
 ~~~surql
 LET $balance = fn::guild::balance($request.body.ctx.user_id);
