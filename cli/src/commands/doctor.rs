@@ -139,9 +139,11 @@ pub async fn run(json: bool) -> Result<()> {
     let mut listens_messages = false;
     for unit in &units {
         bits |= unit.api_routes.intents;
-        listens_messages |= unit.api_routes.events.iter().any(|route| {
-            route.name == "message_create" || route.name == "message_update"
-        });
+        listens_messages |= unit
+            .api_routes
+            .events
+            .iter()
+            .any(|route| route.name == "message_create" || route.name == "message_update");
     }
     for (bit, name) in intents::PRIVILEGED {
         if bits & bit != 0 {

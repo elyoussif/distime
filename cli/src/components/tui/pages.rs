@@ -67,19 +67,32 @@ impl Page for HomePage {
                 Style::default().fg(self.palette.muted),
             )),
         ])
-        .block(Block::default().borders(Borders::BOTTOM).border_style(self.palette.border));
+        .block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .border_style(self.palette.border),
+        );
         frame.render_widget(heading, chunks[0]);
 
         let entries = [
             ListItem::new(Line::from(vec![
                 Span::styled("Read the guide", Style::default().fg(self.palette.text)),
-                Span::styled("  ·  The Lantern Guild", Style::default().fg(self.palette.muted)),
+                Span::styled(
+                    "  ·  The Lantern Guild",
+                    Style::default().fg(self.palette.muted),
+                ),
             ])),
             ListItem::new(Line::from(vec![
                 Span::styled("Open the reference", Style::default().fg(self.palette.text)),
-                Span::styled("  ·  Concepts and API routes", Style::default().fg(self.palette.muted)),
+                Span::styled(
+                    "  ·  Concepts and API routes",
+                    Style::default().fg(self.palette.muted),
+                ),
             ])),
-            ListItem::new(Span::styled("Exit", Style::default().fg(self.palette.muted))),
+            ListItem::new(Span::styled(
+                "Exit",
+                Style::default().fg(self.palette.muted),
+            )),
         ];
         let mut state = ListState::default();
         state.select(Some(self.selected));
@@ -123,8 +136,20 @@ impl Page for HomePage {
                 return true;
             }
             KeyCode::Esc | KeyCode::Char('q') => return true,
-            KeyCode::Char('c') if key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL) => return true,
-            KeyCode::Char('c') if key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL) => return true,
+            KeyCode::Char('c')
+                if key
+                    .modifiers
+                    .contains(ratatui::crossterm::event::KeyModifiers::CONTROL) =>
+            {
+                return true;
+            }
+            KeyCode::Char('c')
+                if key
+                    .modifiers
+                    .contains(ratatui::crossterm::event::KeyModifiers::CONTROL) =>
+            {
+                return true;
+            }
             _ => {}
         }
         false
@@ -252,7 +277,10 @@ impl Page for GuideIndexPage {
                 self.selected = (self.selected + 1).min(self.entries.len() - 1)
             }
             KeyCode::Enter => {
-                self.selected_slug = self.entries.get(self.selected).map(|item| item.slug.clone());
+                self.selected_slug = self
+                    .entries
+                    .get(self.selected)
+                    .map(|item| item.slug.clone());
                 return true;
             }
             KeyCode::Esc | KeyCode::Char('q') => return true,

@@ -446,7 +446,9 @@ pub async fn run_session(
                             return end(reached_ready);
                         }
                         Err(_) => {
-                            tracing::warn!("gateway dispatch backpressure reached the next heartbeat deadline; reconnecting to replay the unacknowledged dispatch");
+                            tracing::warn!(
+                                "gateway dispatch backpressure reached the next heartbeat deadline; reconnecting to replay the unacknowledged dispatch"
+                            );
                             return end(reached_ready);
                         }
                     }
@@ -459,7 +461,6 @@ pub async fn run_session(
         }
     }
 }
-
 
 #[cfg(test)]
 mod state_tests {
@@ -479,7 +480,10 @@ mod state_tests {
         );
 
         assert_eq!(session.session_id.as_deref(), Some("new-session"));
-        assert_eq!(session.resume_gateway_url.as_deref(), Some("wss://new-gateway.example"));
+        assert_eq!(
+            session.resume_gateway_url.as_deref(),
+            Some("wss://new-gateway.example")
+        );
         assert_eq!(session.sequence, None);
         assert!(!session.can_resume());
     }
@@ -491,7 +495,9 @@ mod state_tests {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("local test listener should bind");
-        let address = listener.local_addr().expect("listener should have an address");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.expect("client should connect");
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -508,7 +514,9 @@ mod state_tests {
 
         assert!(matches!(
             result,
-            Err(SessionEnd::Reconnect { reached_ready: false })
+            Err(SessionEnd::Reconnect {
+                reached_ready: false
+            })
         ));
         server.abort();
     }
@@ -520,15 +528,12 @@ mod state_tests {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("local test listener should bind");
-        let address = listener.local_addr().expect("listener should have an address");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
         let (stop, stop_rx) = tokio::sync::watch::channel(false);
         let connecting = tokio::spawn(async move {
-            connect_gateway(
-                &format!("ws://{address}"),
-                Duration::from_secs(30),
-                stop_rx,
-            )
-            .await
+            connect_gateway(&format!("ws://{address}"), Duration::from_secs(30), stop_rx).await
         });
         let (_stream, _) = listener.accept().await.expect("client should connect");
         stop.send(true).expect("shutdown receiver should be alive");
@@ -562,8 +567,13 @@ mod state_tests {
     async fn rejected_dispatch_is_not_reported_as_accepted() {
         let (sink, mut receiver) = EventSink::channel(1);
         let sending = tokio::spawn(async move {
-            sink.emit_for_session(Some("session-a"), "message_create", serde_json::json!({}), Some(3))
-                .await
+            sink.emit_for_session(
+                Some("session-a"),
+                "message_create",
+                serde_json::json!({}),
+                Some(3),
+            )
+            .await
         });
         let event = receiver.recv().await.unwrap();
         event.ack.unwrap().send(false).unwrap();

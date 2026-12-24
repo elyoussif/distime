@@ -34,13 +34,11 @@ fn content_width() -> usize {
     terminal_width().saturating_sub(6).max(34)
 }
 
-
 /// A single Ratatui-backed output stream for finite CLI commands. The inline
 /// viewport stays one row tall; each UI primitive is inserted above it so
 /// output naturally flows into the terminal's scrollback buffer.
 fn output_terminal() -> &'static std::sync::Mutex<Option<ratatui::DefaultTerminal>> {
-    static TERMINAL: OnceLock<std::sync::Mutex<Option<ratatui::DefaultTerminal>>> =
-        OnceLock::new();
+    static TERMINAL: OnceLock<std::sync::Mutex<Option<ratatui::DefaultTerminal>>> = OnceLock::new();
     TERMINAL.get_or_init(|| std::sync::Mutex::new(None))
 }
 
@@ -66,10 +64,7 @@ pub fn begin_session() -> bool {
 
     if terminal
         .draw(|frame| {
-            frame.render_widget(
-                ratatui::widgets::Paragraph::new(""),
-                frame.area(),
-            );
+            frame.render_widget(ratatui::widgets::Paragraph::new(""), frame.area());
         })
         .is_err()
     {
@@ -101,10 +96,7 @@ pub fn finish_session() {
         .take();
     if let Some(mut terminal) = terminal {
         let _ = terminal.draw(|frame| {
-            frame.render_widget(
-                ratatui::widgets::Paragraph::new(""),
-                frame.area(),
-            );
+            frame.render_widget(ratatui::widgets::Paragraph::new(""), frame.area());
         });
         drop(terminal);
         ratatui::restore();
@@ -148,9 +140,10 @@ fn rt_style_color(color: anstyle::Color) -> ratatui::style::Color {
 }
 
 fn rt_style(style: Style, fallback: Rgb) -> ratatui::style::Style {
-    let mut rendered = ratatui::style::Style::default().fg(
-        style.get_fg_color().map(rt_style_color).unwrap_or_else(|| rt_color(fallback)),
-    );
+    let mut rendered = ratatui::style::Style::default().fg(style
+        .get_fg_color()
+        .map(rt_style_color)
+        .unwrap_or_else(|| rt_color(fallback)));
     if style.get_effects().contains(anstyle::Effects::BOLD) {
         rendered = rendered.add_modifier(ratatui::style::Modifier::BOLD);
     }
@@ -203,10 +196,7 @@ fn strip_ansi(text: &str) -> String {
     output
 }
 
-fn ansi_spans(
-    text: &str,
-    base: ratatui::style::Style,
-) -> Vec<ratatui::text::Span<'static>> {
+fn ansi_spans(text: &str, base: ratatui::style::Style) -> Vec<ratatui::text::Span<'static>> {
     use ratatui::style::{Color, Modifier, Style};
 
     fn apply(style: &mut Style, sequence: &str) {
@@ -252,9 +242,7 @@ fn ansi_spans(
     let mut spans = Vec::new();
     let mut text_run = String::new();
     let mut chars = text.chars().peekable();
-    let flush = |run: &mut String,
-                 spans: &mut Vec<ratatui::text::Span<'static>>,
-                 style: Style| {
+    let flush = |run: &mut String, spans: &mut Vec<ratatui::text::Span<'static>>, style: Style| {
         if !run.is_empty() {
             spans.push(ratatui::text::Span::styled(std::mem::take(run), style));
         }
@@ -280,10 +268,7 @@ fn ansi_spans(
     spans
 }
 
-fn ansi_lines(
-    text: &str,
-    base: ratatui::style::Style,
-) -> Vec<ratatui::text::Line<'static>> {
+fn ansi_lines(text: &str, base: ratatui::style::Style) -> Vec<ratatui::text::Line<'static>> {
     let mut lines = Vec::new();
     for line in text.split_terminator('\n') {
         lines.push(ratatui::text::Line::from(ansi_spans(line, base)));
@@ -413,9 +398,17 @@ fn sealed(line: String) -> String {
 pub fn title(text: &str) {
     let t = theme();
     if emit_lines(vec![ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(t.glyphs.rule.to_owned(), ratatui::style::Style::default().fg(rt_color(t.colors.accent))),
+        ratatui::text::Span::styled(
+            t.glyphs.rule.to_owned(),
+            ratatui::style::Style::default().fg(rt_color(t.colors.accent)),
+        ),
         ratatui::text::Span::raw(" "),
-        ratatui::text::Span::styled(text.to_owned(), ratatui::style::Style::default().fg(rt_color(t.colors.name)).add_modifier(ratatui::style::Modifier::BOLD)),
+        ratatui::text::Span::styled(
+            text.to_owned(),
+            ratatui::style::Style::default()
+                .fg(rt_color(t.colors.name))
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ),
     ])]) {
         return;
     }
@@ -433,8 +426,14 @@ pub fn rule(label: &str) {
     let head = format!("{} {label} ", t.glyphs.rule);
     let fill = terminal_width().saturating_sub(visible_cols(&head));
     if emit_lines(vec![ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(head, ratatui::style::Style::default().fg(rt_color(t.colors.accent))),
-        ratatui::text::Span::styled(t.glyphs.rule.repeat(fill), ratatui::style::Style::default().fg(rt_color(t.colors.accent))),
+        ratatui::text::Span::styled(
+            head,
+            ratatui::style::Style::default().fg(rt_color(t.colors.accent)),
+        ),
+        ratatui::text::Span::styled(
+            t.glyphs.rule.repeat(fill),
+            ratatui::style::Style::default().fg(rt_color(t.colors.accent)),
+        ),
     ])]) {
         return;
     }
@@ -466,11 +465,15 @@ pub fn section(text: &str) {
 pub fn note(text: &str) {
     let t = theme();
     let base = ratatui::style::Style::default().fg(rt_color(t.colors.muted));
-    let lines = text.lines().flat_map(|source| {
-        wrap_styled(source, content_width()).into_iter()
-            .flat_map(|line| ansi_lines(&format!("   {}", t.paint(t.muted, &line)), base))
-            .collect::<Vec<_>>()
-    }).collect();
+    let lines = text
+        .lines()
+        .flat_map(|source| {
+            wrap_styled(source, content_width())
+                .into_iter()
+                .flat_map(|line| ansi_lines(&format!("   {}", t.paint(t.muted, &line)), base))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     if emit_lines(lines) {
         return;
     }
@@ -487,8 +490,18 @@ pub fn rows_tinted(items: &[(&str, &str, &str)], name_style: Style) {
     let t = theme();
     let name_cap = (content_width() / 3).clamp(8, 24);
     let kind_cap = (content_width() / 6).clamp(4, 12);
-    let name_w = items.iter().map(|(name, _, _)| cols(name)).max().unwrap_or(0).clamp(1, name_cap);
-    let kind_w = items.iter().map(|(_, kind, _)| cols(kind)).max().unwrap_or(0).clamp(1, kind_cap);
+    let name_w = items
+        .iter()
+        .map(|(name, _, _)| cols(name))
+        .max()
+        .unwrap_or(0)
+        .clamp(1, name_cap);
+    let kind_w = items
+        .iter()
+        .map(|(_, kind, _)| cols(kind))
+        .max()
+        .unwrap_or(0)
+        .clamp(1, kind_cap);
     let summary_w = content_width().saturating_sub(name_w + kind_w + 4).max(8);
     let mut lines = Vec::new();
     for (name, kind, summary) in items {
@@ -526,8 +539,18 @@ pub fn rows_tinted(items: &[(&str, &str, &str)], name_style: Style) {
     let t = theme();
     let name_cap = (content_width() / 3).clamp(8, 24);
     let kind_cap = (content_width() / 6).clamp(4, 12);
-    let name_w = items.iter().map(|(name, _, _)| cols(name)).max().unwrap_or(0).clamp(1, name_cap);
-    let kind_w = items.iter().map(|(_, kind, _)| cols(kind)).max().unwrap_or(0).clamp(1, kind_cap);
+    let name_w = items
+        .iter()
+        .map(|(name, _, _)| cols(name))
+        .max()
+        .unwrap_or(0)
+        .clamp(1, name_cap);
+    let kind_w = items
+        .iter()
+        .map(|(_, kind, _)| cols(kind))
+        .max()
+        .unwrap_or(0)
+        .clamp(1, kind_cap);
     let summary_w = content_width().saturating_sub(name_w + kind_w + 4).max(8);
     for (name, kind, summary) in items {
         let name = t.paint(name_style, &pad(&clip(name, name_w), name_w));
@@ -551,7 +574,12 @@ pub fn row(name: &str, kind: &str, summary: &str) {
 
 pub fn fields(items: &[(&str, &str)]) {
     let t = theme();
-    let width = items.iter().map(|(key, _)| cols(key)).max().unwrap_or(0).clamp(1, 18);
+    let width = items
+        .iter()
+        .map(|(key, _)| cols(key))
+        .max()
+        .unwrap_or(0)
+        .clamp(1, 18);
     let value_width = content_width().saturating_sub(width + 4).max(12);
     let mut lines = Vec::new();
     for (label, value) in items {
@@ -559,11 +587,21 @@ pub fn fields(items: &[(&str, &str)]) {
         for (index, value_line) in rt_wrap(value, value_width).into_iter().enumerate() {
             if index == 0 {
                 lines.push(ratatui::text::Line::from(vec![
-                    ratatui::text::Span::styled(format!("  {label}  "), ratatui::style::Style::default().fg(rt_color(t.colors.muted))),
-                    ratatui::text::Span::styled(value_line, ratatui::style::Style::default().fg(rt_color(t.colors.value))),
+                    ratatui::text::Span::styled(
+                        format!("  {label}  "),
+                        ratatui::style::Style::default().fg(rt_color(t.colors.muted)),
+                    ),
+                    ratatui::text::Span::styled(
+                        value_line,
+                        ratatui::style::Style::default().fg(rt_color(t.colors.value)),
+                    ),
                 ]));
             } else {
-                lines.push(rt_line(format!("  {}  {value_line}", " ".repeat(width)), t.colors.value, false));
+                lines.push(rt_line(
+                    format!("  {}  {value_line}", " ".repeat(width)),
+                    t.colors.value,
+                    false,
+                ));
             }
         }
     }
@@ -595,9 +633,15 @@ pub fn fields(items: &[(&str, &str)]) {
 pub fn ok(text: &str) {
     let t = theme();
     if emit_lines(vec![ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(t.glyphs.ok.to_owned(), ratatui::style::Style::default().fg(rt_color(t.colors.ok))),
+        ratatui::text::Span::styled(
+            t.glyphs.ok.to_owned(),
+            ratatui::style::Style::default().fg(rt_color(t.colors.ok)),
+        ),
         ratatui::text::Span::raw(" "),
-        ratatui::text::Span::styled(strip_ansi(text), ratatui::style::Style::default().fg(rt_color(t.colors.name))),
+        ratatui::text::Span::styled(
+            strip_ansi(text),
+            ratatui::style::Style::default().fg(rt_color(t.colors.name)),
+        ),
     ])]) {
         return;
     }
@@ -609,9 +653,15 @@ pub fn ok(text: &str) {
 pub fn warn(text: &str) {
     let t = theme();
     if emit_lines(vec![ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(t.glyphs.warn.to_owned(), ratatui::style::Style::default().fg(rt_color(t.colors.warn))),
+        ratatui::text::Span::styled(
+            t.glyphs.warn.to_owned(),
+            ratatui::style::Style::default().fg(rt_color(t.colors.warn)),
+        ),
         ratatui::text::Span::raw(" "),
-        ratatui::text::Span::styled(strip_ansi(text), ratatui::style::Style::default().fg(rt_color(t.colors.name))),
+        ratatui::text::Span::styled(
+            strip_ansi(text),
+            ratatui::style::Style::default().fg(rt_color(t.colors.name)),
+        ),
     ])]) {
         return;
     }
@@ -623,9 +673,15 @@ pub fn warn(text: &str) {
 pub fn fail(text: &str) {
     let t = theme();
     if emit_lines(vec![ratatui::text::Line::from(vec![
-        ratatui::text::Span::styled(t.glyphs.fail.to_owned(), ratatui::style::Style::default().fg(rt_color(t.colors.fail))),
+        ratatui::text::Span::styled(
+            t.glyphs.fail.to_owned(),
+            ratatui::style::Style::default().fg(rt_color(t.colors.fail)),
+        ),
         ratatui::text::Span::raw(" "),
-        ratatui::text::Span::styled(strip_ansi(text), ratatui::style::Style::default().fg(rt_color(t.colors.name))),
+        ratatui::text::Span::styled(
+            strip_ansi(text),
+            ratatui::style::Style::default().fg(rt_color(t.colors.name)),
+        ),
     ])]) {
         return;
     }
@@ -710,7 +766,8 @@ pub fn code(text: &str) -> String {
 
 pub fn code_block(text: &str) {
     let t = theme();
-    let lines = text.lines()
+    let lines = text
+        .lines()
         .map(|line| rt_line(format!("    {}", strip_ansi(line)), t.colors.value, false))
         .collect();
     if emit_lines(lines) {
@@ -756,7 +813,8 @@ pub fn muted(text: &str) -> String {
 pub fn prose(text: &str) {
     let t = theme();
     let base = ratatui::style::Style::default().fg(rt_color(t.colors.name));
-    let lines = wrap_styled(text, content_width()).into_iter()
+    let lines = wrap_styled(text, content_width())
+        .into_iter()
         .flat_map(|line| ansi_lines(&format!("   {line}"), base))
         .collect();
     if emit_lines(lines) {
@@ -778,9 +836,11 @@ pub fn header(kicker: &str, heading: &str, description: &str) {
     lines.push(rt_line(heading.to_owned(), t.colors.name, true));
     if !description.is_empty() {
         let base = ratatui::style::Style::default().fg(rt_color(t.colors.name));
-        lines.extend(wrap_styled(description, content_width()).into_iter().flat_map(|line| {
-            ansi_lines(&format!("   {line}"), base)
-        }));
+        lines.extend(
+            wrap_styled(description, content_width())
+                .into_iter()
+                .flat_map(|line| ansi_lines(&format!("   {line}"), base)),
+        );
     }
     lines.push(ratatui::text::Line::default());
     if emit_lines(lines) {
@@ -809,7 +869,10 @@ pub fn callout(kind: &str, message: &str) {
     let prefix_width = 5;
     let base = ratatui::style::Style::default().fg(rt_color(t.colors.name));
     let mut lines = Vec::new();
-    for (index, line) in wrap_styled(message, content_width().saturating_sub(2)).into_iter().enumerate() {
+    for (index, line) in wrap_styled(message, content_width().saturating_sub(2))
+        .into_iter()
+        .enumerate()
+    {
         let mut spans = Vec::new();
         if index == 0 {
             spans.push(ratatui::text::Span::styled(
@@ -888,13 +951,25 @@ pub fn table(rows: &[Vec<String>]) {
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
         if columns > 0 {
             let available = content_width().saturating_sub((columns - 1) * 2);
-            let mut widths: Vec<usize> = (0..columns).map(|column| {
-                rows.iter().filter_map(|row| row.get(column))
-                    .map(|cell| cols(&strip_ansi(cell))).max().unwrap_or(0).clamp(4, 32)
-            }).collect();
+            let mut widths: Vec<usize> = (0..columns)
+                .map(|column| {
+                    rows.iter()
+                        .filter_map(|row| row.get(column))
+                        .map(|cell| cols(&strip_ansi(cell)))
+                        .max()
+                        .unwrap_or(0)
+                        .clamp(4, 32)
+                })
+                .collect();
             while widths.iter().sum::<usize>() > available {
-                let Some((index, _)) = widths.iter().enumerate()
-                    .filter(|(_, width)| **width > 4).max_by_key(|(_, width)| **width) else { break };
+                let Some((index, _)) = widths
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, width)| **width > 4)
+                    .max_by_key(|(_, width)| **width)
+                else {
+                    break;
+                };
                 widths[index] -= 1;
             }
             if widths.iter().sum::<usize>() + (columns - 1) * 2 <= content_width() {
@@ -909,7 +984,11 @@ pub fn table(rows: &[Vec<String>]) {
                         if column > 0 {
                             spans.push(ratatui::text::Span::raw("  "));
                         }
-                        let color = if row_index == 0 { t.colors.name } else { t.colors.value };
+                        let color = if row_index == 0 {
+                            t.colors.name
+                        } else {
+                            t.colors.value
+                        };
                         let mut style = ratatui::style::Style::default().fg(rt_color(color));
                         if row_index == 0 {
                             style = style.add_modifier(ratatui::style::Modifier::BOLD);
@@ -918,7 +997,11 @@ pub fn table(rows: &[Vec<String>]) {
                     }
                     lines.push(ratatui::text::Line::from(spans));
                     if row_index == 0 && rows.len() > 1 {
-                        let separator = widths.iter().map(|width| "─".repeat(*width)).collect::<Vec<_>>().join("  ");
+                        let separator = widths
+                            .iter()
+                            .map(|width| "─".repeat(*width))
+                            .collect::<Vec<_>>()
+                            .join("  ");
                         lines.push(rt_line(format!("   {separator}"), t.colors.muted, false));
                     }
                 }
@@ -1060,7 +1143,6 @@ fn clip_visible(text: &str, width: usize) -> String {
     out
 }
 
-
 #[cfg(test)]
 mod ratatui_output_tests {
     use super::{rt_wrap, strip_ansi};
@@ -1068,7 +1150,10 @@ mod ratatui_output_tests {
     #[test]
     fn strips_sgr_and_osc_sequences_before_widget_rendering() {
         assert_eq!(strip_ansi("\x1b[31mred\x1b[0m text"), "red text");
-        assert_eq!(strip_ansi("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"), "link");
+        assert_eq!(
+            strip_ansi("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"),
+            "link"
+        );
     }
 
     #[test]
@@ -1080,10 +1165,7 @@ mod ratatui_output_tests {
     fn converts_syntect_rgb_spans_into_ratatui_styles() {
         use ratatui::style::{Color, Modifier, Style};
 
-        let spans = super::ansi_spans(
-            "\x1b[38;2;12;34;56;1mred\x1b[0mplain",
-            Style::default(),
-        );
+        let spans = super::ansi_spans("\x1b[38;2;12;34;56;1mred\x1b[0mplain", Style::default());
 
         assert_eq!(spans.len(), 2);
         assert_eq!(spans[0].content, "red");

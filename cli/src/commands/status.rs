@@ -124,9 +124,18 @@ fn enrich(mut marker: Value) -> Value {
         object.insert("gateway_ready".into(), Value::Bool(gateway_ready));
         object.insert("worker_events_dropped".into(), Value::from(worker_dropped));
         object.insert("worker_restarts".into(), Value::from(worker_restarts));
-        object.insert("observer_events_pending".into(), Value::from(observer_pending));
-        object.insert("observer_events_running".into(), Value::from(observer_running));
-        object.insert("observer_events_retrying".into(), Value::from(observer_retrying));
+        object.insert(
+            "observer_events_pending".into(),
+            Value::from(observer_pending),
+        );
+        object.insert(
+            "observer_events_running".into(),
+            Value::from(observer_running),
+        );
+        object.insert(
+            "observer_events_retrying".into(),
+            Value::from(observer_retrying),
+        );
         object.insert("observer_events_dead".into(), Value::from(observer_dead));
         object.insert(
             "snapshot_age_seconds".into(),
@@ -264,9 +273,18 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
         ));
     }
     ui::fields(&[
-        ("pending", &inbox["pending"].as_u64().unwrap_or_default().to_string()),
-        ("running", &inbox["running"].as_u64().unwrap_or_default().to_string()),
-        ("retrying", &inbox["retrying"].as_u64().unwrap_or_default().to_string()),
+        (
+            "pending",
+            &inbox["pending"].as_u64().unwrap_or_default().to_string(),
+        ),
+        (
+            "running",
+            &inbox["running"].as_u64().unwrap_or_default().to_string(),
+        ),
+        (
+            "retrying",
+            &inbox["retrying"].as_u64().unwrap_or_default().to_string(),
+        ),
         ("dead letters", &dead_letters.to_string()),
     ]);
 

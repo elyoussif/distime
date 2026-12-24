@@ -118,7 +118,9 @@ pub async fn watch_application(
             Some(old) if old != current => {
                 previous = Some(current);
                 if registry.read().await.contains_key(application) {
-                    tracing::info!("project changes detected, attempting application hot-reload...");
+                    tracing::info!(
+                        "project changes detected, attempting application hot-reload..."
+                    );
                     if let Err(error) =
                         crate::reload::reload_system(application, services.clone(), &registry).await
                     {

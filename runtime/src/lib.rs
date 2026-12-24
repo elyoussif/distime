@@ -1,17 +1,17 @@
-use serde_json::json;
 use diagnostics::{Error, Result};
 use kernel::{
     registry::SystemsRegistry,
     scheduler::{ScheduleMsg, Spec},
 };
 use manifest::resolve::RouteTable;
+use serde_json::json;
 use tokio::sync::mpsc;
 
 pub mod autocomplete;
-pub mod dispatch;
 pub mod context;
-pub mod events;
+pub mod dispatch;
 pub mod effects;
+pub mod events;
 pub mod invoke;
 pub mod jobs;
 pub mod load;
@@ -125,9 +125,9 @@ pub async fn register_pending(
         )
         .await
         .map_err(|error| Error::internal(format!("failed to read scheduled instances: {error}")))?;
-    let rows: Vec<serde_json::Value> = response
-        .take(0)
-        .map_err(|error| Error::internal(format!("failed to decode scheduled instances: {error}")))?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
+        Error::internal(format!("failed to decode scheduled instances: {error}"))
+    })?;
 
     for row in rows {
         let Some(job) = row["job"].as_str() else {

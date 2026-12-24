@@ -31,7 +31,15 @@ pub async fn run_event(
     request: Value,
     delivery_id: &str,
 ) -> Result<Outcome> {
-    run_inner(services, Lane::Event, path, request, None, Some(delivery_id)).await
+    run_inner(
+        services,
+        Lane::Event,
+        path,
+        request,
+        None,
+        Some(delivery_id),
+    )
+    .await
 }
 
 /// A durable one-shot's completion marker participates in the same transaction
@@ -176,18 +184,26 @@ async fn complete_event_after_rollback(db: &database::Connection, delivery_id: &
         )
         .bind(("id", delivery_id.to_owned()))
         .await
-        .map_err(|error| Error::internal(format!(
-            "could not complete rolled-back observer event '{delivery_id}': {error}"
-        )))?
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back observer event '{delivery_id}': {error}"
+            ))
+        })?
         .check()
-        .map_err(|error| Error::internal(format!(
-            "could not complete rolled-back observer event '{delivery_id}': {error}"
-        )))?;
-    let rows: Vec<Value> = response.take(0).map_err(|error| Error::internal(format!(
-        "could not read rolled-back observer event '{delivery_id}': {error}"
-    )))?;
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not complete rolled-back observer event '{delivery_id}': {error}"
+            ))
+        })?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
+            "could not read rolled-back observer event '{delivery_id}': {error}"
+        ))
+    })?;
     if rows.is_empty() {
-        return Err(Error::internal(format!("observer event '{delivery_id}' is not running")));
+        return Err(Error::internal(format!(
+            "observer event '{delivery_id}' is not running"
+        )));
     }
     Ok(())
 }
@@ -291,7 +307,9 @@ mod tests {
             .expect("observer delivery should be queryable")
             .check()
             .expect("observer delivery query should succeed");
-        let rows: Vec<Value> = response.take(0).expect("observer delivery rows should decode");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("observer delivery rows should decode");
         rows.first()
             .and_then(|row| row.get("state"))
             .and_then(Value::as_str)

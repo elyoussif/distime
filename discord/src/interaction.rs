@@ -192,7 +192,8 @@ impl Core {
             State::Fresh => match self.kind {
                 Kind::Autocomplete => {
                     *self.state.write().await = State::Shown;
-                    if let Err(error) = self.callback(8, Some(json!({ "choices": [] })), &[]).await {
+                    if let Err(error) = self.callback(8, Some(json!({ "choices": [] })), &[]).await
+                    {
                         *self.state.write().await = State::Fresh;
                         return Err(error);
                     }
@@ -281,7 +282,7 @@ impl Core {
             }
             (_, State::Deferred | State::DeferredUpdate) => {
                 self.edit_original(&json!({ "content": notice }), &[]).await
-            },
+            }
             (_, State::Responded | State::Shown) => Ok(()),
         };
         if let Err(e) = result {

@@ -7,11 +7,7 @@ pub async fn panel(
     elapsed: std::time::Duration,
 ) {
     let table = registry.read().await;
-    let application = table
-        .keys()
-        .next()
-        .map(String::as_str)
-        .unwrap_or("none");
+    let application = table.keys().next().map(String::as_str).unwrap_or("none");
 
     let mut commands = 0usize;
     let mut events = 0usize;
@@ -34,7 +30,10 @@ pub async fn panel(
 
     let project = std::env::current_dir()
         .ok()
-        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "distime".into());
 
     ui::rule(&project);

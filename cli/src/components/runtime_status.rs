@@ -1086,7 +1086,15 @@ pub async fn spawn(
 ) -> JoinHandle<()> {
     let pid = std::process::id();
     let started_at = started_at.to_owned();
-    let first = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox).await;
+    let first = snapshot(
+        pid,
+        &started_at,
+        &registry,
+        &gateway,
+        &scheduler,
+        &event_inbox,
+    )
+    .await;
     status.send_replace(first);
 
     tokio::spawn(async move {

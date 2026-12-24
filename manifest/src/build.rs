@@ -188,7 +188,9 @@ fn reject_legacy_trigger_files(dir: &Path, _system_name: &str) -> Result<()> {
         if dir.join(file).exists() {
             return Err(Error::project(
                 format!("{file} uses the retired trigger format"),
-                format!("move the declaration to {replacement} and implement it with DEFINE API OVERWRITE"),
+                format!(
+                    "move the declaration to {replacement} and implement it with DEFINE API OVERWRITE"
+                ),
             ));
         }
     }

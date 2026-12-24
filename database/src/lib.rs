@@ -232,7 +232,6 @@ pub async fn apply_schema(
     Ok(())
 }
 
-
 /// Apply the application's migrations to its single database.
 pub async fn apply_project_schema(
     db: &Connection,

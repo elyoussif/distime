@@ -1,8 +1,5 @@
 use diagnostics::Error;
-use manifest::{
-    commands::transform_command,
-    views::transform_view,
-};
+use manifest::{commands::transform_command, views::transform_view};
 use std::path::Path;
 use tower_lsp_server::ls_types::*;
 
@@ -12,19 +9,13 @@ pub fn validate_source(kind: &DocKind, src: &str) -> diagnostics::Result<()> {
     match kind {
         DocKind::Command { name } => {
             let file = format!("commands/{name}.json");
-            transform_command(
-                name,
-                &file,
-                src,
-                manifest::project::APPLICATION_NAME,
-            )
-            .map(|_| ())
+            transform_command(name, &file, src, manifest::project::APPLICATION_NAME).map(|_| ())
         }
         DocKind::View { name } => {
             let file = format!("views/{name}.json");
             let application = manifest::project::APPLICATION_NAME;
-            let assets = manifest::build::scan_assets(Path::new("."), application)
-                .unwrap_or_default();
+            let assets =
+                manifest::build::scan_assets(Path::new("."), application).unwrap_or_default();
             transform_view(name, &file, src, application, &assets).map(|_| ())
         }
         DocKind::Surql => Ok(()),

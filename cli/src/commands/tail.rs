@@ -1,7 +1,7 @@
 #[cfg(unix)]
-use diagnostics::{Error, Result};
-#[cfg(unix)]
 use crate::components::runtime_status::{self, TailEvent};
+#[cfg(unix)]
+use diagnostics::{Error, Result};
 
 #[cfg(unix)]
 pub async fn run(lines: usize, follow: bool) -> Result<()> {

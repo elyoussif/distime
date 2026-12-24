@@ -194,7 +194,11 @@ When attached to a terminal, `distime guide` opens an interactive chapter picker
 
 See GUIDE_AUTHORING.md in the repository for the chapter format, authoring workflow, and template."##,
 
-        examples: &["distime guide", "distime guide lantern-01-place-to-gather", "distime guide validate"],
+        examples: &[
+            "distime guide",
+            "distime guide lantern-01-place-to-gather",
+            "distime guide validate",
+        ],
         related: &["explain", "search"],
     },
     Cmd {
@@ -383,7 +387,8 @@ pub fn surface() -> Result<()> {
 
 /// Resolve CLI commands, concepts, stdlib pages, and DTM diagnostics.
 pub fn one(args: &[String], json: bool) -> Result<()> {
-    if !json && args.len() == 1
+    if !json
+        && args.len() == 1
         && let Some((title, summary, body)) = document(args[0].as_str())
     {
         if crate::components::ui::session_active() {
@@ -427,7 +432,11 @@ fn document(topic: &str) -> Option<(String, String, String)> {
         return Some((format!("distime {topic}"), command.summary.to_owned(), body));
     }
     if let Some(topic) = library::TOPICS.iter().find(|entry| entry.slug == topic) {
-        return Some((topic.title.to_owned(), topic.summary.to_owned(), topic.body.to_owned()));
+        return Some((
+            topic.title.to_owned(),
+            topic.summary.to_owned(),
+            topic.body.to_owned(),
+        ));
     }
     if let Some(diagnostic) = library::DIAGNOSTICS
         .iter()

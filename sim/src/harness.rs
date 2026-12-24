@@ -449,13 +449,8 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 runtime::router::route(application, &command_payload(case)).await?;
             }
             Kind::Event => {
-                runtime::events::handle_event(
-                    application,
-                    &case.route,
-                    &event_payload(case),
-                    None,
-                )
-                .await?;
+                runtime::events::handle_event(application, &case.route, &event_payload(case), None)
+                    .await?;
             }
             Kind::Job => {
                 let params = case.spec.get("params").cloned().unwrap_or(json!({}));
@@ -484,7 +479,8 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                     view,
                     &rows,
                     &application.state.api_routes,
-                ).await?;
+                )
+                .await?;
                 actual.insert("render".into(), payload);
             }
             Kind::Function => {

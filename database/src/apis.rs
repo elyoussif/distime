@@ -112,9 +112,8 @@ pub async fn apply_project_sources(db: &Connection, project_root: &Path) -> Resu
     collect_api_files(&api_dir, &mut files)?;
 
     for file in files {
-        let source = fs::read_to_string(&file).map_err(|error| {
-            format!("could not read API source '{}': {error}", file.display())
-        })?;
+        let source = fs::read_to_string(&file)
+            .map_err(|error| format!("could not read API source '{}': {error}", file.display()))?;
         let definitions = crate::surql_scan::api_definitions(&source);
         if definitions.is_empty() {
             return Err(format!(

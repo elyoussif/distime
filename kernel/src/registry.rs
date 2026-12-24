@@ -236,7 +236,10 @@ mod backpressure_tests {
 
     #[test]
     fn autocomplete_budget_leaves_time_for_its_initial_callback() {
-        assert_eq!(Lane::Autocomplete.budget(), std::time::Duration::from_secs(2));
+        assert_eq!(
+            Lane::Autocomplete.budget(),
+            std::time::Duration::from_secs(2)
+        );
         assert!(
             Lane::Autocomplete.budget() < std::time::Duration::from_secs(3),
             "autocomplete must finish its query before the callback deadline"

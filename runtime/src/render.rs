@@ -1,5 +1,9 @@
 use diagnostics::{Error, Result};
-use manifest::{params::bind_declared_params, resolve::{CommandRoute, RouteTable}, types::TransformedView};
+use manifest::{
+    params::bind_declared_params,
+    resolve::{CommandRoute, RouteTable},
+    types::TransformedView,
+};
 use serde_json::{Map, Value, json};
 
 const ROW: u64 = 1;
@@ -212,7 +216,9 @@ fn create_pending(
             "render",
             "interactive component",
             format!("component id '{route_id}' has no resolved API route"),
-            format!("define API OVERWRITE for the component route under api/components/{route_id}.surql"),
+            format!(
+                "define API OVERWRITE for the component route under api/components/{route_id}.surql"
+            ),
         )
     })?;
     let params = bind_declared_params("render", &route.policy.params, row)?;

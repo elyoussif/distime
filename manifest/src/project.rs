@@ -46,7 +46,10 @@ pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
         return (
             Vec::new(),
             vec![Error::project(
-                format!("no application resources found in '{}'", project_root.display()),
+                format!(
+                    "no application resources found in '{}'",
+                    project_root.display()
+                ),
                 "create commands/, views/, api/, and migrations/ at the project root",
             )],
         );

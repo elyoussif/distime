@@ -168,7 +168,9 @@ fn defined_names(sql: &str) -> Vec<String> {
 
 /// The application's functions, derived from root migrations on an isolated database.
 pub async fn for_application(project_root: &Path) -> Result<HashMap<String, FunctionRef>, String> {
-    let db = crate::connect_memory().await.map_err(|error| error.to_string())?;
+    let db = crate::connect_memory()
+        .await
+        .map_err(|error| error.to_string())?;
     crate::apply_schema(&db, project_root, "app").await?;
     let mut fns = inventory(&db).await?;
     let mdir = project_root.join("migrations");

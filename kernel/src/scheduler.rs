@@ -226,11 +226,7 @@ fn report_pending(entries: &[Entry]) {
     );
 }
 
-fn apply_msg(
-    msg: ScheduleMsg,
-    entries: &mut Vec<Entry>,
-    in_flight_once: &mut HashSet<String>,
-) {
+fn apply_msg(msg: ScheduleMsg, entries: &mut Vec<Entry>, in_flight_once: &mut HashSet<String>) {
     match msg {
         ScheduleMsg::Add { system, job, spec } => {
             let duplicate_once = match &*spec {
@@ -306,7 +302,6 @@ mod tests {
     use std::sync::Arc;
     use tokio::{sync::RwLock, time::Instant};
 
-
     #[test]
     fn persisted_once_instances_are_deduplicated_until_completion() {
         let now = Instant::now();
@@ -367,8 +362,14 @@ mod tests {
         assert_eq!(snapshot.scheduled, 510);
         assert!(snapshot.jobs_truncated);
         assert_eq!(snapshot.jobs.len(), 500);
-        assert_eq!(snapshot.jobs.first().map(|job| job.job.as_str()), Some("job-0000"));
-        assert_eq!(snapshot.jobs.last().map(|job| job.job.as_str()), Some("job-0499"));
+        assert_eq!(
+            snapshot.jobs.first().map(|job| job.job.as_str()),
+            Some("job-0000")
+        );
+        assert_eq!(
+            snapshot.jobs.last().map(|job| job.job.as_str()),
+            Some("job-0499")
+        );
         assert!(snapshot.jobs.iter().all(|job| job.kind == "one_shot"));
     }
 

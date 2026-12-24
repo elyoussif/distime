@@ -329,9 +329,7 @@ pub async fn resolve_assets(
             Error::outbound(
                 system,
                 "asset lookup",
-                format!(
-                    "unknown asset '{name}' -- add assets/{name} or fix the name"
-                ),
+                format!("unknown asset '{name}' -- add assets/{name} or fix the name"),
             )
         })?;
         total += asset.size;

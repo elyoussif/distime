@@ -224,7 +224,9 @@ impl RateLimiter {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<f64>().ok())
-                .filter(|value| valid_delay_seconds(*value).is_some_and(|seconds| seconds <= 86_400.0))
+                .filter(|value| {
+                    valid_delay_seconds(*value).is_some_and(|seconds| seconds <= 86_400.0)
+                })
         {
             *self.global_until.write().await =
                 Some(Instant::now() + Duration::from_secs_f64(retry));
@@ -423,12 +425,11 @@ impl DiscordClient {
     }
 }
 
-
 #[cfg(test)]
 mod bucket_key_tests {
     use super::{
-        Bucket, UNKNOWN_BUCKET_RESET, Method, bucket_key, consume_bucket,
-        retries_server_error, valid_delay_seconds,
+        Bucket, Method, UNKNOWN_BUCKET_RESET, bucket_key, consume_bucket, retries_server_error,
+        valid_delay_seconds,
     };
     use tokio::time::{Duration, Instant};
 
@@ -486,7 +487,10 @@ mod bucket_key_tests {
     #[test]
     fn audit_reason_query_does_not_change_the_rate_limit_bucket() {
         assert_eq!(
-            bucket_key(Method::Delete, "/guilds/12345678901234567/members/23456789012345678"),
+            bucket_key(
+                Method::Delete,
+                "/guilds/12345678901234567/members/23456789012345678"
+            ),
             bucket_key(
                 Method::Delete,
                 "/guilds/12345678901234567/members/23456789012345678?reason=moderation"

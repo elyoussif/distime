@@ -1,6 +1,9 @@
-use crate::components::{tui::{self, GuideEntry, GuideIndexPage, StoryPage}, ui};
-use std::collections::HashSet;
+use crate::components::{
+    tui::{self, GuideEntry, GuideIndexPage, StoryPage},
+    ui,
+};
 use diagnostics::{Error, Result};
+use std::collections::HashSet;
 
 pub(crate) mod render;
 
@@ -12,8 +15,6 @@ pub struct Chapter {
 }
 
 include!(concat!(env!("OUT_DIR"), "/guide_chapters.rs"));
-
-
 
 pub fn run(chapter: Option<&str>, search: Option<&str>, json: bool) -> Result<()> {
     if let Some(needle) = search {
@@ -40,16 +41,22 @@ fn index(json: bool) -> Result<()> {
                 "summary": chapter.summary,
             })).collect::<Vec<_>>(),
         });
-        println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        );
         return Ok(());
     }
 
     if tui::available() {
-        let entries = chapters.iter().map(|chapter| GuideEntry {
-            slug: chapter.slug.to_owned(),
-            title: chapter.title.to_owned(),
-            summary: chapter.summary.to_owned(),
-        }).collect();
+        let entries = chapters
+            .iter()
+            .map(|chapter| GuideEntry {
+                slug: chapter.slug.to_owned(),
+                title: chapter.title.to_owned(),
+                summary: chapter.summary.to_owned(),
+            })
+            .collect();
         let mut page = GuideIndexPage::new(entries);
         tui::run(&mut page)
             .map_err(|error| Error::internal(format!("guide terminal UI failed: {error}")))?;
@@ -74,7 +81,9 @@ fn index(json: bool) -> Result<()> {
         "info",
         "Read a chapter with distime guide <slug>. Validate chapters with distime guide validate.",
     );
-    ui::note("Concepts, standard-library topics, and diagnostics: distime explain · application inspection: distime overview");
+    ui::note(
+        "Concepts, standard-library topics, and diagnostics: distime explain · application inspection: distime overview",
+    );
     Ok(())
 }
 
@@ -95,13 +104,19 @@ fn show(slug: &str, json: bool) -> Result<()> {
             "title": chapter.title,
             "body": chapter.body,
         });
-        println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        );
         return Ok(());
     }
     if tui::available() {
         let mut page = StoryPage::new(chapter.title, chapter.body).map_err(|error| {
             Error::project(
-                format!("chapter '{}' has an invalid story objective: {error}", chapter.slug),
+                format!(
+                    "chapter '{}' has an invalid story objective: {error}",
+                    chapter.slug
+                ),
                 "edit the chapter Markdown, then run distime guide validate",
             )
         })?;
@@ -111,7 +126,9 @@ fn show(slug: &str, json: bool) -> Result<()> {
         let body = StoryPage::plain_markdown(chapter.body);
         render::markdown(&body);
         ui::blank();
-        ui::note("Concepts, standard-library topics, and diagnostic codes: distime explain · other chapters: distime guide");
+        ui::note(
+            "Concepts, standard-library topics, and diagnostic codes: distime explain · other chapters: distime guide",
+        );
     }
     Ok(())
 }
@@ -120,7 +137,11 @@ fn find(needle: &str, json: bool) -> Result<()> {
     let needle = needle.to_lowercase();
     let mut hits: Vec<(&Chapter, &str)> = Vec::new();
     for chapter in CHAPTERS {
-        if let Some(line) = chapter.body.lines().find(|line| line.to_lowercase().contains(&needle)) {
+        if let Some(line) = chapter
+            .body
+            .lines()
+            .find(|line| line.to_lowercase().contains(&needle))
+        {
             hits.push((chapter, line.trim()));
         }
     }
@@ -134,7 +155,10 @@ fn find(needle: &str, json: bool) -> Result<()> {
                 "line": line,
             })).collect::<Vec<_>>(),
         });
-        println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -158,27 +182,43 @@ fn validate() -> Result<()> {
     }
     for chapter in CHAPTERS {
         if chapter.slug.trim().is_empty() || !slugs.insert(chapter.slug) {
-            errors.push(format!("empty or duplicate chapter slug '{}'", chapter.slug));
+            errors.push(format!(
+                "empty or duplicate chapter slug '{}'",
+                chapter.slug
+            ));
         }
         if !chapter.body.starts_with("# ") || chapter.title.trim().is_empty() {
             errors.push(format!("'{}' needs a top-level title", chapter.slug));
         }
         if chapter.summary.trim().is_empty() {
-            errors.push(format!("'{}' needs an opening prose paragraph", chapter.slug));
+            errors.push(format!(
+                "'{}' needs an opening prose paragraph",
+                chapter.slug
+            ));
         }
         if let Err(error) = StoryPage::validate(chapter.body) {
             errors.push(format!("'{}': {error}", chapter.slug));
         }
         if !balanced_code_fences(chapter.body) {
-            errors.push(format!("'{}' has an unclosed or mismatched code fence", chapter.slug));
+            errors.push(format!(
+                "'{}' has an unclosed or mismatched code fence",
+                chapter.slug
+            ));
         }
     }
     if errors.is_empty() {
-        ui::callout("success", &format!("Validated {} guide chapter(s).", CHAPTERS.len()));
+        ui::callout(
+            "success",
+            &format!("Validated {} guide chapter(s).", CHAPTERS.len()),
+        );
         return Ok(());
     }
     Err(Error::project(
-        format!("guide validation found {} issue(s): {}", errors.len(), errors.join("; ")),
+        format!(
+            "guide validation found {} issue(s): {}",
+            errors.len(),
+            errors.join("; ")
+        ),
         "edit the chapter Markdown, then rerun distime guide validate",
     ))
 }
@@ -193,7 +233,11 @@ fn balanced_code_fences(markdown: &str) -> bool {
         if marker != 96 && marker != 126 {
             continue;
         }
-        let count = trimmed.as_bytes().iter().take_while(|byte| **byte == marker).count();
+        let count = trimmed
+            .as_bytes()
+            .iter()
+            .take_while(|byte| **byte == marker)
+            .count();
         if count < 3 {
             continue;
         }
@@ -224,16 +268,44 @@ mod tests {
         let mut slugs = HashSet::new();
         for chapter in CHAPTERS {
             assert!(!chapter.slug.trim().is_empty());
-            assert!(slugs.insert(chapter.slug), "duplicate chapter slug: {}", chapter.slug);
-            assert!(chapter.body.starts_with("# "), "{} needs a title", chapter.slug);
-            assert!(!chapter.summary.trim().is_empty(), "{} needs an opening summary", chapter.slug);
-            assert!(!chapter.body.contains("distime spec"), "{} references retired spec", chapter.slug);
-            assert!(!chapter.body.contains("systems/"), "{} teaches retired system layout", chapter.slug);
-            assert!(chapter.body.contains("distime"), "{} needs a Distime action", chapter.slug);
+            assert!(
+                slugs.insert(chapter.slug),
+                "duplicate chapter slug: {}",
+                chapter.slug
+            );
+            assert!(
+                chapter.body.starts_with("# "),
+                "{} needs a title",
+                chapter.slug
+            );
+            assert!(
+                !chapter.summary.trim().is_empty(),
+                "{} needs an opening summary",
+                chapter.slug
+            );
+            assert!(
+                !chapter.body.contains("distime spec"),
+                "{} references retired spec",
+                chapter.slug
+            );
+            assert!(
+                !chapter.body.contains("systems/"),
+                "{} teaches retired system layout",
+                chapter.slug
+            );
+            assert!(
+                chapter.body.contains("distime"),
+                "{} needs a Distime action",
+                chapter.slug
+            );
             StoryPage::validate(chapter.body).unwrap_or_else(|error| {
                 panic!("invalid story objective in {}: {error}", chapter.slug)
             });
-            assert!(balanced_code_fences(chapter.body), "{} needs balanced code fences", chapter.slug);
+            assert!(
+                balanced_code_fences(chapter.body),
+                "{} needs balanced code fences",
+                chapter.slug
+            );
         }
     }
 }

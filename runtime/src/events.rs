@@ -3,9 +3,9 @@ use std::{sync::Arc, time::Duration};
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 
+use crate::{invoke, outbound::dispatch_api_outcome};
 use kernel::registry::{Lane, SystemHandle, SystemsRegistry, Work};
 use tokio::sync::RwLock;
-use crate::{invoke, outbound::dispatch_api_outcome};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EventInboxCounts {
@@ -112,7 +112,8 @@ async fn claim_delivery(db: &database::Connection, id: &str) -> Result<bool, Str
         .map_err(|error| format!("could not claim observer event '{id}': {error}"))?
         .check()
         .map_err(|error| format!("could not claim observer event '{id}': {error}"))?;
-    let rows: Vec<Value> = response.take(0)
+    let rows: Vec<Value> = response
+        .take(0)
         .map_err(|error| format!("could not decode observer event claim '{id}': {error}"))?;
     Ok(!rows.is_empty())
 }
@@ -161,7 +162,8 @@ async fn complete_skipped(db: &database::Connection, id: &str) -> Result<(), Str
         .map_err(|error| format!("could not complete skipped observer event '{id}': {error}"))?
         .check()
         .map_err(|error| format!("could not complete skipped observer event '{id}': {error}"))?;
-    let rows: Vec<Value> = response.take(0)
+    let rows: Vec<Value> = response
+        .take(0)
         .map_err(|error| format!("could not decode skipped observer event '{id}': {error}"))?;
     if rows.is_empty() {
         return Err(format!("observer event '{id}' lost its running lease"));
@@ -183,12 +185,15 @@ pub async fn record_event_failure(
         .map_err(|error| format!("could not read observer event '{id}': {error}"))?
         .check()
         .map_err(|error| format!("could not read observer event '{id}': {error}"))?;
-    let rows: Vec<Value> = response.take(0)
+    let rows: Vec<Value> = response
+        .take(0)
         .map_err(|error| format!("could not decode observer event '{id}': {error}"))?;
     let Some(row) = rows.first() else {
         return Err(format!("observer event '{id}' does not exist"));
     };
-    if matches!(row["state"].as_str(), Some("done" | "dead")) || row["state"].as_str() != Some("running") {
+    if matches!(row["state"].as_str(), Some("done" | "dead"))
+        || row["state"].as_str() != Some("running")
+    {
         return Ok(());
     }
     let attempt = row["attempts"].as_u64().unwrap_or(1);
@@ -196,8 +201,9 @@ pub async fn record_event_failure(
     let state = if dead { "dead" } else { "retry_wait" };
     let exponent = attempt.saturating_sub(1).min(10) as u32;
     let delay = Duration::from_secs(5_u64.saturating_mul(1_u64 << exponent).min(3_600));
-    let available_at = (Utc::now() + chrono::Duration::from_std(delay).unwrap_or(chrono::Duration::MAX))
-        .to_rfc3339_opts(SecondsFormat::Millis, true);
+    let available_at = (Utc::now()
+        + chrono::Duration::from_std(delay).unwrap_or(chrono::Duration::MAX))
+    .to_rfc3339_opts(SecondsFormat::Millis, true);
     let message: String = error.chars().take(MAX_EVENT_ERROR_CHARS).collect();
 
     let mut response = db
@@ -212,9 +218,12 @@ pub async fn record_event_failure(
         .map_err(|error| format!("could not persist observer event retry '{id}': {error}"))?
         .check()
         .map_err(|error| format!("could not persist observer event retry '{id}': {error}"))?;
-    let updated: Vec<Value> = response.take(0)
+    let updated: Vec<Value> = response
+        .take(0)
         .map_err(|error| format!("could not decode observer event retry '{id}': {error}"))?;
-    if updated.is_empty() { return Ok(()); }
+    if updated.is_empty() {
+        return Ok(());
+    }
     if dead {
         tracing::error!(delivery = %id, attempts = attempt, error = %message, "observer event moved to dead state");
     } else {
@@ -236,18 +245,30 @@ pub async fn register_pending(
         .map_err(|error| format!("could not read pending observer events: {error}"))?
         .check()
         .map_err(|error| format!("could not read pending observer events: {error}"))?;
-    let rows: Vec<Value> = response.take(0)
+    let rows: Vec<Value> = response
+        .take(0)
         .map_err(|error| format!("could not decode pending observer events: {error}"))?;
     let handles: std::collections::HashMap<_, _> = {
         let table = registry.read().await;
-        table.iter().map(|(name, handle)| (name.clone(), handle.clone())).collect()
+        table
+            .iter()
+            .map(|(name, handle)| (name.clone(), handle.clone()))
+            .collect()
     };
     let mut queued = 0usize;
     for row in rows {
-        let Some(id) = row["id"].as_str()
-            .and_then(|value| value.split_once(':').map(|(_, id)| id.to_owned())) else { continue; };
-        let Some(system) = row["system"].as_str() else { continue; };
-        let Some(event_name) = row["event"].as_str() else { continue; };
+        let Some(id) = row["id"]
+            .as_str()
+            .and_then(|value| value.split_once(':').map(|(_, id)| id.to_owned()))
+        else {
+            continue;
+        };
+        let Some(system) = row["system"].as_str() else {
+            continue;
+        };
+        let Some(event_name) = row["event"].as_str() else {
+            continue;
+        };
         let Some(handle) = handles.get(system) else {
             tracing::warn!(delivery = %id, system, "observer event belongs to an unloaded system; keeping it durable");
             continue;
@@ -299,11 +320,20 @@ pub async fn handle_event(
             )
             .bind(("id", id.to_owned()))
             .await
-            .map_err(|error| diagnostics::Error::internal(format!("could not start observer event '{id}': {error}")))?
+            .map_err(|error| {
+                diagnostics::Error::internal(format!(
+                    "could not start observer event '{id}': {error}"
+                ))
+            })?
             .check()
-            .map_err(|error| diagnostics::Error::internal(format!("could not start observer event '{id}': {error}")))?;
-        let rows: Vec<Value> = response.take(0)
-            .map_err(|error| diagnostics::Error::internal(format!("could not decode observer event '{id}': {error}")))?;
+            .map_err(|error| {
+                diagnostics::Error::internal(format!(
+                    "could not start observer event '{id}': {error}"
+                ))
+            })?;
+        let rows: Vec<Value> = response.take(0).map_err(|error| {
+            diagnostics::Error::internal(format!("could not decode observer event '{id}': {error}"))
+        })?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -400,19 +430,28 @@ mod durable_event_tests {
         let event_lane = &handle.lanes[Lane::Event.idx()];
         for index in 0..Lane::Event.capacity() {
             assert!(
-                event_lane.tx.try_send(Work::Event {
-                    name: "message_create".into(),
-                    payload: json!({ "index": index }),
-                    delivery_id: None,
-                }).is_ok(),
+                event_lane
+                    .tx
+                    .try_send(Work::Event {
+                        name: "message_create".into(),
+                        payload: json!({ "index": index }),
+                        delivery_id: None,
+                    })
+                    .is_ok(),
                 "test event lane should be filled to capacity"
             );
         }
 
         assert!(
-            !queue_delivery(&db, &handle, &id, "message_create", &json!({ "content": "overflow" }))
-                .await
-                .expect("queue attempt should be handled"),
+            !queue_delivery(
+                &db,
+                &handle,
+                &id,
+                "message_create",
+                &json!({ "content": "overflow" })
+            )
+            .await
+            .expect("queue attempt should be handled"),
             "a full bounded lane should leave the receipt for reconciliation"
         );
 
@@ -431,13 +470,28 @@ mod durable_event_tests {
             let _ = receivers[Lane::Event.idx()].recv().await;
         }
         assert!(
-            queue_delivery(&db, &handle, &id, "message_create", &json!({ "content": "overflow" }))
-                .await
-                .expect("queue attempt should recover after capacity frees"),
+            queue_delivery(
+                &db,
+                &handle,
+                &id,
+                "message_create",
+                &json!({ "content": "overflow" })
+            )
+            .await
+            .expect("queue attempt should recover after capacity frees"),
             "the reconciler should queue the durable receipt once capacity is available"
         );
-        let queued = receivers[Lane::Event.idx()].recv().await.expect("durable event should be queued");
-        assert!(matches!(queued, Work::Event { delivery_id: Some(_), .. }));
+        let queued = receivers[Lane::Event.idx()]
+            .recv()
+            .await
+            .expect("durable event should be queued");
+        assert!(matches!(
+            queued,
+            Work::Event {
+                delivery_id: Some(_),
+                ..
+            }
+        ));
     }
 
     use super::{delivery_id, persist_delivery};
@@ -445,9 +499,18 @@ mod durable_event_tests {
 
     #[test]
     fn delivery_id_is_stable_and_scoped_to_system_and_session() {
-        assert_eq!(delivery_id("session-a", 12, "audit"), delivery_id("session-a", 12, "audit"));
-        assert_ne!(delivery_id("session-a", 12, "audit"), delivery_id("session-a", 12, "invites"));
-        assert_ne!(delivery_id("session-a", 12, "audit"), delivery_id("session-b", 12, "audit"));
+        assert_eq!(
+            delivery_id("session-a", 12, "audit"),
+            delivery_id("session-a", 12, "audit")
+        );
+        assert_ne!(
+            delivery_id("session-a", 12, "audit"),
+            delivery_id("session-a", 12, "invites")
+        );
+        assert_ne!(
+            delivery_id("session-a", 12, "audit"),
+            delivery_id("session-b", 12, "audit")
+        );
     }
 
     #[tokio::test]
@@ -478,7 +541,10 @@ mod durable_event_tests {
         }
 
         let status = super::EventInboxStatus::default();
-        status.refresh(&db).await.expect("inbox status should refresh");
+        status
+            .refresh(&db)
+            .await
+            .expect("inbox status should refresh");
         let counts = status.snapshot().await;
         assert_eq!(counts.pending, 1);
         assert_eq!(counts.running, 1);
@@ -488,18 +554,50 @@ mod durable_event_tests {
 
     #[tokio::test]
     async fn replay_does_not_reset_a_completed_event_delivery() {
-        let db = database::connect_memory().await.expect("memory database should start");
-        database::stdlib::bootstrap(&db).await.expect("standard schema should install");
-        let id = persist_delivery(&db, "session-a", 12, "audit", "message_create", &json!({"content":"hi"}))
-            .await.expect("first event should persist");
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+        let id = persist_delivery(
+            &db,
+            "session-a",
+            12,
+            "audit",
+            "message_create",
+            &json!({"content":"hi"}),
+        )
+        .await
+        .expect("first event should persist");
         db.query("UPDATE type::record('distime_event_deliveries', $id) SET state = 'done'")
-            .bind(("id", id.clone())).await.expect("delivery update should execute").check().expect("delivery should complete");
-        let replay = persist_delivery(&db, "session-a", 12, "audit", "message_create", &json!({"content":"hi"}))
-            .await.expect("replayed event should be ignored");
+            .bind(("id", id.clone()))
+            .await
+            .expect("delivery update should execute")
+            .check()
+            .expect("delivery should complete");
+        let replay = persist_delivery(
+            &db,
+            "session-a",
+            12,
+            "audit",
+            "message_create",
+            &json!({"content":"hi"}),
+        )
+        .await
+        .expect("replayed event should be ignored");
         assert_eq!(id, replay);
-        let mut response = db.query("SELECT state FROM type::record('distime_event_deliveries', $id)")
-            .bind(("id", id)).await.expect("delivery should be queryable").check().expect("delivery query should succeed");
+        let mut response = db
+            .query("SELECT state FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id))
+            .await
+            .expect("delivery should be queryable")
+            .check()
+            .expect("delivery query should succeed");
         let rows: Vec<Value> = response.take(0).expect("delivery result should decode");
-        assert_eq!(rows.first().map(|row| row["state"].as_str()), Some(Some("done")));
+        assert_eq!(
+            rows.first().map(|row| row["state"].as_str()),
+            Some(Some("done"))
+        );
     }
 }

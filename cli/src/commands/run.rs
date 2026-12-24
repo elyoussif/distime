@@ -89,12 +89,18 @@ pub async fn run() -> diagnostics::Result<()> {
     }
     runtime::events::register_pending(&services.database, &registry)
         .await
-        .map_err(|error| Error::internal(format!("could not restore observer event deliveries: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not restore observer event deliveries: {error}"
+            ))
+        })?;
     let event_inbox_status = runtime::events::EventInboxStatus::default();
     event_inbox_status
         .refresh(&services.database)
         .await
-        .map_err(|error| Error::internal(format!("could not read observer inbox status: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("could not read observer inbox status: {error}"))
+        })?;
     let event_reconciler = runtime::spawn_event_reconciler(
         services.database.clone(),
         registry.clone(),

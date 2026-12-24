@@ -25,9 +25,7 @@ async fn list(json_output: bool) -> Result<()> {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let scheduler_running = snapshot["scheduler"]["running"]
-        .as_bool()
-        .unwrap_or(false);
+    let scheduler_running = snapshot["scheduler"]["running"].as_bool().unwrap_or(false);
     let jobs_total = snapshot["scheduler"]["jobs_total"]
         .as_u64()
         .unwrap_or(jobs.len() as u64);
@@ -61,11 +59,9 @@ async fn list(json_output: bool) -> Result<()> {
     }
     if runtime_status == "control_unavailable" {
         ui::warn("the runtime management endpoint is unavailable");
-        ui::note(
-            snapshot["message"]
-                .as_str()
-                .unwrap_or("The runtime is starting, stopping, or its control endpoint is unavailable."),
-        );
+        ui::note(snapshot["message"].as_str().unwrap_or(
+            "The runtime is starting, stopping, or its control endpoint is unavailable.",
+        ));
         return Ok(());
     }
     if snapshot["snapshot_stale"] == true {
@@ -87,7 +83,11 @@ async fn list(json_output: bool) -> Result<()> {
     ui::fields(&[
         (
             "scheduler",
-            if scheduler_running { "running" } else { "stopped" },
+            if scheduler_running {
+                "running"
+            } else {
+                "stopped"
+            },
         ),
         ("heartbeat", heartbeat_age.as_str()),
         ("registered jobs", &jobs_total.to_string()),

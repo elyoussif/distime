@@ -37,7 +37,9 @@ impl StoryPage {
     pub fn new(title: impl Into<String>, markdown: &str) -> Result<Self, String> {
         let beats = parse_story(markdown)?;
         if beats.is_empty() {
-            return Err("a story chapter must contain at least one narration beat or objective".into());
+            return Err(
+                "a story chapter must contain at least one narration beat or objective".into(),
+            );
         }
         Ok(Self {
             title: title.into(),
@@ -53,7 +55,9 @@ impl StoryPage {
     pub fn validate(markdown: &str) -> Result<(), String> {
         let beats = parse_story(markdown)?;
         if beats.is_empty() {
-            return Err("a story chapter must contain at least one narration beat or objective".into());
+            return Err(
+                "a story chapter must contain at least one narration beat or objective".into(),
+            );
         }
         Ok(())
     }
@@ -130,7 +134,11 @@ impl Page for StoryPage {
                 Style::default().fg(self.palette.muted),
             ),
         ]))
-        .block(Block::default().borders(Borders::BOTTOM).border_style(self.palette.border));
+        .block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .border_style(self.palette.border),
+        );
         frame.render_widget(header, chunks[0]);
 
         match &self.beats[self.current] {
@@ -183,7 +191,9 @@ impl Page for StoryPage {
                     })
                     .collect();
                 let mut state = ListState::default();
-                state.select(Some(self.selected.min(objective.options.len().saturating_sub(1))));
+                state.select(Some(
+                    self.selected.min(objective.options.len().saturating_sub(1)),
+                ));
                 let list = List::new(items)
                     .block(
                         Block::default()
@@ -237,7 +247,9 @@ impl Page for StoryPage {
         }
         if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
             || (key.code == KeyCode::Char('c')
-                && key.modifiers.contains(ratatui::crossterm::event::KeyModifiers::CONTROL))
+                && key
+                    .modifiers
+                    .contains(ratatui::crossterm::event::KeyModifiers::CONTROL))
         {
             return true;
         }
@@ -290,11 +302,17 @@ fn parse_story(markdown: &str) -> Result<Vec<Beat>, String> {
         let marker = trimmed.as_bytes().first().copied();
         if matches!(marker, Some(96 | 126)) {
             let marker = marker.unwrap_or_default();
-            let width = trimmed.as_bytes().iter().take_while(|byte| **byte == marker).count();
+            let width = trimmed
+                .as_bytes()
+                .iter()
+                .take_while(|byte| **byte == marker)
+                .count();
             if width >= 3 {
                 match code_fence {
                     None => code_fence = Some((marker, width)),
-                    Some((open, minimum)) if open == marker && width >= minimum => code_fence = None,
+                    Some((open, minimum)) if open == marker && width >= minimum => {
+                        code_fence = None
+                    }
                     Some(_) => {}
                 }
                 prose.push(line);
@@ -324,7 +342,9 @@ fn parse_story(markdown: &str) -> Result<Vec<Beat>, String> {
                 break;
             }
             let Some((key, value)) = directive_line.split_once(':') else {
-                return Err(format!("invalid objective line '{directive_line}'; expected key: value"));
+                return Err(format!(
+                    "invalid objective line '{directive_line}'; expected key: value"
+                ));
             };
             let value = value.trim().trim_matches('"').to_owned();
             match key.trim() {

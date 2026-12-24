@@ -425,10 +425,7 @@ fn walk_param_options(
                     .build());
             }
 
-            autocomplete.insert(
-                format!("{command_path}/{name}"),
-                AutocompleteRef,
-            );
+            autocomplete.insert(format!("{command_path}/{name}"), AutocompleteRef);
             obj.insert("autocomplete".into(), json!(true));
         }
 

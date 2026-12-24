@@ -104,7 +104,8 @@ pub fn read(root: &Path) -> Result<ConfigFile> {
             format!("refusing to read {FILE}: {error}"),
             "replace symbolic links with a regular .distime directory and config.json file",
         )
-    })? else {
+    })?
+    else {
         return Ok(ConfigFile::default());
     };
 
@@ -164,11 +165,7 @@ pub fn write(root: &Path, cfg: &ConfigFile) -> Result<()> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let temporary = directory.join(format!(
-        ".config.json.{}.{}.tmp",
-        std::process::id(),
-        nonce
-    ));
+    let temporary = directory.join(format!(".config.json.{}.{}.tmp", std::process::id(), nonce));
 
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -178,10 +175,15 @@ pub fn write(root: &Path, cfg: &ConfigFile) -> Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&temporary).map_err(|error| {
-        Error::internal(format!("failed to create a private temporary config file: {error}"))
+        Error::internal(format!(
+            "failed to create a private temporary config file: {error}"
+        ))
     })?;
 
-    if let Err(error) = file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()) {
+    if let Err(error) = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
         drop(file);
         let _ = fs::remove_file(&temporary);
         return Err(Error::internal(format!("failed to write {FILE}: {error}")));
@@ -190,13 +192,19 @@ pub fn write(root: &Path, cfg: &ConfigFile) -> Result<()> {
 
     if let Err(error) = fs::rename(&temporary, root.join(FILE)) {
         let _ = fs::remove_file(&temporary);
-        return Err(Error::internal(format!("failed to replace {FILE}: {error}")));
+        return Err(Error::internal(format!(
+            "failed to replace {FILE}: {error}"
+        )));
     }
 
     #[cfg(unix)]
     fs::File::open(&directory)
         .and_then(|directory| directory.sync_all())
-        .map_err(|error| Error::internal(format!("failed to sync {DIR}/ after writing {FILE}: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!(
+                "failed to sync {DIR}/ after writing {FILE}: {error}"
+            ))
+        })?;
 
     Ok(())
 }
@@ -293,7 +301,7 @@ pub fn load() -> Result<runtime::Config> {
         status,
     })
 }
- 
+
 #[cfg(test)]
 mod write_tests {
     use super::{ConfigFile, write};
@@ -393,8 +401,7 @@ mod write_tests {
         let target = temp_root();
         fs::write(target.join("config.json"), r#"{"token":"external-secret"}"#)
             .expect("external config should be written");
-        symlink(&target, root.join(super::DIR))
-            .expect("state directory symlink should be created");
+        symlink(&target, root.join(super::DIR)).expect("state directory symlink should be created");
 
         assert!(
             super::read(&root).is_err(),
@@ -416,11 +423,8 @@ mod write_tests {
         fs::create_dir(root.join(super::DIR)).expect("state directory should be created");
         fs::write(target.join("secret.json"), r#"{"token":"external-secret"}"#)
             .expect("external secret should be written");
-        symlink(
-            target.join("secret.json"),
-            root.join(super::FILE),
-        )
-        .expect("config file symlink should be created");
+        symlink(target.join("secret.json"), root.join(super::FILE))
+            .expect("config file symlink should be created");
 
         assert!(
             super::read(&root).is_err(),
@@ -438,8 +442,7 @@ mod write_tests {
 
         let root = temp_root();
         let target = temp_root();
-        symlink(&target, root.join(super::DIR))
-            .expect("state directory symlink should be created");
+        symlink(&target, root.join(super::DIR)).expect("state directory symlink should be created");
 
         assert!(
             write(&root, &ConfigFile::default()).is_err(),

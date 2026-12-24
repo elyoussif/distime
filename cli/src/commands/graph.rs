@@ -15,9 +15,24 @@ pub async fn run(json: bool) -> Result<()> {
     let mut routes = BTreeMap::new();
     for unit in &units {
         let mut paths = Vec::new();
-        paths.extend(unit.api_routes.commands.values().filter_map(|route| route.api.clone()));
-        paths.extend(unit.api_routes.components.values().filter_map(|route| route.api.clone()));
-        paths.extend(unit.api_routes.modals.values().filter_map(|route| route.api.clone()));
+        paths.extend(
+            unit.api_routes
+                .commands
+                .values()
+                .filter_map(|route| route.api.clone()),
+        );
+        paths.extend(
+            unit.api_routes
+                .components
+                .values()
+                .filter_map(|route| route.api.clone()),
+        );
+        paths.extend(
+            unit.api_routes
+                .modals
+                .values()
+                .filter_map(|route| route.api.clone()),
+        );
         paths.extend(unit.api_routes.autocomplete.values().cloned());
         paths.extend(unit.api_routes.events.iter().map(|route| route.api.clone()));
         paths.extend(unit.api_routes.jobs.values().map(|route| route.api.clone()));
@@ -38,7 +53,11 @@ pub async fn run(json: bool) -> Result<()> {
     } else {
         ui::rule("API route map");
         for (application, paths) in &routes {
-            ui::section(if application == "app" { "application" } else { application });
+            ui::section(if application == "app" {
+                "application"
+            } else {
+                application
+            });
             if paths.is_empty() {
                 ui::note("No API endpoints are currently declared.");
             } else {

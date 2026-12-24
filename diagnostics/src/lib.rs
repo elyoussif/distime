@@ -453,7 +453,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-
 pub mod api_resolution {
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
     #[error("{message}")]
@@ -544,7 +543,12 @@ mod diagnostic_code_tests {
                 "distime::DTM_5012",
             ),
             (
-                Error::endpoint("system", "/route", "invocation failed", "inspect the endpoint"),
+                Error::endpoint(
+                    "system",
+                    "/route",
+                    "invocation failed",
+                    "inspect the endpoint",
+                ),
                 "distime::DTM_2001",
             ),
             (
