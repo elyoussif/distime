@@ -599,7 +599,7 @@ mod tests {
                     request.extend_from_slice(&buffer[..read]);
 
                     if let Some(header_end) =
-                        request.windows(4).position(|window| window == b"\\r\\n\\r\\n")
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
                     {
                         let headers = String::from_utf8_lossy(&request[..header_end]);
                         let length = headers
@@ -624,7 +624,7 @@ mod tests {
                 );
                 stream
                     .write_all(
-                        b"HTTP/1.1 204 No Content\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n",
+                        b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                     )
                     .await
                     .expect("mock server should finish the callback response");
