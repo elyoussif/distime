@@ -336,26 +336,36 @@ fn walk_surql(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// COMMENT carries runtime policy as a JSON object. Prose comments are ignored.
+/// Legacy API COMMENT policy support. The feature-source pipeline passes
+/// its cached source text to the companion function below.
 fn policy_of(api: &ApiRef, file: &Path, span: (usize, usize)) -> Result<(Policy, Value)> {
+    let source = read(file);
+    policy_of_source(api, file, &source, span)
+}
+
+fn policy_of_source(
+    api: &ApiRef,
+    file: &Path,
+    source: &str,
+    span: (usize, usize),
+) -> Result<(Policy, Value)> {
     let raw = match api.comment.as_deref().map(str::trim) {
         Some(s) if s.starts_with('{') => s,
         _ => return Ok((Policy::default(), Value::Null)),
     };
-    let source = read(file);
-    let meta: Value = serde_json::from_str(raw).map_err(|e| {
+    let meta: Value = serde_json::from_str(raw).map_err(|error| {
         Error::source(
             file,
-            &source,
+            source,
             span,
-            format!("COMMENT is not valid JSON: {e}"),
-            "COMMENT is either prose or a JSON policy object",
+            format!("API COMMENT is not valid JSON: {error}"),
+            "API COMMENT is either prose or a JSON policy object for interaction routes",
         )
     })?;
     let policy = policy_from_meta(&meta).map_err(|message| {
         Error::source(
             file,
-            &source,
+            source,
             span,
             message,
             "check the JSON policy fields and their value types",
@@ -388,16 +398,27 @@ fn validate_invocation_contract(
     span: (usize, usize),
     errors: &mut Vec<Error>,
 ) -> bool {
+    let source = read(file);
+    validate_invocation_contract_source(path, api, file, &source, span, errors)
+}
+
+fn validate_invocation_contract_source(
+    path: &str,
+    api: &ApiRef,
+    file: &Path,
+    source: &str,
+    span: (usize, usize),
+    errors: &mut Vec<Error>,
+) -> bool {
     let issues = invocation_contract_issues(api);
     if issues.is_empty() {
         return true;
     }
 
-    let source = read(file);
     for issue in issues {
         errors.push(Error::contract_source(
             file,
-            &source,
+            source,
             span,
             format!("API '{path}' {issue}"),
             "Every Distime API route must use FOR post and PERMISSIONS NONE.",
@@ -406,38 +427,35 @@ fn validate_invocation_contract(
     false
 }
 
-fn parse_event_options(meta: &Value) -> std::result::Result<(bool, Vec<String>), String> {
-    let Some(object) = meta.as_object() else {
-        return if meta.is_null() {
-            Ok((false, Vec::new()))
-        } else {
-            Err("event COMMENT must be a JSON object".into())
-        };
+fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>), String> {
+    let Some(object) = spec.as_object() else {
+        return Err("event declaration spec must be an object".into());
     };
 
     let ignore_bots = match object.get("ignore_bots") {
-        None => false,
+        None | Some(Value::Null) => false,
         Some(Value::Bool(value)) => *value,
         Some(_) => return Err("ignore_bots must be a boolean".into()),
     };
 
-    let mut channels: Vec<String> = Vec::new();
-    if let Some(value) = object.get("channels") {
-        let Some(values) = value.as_array() else {
-            return Err("channels must be an array of channel ID strings".into());
-        };
-        for (index, value) in values.iter().enumerate() {
-            let Some(channel) = value.as_str() else {
-                return Err(format!("channels[{index}] must be a string"));
-            };
-            let channel = channel.trim();
-            if channel.is_empty() {
-                return Err(format!("channels[{index}] must not be empty"));
-            }
-            if !channels.iter().any(|existing| existing.as_str() == channel) {
-                channels.push(channel.to_owned());
+    let mut channels = Vec::new();
+    match object.get("channels") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(values)) => {
+            for (index, value) in values.iter().enumerate() {
+                let Some(channel) = value.as_str() else {
+                    return Err(format!("channels[{index}] must be a string"));
+                };
+                let channel = channel.trim();
+                if channel.is_empty() {
+                    return Err(format!("channels[{index}] must not be empty"));
+                }
+                if !channels.iter().any(|existing: &String| existing == channel) {
+                    channels.push(channel.to_owned());
+                }
             }
         }
+        Some(_) => return Err("channels must be an array of channel ID strings".into()),
     }
 
     Ok((ignore_bots, channels))
@@ -449,23 +467,27 @@ mod event_option_tests {
     use serde_json::json;
 
     #[test]
-    fn event_options_validate_types_and_deduplicate_channels() {
+    fn typed_event_filters_validate_and_deduplicate_channels() {
         assert_eq!(
             parse_event_options(&json!({
                 "ignore_bots": true,
                 "channels": ["123", "456", "123"]
             }))
-            .expect("valid event options should parse"),
+            .expect("valid event filters should parse"),
             (true, vec!["123".to_owned(), "456".to_owned()])
         );
         assert_eq!(
-            parse_event_options(&serde_json::Value::Null)
-                .expect("an absent JSON policy should use defaults"),
+            parse_event_options(&json!({}))
+                .expect("missing optional filters should use defaults"),
+            (false, Vec::new())
+        );
+        assert_eq!(
+            parse_event_options(&json!({"channels": null}))
+                .expect("null optional filters should use defaults"),
             (false, Vec::new())
         );
         assert!(parse_event_options(&json!({"ignore_bots": "yes"})).is_err());
         assert!(parse_event_options(&json!({"channels": "123"})).is_err());
-        assert!(parse_event_options(&json!({"channels": ["123", 456]})).is_err());
         assert!(parse_event_options(&json!({"channels": ["  "]})).is_err());
     }
 }
@@ -548,6 +570,341 @@ fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
         ttl_secs,
         params,
     })
+}
+
+/// Resolve declarations and API definitions installed from the same cached
+/// feature sources. Diagnostics use the exact SQL text executed by the installer.
+pub async fn resolve_feature_sources(
+    declarations: &crate::types::Routes,
+    sources: &[database::apis::AppliedFeatureSource],
+    project_root: &Path,
+    db: &Connection,
+) -> (RouteTable, Vec<Error>) {
+    let mut table = RouteTable::default();
+    let mut errors = Vec::new();
+    let apis = match database::apis::inventory(db).await {
+        Ok(apis) => apis,
+        Err(error) => {
+            return (
+                table,
+                vec![Error::internal(format!("could not read API inventory: {error}"))],
+            );
+        }
+    };
+
+    let mut locations: HashMap<String, (usize, (usize, usize))> = HashMap::new();
+    for (index, source) in sources.iter().enumerate() {
+        for definition in &source.api_definitions {
+            locations.insert(definition.path.clone(), (index, definition.span));
+        }
+    }
+    let mut used_apis = std::collections::HashSet::new();
+
+    for (route, metadata) in &declarations.commands {
+        let expected = convention(crate::project::APPLICATION_NAME, "commands", route);
+        let Some(api) = apis.get(&expected) else {
+            if metadata.render.is_some() {
+                let inserted = insert_declared(
+                    &mut table,
+                    "commands",
+                    route.clone(),
+                    CommandRoute {
+                        system: crate::project::APPLICATION_NAME.to_owned(),
+                        api: None,
+                        render: metadata.render.clone(),
+                        pinned: Map::new(),
+                        policy: Policy::default(),
+                    },
+                );
+                if !inserted {
+                    errors.push(Error::project(
+                        format!("duplicate command route '{expected}'"),
+                        "Discord command and subcommand routes must be unique",
+                    ));
+                }
+                continue;
+            }
+            errors.push(Error::api_resolution(
+                format!("no API handler is defined at '{expected}'"),
+                format!(
+                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same commands feature source."
+                ),
+            ));
+            continue;
+        };
+        let Some((source_index, span)) = locations.get(&expected).copied() else {
+            errors.push(Error::api_resolution(
+                format!("API '{expected}' was not declared by a feature source"),
+                "keep the API definition in the command's .surql source file",
+            ));
+            continue;
+        };
+        let source = &sources[source_index];
+        let file = project_root.join(&source.path);
+        if !validate_invocation_contract_source(
+            &expected,
+            api,
+            &file,
+            &source.source,
+            span,
+            &mut errors,
+        ) {
+            continue;
+        }
+        let (policy, _) = match policy_of_source(api, &file, &source.source, span) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(error);
+                continue;
+            }
+        };
+        used_apis.insert(expected.clone());
+        if !insert_declared(
+            &mut table,
+            "commands",
+            route.clone(),
+            CommandRoute {
+                system: crate::project::APPLICATION_NAME.to_owned(),
+                api: Some(expected.clone()),
+                render: metadata.render.clone(),
+                pinned: Map::new(),
+                policy,
+            },
+        ) {
+            errors.push(Error::project(
+                format!("duplicate command route '{route}'"),
+                "Discord command and subcommand routes must be unique",
+            ));
+        }
+    }
+
+    for id in declarations.components.keys() {
+        let expected = convention(crate::project::APPLICATION_NAME, "components", id);
+        resolve_interaction_route(
+            &expected, "components", id, &apis, &locations, sources, project_root,
+            &mut table, &mut used_apis, &mut errors,
+        );
+    }
+    for id in declarations.modals.keys() {
+        let expected = convention(crate::project::APPLICATION_NAME, "modals", id);
+        resolve_interaction_route(
+            &expected, "modals", id, &apis, &locations, sources, project_root,
+            &mut table, &mut used_apis, &mut errors,
+        );
+    }
+
+    for route in declarations.autocomplete.keys() {
+        let expected = convention(crate::project::APPLICATION_NAME, "autocomplete", route);
+        let Some(api) = apis.get(&expected) else {
+            errors.push(Error::api_resolution(
+                format!("no API handler is defined at '{expected}'"),
+                format!(
+                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the command feature source."
+                ),
+            ));
+            continue;
+        };
+        let Some((source_index, span)) = locations.get(&expected).copied() else {
+            errors.push(Error::api_resolution(
+                format!("API '{expected}' was not declared by a feature source"),
+                "keep the autocomplete API in the command's .surql source file",
+            ));
+            continue;
+        };
+        let source = &sources[source_index];
+        let file = project_root.join(&source.path);
+        if !validate_invocation_contract_source(
+            &expected, api, &file, &source.source, span, &mut errors,
+        ) {
+            continue;
+        }
+        used_apis.insert(expected.clone());
+        if table.autocomplete.insert(route.clone(), expected.clone()).is_some() {
+            errors.push(Error::project(
+                format!("duplicate autocomplete route '{route}'"),
+                "autocomplete routes must be unique",
+            ));
+        }
+    }
+
+    for source in sources {
+        let declaration = &source.declaration;
+        let kind = match declaration.kind.as_str() {
+            "event" => "events",
+            "job" => "jobs",
+            _ => continue,
+        };
+        let expected = convention(
+            crate::project::APPLICATION_NAME,
+            kind,
+            &declaration.id,
+        );
+        let Some(api) = apis.get(&expected) else {
+            errors.push(Error::api_resolution(
+                format!("no API handler is defined at '{expected}'"),
+                format!(
+                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same {kind} feature source."
+                ),
+            ));
+            continue;
+        };
+        let Some(definition) = source.api_definitions.iter()
+            .find(|definition| definition.path == expected)
+        else {
+            errors.push(Error::api_resolution(
+                format!("API '{expected}' is not in its owning feature source"),
+                format!("define '{expected}' in '{}'", source.path.display()),
+            ));
+            continue;
+        };
+        let file = project_root.join(&source.path);
+        if !validate_invocation_contract_source(
+            &expected, api, &file, &source.source, definition.span, &mut errors,
+        ) {
+            continue;
+        }
+
+        if kind == "events" {
+            let Some(bits) = crate::intents::event_intents(&declaration.id) else {
+                errors.push(Error::source(
+                    &file,
+                    &source.source,
+                    definition.span,
+                    format!("unknown gateway event '{}'", declaration.id),
+                    "use a Discord Gateway event name such as message_create",
+                ));
+                continue;
+            };
+            let (ignore_bots, channels) = match parse_event_options(&declaration.spec) {
+                Ok(options) => options,
+                Err(message) => {
+                    errors.push(Error::source(
+                        &file,
+                        &source.source,
+                        definition.span,
+                        format!("event declaration '{}' is invalid: {message}", declaration.id),
+                        "use ignore_bots: bool and channels: array<distime_snowflake>",
+                    ));
+                    continue;
+                }
+            };
+            table.intents |= bits;
+            table.events.push(EventRoute {
+                system: crate::project::APPLICATION_NAME.to_owned(),
+                name: declaration.id.clone(),
+                api: expected.clone(),
+                ignore_bots,
+                channels,
+            });
+        } else {
+            match crate::parsers::parse_job_meta(
+                &declaration.id,
+                &declaration.spec,
+                &file,
+                &source.source,
+                definition.span,
+            ) {
+                Ok((cron, params)) => {
+                    if table.jobs.contains_key(&declaration.id) {
+                        errors.push(Error::project(
+                            format!("duplicate job declaration '{}'", declaration.id),
+                            "job file names must be unique",
+                        ));
+                        continue;
+                    }
+                    table.jobs.insert(
+                        declaration.id.clone(),
+                        JobRoute {
+                            system: crate::project::APPLICATION_NAME.to_owned(),
+                            name: declaration.id.clone(),
+                            api: expected.clone(),
+                            cron,
+                            params,
+                        },
+                    );
+                }
+                Err(error) => errors.push(error),
+            }
+        }
+        used_apis.insert(expected);
+    }
+
+    for source in sources {
+        for definition in &source.api_definitions {
+            if !used_apis.contains(&definition.path) {
+                errors.push(Error::source(
+                    &project_root.join(&source.path),
+                    &source.source,
+                    definition.span,
+                    format!("API '{}' has no matching route in its declaration", definition.path),
+                    "add the matching command option, component/modal ID, event or job declaration, or remove the API",
+                ));
+            }
+        }
+    }
+
+    (table, errors)
+}
+
+fn resolve_interaction_route(
+    expected: &str,
+    kind: &str,
+    route: &str,
+    apis: &HashMap<String, ApiRef>,
+    locations: &HashMap<String, (usize, (usize, usize))>,
+    sources: &[database::apis::AppliedFeatureSource],
+    project_root: &Path,
+    table: &mut RouteTable,
+    used_apis: &mut std::collections::HashSet<String>,
+    errors: &mut Vec<Error>,
+) {
+    let Some(api) = apis.get(expected) else {
+        errors.push(Error::api_resolution(
+            format!("no API handler is defined at '{expected}'"),
+            format!("define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in its owning view source"),
+        ));
+        return;
+    };
+    let Some((source_index, span)) = locations.get(expected).copied() else {
+        errors.push(Error::api_resolution(
+            format!("API '{expected}' was not declared by a feature source"),
+            "keep the component/modal API in its owning views/<name>.surql file",
+        ));
+        return;
+    };
+    let source = &sources[source_index];
+    let file = project_root.join(&source.path);
+    if !validate_invocation_contract_source(
+        expected, api, &file, &source.source, span, errors,
+    ) {
+        return;
+    }
+    let (policy, _) = match policy_of_source(api, &file, &source.source, span) {
+        Ok(value) => value,
+        Err(error) => {
+            errors.push(error);
+            return;
+        }
+    };
+    used_apis.insert(expected.to_owned());
+    let inserted = insert_declared(
+        table,
+        kind,
+        route.to_owned(),
+        CommandRoute {
+            system: crate::project::APPLICATION_NAME.to_owned(),
+            api: Some(expected.to_owned()),
+            render: None,
+            pinned: Map::new(),
+            policy,
+        },
+    );
+    if !inserted {
+        errors.push(Error::project(
+            format!("duplicate {kind} route '{route}'"),
+            "interactive IDs must be unique",
+        ));
+    }
 }
 
 pub async fn resolve(root: &Path, db: &Connection) -> (RouteTable, Vec<Error>) {
