@@ -271,7 +271,10 @@ impl Campaign {
             }
         }
         if used_objectives.len() != objective_ids.len() {
-            let unused: Vec<_> = objective_ids.difference(&used_objectives).copied().collect();
+            let unused: Vec<_> = objective_ids
+                .difference(&used_objectives)
+                .copied()
+                .collect();
             return Err(format!("unassigned objective(s): {}", unused.join(", ")));
         }
 
@@ -536,9 +539,7 @@ mod tests {
             "the story must not advance before the project check is recorded"
         );
 
-        state
-            .completed_objectives
-            .insert(objective.id.clone());
+        state.completed_objectives.insert(objective.id.clone());
         campaign
             .choose(&mut state, "keep-the-chronicle")
             .expect("the verified objective should unlock story choices");
