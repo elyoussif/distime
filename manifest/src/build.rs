@@ -451,7 +451,10 @@ mod feature_api_ownership_tests {
     use super::validate_feature_api_ownership;
     use database::apis::{AppliedFeatureSource, FeatureDeclaration};
     use database::surql_scan::ApiDef;
-    use std::{collections::HashSet, path::PathBuf};
+    use std::{
+        collections::HashSet,
+        path::{Path, PathBuf},
+    };
 
     #[test]
     fn rejects_view_api_paths_that_are_not_in_the_returned_view() {
