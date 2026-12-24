@@ -152,22 +152,29 @@ impl System {
     async fn report_interaction_failure(&self, payload: &Value, notice: &str) {
         // A fresh Core doesn't know whether the interaction was already deferred.
         // Try editing @original first; if that fails, fall back to a callback.
-        let edited = async {
-            let app_id = payload["application_id"].as_str()?;
-            let token = payload["token"].as_str()?;
-            let path = format!("/webhooks/{app_id}/{token}/messages/@original");
-            self.services
-                .client
-                .call(
-                    discord::http::Method::Patch,
-                    &path,
-                    Some(&json!({ "content": notice })),
-                    false,
-                )
-                .await
-                .ok()
-        }
-        .await;
+        // Autocomplete has no original message to edit; its error response
+        // is the empty choices callback. Other interactions may already have
+        // been deferred by the route policy, so try editing @original first.
+        let edited = if payload["type"].as_i64() == Some(4) {
+            None
+        } else {
+            async {
+                let app_id = payload["application_id"].as_str()?;
+                let token = payload["token"].as_str()?;
+                let path = format!("/webhooks/{app_id}/{token}/messages/@original");
+                self.services
+                    .client
+                    .call(
+                        discord::http::Method::Patch,
+                        &path,
+                        Some(&json!({ "content": notice })),
+                        false,
+                    )
+                    .await
+                    .ok()
+            }
+            .await
+        };
         if edited.is_some() {
             return;
         }
