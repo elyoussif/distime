@@ -134,10 +134,7 @@ impl Campaign {
         }
 
         if !scene_ids.contains(self.start_scene) {
-            return Err(format!(
-                "start scene '{}' does not exist",
-                self.start_scene
-            ));
+            return Err(format!("start scene '{}' does not exist", self.start_scene));
         }
 
         for scene in self.scenes {
@@ -181,10 +178,7 @@ impl Campaign {
         }
         if reachable.len() != scene_ids.len() {
             let unreachable: Vec<_> = scene_ids.difference(&reachable).copied().collect();
-            return Err(format!(
-                "unreachable scene(s): {}",
-                unreachable.join(", ")
-            ));
+            return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
         }
 
         Ok(())
@@ -233,7 +227,9 @@ impl Campaign {
             return Err(format!("choice '{choice_id}' is not currently available"));
         }
 
-        state.decisions.insert(scene.id.to_owned(), choice.id.to_owned());
+        state
+            .decisions
+            .insert(scene.id.to_owned(), choice.id.to_owned());
         if let Some(effect) = choice.effect {
             effect.apply(state);
         }
@@ -258,14 +254,6 @@ fn unix_time_ms() -> u64 {
         .min(u64::MAX as u128) as u64
 }
 
-const MET_MIRA: Condition = Condition {
-    flag: "met_mira",
-    value: true,
-};
-const MET_ORIN: Condition = Condition {
-    flag: "met_orin",
-    value: true,
-};
 const ASKED_HISTORY: Condition = Condition {
     flag: "asked_about_history",
     value: true,

@@ -291,7 +291,6 @@ impl Page for StoryPage {
     }
 }
 
-
 #[derive(Clone)]
 pub struct StoryChoice {
     pub id: String,
@@ -310,11 +309,7 @@ pub struct StoryScenePage {
 }
 
 impl StoryScenePage {
-    pub fn new(
-        title: impl Into<String>,
-        markdown: &str,
-        choices: Vec<StoryChoice>,
-    ) -> Self {
+    pub fn new(title: impl Into<String>, markdown: &str, choices: Vec<StoryChoice>) -> Self {
         Self {
             title: title.into(),
             body: markdown_to_plain_text(markdown),

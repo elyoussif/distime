@@ -250,7 +250,9 @@ mod tests {
         assert_eq!(store.load_active().unwrap(), Some(first.clone()));
 
         let second = campaign().new_state("Mira");
-        store.save(&second).expect("second run should become active");
+        store
+            .save(&second)
+            .expect("second run should become active");
         assert_eq!(store.load_active().unwrap(), Some(second));
         assert!(
             root.join(".distime/story/runs")

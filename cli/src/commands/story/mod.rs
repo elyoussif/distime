@@ -39,9 +39,9 @@ pub enum Action {
 }
 
 pub fn run(action: Option<Action>) -> Result<()> {
-    campaign()
-        .validate()
-        .map_err(|error| Error::internal(format!("the built-in story campaign is invalid: {error}")))?;
+    campaign().validate().map_err(|error| {
+        Error::internal(format!("the built-in story campaign is invalid: {error}"))
+    })?;
 
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let store = StoryStore::new(root);
@@ -65,7 +65,9 @@ pub fn run(action: Option<Action>) -> Result<()> {
         Some(Action::Status { json }) => status(json, &store),
         Some(Action::Validate) => {
             components::ui::ok("The Lantern Guild story graph is valid.");
-            components::ui::note("Every scene is reachable, every choice has a destination, and every ending is terminal.");
+            components::ui::note(
+                "Every scene is reachable, every choice has a destination, and every ending is terminal.",
+            );
             Ok(())
         }
     }
@@ -82,7 +84,10 @@ fn begin(name: Option<String>, store: &StoryStore) -> Result<()> {
     let player_name = resolve_player_name(name)?;
     let state = campaign().new_state(&player_name);
     save_state(store, &state)?;
-    components::ui::note(&format!("The Lantern Guild will remember you as {}.", state.player_name));
+    components::ui::note(&format!(
+        "The Lantern Guild will remember you as {}.",
+        state.player_name
+    ));
     play(state, store)
 }
 
@@ -133,13 +138,13 @@ fn resolve_player_name(name: Option<String>) -> Result<String> {
                 ));
             }
             print!("Before the journey begins, what should the villagers call you? ");
-            io::stdout()
-                .flush()
-                .map_err(|error| Error::internal(format!("could not prompt for a name: {error}")))?;
+            io::stdout().flush().map_err(|error| {
+                Error::internal(format!("could not prompt for a name: {error}"))
+            })?;
             let mut name = String::new();
-            io::stdin()
-                .read_line(&mut name)
-                .map_err(|error| Error::internal(format!("could not read the character name: {error}")))?;
+            io::stdin().read_line(&mut name).map_err(|error| {
+                Error::internal(format!("could not read the character name: {error}"))
+            })?;
             validate_player_name(&name)
         }
     }
@@ -159,9 +164,12 @@ fn validate_player_name(name: &str) -> Result<String> {
 
 fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
     loop {
-        let scene = campaign()
-            .scene(&state.current_scene)
-            .ok_or_else(|| Error::internal(format!("story scene '{}' does not exist", state.current_scene)))?;
+        let scene = campaign().scene(&state.current_scene).ok_or_else(|| {
+            Error::internal(format!(
+                "story scene '{}' does not exist",
+                state.current_scene
+            ))
+        })?;
 
         let body = scene
             .paragraphs
@@ -194,7 +202,9 @@ fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
 
         if scene.ending {
             components::ui::ok("This chapter of the Lantern Guild story has reached an ending.");
-            components::ui::note("Your decisions are saved. Use 'distime story replay' to explore another path.");
+            components::ui::note(
+                "Your decisions are saved. Use 'distime story replay' to explore another path.",
+            );
             return Ok(());
         }
 
@@ -208,11 +218,7 @@ fn play(mut state: StoryState, store: &StoryStore) -> Result<()> {
     }
 }
 
-fn console_scene(
-    title: &str,
-    body: &str,
-    choices: &[&engine::Choice],
-) -> Result<Option<String>> {
+fn console_scene(title: &str, body: &str, choices: &[&engine::Choice]) -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         return Err(Error::project(
             "the story needs an interactive terminal",
