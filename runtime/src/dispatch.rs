@@ -238,22 +238,68 @@ async fn reject_interaction(
     let Some(client) = client else {
         return false;
     };
-    let core = match discord::interaction::Core::new(client.clone(), payload) {
-        Ok(core) => core,
-        Err(error) => {
-            tracing::error!(%error, interaction_type, "cannot construct an overload interaction responder");
-            return false;
+    let (Some(id), Some(token)) = (
+        payload["id"].as_str(),
+        payload["token"].as_str(),
+    ) else {
+        tracing::error!(
+            interaction_type,
+            "cannot acknowledge an interaction with a missing ID or token; dropping malformed dispatch"
+        );
+        return true;
+    };
+
+    let data = if interaction_type == 4 {
+        json!({ "choices": [] })
+    } else {
+        match discord::interaction::message_payload(json!({
+            "content": notice,
+            "ephemeral": true,
+        })) {
+            Ok(data) => data,
+            Err(error) => {
+                tracing::error!(%error, interaction_type, "could not construct an overload response; dropping malformed dispatch");
+                return true;
+            }
         }
     };
-    let result = if interaction_type == 4 {
-        core.autocomplete(Vec::new()).await
-    } else {
-        core.reply(json!({ "content": notice, "ephemeral": true }))
-            .await
-    };
-    match result {
-        Ok(()) => true,
+    let response_type = if interaction_type == 4 { 8 } else { 4 };
+    let body = json!({ "type": response_type, "data": data });
+    let path = format!("/interactions/{id}/{token}/callback");
+
+    match client
+        .call(
+            discord::http::Method::Post,
+            &path,
+            Some(&body),
+            false,
+        )
+        .await
+    {
+        Ok(_) => true,
+        Err(discord::http::DiscordError::Api {
+            status,
+            code,
+            message,
+            ..
+        }) if (400..500).contains(&status) && status != 429 => {
+            // A permanent rejection (most notably Unknown Interaction) cannot
+            // be repaired by replaying the Gateway sequence. Report it and
+            // checkpoint this dispatch so one expired token cannot wedge the
+            // whole session.
+            tracing::error!(
+                interaction_type,
+                status,
+                code,
+                %message,
+                "Discord permanently rejected an overload callback; acknowledging the terminal dispatch"
+            );
+            true
+        }
         Err(error) => {
+            // Transport failures, server errors, and rate limits may recover.
+            // Leave the Gateway sequence replayable rather than pretending the
+            // interaction received a response.
             tracing::error!(%error, interaction_type, "could not acknowledge an interaction rejected by worker admission");
             false
         }
@@ -568,6 +614,8 @@ mod tests {
 
     async fn callback_server(
         expected: usize,
+        response_status: u16,
+        response_body: &'static str,
     ) -> (Arc<discord::http::DiscordClient>, JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -617,10 +665,18 @@ mod tests {
                     serde_json::from_slice(&request[body_start..body_start + body_length])
                         .expect("callback request should contain valid JSON"),
                 );
+                let reason = match response_status {
+                    204 => "No Content",
+                    404 => "Not Found",
+                    500 => "Internal Server Error",
+                    _ => "Test Response",
+                };
+                let response = format!(
+                    "HTTP/1.1 {response_status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                    response_body.len()
+                );
                 stream
-                    .write_all(
-                        b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    )
+                    .write_all(response.as_bytes())
                     .await
                     .expect("mock server should finish the callback response");
             }
@@ -693,7 +749,7 @@ mod tests {
 
     #[tokio::test]
     async fn saturated_interaction_lanes_use_protocol_correct_rejection_callbacks() {
-        let (client, callbacks) = callback_server(3).await;
+        let (client, callbacks) = callback_server(3, 204, "").await;
 
         let mut commands = RouteTable::default();
         commands.commands.insert("inspect".into(), route());
@@ -753,6 +809,60 @@ mod tests {
             callbacks[2]["data"]["content"],
             "Distime is busy right now. Please try again in a moment."
         );
+    }
+
+    #[tokio::test]
+    async fn permanent_discord_rejection_does_not_replay_an_expired_interaction() {
+        let (client, callbacks) = callback_server(
+            1,
+            404,
+            r#"{ "code": 10062, "message": "Unknown interaction" }"#,
+        )
+        .await;
+
+        assert!(
+            reject_interaction(
+                Some(&client),
+                &interaction_payload(2),
+                2,
+                "Distime is busy right now. Please try again in a moment.",
+            )
+            .await,
+            "a terminal Discord 4xx response must not wedge the Gateway session"
+        );
+
+        let callbacks = callbacks
+            .await
+            .expect("mock Discord callback server should finish");
+        assert_eq!(callbacks.len(), 1);
+        assert_eq!(callbacks[0]["type"], 4);
+    }
+
+    #[tokio::test]
+    async fn transient_discord_server_error_keeps_the_dispatch_replayable() {
+        let (client, callbacks) = callback_server(
+            1,
+            500,
+            r#"{ "message": "temporary server failure" }"#,
+        )
+        .await;
+
+        assert!(
+            !reject_interaction(
+                Some(&client),
+                &interaction_payload(2),
+                2,
+                "Distime is busy right now. Please try again in a moment.",
+            )
+            .await,
+            "a server error may recover and should keep the Gateway sequence replayable"
+        );
+
+        let callbacks = callbacks
+            .await
+            .expect("mock Discord callback server should finish");
+        assert_eq!(callbacks.len(), 1);
+        assert_eq!(callbacks[0]["type"], 4);
     }
 
     #[test]
