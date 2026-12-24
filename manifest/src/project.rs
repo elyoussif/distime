@@ -100,6 +100,18 @@ fn reject_mixed_feature_layout(dir: &Path) -> Result<()> {
             "move each DEFINE API into its owning commands/, views/, events/, or jobs/ .surql feature file",
         ));
     }
+
+    for (legacy, replacement) in [
+        ("events.json", "events/<event>.surql"),
+        ("jobs.json", "jobs/<job>.surql"),
+    ] {
+        if dir.join(legacy).exists() {
+            return Err(Error::project(
+                format!("'{legacy}' uses the retired trigger declaration format"),
+                format!("move the trigger declaration to {replacement} and return a typed declare::event/job value"),
+            ));
+        }
+    }
     Ok(())
 }
 
