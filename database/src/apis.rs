@@ -285,9 +285,11 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
             )
         })?;
     let valid_identifier = id.len() <= 32
-        && id
-            .chars()
-            .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || matches!(character, '_' | '-'));
+        && id.chars().all(|character| {
+            character.is_ascii_lowercase()
+                || character.is_ascii_digit()
+                || matches!(character, '_' | '-')
+        });
     if !valid_identifier {
         return Err(format!(
             "feature source '{}' has an invalid identifier '{id}'; use up to 32 lowercase letters, numbers, '_' or '-'",
