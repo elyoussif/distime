@@ -262,22 +262,13 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
                     label: choice.label.clone(),
                 })
                 .collect();
-            let mut page = tui::StoryScenePage::new(
-                &scene.title,
-                &body,
-                choices,
-                pending_objective.is_some(),
-            );
+            let mut page =
+                tui::StoryScenePage::new(&scene.title, &body, choices, pending_objective.is_some());
             tui::run(&mut page)
                 .map_err(|error| Error::internal(format!("story terminal UI failed: {error}")))?;
             page.confirmed_choice().map(str::to_owned)
         } else {
-            console_scene(
-                &scene.title,
-                &body,
-                &available,
-                pending_objective.is_some(),
-            )?
+            console_scene(&scene.title, &body, &available, pending_objective.is_some())?
         };
 
         if scene.ending {
