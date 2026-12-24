@@ -91,6 +91,8 @@ mod tests {
         let root = temporary_root();
         let events = root.join("api/events");
         fs::create_dir_all(&events).expect("event API directory should be created");
+        fs::create_dir_all(root.join("migrations"))
+            .expect("migration directory should be created");
 
         let objective = audit_objective();
         let missing = check(&root, &objective)
