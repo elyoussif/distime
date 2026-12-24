@@ -35,16 +35,13 @@ jobs:
       - name: Check formatting
         shell: bash
         env:
-          PUSH_BASE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             base="$PR_BASE"
-          elif [[ "$PUSH_BASE" =~ ^0+$ ]]; then
+          else
             git fetch --no-tags origin main
             base="$(git merge-base origin/main HEAD)"
-          else
-            base="$PUSH_BASE"
           fi
 
           mapfile -d '' files < <(
