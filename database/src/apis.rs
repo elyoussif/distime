@@ -654,3 +654,150 @@ mod invoke_tests {
             .expect("transaction should cancel");
     }
 }
+
+
+#[cfg(test)]
+mod feature_source_tests {
+    use super::{FeatureSource, apply_feature_sources, inventory};
+    use std::path::PathBuf;
+
+    async fn database() -> crate::Connection {
+        let db = crate::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        crate::stdlib::bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+        db
+    }
+
+    #[tokio::test]
+    async fn installs_command_and_view_sources_and_returns_declarations() {
+        let db = database().await;
+        let sources = vec![
+            FeatureSource {
+                path: PathBuf::from("views/shop.surql"),
+                source: r#"
+                    RETURN fn::distime::declare::view("shop", {
+                        type: "container",
+                        components: []
+                    });
+                "#
+                .to_owned(),
+            },
+            FeatureSource {
+                path: PathBuf::from("commands/hello.surql"),
+                source: r#"
+                    DEFINE FUNCTION OVERWRITE fn::app::greet() -> string {
+                        RETURN "Hello from a feature source";
+                    };
+
+                    DEFINE API OVERWRITE "/commands/hello"
+                        FOR post
+                        THEN {
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                        }
+                        PERMISSIONS NONE;
+
+                    RETURN fn::distime::declare::command("hello", {
+                        description: "Say hello",
+                        options: []
+                    });
+                "#
+                .to_owned(),
+            },
+        ];
+
+        let applied = apply_feature_sources(&db, &sources)
+            .await
+            .expect("feature source installation should succeed");
+        assert_eq!(applied.len(), 2);
+
+        let command = applied
+            .iter()
+            .find_map(|source| source.declaration.as_ref())
+            .filter(|declaration| declaration.kind == "command")
+            .expect("the command source should return a declaration");
+        assert_eq!(command.id, "hello");
+        assert_eq!(command.spec["description"], "Say hello");
+
+        let view = applied
+            .iter()
+            .filter_map(|source| source.declaration.as_ref())
+            .find(|declaration| declaration.kind == "view")
+            .expect("the view source should return a declaration");
+        assert_eq!(view.id, "shop");
+        assert_eq!(view.spec["type"], "container");
+
+        let apis = inventory(&db)
+            .await
+            .expect("the installed API inventory should be readable");
+        assert!(
+            apis.contains_key("/commands/hello"),
+            "the feature source should install its API definition"
+        );
+    }
+
+    #[tokio::test]
+    async fn validates_feature_folder_api_path_before_installation() {
+        let db = database().await;
+        let sources = vec![FeatureSource {
+            path: PathBuf::from("commands/hello.surql"),
+            source: r#"
+                DEFINE API OVERWRITE "/components/hello"
+                    FOR post
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                    }
+                    PERMISSIONS NONE;
+                RETURN fn::distime::declare::command("hello", {
+                    description: "Say hello",
+                    options: []
+                });
+            "#
+            .to_owned(),
+        }];
+
+        let error = apply_feature_sources(&db, &sources)
+            .await
+            .expect_err("a command source must not own component routes");
+        assert!(error.contains("/components/hello"));
+        assert!(error.contains("commands"));
+
+        let apis = inventory(&db)
+            .await
+            .expect("the API inventory should remain readable");
+        assert!(!apis.contains_key("/components/hello"));
+    }
+
+    #[tokio::test]
+    async fn event_sources_can_be_api_only_without_a_declaration_return() {
+        let db = database().await;
+        let sources = vec![FeatureSource {
+            path: PathBuf::from("events/message_create.surql"),
+            source: r#"
+                DEFINE FUNCTION OVERWRITE fn::app::observe_message($ctx: object) {
+                    RETURN NONE;
+                };
+
+                DEFINE API OVERWRITE "/events/message_create"
+                    FOR post
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                    }
+                    PERMISSIONS NONE;
+            "#
+            .to_owned(),
+        }];
+
+        let applied = apply_feature_sources(&db, &sources)
+            .await
+            .expect("event sources should not need command/view declarations");
+        assert_eq!(applied.len(), 1);
+        assert!(applied[0].declaration.is_none());
+        assert_eq!(
+            applied[0].api_definitions[0].path,
+            "/events/message_create"
+        );
+    }
+}
