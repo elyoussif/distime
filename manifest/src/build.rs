@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -47,6 +47,29 @@ pub fn build_manifest(system_name: &str, dir: &Path) -> Result<Manifest> {
 
 /// Flat directory, one file per asset. Subdirectories are a load error rather
 /// than a silent skip -- nothing in distime disappears without saying so.
+fn validate_feature_api_ownership(
+    source: &database::apis::AppliedFeatureSource,
+    project_root: &Path,
+    expected_paths: &HashSet<String>,
+) -> Result<()> {
+    let file = project_root.join(&source.path);
+    for definition in &source.api_definitions {
+        if !expected_paths.contains(&definition.path) {
+            return Err(Error::source(
+                &file,
+                &source.source,
+                definition.span,
+                format!(
+                    "API '{}' does not belong to the command or view declared in this feature source",
+                    definition.path
+                ),
+                "keep each DEFINE API beside the declaration whose route IDs it implements",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Build Discord-facing manifests from the declarations returned by unified
 /// feature sources. Existing transformers remain the single source of truth for
 /// command and view schema validation and Discord payload shaping.
@@ -89,6 +112,19 @@ pub fn build_feature_manifest(
                     )
                 })?;
 
+                let expected_paths = transformed
+                    .routes
+                    .keys()
+                    .map(|route| format!("/commands/{route}"))
+                    .chain(
+                        transformed
+                            .autocomplete
+                            .keys()
+                            .map(|route| format!("/autocomplete/{route}")),
+                    )
+                    .collect::<HashSet<_>>();
+                validate_feature_api_ownership(source, dir, &expected_paths)?;
+
                 commands.push(transformed.payload);
                 for (route_path, route) in transformed.routes {
                     if routes.commands.insert(route_path.clone(), route).is_some() {
@@ -129,6 +165,19 @@ pub fn build_feature_manifest(
                         "fix the returned view spec; it must satisfy the same component and modal schema as the legacy JSON view",
                     )
                 })?;
+
+                let expected_paths = transformed
+                    .component_routes
+                    .keys()
+                    .map(|id| format!("/components/{id}"))
+                    .chain(
+                        transformed
+                            .modal_route
+                            .iter()
+                            .map(|(id, _)| format!("/modals/{id}")),
+                    )
+                    .collect::<HashSet<_>>();
+                validate_feature_api_ownership(source, dir, &expected_paths)?;
 
                 if let Some((id, route)) = &transformed.modal_route
                     && routes.modals.insert(id.clone(), *route).is_some()
@@ -394,4 +443,36 @@ fn scan_views(
     }
 
     Ok(())
+}
+
+
+#[cfg(test)]
+mod feature_api_ownership_tests {
+    use super::validate_feature_api_ownership;
+    use database::apis::{AppliedFeatureSource, FeatureDeclaration};
+    use database::surql_scan::ApiDef;
+    use std::{collections::HashSet, path::PathBuf};
+
+    #[test]
+    fn rejects_view_api_paths_that_are_not_in_the_returned_view() {
+        let source = AppliedFeatureSource {
+            path: PathBuf::from("views/shop.surql"),
+            source: "DEFINE API OVERWRITE \"/components/not-in-shop\" FOR post;".to_owned(),
+            api_definitions: vec![ApiDef {
+                path: "/components/not-in-shop".to_owned(),
+                overwrite: true,
+                span: (0, 1),
+            }],
+            declaration: FeatureDeclaration {
+                kind: "view".to_owned(),
+                id: "shop".to_owned(),
+                spec: serde_json::json!({ "type": "container", "components": [] }),
+            },
+        };
+        let expected = HashSet::new();
+        let error = validate_feature_api_ownership(&source, Path::new("."), &expected)
+            .expect_err("view sources cannot define component APIs absent from their tree");
+        assert!(error.to_string().contains("/components/not-in-shop"));
+        assert!(error.to_string().contains("does not belong"));
+    }
 }
