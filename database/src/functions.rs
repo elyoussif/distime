@@ -21,7 +21,7 @@ pub struct FunctionRef {
     pub args: Vec<FnArg>,
     pub returns: Option<String>,
     pub comment: Option<String>,
-    /// Migration file that defines it, for error help.
+    /// SurrealQL source file that defines it, for error help.
     pub source: Option<PathBuf>,
 }
 
@@ -146,7 +146,7 @@ fn function_from(name: &str, def: &Value) -> FunctionRef {
     f
 }
 
-/// Crude but honest: every `fn::<name>` a migration DEFINEs, for source mapping.
+/// Crude but honest: every `fn::<name>` a SurrealQL source DEFINEs, for source mapping.
 fn defined_names(sql: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = sql;

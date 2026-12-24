@@ -130,7 +130,7 @@ pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
                     "no application resources found in '{}'",
                     project_root.display()
                 ),
-                "create commands/, views/, api/, and migrations/ at the project root",
+                "create commands/, views/, events/, jobs/, and migrations/ at the project root",
             )],
         );
     }

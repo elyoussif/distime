@@ -326,14 +326,14 @@ fn scan_commands(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<V
 }
 fn reject_legacy_trigger_files(dir: &Path, _system_name: &str) -> Result<()> {
     for (file, replacement) in [
-        ("events.json", "api/events/<event>.surql"),
-        ("jobs.json", "api/jobs/<job>.surql"),
+        ("events.json", "events/<event>.surql"),
+        ("jobs.json", "jobs/<job>.surql"),
     ] {
         if dir.join(file).exists() {
             return Err(Error::project(
                 format!("{file} uses the retired trigger format"),
                 format!(
-                    "move the declaration to {replacement} and implement it with DEFINE API OVERWRITE"
+                    "move the declaration to {replacement} and return a typed declare::event/job value"
                 ),
             ));
         }
