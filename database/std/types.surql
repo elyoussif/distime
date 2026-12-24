@@ -54,7 +54,7 @@ DEFINE TYPE OVERWRITE distime_request_body AS {
 };
 
 DEFINE TYPE OVERWRITE distime_job_meta AS {
-    cron: option<string>,
+    cron: option<distime_cron>,
     params: object
 };
 

@@ -161,6 +161,299 @@ pub async fn apply_project_sources(db: &Connection, project_root: &Path) -> Resu
     Ok(())
 }
 
+/// A self-contained feature source, relative to the application root.
+#[derive(Clone, Debug)]
+pub struct FeatureSource {
+    /// Path relative to the application root, e.g. commands/buy.surql.
+    pub path: PathBuf,
+    /// Exact source text; retain and reuse it for validation and installation.
+    pub source: String,
+}
+
+/// Read each feature source once in deterministic path order.
+pub fn collect_feature_sources(project_root: &Path) -> Result<Vec<FeatureSource>, String> {
+    let mut files = Vec::new();
+    for folder in ["commands", "views", "events", "jobs"] {
+        collect_feature_files(&project_root.join(folder), &mut files)?;
+    }
+    files.sort();
+
+    files
+        .into_iter()
+        .map(|file| {
+            let relative = file
+                .strip_prefix(project_root)
+                .map_err(|error| format!("could not relativize feature source '{}': {error}", file.display()))?
+                .to_path_buf();
+            let source = fs::read_to_string(&file)
+                .map_err(|error| format!("could not read feature source '{}': {error}", file.display()))?;
+            Ok(FeatureSource { path: relative, source })
+        })
+        .collect()
+}
+
+fn collect_feature_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("could not read feature directory '{}': {error}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_feature_files(&path, out)?;
+        } else if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// A declaration returned by a command, view, event, or job feature source.
+#[derive(Clone, Debug)]
+pub struct FeatureDeclaration {
+    pub kind: String,
+    pub id: String,
+    pub spec: Value,
+}
+
+/// The result of installing one feature source into the project database.
+#[derive(Clone, Debug)]
+pub struct AppliedFeatureSource {
+    pub path: PathBuf,
+    /// Exact query text retained for source spans and diagnostics.
+    pub source: String,
+    pub api_definitions: Vec<crate::surql_scan::ApiDef>,
+    pub declaration: FeatureDeclaration,
+}
+
+fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
+    let mut components = path.components();
+    let folder = components
+        .next()
+        .and_then(|component| component.as_os_str().to_str())
+        .ok_or_else(|| format!("feature source '{}' has no resource folder", path.display()))?;
+    let file = components
+        .next()
+        .and_then(|component| component.as_os_str().to_str())
+        .ok_or_else(|| format!("feature source '{}' has no file name", path.display()))?;
+    if components.next().is_some() {
+        return Err(format!(
+            "feature source '{}' must be a direct child of commands/, views/, events/, or jobs/",
+            path.display()
+        ));
+    }
+    if !matches!(folder, "commands" | "views" | "events" | "jobs") {
+        return Err(format!(
+            "feature source '{}' must live under commands/, views/, events/, or jobs/",
+            path.display()
+        ));
+    }
+    if path.extension().and_then(|extension| extension.to_str()) != Some("surql") {
+        return Err(format!(
+            "feature source '{}' must use the .surql extension",
+            path.display()
+        ));
+    }
+    let id = Path::new(file)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| format!("feature source '{}' has no usable identifier", path.display()))?;
+    Ok((folder, id))
+}
+
+fn feature_api_path_allowed(folder: &str, path: &str) -> bool {
+    let prefixes: &[&str] = match folder {
+        "commands" => &["/commands/", "/autocomplete/"],
+        "views" => &["/components/", "/modals/"],
+        "events" => &["/events/"],
+        "jobs" => &["/jobs/"],
+        _ => return false,
+    };
+    prefixes.iter().any(|prefix| {
+        path.strip_prefix(prefix)
+            .is_some_and(|route| !route.is_empty() && !route.ends_with('/') && !route.contains("//"))
+    })
+}
+
+fn feature_declaration(
+    folder: &str,
+    id: &str,
+    path: &Path,
+    response: &mut surrealdb::Response,
+) -> Result<FeatureDeclaration, String> {
+    let expected_kind = match folder {
+        "commands" => "command",
+        "views" => "view",
+        "events" => "event",
+        "jobs" => "job",
+        _ => return Err(format!("unsupported feature folder '{folder}'")),
+    };
+
+    let Some(last_statement) = response.num_statements().checked_sub(1) else {
+        return Err(format!(
+            "feature source '{}' did not return a declaration",
+            path.display()
+        ));
+    };
+    let value: surrealdb::types::Value = response
+        .take(last_statement)
+        .map_err(|error| {
+            format!(
+                "could not read the final declaration from '{}': {error}",
+                path.display()
+            )
+        })?;
+    let value = value.into_json_value();
+
+    if value.get("$distime").and_then(Value::as_str) != Some("declaration") {
+        return Err(format!(
+            "feature source '{}' must end with RETURN fn::distime::declare::{expected_kind}(\"{id}\", {{ ... }})",
+            path.display()
+        ));
+    }
+    let actual_kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
+    if actual_kind != expected_kind {
+        return Err(format!(
+            "feature source '{}' returned a '{actual_kind}' declaration; expected '{expected_kind}'",
+            path.display()
+        ));
+    }
+    let actual_id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    if actual_id != id {
+        return Err(format!(
+            "feature source '{}' declares id '{actual_id}', but its file name declares '{id}'",
+            path.display()
+        ));
+    }
+    let spec = value.get("spec").cloned().ok_or_else(|| {
+        format!(
+            "feature source '{}' returned a declaration without a spec object",
+            path.display()
+        )
+    })?;
+    if !spec.is_object() {
+        return Err(format!(
+            "feature source '{}' returned a non-object declaration spec",
+            path.display()
+        ));
+    }
+
+    Ok(FeatureDeclaration {
+        kind: expected_kind.to_owned(),
+        id: id.to_owned(),
+        spec,
+    })
+}
+
+/// Install feature sources as one atomic database change.
+///
+/// Every feature source returns one tagged declaration through its final
+/// RETURN statement. API comments remain documentation only; event filters
+/// and job schedules/parameters are part of their returned declarations.
+pub async fn apply_feature_sources(
+    db: &Connection,
+    sources: &[FeatureSource],
+) -> Result<Vec<AppliedFeatureSource>, String> {
+    let mut ordered: Vec<&FeatureSource> = sources.iter().collect();
+    ordered.sort_by(|left, right| left.path.cmp(&right.path));
+
+    let mut prepared = Vec::with_capacity(ordered.len());
+    let mut api_paths: HashMap<String, PathBuf> = HashMap::new();
+
+    for feature in ordered {
+        let (folder, id) = feature_identity(&feature.path)?;
+        let definitions = crate::surql_scan::api_definitions(&feature.source);
+
+        if matches!(folder, "events" | "jobs") {
+            let expected_path = format!("/{folder}/{id}");
+            if definitions.len() != 1
+                || definitions.first().map(|definition| definition.path.as_str()) != Some(expected_path.as_str())
+            {
+                return Err(format!(
+                    "feature source '{}' must define exactly one API at '{expected_path}'",
+                    feature.path.display()
+                ));
+            }
+        }
+        for definition in &definitions {
+            if !feature_api_path_allowed(folder, &definition.path) {
+                return Err(format!(
+                    "API '{}' in '{}' does not match the feature folder '{folder}/'",
+                    definition.path,
+                    feature.path.display()
+                ));
+            }
+            if !definition.overwrite {
+                return Err(format!(
+                    "API '{}' in '{}' must use DEFINE API OVERWRITE for idempotent installation",
+                    definition.path,
+                    feature.path.display()
+                ));
+            }
+            if let Some(previous) = api_paths.insert(definition.path.clone(), feature.path.clone()) {
+                return Err(format!(
+                    "API '{}' is declared in both '{}' and '{}'",
+                    definition.path,
+                    previous.display(),
+                    feature.path.display()
+                ));
+            }
+        }
+
+        prepared.push((feature, folder.to_owned(), id.to_owned(), definitions));
+    }
+
+    let transaction = db
+        .clone()
+        .begin()
+        .await
+        .map_err(|error| format!("could not begin feature-source installation: {error}"))?;
+    let mut applied = Vec::with_capacity(prepared.len());
+
+    for (feature, folder, id, definitions) in prepared {
+        let mut response = transaction
+            .query(&feature.source)
+            .await
+            .map_err(|error| {
+                format!(
+                    "feature source '{}' transport failed: {error}",
+                    feature.path.display()
+                )
+            })?
+            .check()
+            .map_err(|error| {
+                format!(
+                    "feature source '{}' failed: {error}",
+                    feature.path.display()
+                )
+            })?;
+
+        let declaration = feature_declaration(
+            &folder,
+            &id,
+            &feature.path,
+            &mut response,
+        )?;
+
+        applied.push(AppliedFeatureSource {
+            path: feature.path.clone(),
+            source: feature.source.clone(),
+            api_definitions: definitions,
+            declaration,
+        });
+    }
+
+    transaction
+        .commit()
+        .await
+        .map_err(|error| format!("could not commit feature-source installation: {error}"))?;
+
+    Ok(applied)
+}
+
 pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, String> {
     let root = crate::info(db, "INFO FOR DB STRUCTURE", "INFO FOR DB").await?;
     let mut out = HashMap::new();
@@ -401,5 +694,231 @@ mod invoke_tests {
             .cancel()
             .await
             .expect("transaction should cancel");
+    }
+}
+
+
+#[cfg(test)]
+mod feature_source_tests {
+    use super::{FeatureSource, apply_feature_sources, collect_feature_sources, inventory};
+    use std::{fs, path::PathBuf, time::SystemTime};
+
+    async fn database() -> crate::Connection {
+        let db = crate::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        crate::stdlib::bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+        db
+    }
+
+    #[tokio::test]
+    async fn installs_command_and_view_sources_and_returns_declarations() {
+        let db = database().await;
+        let sources = vec![
+            FeatureSource {
+                path: PathBuf::from("views/shop.surql"),
+                source: r#"
+                    RETURN fn::distime::declare::view("shop", {
+                        type: "container",
+                        components: []
+                    });
+                "#
+                .to_owned(),
+            },
+            FeatureSource {
+                path: PathBuf::from("commands/hello.surql"),
+                source: r#"
+                    DEFINE FUNCTION OVERWRITE fn::app::greet() -> string {
+                        RETURN "Hello from a feature source";
+                    };
+
+                    DEFINE API OVERWRITE "/commands/hello"
+                        FOR post
+                        THEN {
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                        }
+                        PERMISSIONS NONE;
+
+                    RETURN fn::distime::declare::command("hello", {
+                        description: "Say hello",
+                        options: []
+                    });
+                "#
+                .to_owned(),
+            },
+        ];
+
+        let applied = apply_feature_sources(&db, &sources)
+            .await
+            .expect("feature source installation should succeed");
+        assert_eq!(applied.len(), 2);
+
+        let command = applied
+            .iter()
+            .map(|source| &source.declaration)
+            .find(|declaration| declaration.kind == "command")
+            .expect("the command source should return a declaration");
+        assert_eq!(command.id, "hello");
+        assert_eq!(command.spec["description"], "Say hello");
+
+        let view = applied
+            .iter()
+            .map(|source| &source.declaration)
+            .find(|declaration| declaration.kind == "view")
+            .expect("the view source should return a declaration");
+        assert_eq!(view.id, "shop");
+        assert_eq!(view.spec["type"], "container");
+
+        let apis = inventory(&db)
+            .await
+            .expect("the installed API inventory should be readable");
+        assert!(apis.contains_key("/commands/hello"));
+    }
+
+    #[tokio::test]
+    async fn event_and_job_sources_return_typed_declarations_without_comment_metadata() {
+        let db = database().await;
+        let sources = vec![
+            FeatureSource {
+                path: PathBuf::from("events/message_create.surql"),
+                source: r#"
+                    DEFINE API OVERWRITE "/events/message_create"
+                        FOR post
+                        THEN {
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                        }
+                        PERMISSIONS NONE;
+
+                    RETURN fn::distime::declare::event("message_create", {
+                        ignore_bots: true,
+                        channels: ["12345678901234567"]
+                    });
+                "#
+                .to_owned(),
+            },
+            FeatureSource {
+                path: PathBuf::from("jobs/refresh_prices.surql"),
+                source: r#"
+                    DEFINE API OVERWRITE "/jobs/refresh_prices"
+                        FOR post
+                        THEN {
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                        }
+                        PERMISSIONS NONE;
+
+                    RETURN fn::distime::declare::job("refresh_prices", {
+                        cron: "*/5 * * * *",
+                        params: {
+                            market: { type: "string", default: "general" }
+                        }
+                    });
+                "#
+                .to_owned(),
+            },
+        ];
+
+        let applied = apply_feature_sources(&db, &sources)
+            .await
+            .expect("event and job declarations should install");
+        assert_eq!(applied.len(), 2);
+
+        let event = applied.iter().map(|source| &source.declaration)
+            .find(|declaration| declaration.kind == "event")
+            .expect("event declaration should be retained");
+        assert_eq!(event.id, "message_create");
+        assert_eq!(event.spec["ignore_bots"], true);
+        assert_eq!(event.spec["channels"][0], "12345678901234567");
+
+        let job = applied.iter().map(|source| &source.declaration)
+            .find(|declaration| declaration.kind == "job")
+            .expect("job declaration should be retained");
+        assert_eq!(job.id, "refresh_prices");
+        assert_eq!(job.spec["cron"], "*/5 * * * *");
+        assert_eq!(job.spec["params"]["market"]["type"], "string");
+
+        let apis = inventory(&db).await.expect("API inventory should be readable");
+        assert!(apis.contains_key("/events/message_create"));
+        assert!(apis.contains_key("/jobs/refresh_prices"));
+    }
+
+    #[tokio::test]
+    async fn event_and_job_sources_must_own_their_single_conventional_route() {
+        let db = database().await;
+        let invalid_event = FeatureSource {
+            path: PathBuf::from("events/message_create.surql"),
+            source: r#"
+                DEFINE API OVERWRITE "/events/message_update"
+                    FOR post
+                    THEN { { status: 200, body: { "$distime": "none", "tx": "commit" } } }
+                    PERMISSIONS NONE;
+                RETURN fn::distime::declare::event("message_create", {
+                    ignore_bots: false,
+                    channels: []
+                });
+            "#
+            .to_owned(),
+        };
+        let error = apply_feature_sources(&db, &[invalid_event])
+            .await
+            .expect_err("event must own its conventional route");
+        assert!(error.contains("/events/message_create"));
+        assert!(error.contains("exactly one API"));
+    }
+
+    #[tokio::test]
+    async fn event_filters_are_checked_by_the_declared_surql_type() {
+        let db = database().await;
+        let invalid = FeatureSource {
+            path: PathBuf::from("events/message_create.surql"),
+            source: r#"
+                DEFINE API OVERWRITE "/events/message_create"
+                    FOR post
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                    }
+                    PERMISSIONS NONE;
+                RETURN fn::distime::declare::event("message_create", {
+                    ignore_bots: false,
+                    channels: ["not-a-snowflake"]
+                });
+            "#
+            .to_owned(),
+        };
+        let error = apply_feature_sources(&db, &[invalid])
+            .await
+            .expect_err("invalid channel IDs must be rejected by the event type");
+        assert!(error.contains("failed"));
+        let apis = inventory(&db).await.expect("API inventory should remain readable");
+        assert!(!apis.contains_key("/events/message_create"));
+    }
+
+    #[tokio::test]
+    async fn reads_feature_sources_once_in_sorted_order_and_rejects_nested_layout() {
+        let nonce = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("distime-features-{nonce}"));
+        fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
+        fs::create_dir_all(root.join("views/nested")).expect("nested views directory should be created");
+        fs::write(root.join("commands/z.surql"), "RETURN 2;").expect("z source should be written");
+        fs::write(root.join("commands/a.surql"), "RETURN 1;").expect("a source should be written");
+        fs::write(root.join("views/nested/b.surql"), "RETURN 3;").expect("nested source should be written");
+
+        let sources = collect_feature_sources(&root).expect("sources should be read");
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0].path, PathBuf::from("commands/a.surql"));
+        assert_eq!(sources[0].source, "RETURN 1;");
+        assert_eq!(sources[1].path, PathBuf::from("commands/z.surql"));
+        assert_eq!(sources[2].path, PathBuf::from("views/nested/b.surql"));
+
+        let db = database().await;
+        let error = apply_feature_sources(&db, &sources)
+            .await
+            .expect_err("nested resource sources are unsupported");
+        assert!(error.contains("direct child"));
+        fs::remove_dir_all(&root).expect("temporary sources should be removed");
     }
 }
