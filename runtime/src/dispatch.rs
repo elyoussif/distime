@@ -238,10 +238,7 @@ async fn reject_interaction(
     let Some(client) = client else {
         return false;
     };
-    let (Some(id), Some(token)) = (
-        payload["id"].as_str(),
-        payload["token"].as_str(),
-    ) else {
+    let (Some(id), Some(token)) = (payload["id"].as_str(), payload["token"].as_str()) else {
         tracing::error!(
             interaction_type,
             "cannot acknowledge an interaction with a missing ID or token; dropping malformed dispatch"
@@ -268,12 +265,7 @@ async fn reject_interaction(
     let path = format!("/interactions/{id}/{token}/callback");
 
     match client
-        .call(
-            discord::http::Method::Post,
-            &path,
-            Some(&body),
-            false,
-        )
+        .call(discord::http::Method::Post, &path, Some(&body), false)
         .await
     {
         Ok(_) => true,
@@ -840,12 +832,8 @@ mod tests {
 
     #[tokio::test]
     async fn transient_discord_server_error_keeps_the_dispatch_replayable() {
-        let (client, callbacks) = callback_server(
-            1,
-            500,
-            r#"{ "message": "temporary server failure" }"#,
-        )
-        .await;
+        let (client, callbacks) =
+            callback_server(1, 500, r#"{ "message": "temporary server failure" }"#).await;
 
         assert!(
             !reject_interaction(
