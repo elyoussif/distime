@@ -22,10 +22,13 @@ impl CooldownDef {
     }
 }
 
-/// Declarative defer: `defer = "ephemeral" | "public"` on a command with the addition of
-/// `"update"` for a component. Rust acks the interaction before the handler runs, so the
-/// handler gets Discord's full response window instead of racing the
-/// 3-second deadline.
+/// Optional initial acknowledgement for a command, component, or modal route.
+///
+/// Distime sends this callback before route state lookups and API execution. It is
+/// optional because the application must choose the response visibility or whether
+/// a component message should be updated. Without a defer, the route must send its
+/// own initial callback within Discord's three-second deadline. Autocomplete has
+/// its own choices callback and cannot use these defer modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Defer {
