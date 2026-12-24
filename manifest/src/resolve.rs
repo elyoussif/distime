@@ -477,8 +477,7 @@ mod event_option_tests {
             (true, vec!["123".to_owned(), "456".to_owned()])
         );
         assert_eq!(
-            parse_event_options(&json!({}))
-                .expect("missing optional filters should use defaults"),
+            parse_event_options(&json!({})).expect("missing optional filters should use defaults"),
             (false, Vec::new())
         );
         assert_eq!(
