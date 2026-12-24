@@ -69,7 +69,9 @@ impl Lane {
     pub fn budget(self) -> Duration {
         match self {
             Lane::Interaction | Lane::Event => Duration::from_secs(15),
-            Lane::Autocomplete => Duration::from_secs(3),
+            // Autocomplete has no defer callback. Reserve one second of
+            // Discord's three-second deadline for sending the choices response.
+            Lane::Autocomplete => Duration::from_secs(2),
             Lane::Job => Duration::from_secs(30),
         }
     }
@@ -229,6 +231,15 @@ mod backpressure_tests {
         assert!(
             handle.try_admit(Lane::Interaction).is_some(),
             "a completed interaction must release its admission slot"
+        );
+    }
+
+    #[test]
+    fn autocomplete_budget_leaves_time_for_its_initial_callback() {
+        assert_eq!(Lane::Autocomplete.budget(), std::time::Duration::from_secs(2));
+        assert!(
+            Lane::Autocomplete.budget() < std::time::Duration::from_secs(3),
+            "autocomplete must finish its query before the callback deadline"
         );
     }
 
