@@ -14,5 +14,6 @@ pub mod scaffold;
 pub mod search;
 pub mod set;
 pub mod status;
+pub mod story;
 pub mod tail;
 pub mod test;

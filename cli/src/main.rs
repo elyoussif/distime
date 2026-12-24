@@ -80,6 +80,11 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Play the branching Lantern Guild story
+    Story {
+        #[command(subcommand)]
+        action: Option<commands::story::Action>,
+    },
     /// Search the guide, reference library, CLI, and project files
     Search {
         args: Vec<String>,
@@ -233,6 +238,9 @@ async fn run_cli() -> diagnostics::Result<()> {
         | Command::Lint { json }
         | Command::Doctor { json }
         | Command::Test { json, .. } => *json,
+        Command::Story {
+            action: Some(commands::story::Action::Status { json }),
+        } => *json,
         _ => false,
     };
     let streaming_or_prompted = matches!(
@@ -244,6 +252,7 @@ async fn run_cli() -> diagnostics::Result<()> {
             | Command::Login
             | Command::Colors { .. }
             | Command::Guide { .. }
+            | Command::Story { .. }
             | Command::Lsp
     );
     let use_ratatui_output = !wants_json && !streaming_or_prompted;
@@ -262,6 +271,7 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Colors { palette, json } => commands::colors::run(palette.as_deref(), json),
         Command::Explain { topic, json } => commands::explain::one(&topic, json),
         Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
+        Command::Story { action } => commands::story::run(action),
         Command::Search { args, json } => commands::search::run(&args, json),
         Command::Overview { json } => commands::overview::run(json).await,
         Command::Disasm { target, json } => commands::disasm::run(target.as_deref(), json).await,

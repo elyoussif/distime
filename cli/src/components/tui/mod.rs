@@ -8,7 +8,7 @@ mod pages;
 mod story;
 
 pub use pages::{DocumentPage, GuideEntry, GuideIndexPage, HomeAction, HomePage};
-pub use story::StoryPage;
+pub use story::{StoryChoice, StoryPage, StoryScenePage};
 
 use std::io::{self, IsTerminal};
 

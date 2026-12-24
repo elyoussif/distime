@@ -291,6 +291,183 @@ impl Page for StoryPage {
     }
 }
 
+
+#[derive(Clone)]
+pub struct StoryChoice {
+    pub id: String,
+    pub label: String,
+}
+
+/// One scene in the branching story. The page only presents choices; the
+/// campaign engine owns their meaning and applies the selected transition.
+pub struct StoryScenePage {
+    title: String,
+    body: String,
+    choices: Vec<StoryChoice>,
+    selected: usize,
+    confirmed: Option<usize>,
+    palette: Palette,
+}
+
+impl StoryScenePage {
+    pub fn new(
+        title: impl Into<String>,
+        markdown: &str,
+        choices: Vec<StoryChoice>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            body: markdown_to_plain_text(markdown),
+            choices,
+            selected: 0,
+            confirmed: None,
+            palette: palette(),
+        }
+    }
+
+    pub fn confirmed_choice(&self) -> Option<&str> {
+        self.confirmed
+            .and_then(|index| self.choices.get(index))
+            .map(|choice| choice.id.as_str())
+    }
+}
+
+impl Page for StoryScenePage {
+    fn mode(&self) -> PageMode {
+        PageMode::Interactive
+    }
+
+    fn render(&mut self, frame: &mut Frame<'_>) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(8),
+                Constraint::Min(5),
+                Constraint::Length(2),
+            ])
+            .split(frame.area());
+
+        let heading = Paragraph::new(Line::from(vec![
+            Span::styled(
+                self.title.clone(),
+                Style::default()
+                    .fg(self.palette.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "   The Lantern Guild",
+                Style::default().fg(self.palette.muted),
+            ),
+        ]))
+        .block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .border_style(self.palette.border),
+        );
+        frame.render_widget(heading, chunks[0]);
+
+        let story = Paragraph::new(self.body.clone())
+            .block(
+                Block::default()
+                    .title(" Story ")
+                    .borders(Borders::ALL)
+                    .border_style(self.palette.border),
+            )
+            .style(Style::default().fg(self.palette.text))
+            .wrap(Wrap { trim: true });
+        frame.render_widget(story, chunks[1]);
+
+        if self.choices.is_empty() {
+            let ending = Paragraph::new("This scene has reached its ending.")
+                .block(
+                    Block::default()
+                        .title(" The end ")
+                        .borders(Borders::ALL)
+                        .border_style(self.palette.accent),
+                )
+                .style(Style::default().fg(self.palette.success))
+                .wrap(Wrap { trim: true });
+            frame.render_widget(ending, chunks[2]);
+        } else {
+            let items: Vec<ListItem> = self
+                .choices
+                .iter()
+                .enumerate()
+                .map(|(index, choice)| {
+                    ListItem::new(Line::from(vec![
+                        Span::styled(
+                            format!("{}. ", index + 1),
+                            Style::default().fg(self.palette.value),
+                        ),
+                        Span::raw(choice.label.clone()),
+                    ]))
+                })
+                .collect();
+            let mut state = ListState::default();
+            state.select(Some(
+                self.selected.min(self.choices.len().saturating_sub(1)),
+            ));
+            let list = List::new(items)
+                .block(
+                    Block::default()
+                        .title(" What will you do? ")
+                        .borders(Borders::ALL)
+                        .border_style(self.palette.accent),
+                )
+                .highlight_symbol("› ")
+                .highlight_style(
+                    Style::default()
+                        .fg(self.palette.accent)
+                        .add_modifier(Modifier::BOLD),
+                );
+            frame.render_stateful_widget(list, chunks[2], &mut state);
+        }
+
+        let footer = if self.choices.is_empty() {
+            "Enter continue   q leave story"
+        } else {
+            "↑/↓ choose   Enter confirm   q leave story"
+        };
+        frame.render_widget(
+            Paragraph::new(footer).style(Style::default().fg(self.palette.muted)),
+            chunks[3],
+        );
+    }
+
+    fn handle_event(&mut self, event: ratatui::crossterm::event::Event) -> bool {
+        use ratatui::crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+        let ratatui::crossterm::event::Event::Key(key) = event else {
+            return false;
+        };
+        if key.kind != KeyEventKind::Press {
+            return false;
+        }
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
+            || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+        {
+            return true;
+        }
+        if self.choices.is_empty() {
+            return key.code == KeyCode::Enter;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.selected = self.selected.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.selected = (self.selected + 1).min(self.choices.len() - 1);
+            }
+            KeyCode::Enter => {
+                self.confirmed = Some(self.selected);
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 fn parse_story(markdown: &str) -> Result<Vec<Beat>, String> {
     let mut beats = Vec::new();
     let mut prose = Vec::new();
