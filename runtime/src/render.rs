@@ -21,7 +21,6 @@ pub struct PendingState {
     pub system: String,
     pub token: String,
     pub params: Value,
-    pub owner_only: bool,
     pub limit: Option<u64>,
     pub ttl_secs: Option<i64>,
 }
@@ -222,7 +221,6 @@ fn create_pending(
         )
     })?;
     let params = bind_declared_params("render", &route.policy.params, row)?;
-    let owner_only = route.policy.owner_only;
     let limit = route.policy.limit;
     let ttl_secs = route.policy.ttl_secs;
     obj.insert("custom_id".into(), json!(format!("{route_id}:{token}")));
@@ -230,7 +228,6 @@ fn create_pending(
         system: system.to_owned(),
         token,
         params,
-        owner_only,
         limit,
         ttl_secs,
     });
@@ -292,7 +289,6 @@ pub async fn commit_states(
     let mut sql = String::new();
     let mut binds: Vec<(String, Value)> = vec![("owner".into(), json!(owner.unwrap_or_default()))];
     for (i, state) in states.iter().enumerate() {
-        let owner_only = if state.owner_only { "true" } else { "false" };
         let limit = state
             .limit
             .map(|n| n.to_string())
@@ -300,7 +296,7 @@ pub async fn commit_states(
         let ttl = state.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS);
         sql.push_str(&format!(
             "CREATE type::record('component_state', $t{i}) SET system = $s{i}, params = $p{i}, owner = $owner, \
-             owner_only = {owner_only}, clicks = 0, limit = {limit}, \
+             clicks = 0, limit = {limit}, \
              created_at = time::now(), expires_at = time::now() + {ttl}s;\n"
         ));
         binds.push((format!("t{i}"), json!(state.token)));
