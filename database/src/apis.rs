@@ -287,19 +287,28 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
     Ok((folder, id))
 }
 
-fn feature_api_path_allowed(folder: &str, path: &str) -> bool {
-    let prefixes: &[&str] = match folder {
-        "commands" => &["/commands/", "/autocomplete/"],
-        "views" => &["/components/", "/modals/"],
-        "events" => &["/events/"],
-        "jobs" => &["/jobs/"],
-        _ => return false,
-    };
-    prefixes.iter().any(|prefix| {
+fn feature_api_path_allowed(folder: &str, id: &str, path: &str) -> bool {
+    let valid_route = |prefix: &str| {
         path.strip_prefix(prefix).is_some_and(|route| {
             !route.is_empty() && !route.ends_with('/') && !route.contains("//")
         })
-    })
+    };
+
+    match folder {
+        "commands" => {
+            let command_prefix = format!("/commands/{id}");
+            let autocomplete_prefix = format!("/autocomplete/{id}/");
+            (path == command_prefix
+                || path.strip_prefix(&command_prefix).is_some_and(|route| {
+                    route.starts_with('/') && !route.contains("//") && !route.ends_with('/')
+                }))
+                || valid_route(&autocomplete_prefix)
+        }
+        "views" => valid_route("/components/") || valid_route("/modals/"),
+        "events" => valid_route("/events/"),
+        "jobs" => valid_route("/jobs/"),
+        _ => false,
+    }
 }
 
 fn feature_declaration(
@@ -395,7 +404,7 @@ pub async fn apply_feature_sources(
             }
         }
         for definition in &definitions {
-            if !feature_api_path_allowed(folder, &definition.path) {
+            if !feature_api_path_allowed(folder, &id, &definition.path) {
                 return Err(format!(
                     "API '{}' in '{}' does not match the feature folder '{folder}/'",
                     definition.path,
@@ -798,6 +807,38 @@ mod feature_source_tests {
             .await
             .expect("the installed API inventory should be readable");
         assert!(apis.contains_key("/commands/hello"));
+    }
+
+    #[tokio::test]
+    async fn command_sources_cannot_define_another_commands_api_path() {
+        let db = database().await;
+        let source = FeatureSource {
+            path: PathBuf::from("commands/hello.surql"),
+            source: r#"
+                DEFINE API OVERWRITE "/commands/another-command"
+                    FOR post
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+                    }
+                    PERMISSIONS NONE;
+                RETURN fn::distime::declare::command("hello", {
+                    description: "Say hello",
+                    options: []
+                });
+            "#
+            .to_owned(),
+        };
+
+        let error = apply_feature_sources(&db, &[source])
+            .await
+            .expect_err("a command source must only define its own route family");
+        assert!(error.contains("/commands/another-command"));
+        assert!(error.contains("commands/hello.surql"));
+
+        let apis = inventory(&db)
+            .await
+            .expect("API inventory should remain readable");
+        assert!(!apis.contains_key("/commands/another-command"));
     }
 
     #[tokio::test]
