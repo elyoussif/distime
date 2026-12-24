@@ -649,7 +649,8 @@ mod objective_checkpoint_tests {
 
     #[test]
     fn objective_checkpoint_does_not_advance_on_enter() {
-        let mut page = StoryScenePage::new("Watchhouse", "Project objective pending.", vec![], true);
+        let mut page =
+            StoryScenePage::new("Watchhouse", "Project objective pending.", vec![], true);
         let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(
             !page.handle_event(enter),
