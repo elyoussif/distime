@@ -411,9 +411,7 @@ async fn dispatch_event_with_session(
                     })
                     .map(|(system, handle, _)| (system.clone(), handle.clone()));
                 if let Some((system, handle)) = &owning {
-                    if let Some(permit) =
-                        handle.try_admit(kernel::registry::Lane::Interaction)
-                    {
+                    if let Some(permit) = handle.try_admit(kernel::registry::Lane::Interaction) {
                         if !enqueue(
                             system,
                             handle,
@@ -570,10 +568,7 @@ mod tests {
 
     async fn callback_server(
         expected: usize,
-    ) -> (
-        Arc<discord::http::DiscordClient>,
-        JoinHandle<Vec<Value>>,
-    ) {
+    ) -> (Arc<discord::http::DiscordClient>, JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("mock callback server should bind");
@@ -742,7 +737,10 @@ mod tests {
             .expect("mock Discord callback server should finish");
         assert_eq!(callbacks.len(), 3);
         assert_eq!(callbacks[0]["type"], 4);
-        assert_eq!(callbacks[0]["data"]["content"], "Distime is busy right now. Please try again in a moment.");
+        assert_eq!(
+            callbacks[0]["data"]["content"],
+            "Distime is busy right now. Please try again in a moment."
+        );
         assert_eq!(
             callbacks[0]["data"]["flags"].as_u64().unwrap() & (1 << 6),
             1 << 6,
@@ -751,7 +749,10 @@ mod tests {
         assert_eq!(callbacks[1]["type"], 8);
         assert_eq!(callbacks[1]["data"]["choices"], json!([]));
         assert_eq!(callbacks[2]["type"], 4);
-        assert_eq!(callbacks[2]["data"]["content"], "Distime is busy right now. Please try again in a moment.");
+        assert_eq!(
+            callbacks[2]["data"]["content"],
+            "Distime is busy right now. Please try again in a moment."
+        );
     }
 
     #[test]
