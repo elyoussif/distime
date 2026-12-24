@@ -83,6 +83,13 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         namespace: "std",
+        slug: "declare",
+        title: "Standard library: declaration values",
+        summary: "Pure command and view declaration constructors with no persistent registry.",
+        body: include_str!("pages/std-declare.md"),
+    },
+    Topic {
+        namespace: "std",
         slug: "types",
         title: "Standard library: semantic types",
         summary: "Discord ID aliases, effect unions, runtime contracts, and schema evolution.",
