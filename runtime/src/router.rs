@@ -126,8 +126,7 @@ async fn route_component(
 
     if let Some(cooldown) = route.policy.cooldown {
         let key = cooldown_key(&system.name, id, cooldown.mode, payload);
-        if let Some(remaining) =
-            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
             let seconds = remaining.as_secs();
             core.reply(json!({
@@ -233,8 +232,7 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
 
     if let Some(cooldown) = route.policy.cooldown {
         let key = cooldown_key(&system.name, id, cooldown.mode, payload);
-        if let Some(remaining) =
-            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
             let seconds = remaining.as_secs();
             core.reply(json!({
