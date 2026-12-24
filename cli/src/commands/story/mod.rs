@@ -66,9 +66,12 @@ pub fn run(action: Option<Action>) -> Result<()> {
         Some(Action::Replay { name }) => replay(name, &store, &campaign),
         Some(Action::Status { json }) => status(json, &store, &campaign),
         Some(Action::Validate) => {
-            campaign
-                .validate()
-                .map_err(|error| Error::project(format!("campaign validation failed: {error}"), "edit the JSON campaign, then rerun distime story validate"))?;
+            campaign.validate().map_err(|error| {
+                Error::project(
+                    format!("campaign validation failed: {error}"),
+                    "edit the JSON campaign, then rerun distime story validate",
+                )
+            })?;
             components::ui::ok("The Lantern Guild campaign is valid.");
             components::ui::note(
                 "Every scene is reachable, every choice has a destination, and every ending is terminal.",
@@ -177,9 +180,12 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
     }
 
     loop {
-        let scene = campaign
-            .scene(&state.current_scene)
-            .ok_or_else(|| Error::internal(format!("story scene '{}' does not exist", state.current_scene)))?;
+        let scene = campaign.scene(&state.current_scene).ok_or_else(|| {
+            Error::internal(format!(
+                "story scene '{}' does not exist",
+                state.current_scene
+            ))
+        })?;
 
         let body = scene
             .paragraphs

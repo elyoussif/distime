@@ -85,7 +85,9 @@ impl StoryStore {
 
     pub fn save(&self, state: &StoryState, campaign: &Campaign) -> Result<(), String> {
         if !campaign.is_compatible_with(state) || !valid_run_id(&state.run_id) {
-            return Err("refusing to save a story state incompatible with the active campaign".into());
+            return Err(
+                "refusing to save a story state incompatible with the active campaign".into(),
+            );
         }
 
         let (story_dir, runs_dir, _) = ensure_story_directories(&self.root)?;

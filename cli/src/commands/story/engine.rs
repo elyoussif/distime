@@ -134,7 +134,9 @@ impl Campaign {
             ));
         }
         if !valid_slug(&self.id) || self.version == 0 {
-            return Err("campaign identity must be a stable slug and version must be positive".into());
+            return Err(
+                "campaign identity must be a stable slug and version must be positive".into(),
+            );
         }
         if self.scenes.is_empty() {
             return Err("campaign must contain at least one scene".into());
@@ -142,7 +144,10 @@ impl Campaign {
 
         for scene in &self.scenes {
             if !valid_slug(&scene.id) || !scene_ids.insert(scene.id.as_str()) {
-                return Err(format!("empty, invalid, or duplicate scene ID '{}'", scene.id));
+                return Err(format!(
+                    "empty, invalid, or duplicate scene ID '{}'",
+                    scene.id
+                ));
             }
             if scene.title.trim().is_empty() || scene.paragraphs.is_empty() {
                 return Err(format!("scene '{}' needs a title and narrative", scene.id));
@@ -168,7 +173,10 @@ impl Campaign {
             }
             for choice in &scene.choices {
                 if !valid_slug(&choice.id) || !choice_ids.insert(choice.id.as_str()) {
-                    return Err(format!("empty, invalid, or duplicate choice ID '{}'", choice.id));
+                    return Err(format!(
+                        "empty, invalid, or duplicate choice ID '{}'",
+                        choice.id
+                    ));
                 }
                 if choice.label.trim().is_empty() {
                     return Err(format!("choice '{}' needs a label", choice.id));
@@ -183,7 +191,10 @@ impl Campaign {
                 }
                 if let Some(Effect::SetFlag { flag, .. }) = &choice.effect {
                     if !valid_flag(flag) {
-                        return Err(format!("choice '{}' sets an invalid flag '{}'", choice.id, flag));
+                        return Err(format!(
+                            "choice '{}' sets an invalid flag '{}'",
+                            choice.id, flag
+                        ));
                     }
                     produced_flags.insert(flag.as_str());
                 }
@@ -293,9 +304,7 @@ impl Campaign {
             return Err(format!("choice '{choice_id}' is not currently available"));
         }
 
-        state
-            .decisions
-            .insert(scene.id.clone(), choice.id.clone());
+        state.decisions.insert(scene.id.clone(), choice.id.clone());
         if let Some(effect) = &choice.effect {
             effect.apply(state);
         }
@@ -325,9 +334,9 @@ fn valid_slug(value: &str) -> bool {
 fn valid_flag(value: &str) -> bool {
     !value.is_empty()
         && value.as_bytes()[0].is_ascii_lowercase()
-        && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 pub fn bundled_campaign_source() -> &'static str {
@@ -352,7 +361,9 @@ mod tests {
 
     #[test]
     fn bundled_campaign_has_a_valid_reachable_graph() {
-        bundled().validate().expect("campaign graph should be valid");
+        bundled()
+            .validate()
+            .expect("campaign graph should be valid");
     }
 
     #[test]
