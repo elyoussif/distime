@@ -271,7 +271,7 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Colors { palette, json } => commands::colors::run(palette.as_deref(), json),
         Command::Explain { topic, json } => commands::explain::one(&topic, json),
         Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
-        Command::Story { action } => commands::story::run(action),
+        Command::Story { action } => commands::story::run(action).await,
         Command::Search { args, json } => commands::search::run(&args, json),
         Command::Overview { json } => commands::overview::run(json).await,
         Command::Disasm { target, json } => commands::disasm::run(target.as_deref(), json).await,

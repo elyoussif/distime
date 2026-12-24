@@ -43,3 +43,28 @@ A condition uses the same flag and a required boolean value. Flags are produced 
 - The campaign must declare at least one ending.
 
 The bundled JSON is the template. Keep a copy outside \`.distime/\` if you want to preserve custom campaign edits across project cleanup.
+
+## Project objectives
+
+The optional top-level `objectives` array defines project work that must be verified before a linked scene can continue. Each objective has a stable `id`, a `title`, instructions for the player, and a typed check:
+
+```json
+{
+  "id": "open-audit-listening-post",
+  "title": "Open the audit listening post",
+  "instructions": "Declare the guild audit log event route.",
+  "check": {
+    "kind": "gateway_event",
+    "event": "guild_audit_log_entry_create"
+  }
+}
+```
+
+A scene may refer to one objective with its optional `objective` field. Every objective must be assigned to exactly one non-ending scene. The validator rejects duplicate IDs, missing references, unassigned objectives, and unknown Gateway event names.
+
+When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and API-resolution pipeline used by `distime lint`, then checks the resolved route table. A successful `gateway_event` check therefore confirms that the event name is recognized and its API route satisfies Distime's declaration contract.
+
+A project objective is intentionally not a runtime or Discord-configuration test. It does not prove the handler's business logic, that the Gateway is connected, or that the bot has the Discord permissions needed to receive an event. For example, the audit-log objective still requires the bot to have `VIEW_AUDIT_LOG` in Discord. Distime derives the `GUILD_MODERATION` intent from the event declaration; it does not manage the bot's Discord permissions.
+
+The completed-objective set is stored in the story save. Saves created before this field existed remain readable and start with no objectives marked complete.
+The first seeded copy is deliberately not overwritten on later invocations. Campaign files created by an older Distime version remain valid but will not automatically receive newly bundled objectives; merge the relevant objective definition and scene reference from the current bundled campaign into your local file when adopting new story content.
