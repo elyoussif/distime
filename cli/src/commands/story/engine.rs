@@ -552,6 +552,9 @@ mod tests {
         campaign.choose(&mut state, "follow-the-lantern").unwrap();
         campaign.choose(&mut state, "offer-mira-help").unwrap();
         campaign.choose(&mut state, "join-the-watch").unwrap();
+        state
+            .completed_objectives
+            .insert("open-audit-listening-post".into());
         campaign.choose(&mut state, "keep-the-chronicle").unwrap();
         assert!(state.completed);
         assert_eq!(state.current_scene, "the-first-record");
