@@ -1,13 +1,11 @@
 use dashmap::DashMap;
 use database::schema::Schema;
-use serde_json::Value;
 use std::{path::Path, sync::Arc};
 use tower_lsp_server::{Client, LanguageServer, LspService, Server, jsonrpc::Result, ls_types::*};
 
 use crate::lsp::classify::{DocKind, classify_uri};
 
 pub mod classify;
-pub mod diagnostics;
 pub mod surql;
 
 /// LSP Position (UTF-16 units) → byte offset.
@@ -48,15 +46,6 @@ fn offset_to_position(src: &str, byte_offset: usize) -> Position {
     let col_utf16 = src[line_start..clamped].encode_utf16().count() as u32;
     Position::new(line, col_utf16)
 }
-fn extract_serde_line_col(msg: &str) -> Option<(u32, u32)> {
-    let (_, after_line) = msg.split_once("line ")?;
-    let (line_str, after_col) = after_line.split_once(" column ")?;
-    let col_str: String = after_col
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    Some((line_str.parse().ok()?, col_str.parse().ok()?))
-}
 pub async fn run() {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
@@ -87,7 +76,6 @@ impl LanguageServer for Backend {
                     },
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
-                document_formatting_provider: Some(OneOf::Left(true)),
                 completion_provider: Some(CompletionOptions {
                     trigger_characters: Some(vec![
                         "\"".to_string(),
@@ -139,51 +127,25 @@ impl LanguageServer for Backend {
             .await;
     }
 
-    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
-        let Some(text) = self.documents.get(&params.text_document.uri) else {
-            return Ok(None);
-        };
-
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            return Ok(None);
-        };
-
-        let Ok(mut formatted) = serde_json::to_string_pretty(&value) else {
-            return Ok(None);
-        };
-        formatted.push('\n');
-
-        let end = offset_to_position(&text, text.len());
-        Ok(Some(vec![TextEdit {
-            range: Range::new(Position::new(0, 0), end),
-            new_text: formatted,
-        }]))
-    }
-
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let uri = &params.text_document_position.text_document.uri;
-        let Some(kind) = classify_uri(uri) else {
+        let Some(DocKind::Surql) = classify_uri(uri) else {
             return Ok(None);
         };
-        let items = match &kind {
-            DocKind::Surql => {
-                let text = self.buffer(uri);
-                let offset = position_to_offset(&text, params.text_document_position.position);
-                let chain = surql::chain_before(&text, offset);
-                let statement = surql::statement_before(&text, offset);
-                let schema = self.schema_for().await;
-                let api_kind = surql::api_kind_for_uri(uri);
-                match surql::function_at(&text, offset) {
-                    Some(f) => {
-                        let mut items =
-                            surql::completions(&chain, &statement, schema.as_deref(), None);
-                        items.extend(surql::param_completions(&chain, &f));
-                        items
-                    }
-                    None => surql::completions(&chain, &statement, schema.as_deref(), api_kind),
-                }
+        let text = self.buffer(uri);
+        let offset = position_to_offset(&text, params.text_document_position.position);
+        let chain = surql::chain_before(&text, offset);
+        let statement = surql::statement_before(&text, offset);
+        let schema = self.schema_for().await;
+        let api_kind = surql::api_kind_for_uri(uri);
+        let items = match surql::function_at(&text, offset) {
+            Some(f) => {
+                let mut items =
+                    surql::completions(&chain, &statement, schema.as_deref(), None);
+                items.extend(surql::param_completions(&chain, &f));
+                items
             }
-            other => declaration_completions(other),
+            None => surql::completions(&chain, &statement, schema.as_deref(), api_kind),
         };
         Ok(Some(CompletionResponse::Array(items)))
     }
@@ -231,33 +193,25 @@ impl LanguageServer for Backend {
 
 impl Backend {
     async fn lint_document(&self, uri: Uri, src: &str) {
-        let Some(kind) = classify_uri(&uri) else {
+        let Some(DocKind::Surql) = classify_uri(&uri) else {
             return;
         };
-        let diagnostics = match &kind {
-            DocKind::Surql => {
-                let Some(api_kind) = surql::api_kind_for_uri(&uri) else {
-                    return;
-                };
-                surql::ctx_diagnostics(src, api_kind)
-                    .into_iter()
-                    .map(|(start, end, message)| Diagnostic {
-                        range: Range::new(
-                            offset_to_position(src, start),
-                            offset_to_position(src, end),
-                        ),
-                        severity: Some(DiagnosticSeverity::WARNING),
-                        source: Some("distime".to_string()),
-                        message,
-                        ..Default::default()
-                    })
-                    .collect()
-            }
-            other => match diagnostics::validate_source(other, src) {
-                Ok(()) => Vec::new(),
-                Err(report) => vec![diagnostics::error_to_diagnostic(&report, src)],
-            },
+        let Some(api_kind) = surql::api_kind_for_uri(&uri) else {
+            return;
         };
+        let diagnostics = surql::ctx_diagnostics(src, api_kind)
+            .into_iter()
+            .map(|(start, end, message)| Diagnostic {
+                range: Range::new(
+                    offset_to_position(src, start),
+                    offset_to_position(src, end),
+                ),
+                severity: Some(DiagnosticSeverity::WARNING),
+                source: Some("distime".to_string()),
+                message,
+                ..Default::default()
+            })
+            .collect();
         self.client
             .publish_diagnostics(uri, diagnostics, None)
             .await;
@@ -284,95 +238,3 @@ impl Backend {
     }
 }
 
-/// Top-level JSON declaration hints. Validation still comes from the
-/// same transformation functions used when the application is loaded.
-fn declaration_completions(kind: &DocKind) -> Vec<CompletionItem> {
-    let fields: &[(&str, &str)] = match kind {
-        DocKind::Command { .. } => &[
-            ("description", "Required Discord slash-command description"),
-            ("options", "Discord slash-command options or subcommands"),
-            ("render", "Optional view rendered from the API response"),
-            ("nsfw", "Discord-native age-restricted command flag"),
-            ("default_member_permissions", "Discord permission bitfield"),
-            (
-                "default_permission",
-                "Discord-native legacy permission flag",
-            ),
-            ("dm_permission", "Discord-native legacy DM permission flag"),
-            ("contexts", "Discord-native command contexts"),
-            ("integration_types", "Discord-native installation contexts"),
-        ],
-        DocKind::View { .. } => &[
-            (
-                "type",
-                "Root component type; defaults to container; modal is also supported",
-            ),
-            ("components", "Discord component tree"),
-            ("accent_color", "Container accent color"),
-            (
-                "empty",
-                "Optional fallback when the rendered row set is empty",
-            ),
-            ("title", "Required title for a modal view"),
-            ("id", "Required three-grapheme identifier for a modal view"),
-        ],
-        DocKind::Surql => return Vec::new(),
-    };
-
-    fields
-        .iter()
-        .map(|(name, description)| CompletionItem {
-            label: (*name).to_string(),
-            kind: Some(CompletionItemKind::PROPERTY),
-            detail: Some((*description).to_string()),
-            ..Default::default()
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::declaration_completions;
-    use crate::lsp::classify::DocKind;
-
-    fn labels(kind: DocKind) -> Vec<String> {
-        declaration_completions(&kind)
-            .into_iter()
-            .map(|item| item.label)
-            .collect()
-    }
-
-    #[test]
-    fn command_completions_use_current_declaration_fields() {
-        let fields = labels(DocKind::Command {
-            name: "hello".to_owned(),
-        });
-        assert!(fields.contains(&"description".to_owned()));
-        assert!(fields.contains(&"options".to_owned()));
-        assert!(fields.contains(&"render".to_owned()));
-        for retired in ["steps", "defer", "cooldown"] {
-            assert!(!fields.contains(&retired.to_owned()));
-        }
-    }
-
-    #[test]
-    fn view_completions_use_current_declaration_fields() {
-        let fields = labels(DocKind::View {
-            name: "board".to_owned(),
-        });
-        assert!(fields.contains(&"type".to_owned()));
-        assert!(fields.contains(&"components".to_owned()));
-        assert!(fields.contains(&"empty".to_owned()));
-        for retired in [
-            "steps",
-            "params",
-            "defer",
-            "cooldown",
-            "owner_only",
-            "limit",
-            "ttl",
-        ] {
-            assert!(!fields.contains(&retired.to_owned()));
-        }
-    }
-}
