@@ -385,9 +385,22 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
                 ));
             }
             let path = entry.path();
-            if path.extension().and_then(|extension| extension.to_str()) == Some("json") {
-                paths.push(path);
+            let file_name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| {
+                Error::project(
+                    format!("test fixture '{}' has no valid file name", path.display()),
+                    "use UTF-8 fixture file names ending in .json",
+                )
+            })?;
+            if file_name == ".gitkeep" {
+                continue;
             }
+            if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+                return Err(Error::project(
+                    format!("unsupported file '{}' in a fixture directory", path.display()),
+                    "fixture directories contain only .json files; keep documentation at the tests/ root",
+                ));
+            }
+            paths.push(path);
         }
         paths.sort();
 
@@ -475,12 +488,30 @@ fn command_payload(case: &Case) -> std::result::Result<Value, String> {
     let resolved = object_field(spec, "resolved")?;
     let mut parts: Vec<&str> = case.route.split('/').collect();
     let name = parts.remove(0);
+    if parts.len() > 2 {
+        return Err(format!(
+            "command route '{}' is deeper than Discord's supported command/group/subcommand shape",
+            case.route
+        ));
+    }
+    let nested_depth = parts.len();
     let mut leaf: Vec<Value> = options
         .iter()
         .map(|(key, value)| json!({ "name": key, "value": value }))
         .collect();
     while let Some(subcommand) = parts.pop() {
-        leaf = vec![json!({ "type": 1, "name": subcommand, "options": leaf })];
+        // Discord uses type 2 for a subcommand group and type 1 for the
+        // executable subcommand nested inside that group.
+        let option_type = if nested_depth == 2 && parts.is_empty() {
+            2
+        } else {
+            1
+        };
+        leaf = vec![json!({
+            "type": option_type,
+            "name": subcommand,
+            "options": leaf
+        })];
     }
     Ok(json!({
         "id": "test-interaction",
@@ -526,6 +557,13 @@ fn http_responses(spec: &Value) -> std::result::Result<Vec<(u16, Value)>, String
             let Some(response) = response.as_object() else {
                 return Err(format!("'http_responses[{index}]' must be an object"));
             };
+            for key in response.keys() {
+                if !["status", "body"].contains(&key.as_str()) {
+                    return Err(format!(
+                        "unknown field 'http_responses[{index}].{key}'"
+                    ));
+                }
+            }
             let status = response
                 .get("status")
                 .and_then(Value::as_u64)
@@ -1232,9 +1270,9 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Case, Kind, SCHEDULER_BARRIER_PREFIX, discover, event_payload, fingerprint, http_responses,
-        receipt_is_fresh, schedule_message_value, spawn_scheduler_collector, validate_case,
-        write_receipt,
+        Case, Kind, SCHEDULER_BARRIER_PREFIX, command_payload, discover, event_payload,
+        fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
+        spawn_scheduler_collector, validate_case, write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
     use serde_json::json;
@@ -1329,6 +1367,56 @@ mod tests {
                 .is_empty()
         );
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn command_payload_uses_discord_subcommand_group_option_types() {
+        let mut fixture = case(
+            Kind::Command,
+            json!({"options": {"target": "U1"}}),
+        );
+        fixture.route = "admin/moderation/timeout".to_owned();
+
+        let payload = command_payload(&fixture)
+            .expect("a command group and its subcommand should build");
+        assert_eq!(payload["data"]["options"][0]["type"], 2);
+        assert_eq!(payload["data"]["options"][0]["name"], "moderation");
+        assert_eq!(payload["data"]["options"][0]["options"][0]["type"], 1);
+        assert_eq!(payload["data"]["options"][0]["options"][0]["name"], "timeout");
+        assert_eq!(
+            payload["data"]["options"][0]["options"][0]["options"][0]["value"],
+            "U1"
+        );
+    }
+
+    #[test]
+    fn command_payload_rejects_routes_deeper_than_discord_supports() {
+        let mut fixture = case(Kind::Command, json!({"options": {}}));
+        fixture.route = "admin/group/subcommand/extra".to_owned();
+
+        let error = command_payload(&fixture)
+            .expect_err("Discord command payloads cannot have another nested level");
+        assert!(error.contains("deeper than Discord's supported"));
+    }
+
+    #[test]
+    fn fixture_discovery_rejects_non_json_files_inside_kind_directories() {
+        let root = temporary_root("unexpected-fixture-extension");
+        write(&root, "tests/commands/hello.yaml", "name: hello");
+
+        let error = discover(&root)
+            .expect_err("unsupported fixture files must not be silently ignored");
+        assert!(error.to_string().contains("unsupported file"));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn http_response_fixtures_reject_unknown_nested_fields() {
+        let error = http_responses(&json!({
+            "http_responses": [{"status": 200, "boddy": {"ok": true}}]
+        }))
+        .expect_err("unknown HTTP response fields must be reported");
+        assert!(error.contains("unknown field 'http_responses[0].boddy'"));
     }
 
     #[test]
