@@ -26,7 +26,8 @@ pub struct Harness {
     pub services: Arc<Services>,
     pub application: System,
     pub mock: Mock,
-    scheduler: Mutex<mpsc::Receiver<ScheduleMsg>>,
+    scheduler_observations: Arc<Mutex<Vec<Value>>>,
+    scheduler_task: tokio::task::JoinHandle<()>,
     _lanes: Vec<[mpsc::Receiver<Work>; 4]>,
 }
 
@@ -81,7 +82,14 @@ impl Harness {
         let mock = mock(responses).await.map_err(|error| {
             Error::internal(format!("could not start mock Discord HTTP server: {error}"))
         })?;
-        let (tx, rx) = mpsc::channel(64);
+        let (tx, mut rx) = mpsc::channel(64);
+        let scheduler_observations = Arc::new(Mutex::new(Vec::new()));
+        let observed = scheduler_observations.clone();
+        let scheduler_task = tokio::spawn(async move {
+            while let Some(message) = rx.recv().await {
+                observed.lock().await.push(schedule_message_value(message));
+            }
+        });
         let services = Arc::new(Services {
             database,
             client: client(&mock),
@@ -106,7 +114,8 @@ impl Harness {
             services,
             application,
             mock,
-            scheduler: Mutex::new(rx),
+            scheduler_observations,
+            scheduler_task,
             _lanes: vec![lanes],
         })
     }
@@ -120,13 +129,12 @@ impl Harness {
     }
 
     /// Scheduler registrations and lifecycle messages observed by the
-    /// harness. No clock is advanced and no scheduled job is executed.
+    /// harness. A background collector drains the bounded channel continuously,
+    /// so scheduling more than its capacity cannot deadlock a test. No clock
+    /// is advanced and no scheduled job is executed.
     pub async fn schedules(&self) -> Vec<Value> {
-        let mut rx = self.scheduler.lock().await;
-        let mut out = Vec::new();
-        while let Ok(msg) = rx.try_recv() {
-            out.push(schedule_message_value(msg));
-        }
+        let mut observations = self.scheduler_observations.lock().await;
+        let mut out = std::mem::take(&mut *observations);
         out.sort_by_cached_key(|message| serde_json::to_string(message).unwrap_or_default());
         out
     }
@@ -162,6 +170,12 @@ fn schedule_message_value(message: ScheduleMsg) -> Value {
             "operation": "complete_once",
             "id": id,
         }),
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.scheduler_task.abort();
     }
 }
 
