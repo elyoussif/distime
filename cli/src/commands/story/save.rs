@@ -42,7 +42,7 @@ impl StoryStore {
         Campaign::parse(&source)
     }
 
-    pub fn load_active(&self) -> Result<Option<StoryState>, String> {
+    pub fn load_active(&self, campaign: &Campaign) -> Result<Option<StoryState>, String> {
         let distime_dir = self.root.join(".distime");
         if !real_directory_exists(&distime_dir)? {
             return Ok(None);
@@ -79,16 +79,20 @@ impl StoryStore {
         if state.schema_version != 1 || state.run_id != pointer.run_id {
             return Err("the active story save uses an unsupported schema or run ID".into());
         }
+        campaign
+            .validate_state(&state)
+            .map_err(|error| format!("the active story save is inconsistent: {error}"))?;
 
         Ok(Some(state))
     }
 
     pub fn save(&self, state: &StoryState, campaign: &Campaign) -> Result<(), String> {
-        if !campaign.is_compatible_with(state) || !valid_run_id(&state.run_id) {
-            return Err(
-                "refusing to save a story state incompatible with the active campaign".into(),
-            );
+        if !valid_run_id(&state.run_id) {
+            return Err("refusing to save a story state with an invalid run ID".into());
         }
+        campaign
+            .validate_state(state)
+            .map_err(|error| format!("refusing to save an inconsistent story state: {error}"))?;
 
         let (story_dir, runs_dir, _) = ensure_story_directories(&self.root)?;
         let save_path = runs_dir.join(format!("{}.json", state.run_id));
@@ -307,18 +311,56 @@ mod tests {
         store
             .save(&first, &campaign)
             .expect("first run should be saved");
-        assert_eq!(store.load_active().unwrap(), Some(first.clone()));
+        assert_eq!(store.load_active(&campaign).unwrap(), Some(first.clone()));
 
         let second = campaign.new_state("Mira");
         store
             .save(&second, &campaign)
             .expect("second run should become active");
-        assert_eq!(store.load_active().unwrap(), Some(second));
+        assert_eq!(store.load_active(&campaign).unwrap(), Some(second));
         assert!(
             root.join(".distime/story/runs")
                 .join(format!("{}.json", first.run_id))
                 .is_file(),
             "replay should preserve the previous run"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn active_save_rejects_unknown_scene_references() {
+        let root = temporary_root("corrupt-save");
+        fs::create_dir(&root).expect("temporary project root should be created");
+        let store = StoryStore::new(root.clone());
+        let campaign = store.load_campaign().expect("campaign should load");
+        let state = campaign.new_state("Ada");
+        store
+            .save(&state, &campaign)
+            .expect("initial state should be saved");
+
+        let save_path = root
+            .join(".distime/story/runs")
+            .join(format!("{}.json", state.run_id));
+        let mut serialized: serde_json::Value =
+            serde_json::from_slice(&fs::read(&save_path).expect("save should be readable"))
+                .expect("save should be valid JSON");
+        serialized["visited_scenes"]
+            .as_array_mut()
+            .expect("visited scenes should serialize as an array")
+            .push(serde_json::Value::String("missing-scene".into()));
+        fs::write(
+            &save_path,
+            serde_json::to_vec_pretty(&serialized).expect("corrupt save should serialize"),
+        )
+        .expect("tampered save should be written");
+
+        let error = store
+            .load_active(&campaign)
+            .expect_err("unknown scene references must not be trusted");
+        assert!(
+            error.contains("unknown visited scene"),
+            "unexpected corrupt-save error: {error}"
         );
 
         fs::remove_dir_all(root).expect("temporary project should be removed");

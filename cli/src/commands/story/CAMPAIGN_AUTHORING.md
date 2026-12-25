@@ -2,47 +2,52 @@
 
 The story engine loads its campaign from:
 
-\`\`\`text
+```text
 .distime/story/campaigns/lantern-guild.json
-\`\`\`
+```
 
-On first use, Distime copies the bundled campaign into this location. You can edit the JSON while Distime is running; the next \`distime story\` invocation loads and validates the file again. A malformed or incompatible file is never silently replaced.
+On first use, Distime copies the bundled campaign into this location. You can edit the JSON while Distime is running; the next `distime story` invocation loads and validates the file again. A malformed or incompatible file is never silently replaced.
 
 ## Versioning
 
-- \`format_version\` identifies the JSON schema understood by the installed Distime binary. It is currently \`1\`.
-- \`version\` identifies the campaign content. Increase it when a content change would make an existing save unsafe to resume.
+- `format_version` identifies the JSON schema understood by the installed Distime binary. It is currently `2`; version-1 objective-check descriptors are migrated in memory when loaded.
+- `version` identifies the campaign content. Increase it when a content change would make an existing save unsafe to resume.
 - Scene IDs and choice IDs are stable save identities. Keep them stable when only changing prose or labels. Do not repurpose an old ID for a different decision.
 
 ## Scene structure
 
-A scene has a stable \`id\`, a display \`title\`, ordered \`paragraphs\`, ordered \`choices\`, and an \`ending\` flag.
+A scene has a stable `id`, a display `title`, ordered `paragraphs`, ordered `choices`, and an `ending` flag.
 
-A paragraph may include a \`when\` condition. A choice may include a \`when\` condition and an \`effect\`. The current effect format is:
+A paragraph may include a `when` condition. A choice may include a `when` condition and an `effect`. The current effect format is:
 
-\`\`\`json
+```json
 {
   "kind": "set_flag",
   "flag": "helped_mira",
   "value": true
 }
-\`\`\`
+```
 
 A condition uses the same flag and a required boolean value. Flags are produced only by choice effects, and the validator rejects a condition that references a flag no choice can set.
 
 ## Graph rules
 
-\`distime story validate\` checks the campaign before play:
+`distime story validate` checks the campaign before play:
 
 - Campaign, scene, and choice IDs must be stable slugs and unique.
 - The start scene and every choice destination must exist.
-- Every scene must be reachable from the start scene.
+- Every scene must be reachable from the start scene through choices that can actually be selected.
 - Every scene must have narrative content.
 - A non-ending scene must offer choices; an ending must not.
 - Conditional flags must be set by at least one choice.
-- The campaign must declare at least one ending.
+- Every reachable non-ending state must have at least one available choice.
+- At least one ending must be reachable under the campaign's conditions.
 
-The bundled JSON is the template. Keep a copy outside \`.distime/\` if you want to preserve custom campaign edits across project cleanup.
+The validator simulates reachable combinations of scene and active flags. It applies each choice's flag effect before exploring the destination, so it can find a dead end hidden behind a conditional choice even when the scene graph looks connected. Validation stops with a clear error if the campaign exceeds 100,000 reachable states; this keeps a pathological campaign from consuming unbounded validation time or memory.
+
+Project objectives are treated as gates that may eventually pass during this structural simulation. The campaign validator does not pretend to know whether the project work is complete; `distime story verify` performs that external check at the objective scene.
+
+For the engine's module boundaries, save invariants, test strategy, and extension rules, see [ENGINE.md](ENGINE.md).
 
 ## Project objectives
 
@@ -55,16 +60,21 @@ The optional top-level `objectives` array defines project work that must be veri
   "instructions": "Declare the guild audit log event route.",
   "check": {
     "kind": "gateway_event",
-    "event": "guild_audit_log_entry_create"
+    "config": {
+      "event": "guild_audit_log_entry_create"
+    }
   }
 }
 ```
 
-A scene may refer to one objective with its optional `objective` field. Every objective must be assigned to exactly one non-ending scene. The validator rejects duplicate IDs, missing references, unassigned objectives, and unknown Gateway event names.
+A scene may refer to one objective with its optional `objective` field. Every objective must be assigned to exactly one non-ending scene. The engine rejects duplicate IDs, missing references, unassigned objectives, invalid check-kind identifiers, and non-object check configuration.
 
-When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and API-resolution pipeline used by `distime lint`, then checks the resolved route table. A successful `gateway_event` check therefore confirms that the typed event declaration uses a recognized event name and that its API route satisfies Distime's invocation contract.
+The engine treats `check.kind` and `check.config` as an opaque integration request. This separation is intentional: the story engine does not import Discord event names, Gateway intents, or the project manifest. The project-verification adapter owns the meanings of check kinds.
+
+When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and feature-resolution pipeline used by `distime lint`, then the project adapter interprets the check. The current adapter supports `gateway_event` and reads its event name from `check.config.event`. A successful check confirms that the typed event declaration resolves to the requested route and satisfies Distime's invocation contract.
 
 A project objective is intentionally not a runtime or Discord-configuration test. It does not prove the handler's business logic, that the Gateway is connected, or that the bot has the Discord permissions needed to receive an event. For example, the audit-log objective still requires the bot to have `VIEW_AUDIT_LOG` in Discord. Distime derives the `GUILD_MODERATION` intent from the event declaration; it does not manage the bot's Discord permissions.
 
 The completed-objective set is stored in the story save. Saves created before this field existed remain readable and start with no objectives marked complete.
-The first seeded copy is deliberately not overwritten on later invocations. Campaign files created by an older Distime version remain valid but will not automatically receive newly bundled objectives; merge the relevant objective definition and scene reference from the current bundled campaign into your local file when adopting new story content.
+
+Campaign format version 1 is accepted through a read-only in-memory migration: fields stored beside an objective check's `kind` are moved under `check.config`. The engine does not interpret those provider-specific fields during migration, and Distime does not rewrite your campaign file. Newly bundled objectives are not injected into an existing campaign; merge their objective definitions and scene references manually when adopting new content. The separate campaign `version` field continues to control whether an existing run is safe to resume.

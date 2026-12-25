@@ -6,7 +6,8 @@ use std::{
 };
 
 const SAVE_SCHEMA_VERSION: u32 = 1;
-const CAMPAIGN_FORMAT_VERSION: u32 = 1;
+const CAMPAIGN_FORMAT_VERSION: u32 = 2;
+const MAX_REACHABLE_CAMPAIGN_STATES: usize = 100_000;
 const BUNDLED_CAMPAIGN: &str = include_str!("campaigns/lantern-guild.json");
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -81,10 +82,15 @@ pub struct Objective {
     pub check: ObjectiveCheck,
 }
 
+/// An engine-neutral validation request. The engine validates its shape and
+/// stable kind identifier, while project integrations interpret the opaque
+/// configuration and decide whether the objective has actually been met.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectiveCheck {
-    GatewayEvent { event: String },
+#[serde(deny_unknown_fields)]
+pub struct ObjectiveCheck {
+    pub kind: String,
+    #[serde(default)]
+    pub config: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -132,7 +138,24 @@ pub struct StoryState {
 
 impl Campaign {
     pub fn parse(source: &str) -> Result<Self, String> {
-        let campaign: Self = serde_json::from_str(source)
+        let mut document: serde_json::Value = serde_json::from_str(source)
+            .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
+        let format_version = document
+            .get("format_version")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "campaign format_version must be an integer".to_owned())?;
+
+        match format_version {
+            1 => migrate_campaign_v1(&mut document)?,
+            current if current == u64::from(CAMPAIGN_FORMAT_VERSION) => {}
+            other => {
+                return Err(format!(
+                    "unsupported campaign format version {other}; this runtime supports {CAMPAIGN_FORMAT_VERSION}"
+                ));
+            }
+        }
+
+        let campaign: Self = serde_json::from_value(document)
             .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
         campaign.validate()?;
         Ok(campaign)
@@ -235,15 +258,17 @@ impl Campaign {
                     objective.id
                 ));
             }
-            match &objective.check {
-                ObjectiveCheck::GatewayEvent { event } => {
-                    if manifest::intents::event_intents(event).is_none() {
-                        return Err(format!(
-                            "objective '{}' references an unknown Gateway event '{}'",
-                            objective.id, event
-                        ));
-                    }
-                }
+            if !valid_slug(&objective.check.kind) {
+                return Err(format!(
+                    "objective '{}' has an invalid check kind '{}'",
+                    objective.id, objective.check.kind
+                ));
+            }
+            if !objective.check.config.is_object() {
+                return Err(format!(
+                    "objective '{}' check config must be an object",
+                    objective.id
+                ));
             }
         }
 
@@ -311,24 +336,74 @@ impl Campaign {
             }
         }
 
-        let mut reachable = HashSet::new();
-        let mut pending = VecDeque::from([self.start_scene.as_str()]);
-        while let Some(id) = pending.pop_front() {
-            if !reachable.insert(id) {
-                continue;
-            }
-            if let Some(scene) = self.scene(id) {
-                pending.extend(scene.choices.iter().map(|choice| choice.target.as_str()));
-            }
-        }
-        if reachable.len() != scene_ids.len() {
-            let unreachable: Vec<_> = scene_ids.difference(&reachable).copied().collect();
-            return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
-        }
         if !self.scenes.iter().any(|scene| scene.ending) {
             return Err("campaign must contain at least one ending".into());
         }
 
+        // Explore the actual state graph, not just the scene adjacency graph.
+        // Each node includes the currently true flags, so a conditionally
+        // reachable scene can still be diagnosed when its choices are locked.
+        // Project objectives are external gates: for structural validation we
+        // model their eventual successful verification and keep their checks
+        // out of the engine.
+        let mut reachable_scenes = HashSet::new();
+        let mut reachable_states = HashSet::new();
+        let mut pending = VecDeque::from([(self.start_scene.clone(), Vec::<String>::new())]);
+        let mut reachable_ending = false;
+
+        while let Some((scene_id, active_flag_ids)) = pending.pop_front() {
+            if !reachable_states.insert((scene_id.clone(), active_flag_ids.clone())) {
+                continue;
+            }
+            if reachable_states.len() > MAX_REACHABLE_CAMPAIGN_STATES {
+                return Err(format!(
+                    "campaign state-space exceeds the validation limit of {MAX_REACHABLE_CAMPAIGN_STATES} reachable states"
+                ));
+            }
+
+            let scene = self
+                .scene(&scene_id)
+                .expect("validated campaign edges always target existing scenes");
+            reachable_scenes.insert(scene.id.as_str());
+            if scene.ending {
+                reachable_ending = true;
+                continue;
+            }
+
+            let active_flags: BTreeSet<String> = active_flag_ids.into_iter().collect();
+            let mut available_choices = 0;
+            for choice in scene.choices.iter().filter(|choice| {
+                choice.when.as_ref().is_none_or(|condition| {
+                    active_flags.contains(&condition.flag) == condition.value
+                })
+            }) {
+                available_choices += 1;
+                let mut next_flags = active_flags.clone();
+                if let Some(Effect::SetFlag { flag, value }) = &choice.effect {
+                    if *value {
+                        next_flags.insert(flag.clone());
+                    } else {
+                        next_flags.remove(flag);
+                    }
+                }
+                pending.push_back((choice.target.clone(), next_flags.into_iter().collect()));
+            }
+
+            if available_choices == 0 {
+                return Err(format!(
+                    "scene '{}' has a reachable state with no available choices; its flag conditions can trap the player",
+                    scene.id
+                ));
+            }
+        }
+
+        if reachable_scenes.len() != scene_ids.len() {
+            let unreachable: Vec<_> = scene_ids.difference(&reachable_scenes).copied().collect();
+            return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
+        }
+        if !reachable_ending {
+            return Err("no ending is reachable under the campaign's flag conditions".into());
+        }
         Ok(())
     }
 
@@ -336,6 +411,10 @@ impl Campaign {
         let now = unix_time_ms();
         let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let run_id = format!("run-{now}-{}-{sequence}", std::process::id());
+
+        let starts_at_ending = self
+            .scene(&self.start_scene)
+            .is_some_and(|scene| scene.ending);
 
         StoryState {
             schema_version: SAVE_SCHEMA_VERSION,
@@ -348,22 +427,135 @@ impl Campaign {
             decisions: BTreeMap::new(),
             flags: BTreeMap::new(),
             completed_objectives: BTreeSet::new(),
-            completed: false,
+            completed: starts_at_ending,
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
-            completed_at_unix_ms: None,
+            completed_at_unix_ms: starts_at_ending.then_some(now),
         }
     }
 
-    pub fn is_compatible_with(&self, state: &StoryState) -> bool {
-        state.schema_version == SAVE_SCHEMA_VERSION
-            && state.campaign_id == self.id
-            && state.campaign_version == self.version
-            && self.scene(&state.current_scene).is_some()
-            && state
-                .completed_objectives
+    /// Validate a persisted state before it is resumed, changed, or saved.
+    ///
+    /// Saves are untrusted input. Validate their references and invariants
+    /// against the active campaign instead of trusting their serialized fields.
+    pub fn validate_state(&self, state: &StoryState) -> Result<(), String> {
+        if state.schema_version != SAVE_SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported story save schema {}; this runtime supports {}",
+                state.schema_version, SAVE_SCHEMA_VERSION
+            ));
+        }
+        if state.campaign_id != self.id || state.campaign_version != self.version {
+            return Err("the save belongs to a different campaign or campaign version".into());
+        }
+        if !valid_run_id(&state.run_id) {
+            return Err("the save has an invalid run ID".into());
+        }
+
+        let player_name_length = state.player_name.chars().count();
+        if !(1..=32).contains(&player_name_length)
+            || state.player_name.chars().any(char::is_control)
+        {
+            return Err("the save has an invalid player name".into());
+        }
+        if state.created_at_unix_ms > state.updated_at_unix_ms {
+            return Err("the save update timestamp predates its creation timestamp".into());
+        }
+
+        if state.visited_scenes.is_empty()
+            || !state.visited_scenes.contains(&self.start_scene)
+            || !state.visited_scenes.contains(&state.current_scene)
+        {
+            return Err("the save's visited-scene history is incomplete".into());
+        }
+        for scene_id in &state.visited_scenes {
+            if self.scene(scene_id).is_none() {
+                return Err(format!(
+                    "the save references unknown visited scene '{scene_id}'"
+                ));
+            }
+        }
+
+        let mut produced_flags = HashSet::new();
+        for scene in &self.scenes {
+            for choice in &scene.choices {
+                if let Some(Effect::SetFlag { flag, .. }) = &choice.effect {
+                    produced_flags.insert(flag.as_str());
+                }
+            }
+        }
+        for flag in state.flags.keys() {
+            if !valid_flag(flag) || !produced_flags.contains(flag.as_str()) {
+                return Err(format!("the save contains unknown story flag '{flag}'"));
+            }
+        }
+
+        for (scene_id, choice_id) in &state.decisions {
+            if !state.visited_scenes.contains(scene_id) {
+                return Err(format!(
+                    "the save records a decision for unvisited scene '{scene_id}'"
+                ));
+            }
+            let scene = self.scene(scene_id).ok_or_else(|| {
+                format!("the save records a decision for unknown scene '{scene_id}'")
+            })?;
+            let choice = scene
+                .choices
                 .iter()
-                .all(|objective_id| self.objective(objective_id).is_some())
+                .find(|choice| choice.id == *choice_id)
+                .ok_or_else(|| {
+                    format!("the save records unknown choice '{choice_id}' for scene '{scene_id}'")
+                })?;
+            if !state.visited_scenes.contains(&choice.target) {
+                return Err(format!(
+                    "the save records choice '{choice_id}' but not its destination scene '{}'",
+                    choice.target
+                ));
+            }
+        }
+
+        for objective_id in &state.completed_objectives {
+            let objective = self.objective(objective_id).ok_or_else(|| {
+                format!("the save references unknown completed objective '{objective_id}'")
+            })?;
+            let assigned_scene = self
+                .scenes
+                .iter()
+                .find(|scene| scene.objective.as_deref() == Some(objective.id.as_str()));
+            if !assigned_scene.is_some_and(|scene| state.visited_scenes.contains(&scene.id)) {
+                return Err(format!(
+                    "the save marks objective '{objective_id}' complete without visiting its scene"
+                ));
+            }
+        }
+
+        let current_scene = self.scene(&state.current_scene).ok_or_else(|| {
+            format!(
+                "the save references unknown current scene '{}'",
+                state.current_scene
+            )
+        })?;
+        if state.completed != current_scene.ending {
+            return Err("the save completion flag does not match its current scene".into());
+        }
+        match (state.completed, state.completed_at_unix_ms) {
+            (true, Some(completed_at))
+                if (state.created_at_unix_ms..=state.updated_at_unix_ms)
+                    .contains(&completed_at) => {}
+            (true, _) => {
+                return Err("a completed save needs a valid completion timestamp".into());
+            }
+            (false, Some(_)) => {
+                return Err("an unfinished save cannot have a completion timestamp".into());
+            }
+            (false, None) => {}
+        }
+
+        Ok(())
+    }
+
+    pub fn is_compatible_with(&self, state: &StoryState) -> bool {
+        self.validate_state(state).is_ok()
     }
 
     pub fn objective(&self, id: &str) -> Option<&Objective> {
@@ -392,7 +584,7 @@ impl Campaign {
             return Err(format!("objective '{objective_id}' no longer exists"));
         }
         state.completed_objectives.insert(objective_id);
-        state.updated_at_unix_ms = unix_time_ms();
+        state.updated_at_unix_ms = unix_time_ms().max(state.updated_at_unix_ms);
         Ok(())
     }
 
@@ -430,7 +622,7 @@ impl Campaign {
         }
         state.current_scene = choice.target.clone();
         state.visited_scenes.insert(choice.target.clone());
-        state.updated_at_unix_ms = unix_time_ms();
+        state.updated_at_unix_ms = unix_time_ms().max(state.updated_at_unix_ms);
 
         let ending = self
             .scene(&choice.target)
@@ -439,6 +631,54 @@ impl Campaign {
         state.completed_at_unix_ms = ending.then_some(state.updated_at_unix_ms);
         Ok(())
     }
+}
+
+/// Upgrade the version-1 objective-check envelope without interpreting its
+/// provider-specific fields. Version 1 stored the check payload beside `kind`;
+/// version 2 groups that same opaque payload under `config`.
+fn migrate_campaign_v1(document: &mut serde_json::Value) -> Result<(), String> {
+    if let Some(objectives) = document
+        .get_mut("objectives")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for objective in objectives {
+            let Some(check_value) = objective.get_mut("check") else {
+                continue;
+            };
+            let Some(check) = check_value.as_object_mut() else {
+                continue;
+            };
+            if check.contains_key("config") {
+                continue;
+            }
+
+            let mut legacy_fields = std::mem::take(check);
+            let kind = legacy_fields
+                .remove("kind")
+                .ok_or_else(|| "version-1 objective check is missing its kind".to_owned())?;
+            let config = serde_json::Value::Object(legacy_fields);
+            let mut migrated = serde_json::Map::new();
+            migrated.insert("kind".into(), kind);
+            migrated.insert("config".into(), config);
+            *check_value = serde_json::Value::Object(migrated);
+        }
+    }
+
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| "campaign document must be a JSON object".to_owned())?;
+    root.insert(
+        "format_version".into(),
+        serde_json::Value::from(CAMPAIGN_FORMAT_VERSION),
+    );
+    Ok(())
+}
+
+fn valid_run_id(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn valid_slug(value: &str) -> bool {
@@ -564,10 +804,10 @@ mod tests {
 
     #[test]
     fn campaign_parser_rejects_unknown_fields_and_dangling_scene_targets() {
-        let unknown = r#"{"format_version":1,"id":"test","version":1,"start_scene":"start","scenes":[],"surprise":true}"#;
+        let unknown = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[],"surprise":true}"#;
         assert!(Campaign::parse(unknown).is_err());
 
-        let dangling = r#"{"format_version":1,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":false,"paragraphs":[{"text":"Hello"}],"choices":[{"id":"go","label":"Go","target":"missing"}]}]}"#;
+        let dangling = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":false,"paragraphs":[{"text":"Hello"}],"choices":[{"id":"go","label":"Go","target":"missing"}]}]}"#;
         assert!(
             Campaign::parse(dangling)
                 .unwrap_err()
@@ -577,11 +817,119 @@ mod tests {
 
     #[test]
     fn campaign_parser_rejects_unknown_condition_flags() {
-        let source = r#"{"format_version":1,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":true,"paragraphs":[{"text":"Hello","when":{"flag":"not_set","value":true}}],"choices":[]}]}"#;
+        let source = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":true,"paragraphs":[{"text":"Hello","when":{"flag":"not_set","value":true}}],"choices":[]}]}"#;
         assert!(
             Campaign::parse(source)
                 .unwrap_err()
                 .contains("references a flag that no choice sets")
+        );
+    }
+    #[test]
+    fn conditional_reachability_rejects_a_flag_locked_dead_end() {
+        let source = r#"{
+            "format_version": 2,
+            "id": "conditional-path",
+            "version": 1,
+            "start_scene": "start",
+            "scenes": [
+                {
+                    "id": "start",
+                    "title": "Start",
+                    "ending": false,
+                    "paragraphs": [{"text": "Choose a path."}],
+                    "choices": [
+                        {"id": "take-locked-path", "label": "Take the locked path", "target": "locked"},
+                        {
+                            "id": "set-the-flag",
+                            "label": "Set the flag",
+                            "target": "safe",
+                            "effect": {"kind": "set_flag", "flag": "ready", "value": true}
+                        }
+                    ]
+                },
+                {
+                    "id": "locked",
+                    "title": "Locked",
+                    "ending": false,
+                    "paragraphs": [{"text": "The door is closed."}],
+                    "choices": [
+                        {
+                            "id": "open-door",
+                            "label": "Open the door",
+                            "target": "ending",
+                            "when": {"flag": "ready", "value": true}
+                        }
+                    ]
+                },
+                {
+                    "id": "safe",
+                    "title": "Safe",
+                    "ending": false,
+                    "paragraphs": [{"text": "The safe road."}],
+                    "choices": [{"id": "finish", "label": "Finish", "target": "ending"}]
+                },
+                {
+                    "id": "ending",
+                    "title": "Ending",
+                    "ending": true,
+                    "paragraphs": [{"text": "The end."}],
+                    "choices": []
+                }
+            ]
+        }"#;
+
+        let error = Campaign::parse(source)
+            .expect_err("the locked branch must be rejected")
+            .to_string();
+        assert!(
+            error.contains("reachable state with no available choices"),
+            "unexpected validation error: {error}"
+        );
+    }
+
+    #[test]
+    fn objective_check_kind_and_config_are_opaque_to_the_engine() {
+        let mut source: serde_json::Value =
+            serde_json::from_str(bundled_campaign_source()).expect("bundled JSON should parse");
+        source["objectives"][0]["check"] = serde_json::json!({
+            "kind": "external_project_check",
+            "config": {"task": "verify-the-adapter"}
+        });
+
+        Campaign::parse(&source.to_string())
+            .expect("the engine should accept a valid, unknown project check kind");
+    }
+
+    #[test]
+    fn persisted_state_rejects_unknown_history_references() {
+        let campaign = bundled();
+        let mut state = campaign.new_state("Ada");
+        state.visited_scenes.insert("missing-scene".into());
+
+        let error = campaign
+            .validate_state(&state)
+            .expect_err("unknown saved scene references must be rejected");
+        assert!(error.contains("unknown visited scene"));
+        assert!(!campaign.is_compatible_with(&state));
+    }
+
+    #[test]
+    fn version_one_objective_checks_migrate_without_engine_specific_knowledge() {
+        let mut source: serde_json::Value =
+            serde_json::from_str(bundled_campaign_source()).expect("bundled campaign should parse");
+        source["format_version"] = serde_json::json!(1);
+        source["objectives"][0]["check"] = serde_json::json!({
+            "kind": "gateway_event",
+            "event": "guild_audit_log_entry_create"
+        });
+
+        let campaign = Campaign::parse(&source.to_string())
+            .expect("version-one objective descriptors should migrate");
+        assert_eq!(campaign.format_version, 2);
+        assert_eq!(campaign.objectives[0].check.kind, "gateway_event");
+        assert_eq!(
+            campaign.objectives[0].check.config["event"],
+            "guild_audit_log_entry_create"
         );
     }
 }

@@ -3,7 +3,7 @@ use std::path::Path;
 use diagnostics::{Error, Result};
 use manifest::project;
 
-use super::engine::{Objective, ObjectiveCheck};
+use super::engine::Objective;
 
 /// Verify an objective against the project's real declaration and API pipeline.
 ///
@@ -29,13 +29,30 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         )
     })?;
 
-    match &objective.check {
-        ObjectiveCheck::GatewayEvent { event } => {
+    match objective.check.kind.as_str() {
+        "gateway_event" => {
+            let event = objective
+                .check
+                .config
+                .get("event")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|event| !event.is_empty())
+                .ok_or_else(|| {
+                    Error::project(
+                        format!(
+                            "objective '{}' gateway_event check requires a non-empty config.event string",
+                            objective.id
+                        ),
+                        "set check.config.event to the declared Gateway event name",
+                    )
+                })?;
+
             let registered = application
                 .api_routes
                 .events
                 .iter()
-                .any(|route| route.name == *event);
+                .any(|route| route.name == event);
             if registered {
                 Ok(())
             } else {
@@ -47,6 +64,10 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
                 ))
             }
         }
+        kind => Err(Error::project(
+            format!("no project verifier is registered for objective check kind '{kind}'"),
+            "use a check kind supported by the project verification adapter",
+        )),
     }
 }
 
@@ -80,8 +101,11 @@ mod tests {
             id: "observe-audit-records".into(),
             title: "Open the audit listening post".into(),
             instructions: "Declare the guild audit log event route.".into(),
-            check: ObjectiveCheck::GatewayEvent {
-                event: "guild_audit_log_entry_create".into(),
+            check: ObjectiveCheck {
+                kind: "gateway_event".into(),
+                config: serde_json::json!({
+                    "event": "guild_audit_log_entry_create"
+                }),
             },
         }
     }

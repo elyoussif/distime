@@ -34,7 +34,7 @@ pub async fn reload_system(
     let unit = units.swap_remove(index);
 
     // Compilation succeeded without mutating production state. Apply the
-    // same project-wide migration set and API sources that were just compiled.
+    // migrations and exact feature-source snapshot that produced this unit.
     database::apply_project_schema(&services.database, project_root)
         .await
         .map_err(|error| {
@@ -43,12 +43,12 @@ pub async fn reload_system(
                 "Inspect the named migration. Applied versioned migrations are immutable; create a new version or update a repeatable R__ migration.",
             )
         })?;
-    database::apis::apply_project_sources(&services.database, project_root)
+    database::apis::apply_feature_sources(&services.database, &unit.feature_sources)
         .await
         .map_err(|error| {
             Error::api_source(
-                format!("API installation failed during reload: {error}"),
-                "Check DEFINE API syntax, OVERWRITE, and that every API path matches its api/<kind>/ folder.",
+                format!("Project feature-source installation failed during reload: {error}"),
+                "Check the feature's DEFINE API OVERWRITE path and its final typed declare::<kind>() return value.",
             )
         })?;
 

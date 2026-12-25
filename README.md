@@ -42,6 +42,7 @@ Distime includes three complementary documentation surfaces:
 - `distime guide` is the interactive narrative manual. **The Lantern Guild** follows one fictional guild through connected story episodes while building a real Distime application.
 - `distime explain` is the reference library for concepts, standard-library topics, CLI commands, and stable `DTM-xxxx` diagnostic explanations.
 - Guide chapters are Markdown files discovered at build time. To edit the story or add an episode, see [GUIDE_AUTHORING.md](GUIDE_AUTHORING.md) and start with [GUIDE_CHAPTER_TEMPLATE.md](GUIDE_CHAPTER_TEMPLATE.md). Run `distime guide validate` to check chapter metadata and objectives.
+- To learn how the separate `distime story` project campaign works, read [campaign authoring](cli/src/commands/story/CAMPAIGN_AUTHORING.md) and the [story engine architecture guide](cli/src/commands/story/ENGINE.md). The first explains the editable campaign format; the second explains engine invariants, validation, persistence, integration boundaries, and how to extend it.
 
 Use `distime explain api`, `distime explain std effects`, or `distime explain DTM-5012` to open a reference. Use `distime search explain <phrase>` to search concepts and diagnostics; `distime search <phrase>` searches every documentation surface and the project. `distime overview` summarizes the application, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` inspect resolved routes and published-function dependencies.
 
