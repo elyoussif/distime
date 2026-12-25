@@ -931,6 +931,4 @@ mod tests {
             campaign.objectives[0].check.config["event"],
             "guild_audit_log_entry_create"
         );
-    }
-
-}
+    }}
