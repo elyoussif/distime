@@ -328,6 +328,45 @@ mod tests {
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
+    #[test]
+    fn active_save_rejects_unknown_scene_references() {
+        let root = temporary_root("corrupt-save");
+        fs::create_dir(&root).expect("temporary project root should be created");
+        let store = StoryStore::new(root.clone());
+        let campaign = store.load_campaign().expect("campaign should load");
+        let state = campaign.new_state("Ada");
+        store
+            .save(&state, &campaign)
+            .expect("initial state should be saved");
+
+        let save_path = root
+            .join(".distime/story/runs")
+            .join(format!("{}.json", state.run_id));
+        let mut serialized: serde_json::Value = serde_json::from_slice(
+            &fs::read(&save_path).expect("save should be readable"),
+        )
+        .expect("save should be valid JSON");
+        serialized["visited_scenes"]
+            .as_array_mut()
+            .expect("visited scenes should serialize as an array")
+            .push(serde_json::Value::String("missing-scene".into()));
+        fs::write(
+            &save_path,
+            serde_json::to_vec_pretty(&serialized).expect("corrupt save should serialize"),
+        )
+        .expect("tampered save should be written");
+
+        let error = store
+            .load_active(&campaign)
+            .expect_err("unknown scene references must not be trusted");
+        assert!(
+            error.contains("unknown visited scene"),
+            "unexpected corrupt-save error: {error}"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
     #[cfg(unix)]
     #[test]
     fn story_store_rejects_a_symlinked_distime_directory() {
