@@ -42,7 +42,7 @@ impl StoryStore {
         Campaign::parse(&source)
     }
 
-    pub fn load_active(&self) -> Result<Option<StoryState>, String> {
+    pub fn load_active(&self, campaign: &Campaign) -> Result<Option<StoryState>, String> {
         let distime_dir = self.root.join(".distime");
         if !real_directory_exists(&distime_dir)? {
             return Ok(None);
@@ -79,16 +79,20 @@ impl StoryStore {
         if state.schema_version != 1 || state.run_id != pointer.run_id {
             return Err("the active story save uses an unsupported schema or run ID".into());
         }
+        campaign
+            .validate_state(&state)
+            .map_err(|error| format!("the active story save is inconsistent: {error}"))?;
 
         Ok(Some(state))
     }
 
     pub fn save(&self, state: &StoryState, campaign: &Campaign) -> Result<(), String> {
-        if !campaign.is_compatible_with(state) || !valid_run_id(&state.run_id) {
-            return Err(
-                "refusing to save a story state incompatible with the active campaign".into(),
-            );
+        if !valid_run_id(&state.run_id) {
+            return Err("refusing to save a story state with an invalid run ID".into());
         }
+        campaign
+            .validate_state(state)
+            .map_err(|error| format!("refusing to save an inconsistent story state: {error}"))?;
 
         let (story_dir, runs_dir, _) = ensure_story_directories(&self.root)?;
         let save_path = runs_dir.join(format!("{}.json", state.run_id));
