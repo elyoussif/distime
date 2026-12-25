@@ -20,7 +20,7 @@ distime new lantern-guild
 cd lantern-guild
 ~~~
 
-Distime gives the guild one application root, one database, and the folders it needs: `commands/` for Discord command declarations, `api/` for executable handlers, `migrations/` for database changes, and `views/` and `assets/` for presentation. Open the generated `commands/hello.json`, `api/commands/hello.surql`, and `migrations/R__functions.surql`. The starter command is already connected to a handler and a reusable greeting function.
+Distime gives the guild one application root and one database. A command is self-contained: `commands/hello.surql` keeps feature-local helpers, its `/commands/hello` API, and the final typed command declaration together. `views/`, `events/`, and `jobs/` follow the same pattern for their feature kinds. Shared schema and reusable behavior belong in `migrations/`, while presentation assets live in `assets/`. Open the generated `commands/hello.surql` and notice the helper, handler, and `declare::command` return in one file.
 
 Mira asks how those pieces fit together. Rather than guessing, ask the reference library:
 
@@ -29,7 +29,7 @@ distime explain api
 distime explain migration
 ~~~
 
-The command declaration describes what Discord displays; the API definition describes what happens when a request arrives; the migration installs reusable database behavior. Those are separate jobs, even though they work together.
+The typed declaration describes what Discord displays; the API body describes what happens when a request arrives; and migrations own shared schema and reusable behavior. The declaration and its handler stay together in their feature file, while shared database changes remain versioned separately.
 
 Now connect the project to the guild's Discord application. Create the application and bot in the Discord Developer Portal, invite the bot to the intended server with the bot and `applications.commands` scopes, then run:
 

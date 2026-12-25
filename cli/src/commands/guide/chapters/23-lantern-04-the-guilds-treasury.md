@@ -11,7 +11,7 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
 };
 ~~~
 
-The API route can now ask the function for the answer instead of knowing how the ledger is shaped. Replace the body of `api/commands/balance.surql` with:
+The feature's API handler can now ask the function for the answer instead of knowing how the ledger is shaped. Update the handler in `commands/balance.surql` and keep the final command declaration in the same file:
 
 ~~~surql
 DEFINE API OVERWRITE "/commands/balance"
@@ -22,8 +22,13 @@ DEFINE API OVERWRITE "/commands/balance"
         fn::distime::reply({
             content: "Your guild balance is " + <string>$gold + " gold.",
             ephemeral: true
-        })
+        });
     };
+
+RETURN fn::distime::declare::command("balance", {
+    description: "Show the guild balance",
+    options: []
+});
 ~~~
 
 The treasurer is relieved, but Mira notices a more serious problem in the purchase records. A courier retried a request after a slow connection, and the same sword was charged twice. She asks `distime explain execute` why this matters.

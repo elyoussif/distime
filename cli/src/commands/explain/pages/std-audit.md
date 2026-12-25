@@ -16,10 +16,10 @@ Attach it to an API definition:
 DEFINE API OVERWRITE "/guild/events/message_create"
     FOR post
     MIDDLEWARE fn::distime::audit()
+    PERMISSIONS NONE
     THEN {
-        fn::distime::none()
-    }
-    PERMISSIONS NONE;
+        fn::distime::none();
+    };
 ~~~
 
 ## Important transaction semantics

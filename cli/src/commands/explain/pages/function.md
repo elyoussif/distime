@@ -24,12 +24,12 @@ DEFINE FUNCTION OVERWRITE fn::app::balance($user_id: string) -> int {
 
 DEFINE API OVERWRITE "/commands/balance"
     FOR post
+    PERMISSIONS NONE
     THEN {
         fn::distime::reply({
             content: "Balance: " + <string>fn::app::balance($request.body.ctx.user_id)
-        })
-    }
-    PERMISSIONS NONE;
+        });
+    };
 
 RETURN fn::distime::declare::command("balance", {
     description: "View your balance",

@@ -33,7 +33,7 @@ DEFINE API OVERWRITE "/events/message_create"
     FOR post
     PERMISSIONS NONE
     THEN {
-        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+        { status: 200, body: { "$distime": "none", "tx": "commit" } };
     };
 
 RETURN fn::distime::declare::event("message_create", {
@@ -51,7 +51,7 @@ DEFINE API OVERWRITE "/jobs/daily-report"
     FOR post
     PERMISSIONS NONE
     THEN {
-        { status: 200, body: { "$distime": "none", "tx": "commit" } }
+        { status: 200, body: { "$distime": "none", "tx": "commit" } };
     };
 
 RETURN fn::distime::declare::job("daily-report", {

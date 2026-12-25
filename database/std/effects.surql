@@ -2,7 +2,7 @@ DEFINE TABLE OVERWRITE distime_scheduled SCHEMAFULL;
 DEFINE FIELD OVERWRITE system       ON distime_scheduled TYPE string;
 DEFINE FIELD OVERWRITE job          ON distime_scheduled TYPE string;
 DEFINE FIELD OVERWRITE at           ON distime_scheduled TYPE datetime;
-DEFINE FIELD OVERWRITE params       ON distime_scheduled TYPE object DEFAULT {};
+DEFINE FIELD OVERWRITE params       ON distime_scheduled TYPE object FLEXIBLE DEFAULT {};
 DEFINE FIELD OVERWRITE state        ON distime_scheduled TYPE distime_schedule_state DEFAULT 'pending';
 DEFINE FIELD OVERWRITE available_at ON distime_scheduled TYPE datetime DEFAULT time::now();
 DEFINE FIELD OVERWRITE attempts     ON distime_scheduled TYPE int DEFAULT 0;
@@ -17,7 +17,7 @@ DEFINE TYPE OVERWRITE distime_event_state AS string
 DEFINE TABLE OVERWRITE distime_event_deliveries SCHEMAFULL;
 DEFINE FIELD OVERWRITE system       ON distime_event_deliveries TYPE string;
 DEFINE FIELD OVERWRITE event        ON distime_event_deliveries TYPE string;
-DEFINE FIELD OVERWRITE payload      ON distime_event_deliveries TYPE object;
+DEFINE FIELD OVERWRITE payload      ON distime_event_deliveries TYPE object FLEXIBLE;
 DEFINE FIELD OVERWRITE session_id   ON distime_event_deliveries TYPE string;
 DEFINE FIELD OVERWRITE sequence     ON distime_event_deliveries TYPE int;
 DEFINE FIELD OVERWRITE state        ON distime_event_deliveries TYPE distime_event_state DEFAULT 'pending';
@@ -33,8 +33,8 @@ DEFINE INDEX OVERWRITE distime_event_deliveries_owner ON distime_event_deliverie
 
 DEFINE TABLE OVERWRITE distime_outbox SCHEMAFULL;
 DEFINE FIELD OVERWRITE kind         ON distime_outbox TYPE distime_effect_kind;
-DEFINE FIELD OVERWRITE payload      ON distime_outbox TYPE object;
-DEFINE FIELD OVERWRITE key          ON distime_outbox TYPE string DEFAULT rand::uuid::v4();
+DEFINE FIELD OVERWRITE payload      ON distime_outbox TYPE object FLEXIBLE;
+DEFINE FIELD OVERWRITE key          ON distime_outbox TYPE string DEFAULT <string>rand::uuid::v4();
 DEFINE FIELD OVERWRITE state        ON distime_outbox TYPE distime_effect_state DEFAULT 'pending';
 DEFINE FIELD OVERWRITE attempts     ON distime_outbox TYPE int DEFAULT 0;
 DEFINE FIELD OVERWRITE created_at   ON distime_outbox TYPE datetime DEFAULT time::now();
@@ -48,7 +48,7 @@ DEFINE INDEX OVERWRITE distime_outbox_due ON distime_outbox FIELDS state, availa
 DEFINE INDEX OVERWRITE distime_outbox_lease ON distime_outbox FIELDS state, lease_until;
 
 DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: distime_effect_kind, $payload: object, $key: option<string>) -> record<distime_outbox> {
-    LET $row = CREATE distime_outbox SET kind = $kind, payload = $payload, key = $key ?? rand::uuid::v4();
+    LET $row = CREATE distime_outbox SET kind = $kind, payload = $payload, key = $key ?? <string>rand::uuid::v4();
     RETURN $row.id;
 } COMMENT "Record an effect inside the caller's transaction. Returns a record id, NOT a result.";
 

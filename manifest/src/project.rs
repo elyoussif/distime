@@ -308,10 +308,10 @@ mod feature_project_tests {
             r#"
             DEFINE API OVERWRITE "{path}"
                 FOR post
+                PERMISSIONS NONE
                 THEN {{
-                    {{ status: 200, body: {{ "$distime": "none", "tx": "commit" }} }}
-                }}
-                PERMISSIONS NONE;
+                    {{ status: 200, body: {{ "$distime": "none", "tx": "commit" }} }};
+                }};
             "#
         )
     }

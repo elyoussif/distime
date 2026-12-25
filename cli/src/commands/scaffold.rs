@@ -35,13 +35,13 @@ pub fn run(root: &Path, name: &str) -> Result<()> {
 
 DEFINE API OVERWRITE "/commands/hello"
     FOR post
+    PERMISSIONS NONE
     THEN {
         fn::distime::reply({
             content: fn::app::greet("adventurer"),
             ephemeral: true
-        })
-    }
-    PERMISSIONS NONE;
+        });
+    };
 
 RETURN fn::distime::declare::command("hello", {
     description: "Say hello",

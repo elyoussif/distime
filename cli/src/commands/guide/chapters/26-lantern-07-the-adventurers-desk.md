@@ -2,21 +2,25 @@
 
 The quartermaster falls asleep over a stack of supply reports. Every morning, someone must count the provisions, check the treasury, and remind the guild which quests remain open. The work is predictable, but it cannot depend on a member remembering to ask for it.
 
-Mira opens `distime explain std effects`. The scheduler helpers can record a job request as a durable effect, while recurring jobs are discovered from API definitions. The quartermaster only needs a report at the same time each morning, so Mira creates `api/jobs/daily-report.surql`:
+Mira opens `distime explain std effects`. The scheduler helpers can record a job request as a durable effect, while recurring jobs are discovered from typed job declarations. The quartermaster only needs a report at the same time each morning, so Mira creates `jobs/daily-report.surql`:
 
 ~~~surql
 DEFINE API OVERWRITE "/jobs/daily-report"
     FOR post
     PERMISSIONS NONE
     THEN {
-        fn::distime::none()
-    }
-    COMMENT '{"cron": "0 9 * * *"}';
+        fn::distime::none();
+    };
+
+RETURN fn::distime::declare::job("daily-report", {
+    cron: "0 9 * * *",
+    params: {}
+});
 ~~~
 
 The five cron fields are minute, hour, day, month, and weekday. This schedule asks for a run at 09:00 UTC each day. The job has no Discord interaction attached to it: no initiating user, no interaction token, and no reason to pretend it is a slash command. Its API can query the guild's records and enqueue any Discord messages it needs through the outbox.
 
-Mira runs `distime lint`. The resolver checks the API path, its method and permissions, and the cron metadata before the runtime can register it. After starting the bot, she asks the steward to inspect the scheduler:
+Mira runs `distime lint`. The resolver checks the conventional API path, its POST and internal `PERMISSIONS NONE` invocation contract, and the typed cron expression before the runtime can register it. After starting the bot, she asks the steward to inspect the scheduler:
 
 ~~~sh
 distime jobs list

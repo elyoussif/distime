@@ -33,7 +33,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::counter(
             field_name = $field,
             value = (value ?? 0) + $by
         RETURN AFTER;
-    RETURN $row.value;
+    RETURN $row[0].value;
 } COMMENT "Durable atomic counter keyed by application table, record ID, and logical field name; stored separately from application records.";
 
 DEFINE FUNCTION OVERWRITE fn::distime::snowflake($id: string) -> bool {

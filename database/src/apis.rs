@@ -418,7 +418,7 @@ pub async fn apply_feature_sources(
             }
         }
         for definition in &definitions {
-            if !feature_api_path_allowed(folder, &id, &definition.path) {
+            if !feature_api_path_allowed(folder, id, &definition.path) {
                 return Err(format!(
                     "API '{}' in '{}' does not match the feature folder '{folder}/'",
                     definition.path,
@@ -782,10 +782,10 @@ mod feature_source_tests {
 
                     DEFINE API OVERWRITE "/commands/hello"
                         FOR post
+                        PERMISSIONS NONE
                         THEN {
-                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
-                        }
-                        PERMISSIONS NONE;
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                        };
 
                     RETURN fn::distime::declare::command("hello", {
                         description: "Say hello",
@@ -831,10 +831,10 @@ mod feature_source_tests {
             source: r#"
                 DEFINE API OVERWRITE "/commands/another-command"
                     FOR post
+                    PERMISSIONS NONE
                     THEN {
-                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
-                    }
-                    PERMISSIONS NONE;
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                    };
                 RETURN fn::distime::declare::command("hello", {
                     description: "Say hello",
                     options: []
@@ -864,10 +864,10 @@ mod feature_source_tests {
                 source: r#"
                     DEFINE API OVERWRITE "/events/message_create"
                         FOR post
+                        PERMISSIONS NONE
                         THEN {
-                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
-                        }
-                        PERMISSIONS NONE;
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                        };
 
                     RETURN fn::distime::declare::event("message_create", {
                         ignore_bots: true,
@@ -881,10 +881,10 @@ mod feature_source_tests {
                 source: r#"
                     DEFINE API OVERWRITE "/jobs/refresh_prices"
                         FOR post
+                        PERMISSIONS NONE
                         THEN {
-                            { status: 200, body: { "$distime": "none", "tx": "commit" } }
-                        }
-                        PERMISSIONS NONE;
+                            { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                        };
 
                     RETURN fn::distime::declare::job("refresh_prices", {
                         cron: "*/5 * * * *",
@@ -935,8 +935,10 @@ mod feature_source_tests {
             source: r#"
                 DEFINE API OVERWRITE "/events/message_update"
                     FOR post
-                    THEN { { status: 200, body: { "$distime": "none", "tx": "commit" } } }
-                    PERMISSIONS NONE;
+                    PERMISSIONS NONE
+                    THEN {
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                    };
                 RETURN fn::distime::declare::event("message_create", {
                     ignore_bots: false,
                     channels: []
@@ -959,10 +961,10 @@ mod feature_source_tests {
             source: r#"
                 DEFINE API OVERWRITE "/events/message_create"
                     FOR post
+                    PERMISSIONS NONE
                     THEN {
-                        { status: 200, body: { "$distime": "none", "tx": "commit" } }
-                    }
-                    PERMISSIONS NONE;
+                        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                    };
                 RETURN fn::distime::declare::event("message_create", {
                     ignore_bots: false,
                     channels: ["not-a-snowflake"]
