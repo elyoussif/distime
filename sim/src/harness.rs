@@ -18,15 +18,21 @@ use runtime::{
     system::{BuildEnv, System, build_system},
 };
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::{Mock, Recorded, client, mock, table_rows};
+
+const SCHEDULER_BARRIER_PREFIX: &str = "__distime_simulator_barrier__";
+static SCHEDULER_BARRIER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+type SchedulerBarriers = Arc<Mutex<BTreeMap<String, oneshot::Sender<()>>>>;
 
 pub struct Harness {
     pub services: Arc<Services>,
     pub application: System,
     pub mock: Mock,
     scheduler_observations: Arc<Mutex<Vec<Value>>>,
+    scheduler_barriers: SchedulerBarriers,
     scheduler_task: tokio::task::JoinHandle<()>,
     _lanes: Vec<[mpsc::Receiver<Work>; 4]>,
 }
@@ -34,10 +40,18 @@ pub struct Harness {
 fn spawn_scheduler_collector(
     mut receiver: mpsc::Receiver<ScheduleMsg>,
     observations: Arc<Mutex<Vec<Value>>>,
+    barriers: SchedulerBarriers,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(message) = receiver.recv().await {
-            observations.lock().await.push(schedule_message_value(message));
+            match message {
+                ScheduleMsg::CompleteOnce { id } if id.starts_with(SCHEDULER_BARRIER_PREFIX) => {
+                    if let Some(sender) = barriers.lock().await.remove(&id) {
+                        let _ = sender.send(());
+                    }
+                }
+                message => observations.lock().await.push(schedule_message_value(message)),
+            }
         }
     })
 }
@@ -95,7 +109,12 @@ impl Harness {
         })?;
         let (tx, rx) = mpsc::channel(64);
         let scheduler_observations = Arc::new(Mutex::new(Vec::new()));
-        let scheduler_task = spawn_scheduler_collector(rx, scheduler_observations.clone());
+        let scheduler_barriers = Arc::new(Mutex::new(BTreeMap::new()));
+        let scheduler_task = spawn_scheduler_collector(
+            rx,
+            scheduler_observations.clone(),
+            scheduler_barriers.clone(),
+        );
         let services = Arc::new(Services {
             database,
             client: client(&mock),
@@ -121,6 +140,7 @@ impl Harness {
             application,
             mock,
             scheduler_observations,
+            scheduler_barriers,
             scheduler_task,
             _lanes: vec![lanes],
         })
@@ -138,11 +158,31 @@ impl Harness {
     /// harness. A background collector drains the bounded channel continuously,
     /// so scheduling more than its capacity cannot deadlock a test. No clock
     /// is advanced and no scheduled job is executed.
-    pub async fn schedules(&self) -> Vec<Value> {
+    pub async fn schedules(&self) -> std::result::Result<Vec<Value>, String> {
+        // A barrier sent through the same bounded channel confirms that all
+        // preceding scheduler messages have been collected before the snapshot.
+        let sequence = SCHEDULER_BARRIER_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let id = format!("{SCHEDULER_BARRIER_PREFIX}{sequence}");
+        let (sender, receiver) = oneshot::channel();
+        self.scheduler_barriers.lock().await.insert(id.clone(), sender);
+        if self
+            .services
+            .scheduler
+            .send(ScheduleMsg::CompleteOnce { id: id.clone() })
+            .await
+            .is_err()
+        {
+            self.scheduler_barriers.lock().await.remove(&id);
+            return Err("the simulator scheduler collector is no longer available".into());
+        }
+        receiver
+            .await
+            .map_err(|_| "the simulator scheduler collector stopped before the snapshot barrier".to_owned())?;
+
         let mut observations = self.scheduler_observations.lock().await;
         let mut out = std::mem::take(&mut *observations);
         out.sort_by_cached_key(|message| serde_json::to_string(message).unwrap_or_default());
-        out
+        Ok(out)
     }
 
     pub async fn rows(&self, table: &str) -> std::result::Result<Vec<Value>, String> {
@@ -839,7 +879,11 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     let requests = harness.requests().await;
     actual.insert("reply".into(), reply_of(&requests));
     actual.insert("outbound".into(), outbound_of(&requests));
-    actual.insert("schedules".into(), Value::Array(harness.schedules().await));
+    let schedules = match harness.schedules().await {
+        Ok(schedules) => schedules,
+        Err(error) => return bad(case, error),
+    };
+    actual.insert("schedules".into(), Value::Array(schedules));
     actual.insert(
         "requests".into(),
         json!(requests.iter().map(|request| &request.path).collect::<Vec<_>>()),
@@ -1402,7 +1446,8 @@ mod tests {
     async fn scheduler_collector_drains_more_than_the_channel_capacity() {
         let (sender, receiver) = mpsc::channel(1);
         let observed = Arc::new(Mutex::new(Vec::new()));
-        let collector = spawn_scheduler_collector(receiver, observed.clone());
+        let barriers = Arc::new(Mutex::new(BTreeMap::new()));
+        let collector = spawn_scheduler_collector(receiver, observed.clone(), barriers.clone());
         for index in 0..128 {
             sender
                 .send(ScheduleMsg::CompleteOnce {
@@ -1411,9 +1456,19 @@ mod tests {
                 .await
                 .expect("collector should continuously drain the bounded channel");
         }
+        let barrier_id = format!("{SCHEDULER_BARRIER_PREFIX}test");
+        let (barrier_sender, barrier_receiver) = oneshot::channel();
+        barriers.lock().await.insert(barrier_id.clone(), barrier_sender);
+        sender
+            .send(ScheduleMsg::CompleteOnce { id: barrier_id })
+            .await
+            .expect("collector should accept the final barrier");
+        barrier_receiver
+            .await
+            .expect("collector should acknowledge the barrier");
+        assert_eq!(observed.lock().await.len(), 128);
         drop(sender);
         collector.await.expect("scheduler collector should finish after close");
-        assert_eq!(observed.lock().await.len(), 128);
     }
 
     #[tokio::test]
