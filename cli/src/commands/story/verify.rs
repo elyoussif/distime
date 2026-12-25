@@ -3,7 +3,7 @@ use std::path::Path;
 use diagnostics::{Error, Result};
 use manifest::project;
 
-use super::engine::{Objective, ObjectiveCheck};
+use super::engine::Objective;
 
 /// Verify an objective against the project's real declaration and API pipeline.
 ///
