@@ -20,7 +20,7 @@ const DISCORD_COMMAND_KEYS: &[&str] = &[
 
 // ── Type mappings (Rule 1) ──────────────────────────────────────────
 
-/// Transforms a command JSON file into a TransformedCommand.
+/// Validates and transforms the command object returned by `declare::command`.
 /// This is the single entry point called from build_routes.
 pub fn transform_command(
     command_name: &str,
@@ -421,7 +421,7 @@ fn walk_param_options(
                     .at_path(&crate::sub(&opt_path, "autocomplete"))
                     .message("autocomplete must be true")
                     .label("invalid autocomplete")
-                    .help("define its behavior with DEFINE API OVERWRITE under api/autocomplete/<command>/<option>.surql")
+                    .help("define its autocomplete API at /autocomplete/<command>/<option> in the owning commands/<command>.surql feature source")
                     .build());
             }
 
