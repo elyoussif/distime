@@ -125,33 +125,7 @@ impl Harness {
         let mut rx = self.scheduler.lock().await;
         let mut out = Vec::new();
         while let Ok(msg) = rx.try_recv() {
-            let value = match msg {
-                ScheduleMsg::Add { system, job, spec } => match *spec {
-                    Spec::Recurring(schedule) => json!({
-                        "application": system,
-                        "job": job,
-                        "kind": "recurring",
-                        "cron": schedule.to_string(),
-                    }),
-                    Spec::Once { params, id, .. } => json!({
-                        "application": system,
-                        "job": job,
-                        "kind": "once",
-                        "id": id,
-                        "params": params,
-                    }),
-                },
-                ScheduleMsg::RemoveRecurring { system, job } => json!({
-                    "operation": "remove_recurring",
-                    "application": system,
-                    "job": job,
-                }),
-                ScheduleMsg::CompleteOnce { id } => json!({
-                    "operation": "complete_once",
-                    "id": id,
-                }),
-            };
-            out.push(value);
+            out.push(schedule_message_value(msg));
         }
         out.sort_by_cached_key(|message| serde_json::to_string(message).unwrap_or_default());
         out
@@ -159,6 +133,35 @@ impl Harness {
 
     pub async fn rows(&self, table: &str) -> std::result::Result<Vec<Value>, String> {
         table_rows(&self.services.database, table).await
+    }
+}
+
+fn schedule_message_value(message: ScheduleMsg) -> Value {
+    match message {
+        ScheduleMsg::Add { system, job, spec } => match *spec {
+            Spec::Recurring(schedule) => json!({
+                "application": system,
+                "job": job,
+                "kind": "recurring",
+                "cron": schedule.to_string(),
+            }),
+            Spec::Once { params, id, .. } => json!({
+                "application": system,
+                "job": job,
+                "kind": "once",
+                "id": id,
+                "params": params,
+            }),
+        },
+        ScheduleMsg::RemoveRecurring { system, job } => json!({
+            "operation": "remove_recurring",
+            "application": system,
+            "job": job,
+        }),
+        ScheduleMsg::CompleteOnce { id } => json!({
+            "operation": "complete_once",
+            "id": id,
+        }),
     }
 }
 
