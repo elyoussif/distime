@@ -47,23 +47,28 @@ impl Drop for Mock {
     }
 }
 
-/// Answers requests with `responses` in order (then 204). Any path
-/// containing "slow" is delayed by 400ms.
-/// Answers requests with `responses` in order (then 204). Any path
-/// containing "slow" is delayed by 400ms.
-pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+const MAX_MOCK_HEADER_BYTES: usize = 64 * 1024;
+const MAX_MOCK_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Answers requests with `responses` in arrival order (then 204). Any path
+/// containing "slow" is delayed by 400ms. The listener and its connection
+/// tasks are cancelled when the returned mock is dropped.
+pub async fn mock(
+    responses: Vec<(u16, Value)>,
+) -> std::io::Result<Mock> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
     let requests = Arc::new(Mutex::new(Vec::new()));
     let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
     let recorded = requests.clone();
 
     let task = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
         while let Ok((mut stream, _)) = listener.accept().await {
             let recorded = recorded.clone();
             let queue = queue.clone();
 
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 4096];
 
@@ -71,6 +76,9 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
                     let head_end = loop {
                         if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
                             break at + 4;
+                        }
+                        if buffer.len() > MAX_MOCK_HEADER_BYTES {
+                            return;
                         }
                         match stream.read(&mut chunk).await {
                             Ok(0) | Err(_) => return,
@@ -92,10 +100,16 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
                         .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_owned()))
                         .collect();
 
-                    let length: usize = headers
-                        .get("content-length")
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0);
+                    if headers.contains_key("transfer-encoding") {
+                        return;
+                    }
+                    let length: usize = match headers.get("content-length") {
+                        None => 0,
+                        Some(value) => match value.parse() {
+                            Ok(length) if length <= MAX_MOCK_BODY_BYTES => length,
+                            _ => return,
+                        },
+                    };
 
                     while buffer.len() < head_end + length {
                         match stream.read(&mut chunk).await {
@@ -140,11 +154,11 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
         }
     });
 
-    Mock {
+    Ok(Mock {
         base,
         requests,
         task,
-    }
+    })
 }
 
 /// Read a table named by a test fixture and return rows in stable order.
