@@ -72,7 +72,10 @@ fn reject_legacy_layout(dir: &Path) -> Result<()> {
                 && path.extension().and_then(|extension| extension.to_str()) == Some("json")
             {
                 return Err(Error::project(
-                    format!("'{}' uses the retired JSON declaration format", path.display()),
+                    format!(
+                        "'{}' uses the retired JSON declaration format",
+                        path.display()
+                    ),
                     "move the declaration into a self-contained .surql feature source; JSON command and view manifests are no longer supported",
                 ));
             }
@@ -186,11 +189,10 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
     };
 
     for unit in units.iter_mut() {
-        let manifest =
-            match build_feature_manifest(&unit.name, &unit.dir, &applied, &unit.assets) {
-                Ok(manifest) => manifest,
-                Err(error) => return vec![error],
-            };
+        let manifest = match build_feature_manifest(&unit.name, &unit.dir, &applied, &unit.assets) {
+            Ok(manifest) => manifest,
+            Err(error) => return vec![error],
+        };
         unit.routes = manifest.routes;
         unit.commands = manifest.commands;
     }
@@ -433,9 +435,9 @@ mod feature_project_tests {
         let (units, errors) = inspect(&root);
         assert!(units.is_empty());
         assert!(
-            errors
-                .iter()
-                .any(|error| error.to_string().contains("separate api/ directory is retired")),
+            errors.iter().any(|error| error
+                .to_string()
+                .contains("separate api/ directory is retired")),
             "legacy api-only project should be rejected clearly: {errors:#?}"
         );
 
@@ -472,5 +474,4 @@ mod feature_project_tests {
 
         fs::remove_dir_all(&root).expect("temporary project should be removed");
     }
-
 }
