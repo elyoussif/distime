@@ -54,6 +54,12 @@ The state-space limit bounds validation work for campaigns with many independent
 
 Project objectives are treated as external gates that may eventually succeed for structural path analysis. This is not evidence that the project check passed. The separate `distime story verify` command performs the live project check when the player reaches that checkpoint.
 
+## Campaign format migrations
+
+The current campaign format is version 2. Version 1 stored objective check fields beside `kind`; version 2 stores them under `config`. `Campaign::parse` performs a read-only in-memory migration of version-1 descriptors by moving the remaining check fields into the opaque config object. It does not interpret Gateway names or other provider-specific values, and it never rewrites the source campaign file.
+
+Keep campaign document format versioning separate from the campaign content `version` used by run saves. A schema-envelope migration that preserves scene identities and objective meaning does not by itself require invalidating a run. A change that alters the meaning of existing choices or objectives may require a content-version bump.
+
 ## Objective integration contract
 
 The engine validates that each objective has a valid `check.kind` slug and an object-valued `check.config`. It does not validate provider-specific fields.
