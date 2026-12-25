@@ -67,7 +67,7 @@ The optional top-level `objectives` array defines project work that must be veri
 }
 ```
 
-A scene may refer to one objective with its optional `objective` field. Every objective must be assigned to exactly one non-ending scene. The engine rejects duplicate IDs, missing references, unassigned objectives, invalid check-kind identifiers, and non-object check configuration.
+A scene may refer to one objective with its optional `objective` field. Every objective must be assigned to exactly one non-ending scene. The engine rejects duplicate IDs, missing references, unassigned objectives, invalid check-kind identifiers, and non-object check configuration. Check kinds use lowercase identifier names and may contain underscores, for example `gateway_event`.
 
 The engine treats `check.kind` and `check.config` as an opaque integration request. This separation is intentional: the story engine does not import Discord event names, Gateway intents, or the project manifest. The project-verification adapter owns the meanings of check kinds.
 
