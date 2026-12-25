@@ -53,9 +53,7 @@ const MAX_MOCK_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Answers requests with `responses` in arrival order (then 204). Any path
 /// containing "slow" is delayed by 400ms. The listener and its connection
 /// tasks are cancelled when the returned mock is dropped.
-pub async fn mock(
-    responses: Vec<(u16, Value)>,
-) -> std::io::Result<Mock> {
+pub async fn mock(responses: Vec<(u16, Value)>) -> std::io::Result<Mock> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", listener.local_addr()?);
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -235,7 +233,9 @@ pub async fn build_in(
 )> {
     database::stdlib::bootstrap(&services.database)
         .await
-        .map_err(|error| diagnostics::Error::internal(format!("standard-library bootstrap: {error}")))?;
+        .map_err(|error| {
+            diagnostics::Error::internal(format!("standard-library bootstrap: {error}"))
+        })?;
 
     let mut units = vec![build_unit(name, dir)?];
     let mut errors = manifest::project::resolve_apis(&mut units, dir).await;
@@ -246,17 +246,21 @@ pub async fn build_in(
 
     database::apply_project_schema(&services.database, dir)
         .await
-        .map_err(|error| diagnostics::Error::migration(
-            format!("project migrations failed: {error}"),
-            "fix the migration source and retry the simulation",
-        ))?;
+        .map_err(|error| {
+            diagnostics::Error::migration(
+                format!("project migrations failed: {error}"),
+                "fix the migration source and retry the simulation",
+            )
+        })?;
     let unit = units.remove(0);
     database::apis::apply_feature_sources(&services.database, &unit.feature_sources)
         .await
-        .map_err(|error| diagnostics::Error::api_source(
-            format!("project feature sources failed: {error}"),
-            "fix the owning .surql feature source and retry the simulation",
-        ))?;
+        .map_err(|error| {
+            diagnostics::Error::api_source(
+                format!("project feature sources failed: {error}"),
+                "fix the owning .surql feature source and retry the simulation",
+            )
+        })?;
 
     let registry: kernel::registry::SystemsRegistry = Default::default();
     let env = runtime::system::BuildEnv {
