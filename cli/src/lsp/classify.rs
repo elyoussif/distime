@@ -93,9 +93,7 @@ mod tests {
         let command = "file:///project/commands/hello.json"
             .parse::<Uri>()
             .unwrap();
-        let view = "file:///project/views/shop.json"
-            .parse::<Uri>()
-            .unwrap();
+        let view = "file:///project/views/shop.json".parse::<Uri>().unwrap();
 
         assert!(matches!(
             classify_uri(&command),
