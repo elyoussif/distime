@@ -32,7 +32,7 @@ DEFINE API OVERWRITE "/guild/commands/notice"
         fn::distime::reply({
             content: "The notice board is open.",
             ephemeral: true
-        })
+        });
     };
 ~~~
 

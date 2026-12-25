@@ -7,10 +7,10 @@ A view file can define its interactive component and modal APIs in the same sour
 ~~~surql
 DEFINE API OVERWRITE "/components/abc"
     FOR post
+    PERMISSIONS NONE
     THEN {
-        fn::distime::reply({ content: "The button was pressed." })
-    }
-    PERMISSIONS NONE;
+        fn::distime::reply({ content: "The button was pressed." });
+    };
 
 RETURN fn::distime::declare::view("notice-board", {
     type: "container",
@@ -34,13 +34,13 @@ An API handler can return the standard render response from a command route:
 ~~~surql
 DEFINE API OVERWRITE "/commands/board"
     FOR post
+    PERMISSIONS NONE
     THEN {
         fn::distime::render("guild-board", [
             { title: "Treasury", detail: "The ledger is balanced." },
             { title: "Marketplace", detail: "The stalls are open." }
-        ])
-    }
-    PERMISSIONS NONE;
+        ]);
+    };
 
 RETURN fn::distime::declare::command("board", {
     description: "Open the guild board",
