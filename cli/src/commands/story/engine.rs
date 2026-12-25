@@ -6,7 +6,7 @@ use std::{
 };
 
 const SAVE_SCHEMA_VERSION: u32 = 1;
-const CAMPAIGN_FORMAT_VERSION: u32 = 1;
+const CAMPAIGN_FORMAT_VERSION: u32 = 2;
 const MAX_REACHABLE_CAMPAIGN_STATES: usize = 100_000;
 const BUNDLED_CAMPAIGN: &str = include_str!("campaigns/lantern-guild.json");
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -138,7 +138,24 @@ pub struct StoryState {
 
 impl Campaign {
     pub fn parse(source: &str) -> Result<Self, String> {
-        let campaign: Self = serde_json::from_str(source)
+        let mut document: serde_json::Value = serde_json::from_str(source)
+            .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
+        let format_version = document
+            .get("format_version")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "campaign format_version must be an integer".to_owned())?;
+
+        match format_version {
+            1 => migrate_campaign_v1(&mut document)?,
+            current if current == u64::from(CAMPAIGN_FORMAT_VERSION) => {}
+            other => {
+                return Err(format!(
+                    "unsupported campaign format version {other}; this runtime supports {CAMPAIGN_FORMAT_VERSION}"
+                ));
+            }
+        }
+
+        let campaign: Self = serde_json::from_value(document)
             .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
         campaign.validate()?;
         Ok(campaign)
@@ -616,6 +633,47 @@ impl Campaign {
     }
 }
 
+/// Upgrade the version-1 objective-check envelope without interpreting its
+/// provider-specific fields. Version 1 stored the check payload beside `kind`;
+/// version 2 groups that same opaque payload under `config`.
+fn migrate_campaign_v1(document: &mut serde_json::Value) -> Result<(), String> {
+    if let Some(objectives) = document
+        .get_mut("objectives")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for objective in objectives {
+            let Some(check_value) = objective.get_mut("check") else {
+                continue;
+            };
+            let Some(check) = check_value.as_object_mut() else {
+                continue;
+            };
+            if check.contains_key("config") {
+                continue;
+            }
+
+            let mut legacy_fields = std::mem::take(check);
+            let kind = legacy_fields
+                .remove("kind")
+                .ok_or_else(|| "version-1 objective check is missing its kind".to_owned())?;
+            let config = serde_json::Value::Object(legacy_fields);
+            let mut migrated = serde_json::Map::new();
+            migrated.insert("kind".into(), kind);
+            migrated.insert("config".into(), config);
+            *check_value = serde_json::Value::Object(migrated);
+        }
+    }
+
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| "campaign document must be a JSON object".to_owned())?;
+    root.insert(
+        "format_version".into(),
+        serde_json::Value::from(CAMPAIGN_FORMAT_VERSION),
+    );
+    Ok(())
+}
+
 fn valid_run_id(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -746,10 +804,10 @@ mod tests {
 
     #[test]
     fn campaign_parser_rejects_unknown_fields_and_dangling_scene_targets() {
-        let unknown = r#"{"format_version":1,"id":"test","version":1,"start_scene":"start","scenes":[],"surprise":true}"#;
+        let unknown = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[],"surprise":true}"#;
         assert!(Campaign::parse(unknown).is_err());
 
-        let dangling = r#"{"format_version":1,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":false,"paragraphs":[{"text":"Hello"}],"choices":[{"id":"go","label":"Go","target":"missing"}]}]}"#;
+        let dangling = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":false,"paragraphs":[{"text":"Hello"}],"choices":[{"id":"go","label":"Go","target":"missing"}]}]}"#;
         assert!(
             Campaign::parse(dangling)
                 .unwrap_err()
@@ -759,7 +817,7 @@ mod tests {
 
     #[test]
     fn campaign_parser_rejects_unknown_condition_flags() {
-        let source = r#"{"format_version":1,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":true,"paragraphs":[{"text":"Hello","when":{"flag":"not_set","value":true}}],"choices":[]}]}"#;
+        let source = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":true,"paragraphs":[{"text":"Hello","when":{"flag":"not_set","value":true}}],"choices":[]}]}"#;
         assert!(
             Campaign::parse(source)
                 .unwrap_err()
@@ -769,7 +827,7 @@ mod tests {
     #[test]
     fn conditional_reachability_rejects_a_flag_locked_dead_end() {
         let source = r#"{
-            "format_version": 1,
+            "format_version": 2,
             "id": "conditional-path",
             "version": 1,
             "start_scene": "start",
@@ -853,5 +911,25 @@ mod tests {
             .expect_err("unknown saved scene references must be rejected");
         assert!(error.contains("unknown visited scene"));
         assert!(!campaign.is_compatible_with(&state));
+    }    #[test]
+    fn version_one_objective_checks_migrate_without_engine_specific_knowledge() {
+        let mut source: serde_json::Value =
+            serde_json::from_str(bundled_campaign_source()).expect("bundled campaign should parse");
+        source["format_version"] = serde_json::json!(1);
+        source["objectives"][0]["check"] = serde_json::json!({
+            "kind": "gateway_event",
+            "event": "guild_audit_log_entry_create"
+        });
+
+        let campaign = Campaign::parse(&source.to_string())
+            .expect("version-one objective descriptors should migrate");
+        assert_eq!(campaign.format_version, 2);
+        assert_eq!(campaign.objectives[0].check.kind, "gateway_event");
+        assert_eq!(
+            campaign.objectives[0].check.config["event"],
+            "guild_audit_log_entry_create"
+        );
     }
+
+
 }
