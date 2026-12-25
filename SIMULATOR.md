@@ -23,7 +23,9 @@ tests/
     app::calculate.json
 ```
 
-The file name identifies the route. Dots become slashes, so `admin.close.json` exercises the `admin/close` subcommand. Functions use their database function name as the file stem. Fixture folder names are exact; unknown folders, nested fixture directories, symbolic links, unreadable files, and malformed JSON are errors rather than silently ignored input.
+The file name identifies the route. Dots become slashes, so `admin.close.json` exercises the `admin/close` subcommand, while `admin.moderation.timeout.json` exercises a subcommand inside a Discord subcommand group. The latter is encoded using Discord's group option type (2) and subcommand option type (1). Routes deeper than command/group/subcommand are rejected because Discord does not support another nested level. Functions use their database function name as the file stem.
+
+Fixture folder names are exact. Unknown folders, nested fixture directories, symlinks, unreadable files, malformed JSON, or files other than `.json` (except a conventional `.gitkeep`) inside a fixture-kind directory are errors rather than silently ignored input. Keep notes and documentation at the `tests/` root.
 
 No `tests/` directory is a valid empty test suite. Running `distime test` with no fixtures reports zero cases and does not create a success receipt. Selecting a target with no matching fixture is an error.
 
@@ -163,7 +165,7 @@ The mock client records every HTTP request and responds from an ordered queue:
 }
 ```
 
-Each response requires an integer `status` from 100 through 599. `body` is optional and defaults to null. Responses are consumed in request-arrival order. Requests without a queued response receive an empty 204 response. This mock never sends requests to Discord.
+Each response requires an integer `status` from 100 through 599. `body` is optional and defaults to null; no other response fields are accepted. Responses are consumed in request-arrival order. Requests without a queued response receive an empty 204 response. This mock never sends requests to Discord.
 
 The `http_requests` expectation can inspect method, path, headers, and JSON body. The older `requests` expectation remains available as a simple array of paths. `outbound` contains channel message requests, and `reply` contains the final interaction response (including edits made after a defer).
 
