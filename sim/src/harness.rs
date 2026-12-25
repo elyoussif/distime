@@ -1401,6 +1401,10 @@ mod tests {
             .write_all(request.as_bytes())
             .await
             .expect("request should be written");
+        stream
+            .shutdown()
+            .await
+            .expect("request write side should close cleanly");
         let mut response = Vec::new();
         stream
             .read_to_end(&mut response)
