@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, VecDeque},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -10,7 +9,7 @@ use std::{
 
 use database::Connection;
 use discord::http::DiscordClient;
-use manifest::{build::build_manifest, project::build_unit};
+use manifest::project::build_unit;
 use runtime::Services;
 use serde_json::Value;
 use tokio::{
@@ -173,26 +172,6 @@ pub fn temp_system_dir(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-pub fn write_command(dir: &std::path::Path, name: &str, json: Value) {
-    let commands = dir.join("commands");
-    std::fs::create_dir_all(&commands).unwrap();
-    std::fs::write(commands.join(format!("{name}.json")), json.to_string()).unwrap();
-}
-
-pub fn write_event(dir: &std::path::Path, json: Value) {
-    std::fs::write(dir.join("events.json"), json.to_string()).unwrap();
-}
-
-pub fn write_job(dir: &std::path::Path, json: Value) {
-    std::fs::write(dir.join("jobs.json"), json.to_string()).unwrap();
-}
-
-pub fn write_view(dir: &std::path::Path, name: &str, json: Value) {
-    let views = dir.join("views");
-    std::fs::create_dir_all(&views).unwrap();
-    std::fs::write(views.join(format!("{name}.json")), json.to_string()).unwrap();
-}
-
 pub fn write_function(dir: &std::path::Path, name: &str, body: &str) {
     std::fs::write(
         dir.join("migrations").join(format!("R__{name}.surql")),
@@ -235,13 +214,4 @@ pub async fn build_in(
         .await
         .insert(name.into(), system.handle.clone());
     Ok((system, rxs))
-}
-
-/// Quick route builder for structure-level tests.
-pub fn probe_routes(system_name: &str, dir: &PathBuf) -> manifest::types::Routes {
-    build_manifest(system_name, dir).unwrap().routes
-}
-
-pub fn probe_err(system_name: &str, dir: &PathBuf) -> diagnostics::Error {
-    build_manifest(system_name, dir).unwrap_err()
 }
