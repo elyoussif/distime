@@ -42,7 +42,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
                 Err(Error::project(
                     format!("the Gateway event route '{event}' is not registered"),
                     format!(
-                        "create api/events/{event}.surql and define API OVERWRITE \"/events/{event}\" FOR post PERMISSIONS NONE"
+                        "create events/{event}.surql, define API OVERWRITE \"/events/{event}\" FOR post PERMISSIONS NONE, and finish with RETURN fn::distime::declare::event(\"{event}\", {{ ignore_bots: false, channels: [] }});"
                     ),
                 ))
             }
@@ -89,9 +89,8 @@ mod tests {
     #[tokio::test]
     async fn gateway_event_objective_requires_a_resolved_event_api() {
         let root = temporary_root();
-        let events = root.join("api/events");
-        fs::create_dir_all(&events).expect("event API directory should be created");
-        fs::create_dir_all(root.join("migrations")).expect("migration directory should be created");
+        let events = root.join("events");
+        fs::create_dir_all(&events).expect("event feature directory should be created");
 
         let objective = audit_objective();
         let missing = check(&root, &objective)
@@ -109,7 +108,12 @@ mod tests {
     PERMISSIONS NONE
     THEN {
         RETURN { received: $request.body.event };
-    };"#,
+    };
+
+RETURN fn::distime::declare::event("guild_audit_log_entry_create", {
+    ignore_bots: false,
+    channels: []
+});"#,
         )
         .expect("event API source should be written");
 
