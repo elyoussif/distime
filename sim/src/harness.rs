@@ -1168,16 +1168,22 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Case, Kind, discover, event_payload, fingerprint, http_responses, receipt_is_fresh,
-        schedule_message_value, spawn_scheduler_collector, validate_case, write_receipt,
+        SCHEDULER_BARRIER_PREFIX, Case, Kind, discover, event_payload, fingerprint,
+        http_responses, receipt_is_fresh, schedule_message_value, spawn_scheduler_collector,
+        validate_case, write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
-    use tokio::time::Instant;
     use serde_json::json;
     use std::{
+        collections::BTreeMap,
         fs,
         path::{Path, PathBuf},
+        sync::Arc,
         time::{SystemTime, UNIX_EPOCH},
+    };
+    use tokio::{
+        sync::{Mutex, mpsc, oneshot},
+        time::Instant,
     };
 
     fn temporary_root(tag: &str) -> PathBuf {
