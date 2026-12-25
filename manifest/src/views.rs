@@ -13,7 +13,7 @@ use crate::types::{
 
 // ── The transformation ──────────────────────────────────────────────
 
-/// Transforms a view JSON file into a TransformedView.
+/// Validates and transforms the view object returned by `declare::view`.
 /// This is the single entry point called from build_routes.
 pub fn transform_view(
     view_name: &str,
@@ -541,13 +541,15 @@ mod unicode_id_tests {
 
     #[test]
     fn emoji_sequences_are_single_identifier_characters() {
-        assert!(validate_component_id("🎟️💰✨", "component", "view.json", "{}", &[]).is_ok());
-        assert!(validate_component_id("👨‍👩‍👧‍👦ab", "component", "view.json", "{}", &[]).is_ok());
+        assert!(
+            validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_ok()
+        );
+        assert!(validate_component_id("👨‍👩‍👧‍👦ab", "component", "views/shop.surql", "{}", &[]).is_ok());
     }
 
     #[test]
     fn control_characters_and_wrong_grapheme_counts_are_rejected() {
-        assert!(validate_component_id("ab", "component", "view.json", "{}", &[]).is_err());
-        assert!(validate_component_id("a\nb", "component", "view.json", "{}", &[]).is_err());
+        assert!(validate_component_id("ab", "component", "views/shop.surql", "{}", &[]).is_err());
+        assert!(validate_component_id("a\nb", "component", "views/shop.surql", "{}", &[]).is_err());
     }
 }
