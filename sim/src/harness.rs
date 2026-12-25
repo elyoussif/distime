@@ -30,9 +30,18 @@ impl Harness {
     /// Build the single application against one in-memory database, matching
     /// the production loader and its migration/API installation order.
     pub async fn new(root: &Path) -> Result<Self> {
+        Self::new_with_responses(root, Vec::new()).await
+    }
+
+    /// Build the application with an ordered queue of mocked Discord HTTP
+    /// responses. Unconfigured requests receive an empty 204 response.
+    pub async fn new_with_responses(
+        root: &Path,
+        responses: Vec<(u16, Value)>,
+    ) -> Result<Self> {
         let (mut units, mut errors) = manifest::project::inspect(root);
-        errors.extend(manifest::project::check_collisions(&units));
         errors.extend(manifest::project::resolve_apis(&mut units, root).await);
+        errors.extend(manifest::project::check_collisions(&units));
         if !errors.is_empty() {
             return Err(Error::batch(errors));
         }
@@ -65,7 +74,7 @@ impl Harness {
                     "fix the owning .surql feature source and rerun distime test",
                 )
             })?;
-        let mock = mock(Vec::new()).await;
+        let mock = mock(responses).await;
         let (tx, rx) = mpsc::channel(64);
         let services = Arc::new(Services {
             database,
@@ -84,6 +93,8 @@ impl Harness {
             .write()
             .await
             .insert(unit.name, application.handle.clone());
+        runtime::register_recurring(&registry, &services.scheduler).await?;
+        runtime::register_pending(&services.database, &registry, &services.scheduler).await?;
 
         Ok(Self {
             services,
@@ -170,98 +181,239 @@ impl Case {
     }
 }
 
-fn discover_directory(tests: &Path, out: &mut Vec<Case>) {
-    let Ok(kinds) = fs::read_dir(tests) else {
-        return;
+fn valid_case_stem(stem: &str, kind: Kind) -> bool {
+    if stem.is_empty() {
+        return false;
+    }
+    stem.split('.').all(|segment| {
+        !segment.is_empty()
+            && segment.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || byte == b'_'
+                    || byte == b'-'
+                    || (kind == Kind::Function && byte == b':')
+            })
+    })
+}
+
+/// Discover fixtures without silently dropping unreadable, malformed, or
+/// misplaced test files. Case order is stable across filesystems.
+pub fn discover(root: &Path) -> Result<Vec<Case>> {
+    let tests = root.join("tests");
+    let metadata = match fs::symlink_metadata(&tests) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(Error::internal(format!(
+                "could not inspect tests/: {error}"
+            )));
+        }
     };
-    for kind in kinds.filter_map(|entry| entry.ok()) {
-        let Some(kind_enum) = kind.file_name().to_str().and_then(Kind::from_dir) else {
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(Error::project(
+            "'tests/' must be a regular directory",
+            "create tests/ and place fixtures in tests/commands/, events/, jobs/, views/, or functions/",
+        ));
+    }
+
+    let mut groups = Vec::new();
+    for entry in fs::read_dir(&tests)
+        .map_err(|error| Error::internal(format!("could not read tests/: {error}")))?
+    {
+        let entry = entry.map_err(|error| {
+            Error::internal(format!("could not read an entry in tests/: {error}"))
+        })?;
+        let kind = entry.file_type().map_err(|error| {
+            Error::internal(format!("could not inspect '{}': {error}", entry.path().display()))
+        })?;
+        if kind.is_file() {
+            // A README or other note may live beside the fixture folders.
             continue;
-        };
-        let Ok(files) = fs::read_dir(kind.path()) else {
-            continue;
-        };
-        let mut files: Vec<PathBuf> = files
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-            .collect();
-        files.sort();
-        for path in files {
-            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                continue;
-            };
-            let Ok(source) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let spec = serde_json::from_str(&source).unwrap_or(Value::Null);
-            out.push(Case {
-                kind: kind_enum,
+        }
+        if kind.is_symlink() || !kind.is_dir() {
+            return Err(Error::project(
+                format!("unsupported entry '{}' in tests/", entry.path().display()),
+                "use regular fixture directories; symbolic links and special files are not followed",
+            ));
+        }
+        let name = entry.file_name();
+        let folder = name.to_str().ok_or_else(|| {
+            Error::project(
+                format!("test folder '{}' is not valid UTF-8", entry.path().display()),
+                "rename the folder using a supported fixture kind",
+            )
+        })?;
+        let kind = Kind::from_dir(folder).ok_or_else(|| {
+            Error::project(
+                format!("unknown test fixture folder 'tests/{folder}/'"),
+                "supported folders are commands/, events/, jobs/, views/, and functions/",
+            )
+        })?;
+        groups.push((kind, entry.path()));
+    }
+    groups.sort_by(|left, right| left.1.cmp(&right.1));
+
+    let mut cases = Vec::new();
+    for (kind, directory) in groups {
+        let entries = fs::read_dir(&directory).map_err(|error| {
+            Error::internal(format!("could not read '{}': {error}", directory.display()))
+        })?;
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                Error::internal(format!(
+                    "could not read an entry in '{}': {error}",
+                    directory.display()
+                ))
+            })?;
+            let file_type = entry.file_type().map_err(|error| {
+                Error::internal(format!("could not inspect '{}': {error}", entry.path().display()))
+            })?;
+            if file_type.is_symlink() || !file_type.is_file() {
+                return Err(Error::project(
+                    format!("test fixture '{}' must be a regular file", entry.path().display()),
+                    "fixture folders are flat; encode subcommand paths with dots in the JSON file name",
+                ));
+            }
+            let path = entry.path();
+            if path.extension().and_then(|extension| extension.to_str()) == Some("json") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+
+        for path in paths {
+            let stem = path.file_stem().and_then(|stem| stem.to_str()).ok_or_else(|| {
+                Error::project(
+                    format!("test fixture '{}' has no valid file name", path.display()),
+                    "name fixtures with the route they exercise, such as admin.close.json",
+                )
+            })?;
+            if !valid_case_stem(stem, kind) {
+                return Err(Error::project(
+                    format!("test fixture '{}' has an invalid route name", path.display()),
+                    "use dot-separated route segments containing letters, numbers, underscores, or hyphens",
+                ));
+            }
+            let source = fs::read_to_string(&path).map_err(|error| {
+                Error::internal(format!("could not read test fixture '{}': {error}", path.display()))
+            })?;
+            let spec: Value = serde_json::from_str(&source).map_err(|error| {
+                Error::project(
+                    format!("test fixture '{}' is invalid JSON: {error}", path.display()),
+                    "repair the fixture JSON and rerun distime test",
+                )
+            })?;
+            if !spec.is_object() {
+                return Err(Error::project(
+                    format!("test fixture '{}' must contain a JSON object", path.display()),
+                    "put invocation inputs and an optional expect object at the top level",
+                ));
+            }
+            cases.push(Case {
+                kind,
                 route: stem.replace('.', "/"),
                 path,
                 spec,
             });
         }
     }
-}
-
-pub fn discover(root: &Path) -> Vec<Case> {
-    let mut out = Vec::new();
-    discover_directory(&root.join("tests"), &mut out);
-    out
+    cases.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(cases)
 }
 
 // ── Invocation synthesis ────────────────────────────────────────────
 
-fn text(spec: &Value, key: &str, fallback: &str) -> String {
-    spec.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or(fallback)
-        .to_owned()
+fn text(spec: &Value, key: &str, fallback: &str) -> std::result::Result<String, String> {
+    match spec.get(key) {
+        None => Ok(fallback.to_owned()),
+        Some(Value::String(value)) => Ok(value.clone()),
+        Some(_) => Err(format!("'{key}' must be a string")),
+    }
 }
 
-fn command_payload(case: &Case) -> Value {
+fn object_field(spec: &Value, key: &str) -> std::result::Result<Map<String, Value>, String> {
+    match spec.get(key) {
+        None => Ok(Map::new()),
+        Some(Value::Object(value)) => Ok(value.clone()),
+        Some(_) => Err(format!("'{key}' must be a JSON object")),
+    }
+}
+
+fn array_field(spec: &Value, key: &str) -> std::result::Result<Vec<Value>, String> {
+    match spec.get(key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(value)) => Ok(value.clone()),
+        Some(_) => Err(format!("'{key}' must be a JSON array")),
+    }
+}
+
+fn command_payload(case: &Case) -> std::result::Result<Value, String> {
     let spec = &case.spec;
-    let options = spec
-        .get("options")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let options = object_field(spec, "options")?;
+    let resolved = object_field(spec, "resolved")?;
     let mut parts: Vec<&str> = case.route.split('/').collect();
     let name = parts.remove(0);
     let mut leaf: Vec<Value> = options
         .iter()
-        .map(|(k, v)| json!({ "name": k, "value": v }))
+        .map(|(key, value)| json!({ "name": key, "value": value }))
         .collect();
-    while let Some(sub) = parts.pop() {
-        leaf = vec![json!({ "type": 1, "name": sub, "options": leaf })];
+    while let Some(subcommand) = parts.pop() {
+        leaf = vec![json!({ "type": 1, "name": subcommand, "options": leaf })];
     }
-    json!({
+    Ok(json!({
         "id": "test-interaction",
         "token": "test-token",
         "application_id": "test-app",
         "type": 2,
-        "guild_id": text(spec, "guild_id", "G1"),
-        "channel_id": text(spec, "channel_id", "C1"),
-        "member": { "user": { "id": text(spec, "user_id", "U1") } },
-        "data": { "name": name, "options": leaf, "resolved": spec.get("resolved").cloned().unwrap_or(json!({})) },
-    })
+        "guild_id": text(spec, "guild_id", "G1")?,
+        "channel_id": text(spec, "channel_id", "C1")?,
+        "member": { "user": { "id": text(spec, "user_id", "U1")? } },
+        "data": { "name": name, "options": leaf, "resolved": Value::Object(resolved) },
+    }))
 }
 
-fn event_payload(case: &Case) -> Value {
-    let spec = &case.spec;
-    let mut payload = spec
-        .get("payload")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    payload
-        .entry("guild_id".to_string())
-        .or_insert_with(|| json!(text(spec, "guild_id", "G1")));
-    payload
-        .entry("channel_id".to_string())
-        .or_insert_with(|| json!(text(spec, "channel_id", "C1")));
-    Value::Object(payload)
+fn event_payload(case: &Case) -> std::result::Result<Value, String> {
+    let mut payload = object_field(&case.spec, "payload")?;
+    for key in ["guild_id", "channel_id"] {
+        if let Some(value) = case.spec.get(key) {
+            let Some(value) = value.as_str() else {
+                return Err(format!("'{key}' must be a string"));
+            };
+            if payload.contains_key(key) {
+                return Err(format!("set '{key}' either at the top level or inside 'payload', not both"));
+            }
+            payload.insert(key.to_owned(), json!(value));
+        }
+    }
+    Ok(Value::Object(payload))
+}
+
+fn http_responses(spec: &Value) -> std::result::Result<Vec<(u16, Value)>, String> {
+    let Some(value) = spec.get("http_responses") else {
+        return Ok(Vec::new());
+    };
+    let Some(responses) = value.as_array() else {
+        return Err("'http_responses' must be an array".into());
+    };
+    responses
+        .iter()
+        .enumerate()
+        .map(|(index, response)| {
+            let Some(response) = response.as_object() else {
+                return Err(format!("'http_responses[{index}]' must be an object"));
+            };
+            let status = response
+                .get("status")
+                .and_then(Value::as_u64)
+                .filter(|status| (100..=599).contains(status))
+                .ok_or_else(|| format!("'http_responses[{index}].status' must be an HTTP status from 100 to 599"))?;
+            Ok((
+                status as u16,
+                response.get("body").cloned().unwrap_or(Value::Null),
+            ))
+        })
+        .collect()
 }
 
 // ── Normalization + comparison ──────────────────────────────────────
@@ -436,7 +588,11 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
         };
     }
 
-    let harness = match Harness::new(root).await {
+    let responses = match http_responses(&case.spec) {
+        Ok(responses) => responses,
+        Err(error) => return bad(case, error),
+    };
+    let harness = match Harness::new_with_responses(root, responses).await {
         Ok(h) => h,
         Err(e) => return bad(case, format!("project did not load: {e}")),
     };
@@ -446,14 +602,21 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     let run: Result<()> = async {
         match case.kind {
             Kind::Command => {
-                runtime::router::route(application, &command_payload(case)).await?;
+                let payload = command_payload(case).map_err(|error| {
+                    Error::project(error, "fix the command invocation fields in the test fixture")
+                })?;
+                runtime::router::route(application, &payload).await?;
             }
             Kind::Event => {
-                runtime::events::handle_event(application, &case.route, &event_payload(case), None)
-                    .await?;
+                let payload = event_payload(case).map_err(|error| {
+                    Error::project(error, "fix the event payload fields in the test fixture")
+                })?;
+                runtime::events::handle_event(application, &case.route, &payload, None).await?;
             }
             Kind::Job => {
-                let params = case.spec.get("params").cloned().unwrap_or(json!({}));
+                let params = Value::Object(object_field(&case.spec, "params").map_err(|error| {
+                    Error::project(error, "fix the job params in the test fixture")
+                })?);
                 runtime::jobs::handle_job(application, &case.route, params, None).await?;
             }
             Kind::View => {
@@ -468,12 +631,9 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                             "the file name addresses the view",
                         )
                     })?;
-                let rows = case
-                    .spec
-                    .get("rows")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let rows = array_field(&case.spec, "rows").map_err(|error| {
+                    Error::project(error, "fix the view rows in the test fixture")
+                })?;
                 let (payload, _) = runtime::render::render_message(
                     &application.name,
                     view,
@@ -484,7 +644,9 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 actual.insert("render".into(), payload);
             }
             Kind::Function => {
-                let ctx = case.spec.get("ctx").cloned().unwrap_or(json!({}));
+                let ctx = Value::Object(object_field(&case.spec, "ctx").map_err(|error| {
+                    Error::project(error, "fix the function context in the test fixture")
+                })?);
                 let value = database::call_function(
                     &application.db,
                     manifest::project::APPLICATION_NAME,
@@ -523,7 +685,11 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     if let Some(tables) = expect.get("db").and_then(Value::as_object) {
         let mut db = Map::new();
         for table in tables.keys() {
-            db.insert(table.clone(), Value::Array(harness.rows(table).await));
+            let rows = match harness.rows(table).await {
+                Ok(rows) => rows,
+                Err(error) => return bad(case, error),
+            };
+            db.insert(table.clone(), Value::Array(rows));
         }
         actual.insert("db".into(), Value::Object(db));
     }
