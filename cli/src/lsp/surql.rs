@@ -328,12 +328,6 @@ pub fn api_kind_for_uri(uri: &Uri) -> Option<&'static str> {
         ("/views/", "view"),
         ("/events/", "event"),
         ("/jobs/", "job"),
-        ("/api/commands/", "command"),
-        ("/api/components/", "component"),
-        ("/api/modals/", "modal"),
-        ("/api/autocomplete/", "autocomplete"),
-        ("/api/events/", "event"),
-        ("/api/jobs/", "job"),
     ]
     .into_iter()
     .find_map(|(folder, kind)| path.contains(folder).then_some(kind))
@@ -601,18 +595,13 @@ mod current_context_tests {
     use tower_lsp_server::ls_types::Uri;
 
     #[test]
-    fn api_source_folders_select_the_runtime_context_family() {
+    fn feature_source_folders_select_the_runtime_context_family() {
         let cases = [
-            ("file:///project/api/commands/hello.surql", "command"),
-            ("file:///project/api/components/confirm.surql", "component"),
-            ("file:///project/api/modals/confirm.surql", "modal"),
-            (
-                "file:///project/api/autocomplete/member.surql",
-                "autocomplete",
-            ),
-            ("file:///project/api/events/message_create.surql", "event"),
-            ("file:///project/api/jobs/daily.surql", "job"),
-        ];
+            ("file:///project/commands/hello.surql", "command"),
+            ("file:///project/views/shop.surql", "view"),
+            ("file:///project/events/message_create.surql", "event"),
+            ("file:///project/jobs/daily.surql", "job"),
+                ];
         for (value, expected) in cases {
             let uri = value.parse::<Uri>().expect("URI should parse");
             assert_eq!(api_kind_for_uri(&uri), Some(expected));
