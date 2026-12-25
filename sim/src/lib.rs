@@ -75,6 +75,9 @@ pub async fn mock(
                 loop {
                     let head_end = loop {
                         if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                            if at + 4 > MAX_MOCK_HEADER_BYTES {
+                                return;
+                            }
                             break at + 4;
                         }
                         if buffer.len() > MAX_MOCK_HEADER_BYTES {
@@ -128,13 +131,14 @@ pub async fn mock(
                         headers,
                         body,
                     });
+                    // Reserve a response as soon as this request is recorded,
+                    // so a delayed request cannot steal a later request's reply.
+                    let (status, payload) =
+                        queue.lock().await.pop_front().unwrap_or((204, Value::Null));
 
                     if path.contains("slow") {
                         sleep(Duration::from_millis(400)).await;
                     }
-
-                    let (status, payload) =
-                        queue.lock().await.pop_front().unwrap_or((204, Value::Null));
                     let text = if payload.is_null() {
                         String::new()
                     } else {
