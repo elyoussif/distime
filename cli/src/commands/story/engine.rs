@@ -911,7 +911,9 @@ mod tests {
             .expect_err("unknown saved scene references must be rejected");
         assert!(error.contains("unknown visited scene"));
         assert!(!campaign.is_compatible_with(&state));
-    }    #[test]
+    }
+
+    #[test]
     fn version_one_objective_checks_migrate_without_engine_specific_knowledge() {
         let mut source: serde_json::Value =
             serde_json::from_str(bundled_campaign_source()).expect("bundled campaign should parse");
@@ -930,6 +932,5 @@ mod tests {
             "guild_audit_log_entry_create"
         );
     }
-
 
 }
