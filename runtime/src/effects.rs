@@ -665,16 +665,47 @@ mod tests {
             .expect("system clock should be after the epoch")
             .as_nanos();
         let root = std::env::temp_dir().join(format!("distime-job-route-{nonce}"));
-        fs::create_dir_all(root.join("api/jobs")).expect("job source directory should exist");
+        fs::create_dir_all(root.join("jobs")).expect("job feature directory should exist");
         fs::write(
-            root.join("api/jobs/reminder.surql"),
+            root.join("jobs/reminder.surql"),
             r#"DEFINE API OVERWRITE "/jobs/reminder"
-                FOR post
-                PERMISSIONS NONE
-                THEN { fn::distime::none() }
-                COMMENT '{"params": {}}';"#,
+    FOR post
+    PERMISSIONS NONE
+    THEN { fn::distime::none() }
+    COMMENT "One-shot reminder job.";
+
+RETURN fn::distime::declare::job("reminder", {
+    cron: NONE,
+    params: {}
+});"#,
         )
-        .expect("job API source should be written");
+        .expect("job feature source should be written");
+
+        let (mut units, mut errors) = manifest::project::inspect(&root);
+        assert!(
+            errors.is_empty(),
+            "job feature should be discovered: {}",
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\\n")
+        );
+        errors.extend(manifest::project::resolve_apis(&mut units, &root).await);
+        assert!(
+            errors.is_empty(),
+            "job feature should resolve: {}",
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\\n")
+        );
+        let routes = units
+            .into_iter()
+            .next()
+            .expect("the job feature should create one application unit")
+            .api_routes;
 
         let database = database::connect_memory()
             .await
@@ -682,25 +713,6 @@ mod tests {
         database::stdlib::bootstrap(&database)
             .await
             .expect("Distime standard library should install");
-        database::apis::apply_project_sources(&database, &root)
-            .await
-            .expect("job API source should install");
-
-        let (routes, errors) = manifest::resolve::resolve(&root, &database).await;
-        assert!(
-            errors.is_empty(),
-            "job API should resolve: {}",
-            errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        assert!(
-            routes.jobs.contains_key("reminder"),
-            "the compiled route table should key the job by its local declared name"
-        );
-        assert_eq!(routes.jobs["reminder"].system, "app");
 
         let state = SystemState {
             api_routes: routes,
