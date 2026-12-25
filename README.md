@@ -35,6 +35,8 @@ distime test
 distime run
 ```
 
+Simulator fixtures live under `tests/commands/`, `tests/events/`, `tests/jobs/`, `tests/views/`, and `tests/functions/`. Each case runs against a fresh in-memory application and a mock Discord HTTP client; see the [simulator guide](SIMULATOR.md) for fixture inputs, expected outputs, mock responses, and test receipts.
+
 ## Learn and inspect
 
 Distime includes three complementary documentation surfaces:
