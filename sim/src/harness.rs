@@ -31,6 +31,17 @@ pub struct Harness {
     _lanes: Vec<[mpsc::Receiver<Work>; 4]>,
 }
 
+fn spawn_scheduler_collector(
+    mut receiver: mpsc::Receiver<ScheduleMsg>,
+    observations: Arc<Mutex<Vec<Value>>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(message) = receiver.recv().await {
+            observations.lock().await.push(schedule_message_value(message));
+        }
+    })
+}
+
 impl Harness {
     /// Build the single application against one in-memory database, matching
     /// the production loader and its migration/API installation order.
@@ -82,14 +93,9 @@ impl Harness {
         let mock = mock(responses).await.map_err(|error| {
             Error::internal(format!("could not start mock Discord HTTP server: {error}"))
         })?;
-        let (tx, mut rx) = mpsc::channel(64);
+        let (tx, rx) = mpsc::channel(64);
         let scheduler_observations = Arc::new(Mutex::new(Vec::new()));
-        let observed = scheduler_observations.clone();
-        let scheduler_task = tokio::spawn(async move {
-            while let Some(message) = rx.recv().await {
-                observed.lock().await.push(schedule_message_value(message));
-            }
-        });
+        let scheduler_task = spawn_scheduler_collector(rx, scheduler_observations.clone());
         let services = Arc::new(Services {
             database,
             client: client(&mock),
@@ -1119,7 +1125,7 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 mod tests {
     use super::{
         Case, Kind, discover, event_payload, fingerprint, http_responses, receipt_is_fresh,
-        schedule_message_value, validate_case, write_receipt,
+        schedule_message_value, spawn_scheduler_collector, validate_case, write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
     use tokio::time::Instant;
@@ -1390,6 +1396,24 @@ mod tests {
             id: "scheduled-1".into(),
         });
         assert_eq!(complete["operation"], "complete_once");
+    }
+
+    #[tokio::test]
+    async fn scheduler_collector_drains_more_than_the_channel_capacity() {
+        let (sender, receiver) = mpsc::channel(1);
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let collector = spawn_scheduler_collector(receiver, observed.clone());
+        for index in 0..128 {
+            sender
+                .send(ScheduleMsg::CompleteOnce {
+                    id: format!("scheduled-{index}"),
+                })
+                .await
+                .expect("collector should continuously drain the bounded channel");
+        }
+        drop(sender);
+        collector.await.expect("scheduler collector should finish after close");
+        assert_eq!(observed.lock().await.len(), 128);
     }
 
     #[tokio::test]
