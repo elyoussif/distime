@@ -463,8 +463,7 @@ mod feature_project_tests {
 
         fs::remove_file(root.join("commands/hello.json"))
             .expect("legacy command declaration should be removed");
-        fs::remove_dir(root.join("commands"))
-            .expect("empty commands directory should be removed");
+        fs::remove_dir(root.join("commands")).expect("empty commands directory should be removed");
         fs::write(root.join("events.json"), r#"{"message_create":{}}"#)
             .expect("legacy event manifest should be written");
 
@@ -477,8 +476,7 @@ mod feature_project_tests {
             "legacy event manifest should be rejected even without project directories: {errors:#?}"
         );
 
-        fs::remove_file(root.join("events.json"))
-            .expect("legacy event manifest should be removed");
+        fs::remove_file(root.join("events.json")).expect("legacy event manifest should be removed");
         fs::write(root.join("jobs.json"), r#"{"daily-report":{}}"#)
             .expect("legacy job manifest should be written");
 
