@@ -311,13 +311,13 @@ mod tests {
         store
             .save(&first, &campaign)
             .expect("first run should be saved");
-        assert_eq!(store.load_active().unwrap(), Some(first.clone()));
+        assert_eq!(store.load_active(&campaign).unwrap(), Some(first.clone()));
 
         let second = campaign.new_state("Mira");
         store
             .save(&second, &campaign)
             .expect("second run should become active");
-        assert_eq!(store.load_active().unwrap(), Some(second));
+        assert_eq!(store.load_active(&campaign).unwrap(), Some(second));
         assert!(
             root.join(".distime/story/runs")
                 .join(format!("{}.json", first.run_id))
