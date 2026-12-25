@@ -689,7 +689,7 @@ RETURN fn::distime::declare::job("reminder", {
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
-                .join("\\n")
+                .join("\n")
         );
         errors.extend(manifest::project::resolve_apis(&mut units, &root).await);
         assert!(
@@ -699,7 +699,7 @@ RETURN fn::distime::declare::job("reminder", {
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
-                .join("\\n")
+                .join("\n")
         );
         let routes = units
             .into_iter()
