@@ -4,17 +4,7 @@ By noon, the guild hall is full. Every adventurer wants to know their balance, a
 
 “Make it simple,” the steward says. “One command, one answer. And don't let the command itself become the place where all the database logic lives.”
 
-Create `commands/balance.json`:
-
-~~~json
-{
-  "description": "Show the guild balance"
-}
-~~~
-
-The filename supplies the command name, so Discord will show `/balance`. Its declaration is intentionally small: Discord needs to know what the command looks like, not how the guild calculates gold.
-
-Mira opens `distime explain api` and follows the route convention. A command named `balance` resolves to `/commands/balance`, and the matching API source belongs in `api/commands/balance.surql`. Create that file:
+Create `commands/balance.surql`. The filename supplies the command name, so Discord will show `/balance`. Its final typed declaration stays beside the API handler:
 
 ~~~surql
 DEFINE API OVERWRITE "/commands/balance"
@@ -29,8 +19,13 @@ DEFINE API OVERWRITE "/commands/balance"
         fn::distime::reply({
             content: "Your guild balance is " + <string>$gold + " gold.",
             ephemeral: true
-        })
+        });
     };
+
+RETURN fn::distime::declare::command("balance", {
+    description: "Show the guild balance",
+    options: []
+});
 ~~~
 
 Every executable Distime API accepts POST and declares `PERMISSIONS NONE`. It is invoked internally by the runtime inside the application's database transaction; it is not an open HTTP endpoint for strangers. The request context includes the interaction's `user_id`, so the handler can look up the caller without trusting a user ID typed into a command option.
