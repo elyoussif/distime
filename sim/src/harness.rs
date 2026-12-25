@@ -51,12 +51,18 @@ impl Harness {
                     "fix the migration source and rerun distime test",
                 )
             })?;
-        database::apis::apply_project_sources(&database, root)
+        let unit = units.into_iter().next().ok_or_else(|| {
+            Error::project(
+                "the application has no loadable resources",
+                "create commands/, views/, events/, jobs/, or migrations/ at the project root",
+            )
+        })?;
+        database::apis::apply_feature_sources(&database, &unit.feature_sources)
             .await
             .map_err(|error| {
                 Error::api_source(
-                    format!("project API sources failed: {error}"),
-                    "fix the API definitions and rerun distime test",
+                    format!("project feature sources failed: {error}"),
+                    "fix the owning .surql feature source and rerun distime test",
                 )
             })?;
         let mock = mock(Vec::new()).await;
@@ -73,12 +79,6 @@ impl Harness {
             registry: &registry,
         };
 
-        let unit = units.into_iter().next().ok_or_else(|| {
-            Error::project(
-                "the application has no loadable resources",
-                "create commands/, views/, api/, or migrations/ at the project root",
-            )
-        })?;
         let (application, lanes) = build_system(&env, &unit).await?;
         registry
             .write()
