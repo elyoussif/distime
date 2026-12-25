@@ -140,8 +140,7 @@ impl LanguageServer for Backend {
         let api_kind = surql::api_kind_for_uri(uri);
         let items = match surql::function_at(&text, offset) {
             Some(f) => {
-                let mut items =
-                    surql::completions(&chain, &statement, schema.as_deref(), None);
+                let mut items = surql::completions(&chain, &statement, schema.as_deref(), None);
                 items.extend(surql::param_completions(&chain, &f));
                 items
             }
@@ -202,10 +201,7 @@ impl Backend {
         let diagnostics = surql::ctx_diagnostics(src, api_kind)
             .into_iter()
             .map(|(start, end, message)| Diagnostic {
-                range: Range::new(
-                    offset_to_position(src, start),
-                    offset_to_position(src, end),
-                ),
+                range: Range::new(offset_to_position(src, start), offset_to_position(src, end)),
                 severity: Some(DiagnosticSeverity::WARNING),
                 source: Some("distime".to_string()),
                 message,
