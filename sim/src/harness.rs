@@ -50,7 +50,10 @@ fn spawn_scheduler_collector(
                         let _ = sender.send(());
                     }
                 }
-                message => observations.lock().await.push(schedule_message_value(message)),
+                message => observations
+                    .lock()
+                    .await
+                    .push(schedule_message_value(message)),
             }
         }
     })
@@ -65,10 +68,7 @@ impl Harness {
 
     /// Build the application with an ordered queue of mocked Discord HTTP
     /// responses. Unconfigured requests receive an empty 204 response.
-    pub async fn new_with_responses(
-        root: &Path,
-        responses: Vec<(u16, Value)>,
-    ) -> Result<Self> {
+    pub async fn new_with_responses(root: &Path, responses: Vec<(u16, Value)>) -> Result<Self> {
         let (mut units, mut errors) = manifest::project::inspect(root);
         errors.extend(manifest::project::resolve_apis(&mut units, root).await);
         errors.extend(manifest::project::check_collisions(&units));
@@ -164,7 +164,10 @@ impl Harness {
         let sequence = SCHEDULER_BARRIER_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let id = format!("{SCHEDULER_BARRIER_PREFIX}{sequence}");
         let (sender, receiver) = oneshot::channel();
-        self.scheduler_barriers.lock().await.insert(id.clone(), sender);
+        self.scheduler_barriers
+            .lock()
+            .await
+            .insert(id.clone(), sender);
         if self
             .services
             .scheduler
@@ -175,9 +178,9 @@ impl Harness {
             self.scheduler_barriers.lock().await.remove(&id);
             return Err("the simulator scheduler collector is no longer available".into());
         }
-        receiver
-            .await
-            .map_err(|_| "the simulator scheduler collector stopped before the snapshot barrier".to_owned())?;
+        receiver.await.map_err(|_| {
+            "the simulator scheduler collector stopped before the snapshot barrier".to_owned()
+        })?;
 
         let mut observations = self.scheduler_observations.lock().await;
         let mut out = std::mem::take(&mut *observations);
@@ -316,7 +319,10 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
             Error::internal(format!("could not read an entry in tests/: {error}"))
         })?;
         let kind = entry.file_type().map_err(|error| {
-            Error::internal(format!("could not inspect '{}': {error}", entry.path().display()))
+            Error::internal(format!(
+                "could not inspect '{}': {error}",
+                entry.path().display()
+            ))
         })?;
         if kind.is_file() {
             // A README or other note may live beside the fixture folders.
@@ -331,7 +337,10 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
         let name = entry.file_name();
         let folder = name.to_str().ok_or_else(|| {
             Error::project(
-                format!("test folder '{}' is not valid UTF-8", entry.path().display()),
+                format!(
+                    "test folder '{}' is not valid UTF-8",
+                    entry.path().display()
+                ),
                 "rename the folder using a supported fixture kind",
             )
         })?;
@@ -359,11 +368,17 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
                 ))
             })?;
             let file_type = entry.file_type().map_err(|error| {
-                Error::internal(format!("could not inspect '{}': {error}", entry.path().display()))
+                Error::internal(format!(
+                    "could not inspect '{}': {error}",
+                    entry.path().display()
+                ))
             })?;
             if file_type.is_symlink() || !file_type.is_file() {
                 return Err(Error::project(
-                    format!("test fixture '{}' must be a regular file", entry.path().display()),
+                    format!(
+                        "test fixture '{}' must be a regular file",
+                        entry.path().display()
+                    ),
                     "fixture folders are flat; encode subcommand paths with dots in the JSON file name",
                 ));
             }
@@ -375,20 +390,29 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
         paths.sort();
 
         for path in paths {
-            let stem = path.file_stem().and_then(|stem| stem.to_str()).ok_or_else(|| {
-                Error::project(
-                    format!("test fixture '{}' has no valid file name", path.display()),
-                    "name fixtures with the route they exercise, such as admin.close.json",
-                )
-            })?;
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .ok_or_else(|| {
+                    Error::project(
+                        format!("test fixture '{}' has no valid file name", path.display()),
+                        "name fixtures with the route they exercise, such as admin.close.json",
+                    )
+                })?;
             if !valid_case_stem(stem, kind) {
                 return Err(Error::project(
-                    format!("test fixture '{}' has an invalid route name", path.display()),
+                    format!(
+                        "test fixture '{}' has an invalid route name",
+                        path.display()
+                    ),
                     "use dot-separated route segments containing letters, numbers, underscores, or hyphens",
                 ));
             }
             let source = fs::read_to_string(&path).map_err(|error| {
-                Error::internal(format!("could not read test fixture '{}': {error}", path.display()))
+                Error::internal(format!(
+                    "could not read test fixture '{}': {error}",
+                    path.display()
+                ))
             })?;
             let spec: Value = serde_json::from_str(&source).map_err(|error| {
                 Error::project(
@@ -398,7 +422,10 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
             })?;
             if !spec.is_object() {
                 return Err(Error::project(
-                    format!("test fixture '{}' must contain a JSON object", path.display()),
+                    format!(
+                        "test fixture '{}' must contain a JSON object",
+                        path.display()
+                    ),
                     "put invocation inputs and an optional expect object at the top level",
                 ));
             }
@@ -473,7 +500,9 @@ fn event_payload(case: &Case) -> std::result::Result<Value, String> {
                 return Err(format!("'{key}' must be a string"));
             };
             if payload.contains_key(key) {
-                return Err(format!("set '{key}' either at the top level or inside 'payload', not both"));
+                return Err(format!(
+                    "set '{key}' either at the top level or inside 'payload', not both"
+                ));
             }
             payload.insert(key.to_owned(), json!(value));
         }
@@ -499,7 +528,11 @@ fn http_responses(spec: &Value) -> std::result::Result<Vec<(u16, Value)>, String
                 .get("status")
                 .and_then(Value::as_u64)
                 .filter(|status| (100..=599).contains(status))
-                .ok_or_else(|| format!("'http_responses[{index}].status' must be an HTTP status from 100 to 599"))?;
+                .ok_or_else(|| {
+                    format!(
+                        "'http_responses[{index}].status' must be an HTTP status from 100 to 599"
+                    )
+                })?;
             Ok((
                 status as u16,
                 response.get("body").cloned().unwrap_or(Value::Null),
@@ -664,10 +697,7 @@ fn validate_case(case: &Case) -> std::result::Result<(), String> {
     }
     http_responses(&case.spec)?;
 
-    let expect = spec
-        .get("expect")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let expect = spec.get("expect").cloned().unwrap_or_else(|| json!({}));
     let Some(expect) = expect.as_object() else {
         return Err("'expect' must be a JSON object".into());
     };
@@ -697,7 +727,9 @@ fn validate_case(case: &Case) -> std::result::Result<(), String> {
                 return Err(format!("'expect.{key}' must be a string"));
             }
             if expect.len() != 1 {
-                return Err(format!("'expect.{key}' must be the only expectation in a negative case"));
+                return Err(format!(
+                    "'expect.{key}' must be the only expectation in a negative case"
+                ));
             }
         }
     }
@@ -806,7 +838,10 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
         match case.kind {
             Kind::Command => {
                 let payload = command_payload(case).map_err(|error| {
-                    Error::project(error, "fix the command invocation fields in the test fixture")
+                    Error::project(
+                        error,
+                        "fix the command invocation fields in the test fixture",
+                    )
                 })?;
                 runtime::router::route(application, &payload).await?;
             }
@@ -817,9 +852,10 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 runtime::events::handle_event(application, &case.route, &payload, None).await?;
             }
             Kind::Job => {
-                let params = Value::Object(object_field(&case.spec, "params").map_err(|error| {
-                    Error::project(error, "fix the job params in the test fixture")
-                })?);
+                let params =
+                    Value::Object(object_field(&case.spec, "params").map_err(|error| {
+                        Error::project(error, "fix the job params in the test fixture")
+                    })?);
                 runtime::jobs::handle_job(application, &case.route, params, None).await?;
             }
             Kind::View => {
@@ -886,19 +922,26 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     actual.insert("schedules".into(), Value::Array(schedules));
     actual.insert(
         "requests".into(),
-        json!(requests.iter().map(|request| &request.path).collect::<Vec<_>>()),
+        json!(
+            requests
+                .iter()
+                .map(|request| &request.path)
+                .collect::<Vec<_>>()
+        ),
     );
     actual.insert(
         "http_requests".into(),
         Value::Array(
             requests
                 .iter()
-                .map(|request| json!({
-                    "method": &request.method,
-                    "path": &request.path,
-                    "headers": &request.headers,
-                    "body": &request.body,
-                }))
+                .map(|request| {
+                    json!({
+                        "method": &request.method,
+                        "path": &request.path,
+                        "headers": &request.headers,
+                        "body": &request.body,
+                    })
+                })
                 .collect(),
         ),
     );
@@ -1083,7 +1126,9 @@ pub fn write_receipt(root: &Path, passed: usize) -> Result<()> {
                 .map_err(|error| Error::internal(format!("failed to create .distime/: {error}")))?;
         }
         Err(error) => {
-            return Err(Error::internal(format!("could not inspect .distime/: {error}")));
+            return Err(Error::internal(format!(
+                "could not inspect .distime/: {error}"
+            )));
         }
     }
 
@@ -1130,13 +1175,17 @@ pub fn write_receipt(root: &Path, passed: usize) -> Result<()> {
         }
     };
     let result = (|| {
-        file.write_all(&bytes)
-            .map_err(|error| Error::internal(format!("could not write temporary test receipt: {error}")))?;
-        file.sync_all()
-            .map_err(|error| Error::internal(format!("could not sync temporary test receipt: {error}")))?;
+        file.write_all(&bytes).map_err(|error| {
+            Error::internal(format!("could not write temporary test receipt: {error}"))
+        })?;
+        file.sync_all().map_err(|error| {
+            Error::internal(format!("could not sync temporary test receipt: {error}"))
+        })?;
         drop(file);
         fs::rename(&temporary, &destination).map_err(|error| {
-            Error::internal(format!("could not atomically replace test receipt: {error}"))
+            Error::internal(format!(
+                "could not atomically replace test receipt: {error}"
+            ))
         })?;
         if let Ok(directory) = fs::File::open(&dir) {
             let _ = directory.sync_all();
@@ -1177,7 +1226,6 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
     value["fingerprint"].as_str() == Some(current_fingerprint.as_str())
         && value["version"].as_str() == Some(env!("CARGO_PKG_VERSION"))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1220,9 +1268,21 @@ mod tests {
     #[test]
     fn discovery_is_sorted_and_maps_dot_separated_routes() {
         let root = temporary_root("discovery-order");
-        write(&root, "tests/events/message_update.json", r#"{"payload":{},"expect":{}}"#);
-        write(&root, "tests/commands/admin.close.json", r#"{"options":{},"expect":{}}"#);
-        write(&root, "tests/commands/hello.json", r#"{"options":{},"expect":{}}"#);
+        write(
+            &root,
+            "tests/events/message_update.json",
+            r#"{"payload":{},"expect":{}}"#,
+        );
+        write(
+            &root,
+            "tests/commands/admin.close.json",
+            r#"{"options":{},"expect":{}}"#,
+        );
+        write(
+            &root,
+            "tests/commands/hello.json",
+            r#"{"options":{},"expect":{}}"#,
+        );
 
         let cases = discover(&root).expect("valid fixtures should be discovered");
         let labels: Vec<_> = cases.iter().map(Case::label).collect();
@@ -1261,7 +1321,11 @@ mod tests {
     #[test]
     fn absent_tests_directory_is_a_valid_empty_discovery() {
         let root = temporary_root("no-tests");
-        assert!(discover(&root).expect("missing tests folder is allowed").is_empty());
+        assert!(
+            discover(&root)
+                .expect("missing tests folder is allowed")
+                .is_empty()
+        );
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
@@ -1309,10 +1373,12 @@ mod tests {
                 (204, serde_json::Value::Null)
             ]
         );
-        assert!(http_responses(&json!({
-            "http_responses": [{"status": 99}]
-        }))
-        .is_err());
+        assert!(
+            http_responses(&json!({
+                "http_responses": [{"status": 99}]
+            }))
+            .is_err()
+        );
     }
 
     #[test]
@@ -1380,47 +1446,62 @@ mod tests {
         Case {
             kind,
             route: "sample".to_owned(),
-            path: PathBuf::from(format!("tests/{}/sample.json", match kind {
-                Kind::Command => "commands",
-                Kind::Event => "events",
-                Kind::Job => "jobs",
-                Kind::View => "views",
-                Kind::Function => "functions",
-            })),
+            path: PathBuf::from(format!(
+                "tests/{}/sample.json",
+                match kind {
+                    Kind::Command => "commands",
+                    Kind::Event => "events",
+                    Kind::Job => "jobs",
+                    Kind::View => "views",
+                    Kind::Function => "functions",
+                }
+            )),
             spec,
         }
     }
 
     #[test]
     fn fixture_validation_rejects_unknown_input_fields() {
-        let error = validate_case(&case(Kind::Job, json!({
-            "paramz": {"limit": 2},
-            "expect": {}
-        })))
+        let error = validate_case(&case(
+            Kind::Job,
+            json!({
+                "paramz": {"limit": 2},
+                "expect": {}
+            }),
+        ))
         .expect_err("unknown fixture input fields must be diagnosed");
         assert!(error.contains("unknown input field 'paramz'"));
     }
 
     #[test]
     fn fixture_validation_rejects_unknown_expectations_and_mixed_negative_cases() {
-        let unknown = validate_case(&case(Kind::Command, json!({
-            "expect": {"replly": {"content": "hello"}}
-        })))
+        let unknown = validate_case(&case(
+            Kind::Command,
+            json!({
+                "expect": {"replly": {"content": "hello"}}
+            }),
+        ))
         .expect_err("unknown expectation keys must not be ignored");
         assert!(unknown.contains("unknown expectation field 'replly'"));
 
-        let mixed = validate_case(&case(Kind::Command, json!({
-            "expect": {"error": "bad route", "reply": {"content": "not possible"}}
-        })))
+        let mixed = validate_case(&case(
+            Kind::Command,
+            json!({
+                "expect": {"error": "bad route", "reply": {"content": "not possible"}}
+            }),
+        ))
         .expect_err("negative expectations must be exclusive");
         assert!(mixed.contains("must be the only expectation"));
     }
 
     #[test]
     fn fixture_validation_requires_db_expectations_to_be_arrays() {
-        let error = validate_case(&case(Kind::Command, json!({
-            "expect": {"db": {"orders": {}}}
-        })))
+        let error = validate_case(&case(
+            Kind::Command,
+            json!({
+                "expect": {"db": {"orders": {}}}
+            }),
+        ))
         .expect_err("database row expectations must be arrays");
         assert!(error.contains("'expect.db.orders' must be an array"));
     }
@@ -1478,7 +1559,10 @@ mod tests {
         }
         let barrier_id = format!("{SCHEDULER_BARRIER_PREFIX}test");
         let (barrier_sender, barrier_receiver) = oneshot::channel();
-        barriers.lock().await.insert(barrier_id.clone(), barrier_sender);
+        barriers
+            .lock()
+            .await
+            .insert(barrier_id.clone(), barrier_sender);
         sender
             .send(ScheduleMsg::CompleteOnce { id: barrier_id })
             .await
@@ -1488,7 +1572,9 @@ mod tests {
             .expect("collector should acknowledge the barrier");
         assert_eq!(observed.lock().await.len(), 128);
         drop(sender);
-        collector.await.expect("scheduler collector should finish after close");
+        collector
+            .await
+            .expect("scheduler collector should finish after close");
     }
 
     #[tokio::test]
@@ -1534,5 +1620,4 @@ mod tests {
         assert_eq!(requests[0].headers["content-type"], "application/json");
         assert_eq!(requests[0].body, json!({"message": "hello"}));
     }
-
 }
