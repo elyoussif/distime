@@ -342,10 +342,9 @@ mod tests {
         let save_path = root
             .join(".distime/story/runs")
             .join(format!("{}.json", state.run_id));
-        let mut serialized: serde_json::Value = serde_json::from_slice(
-            &fs::read(&save_path).expect("save should be readable"),
-        )
-        .expect("save should be valid JSON");
+        let mut serialized: serde_json::Value =
+            serde_json::from_slice(&fs::read(&save_path).expect("save should be readable"))
+                .expect("save should be valid JSON");
         serialized["visited_scenes"]
             .as_array_mut()
             .expect("visited scenes should serialize as an array")
