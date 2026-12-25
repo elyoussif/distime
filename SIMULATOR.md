@@ -176,7 +176,7 @@ The `http_requests` expectation can inspect method, path, headers, and JSON body
 
 A runtime failure can be asserted with `"expect": { "error": "substring" }`. A project that is expected to fail validation can use `"expect": { "load_error": "substring" }`. These two expectations are different: `error` checks the fixture invocation, while `load_error` checks project inspection and feature resolution before an application is built.
 
-The harness also reports a `schedules` array. It includes recurring jobs registered at boot, one-shot jobs queued by a handler, and scheduler lifecycle messages. Scheduler observations are normalized and sorted for stable comparisons. The harness does not advance the clock or execute scheduled jobs.
+The harness also reports a `schedules` array. It includes recurring jobs registered at boot, one-shot jobs queued by a handler, and scheduler lifecycle messages. A background collector continuously drains the bounded scheduler channel; each snapshot sends an internal barrier and waits until all earlier messages have been collected. Scheduler observations are normalized and sorted for stable comparisons. The harness does not advance the clock or execute scheduled jobs.
 
 ## Reliability and receipts
 
