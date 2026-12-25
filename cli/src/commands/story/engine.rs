@@ -684,9 +684,9 @@ fn valid_run_id(value: &str) -> bool {
 fn valid_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.as_bytes()[0].is_ascii_lowercase()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-')
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
         && !value.ends_with('-')
         && !value.contains("--")
 }
