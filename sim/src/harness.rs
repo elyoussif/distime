@@ -986,3 +986,191 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
     value["fingerprint"].as_str() == Some(current_fingerprint.as_str())
         && value["version"].as_str() == Some(env!("CARGO_PKG_VERSION"))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::{Case, Kind, discover, event_payload, fingerprint, http_responses, receipt_is_fresh, write_receipt};
+    use serde_json::json;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_root(tag: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("distime-sim-{tag}-{nonce}"));
+        fs::create_dir_all(&root).expect("temporary project directory should be created");
+        root
+    }
+
+    fn write(root: &Path, path: &str, source: &str) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("test fixture should have a parent"))
+            .expect("fixture directory should be created");
+        fs::write(path, source).expect("fixture file should be written");
+    }
+
+    #[test]
+    fn discovery_is_sorted_and_maps_dot_separated_routes() {
+        let root = temporary_root("discovery-order");
+        write(&root, "tests/events/message_update.json", r#"{"payload":{},"expect":{}}"#);
+        write(&root, "tests/commands/admin.close.json", r#"{"options":{},"expect":{}}"#);
+        write(&root, "tests/commands/hello.json", r#"{"options":{},"expect":{}}"#);
+
+        let cases = discover(&root).expect("valid fixtures should be discovered");
+        let labels: Vec<_> = cases.iter().map(Case::label).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "command admin/close".to_owned(),
+                "command hello".to_owned(),
+                "event message_update".to_owned(),
+            ]
+        );
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn malformed_fixture_json_is_not_silently_skipped() {
+        let root = temporary_root("bad-json");
+        write(&root, "tests/commands/hello.json", r#"{"expect": "#);
+
+        let error = discover(&root).expect_err("malformed JSON must stop discovery");
+        assert!(error.to_string().contains("tests/commands/hello.json"));
+        assert!(error.to_string().contains("invalid JSON"));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn unknown_fixture_folders_are_reported() {
+        let root = temporary_root("unknown-folder");
+        fs::create_dir_all(root.join("tests/legacy")).expect("fixture folder should be created");
+
+        let error = discover(&root).expect_err("unsupported folders must not disappear silently");
+        assert!(error.to_string().contains("unknown test fixture folder"));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn absent_tests_directory_is_a_valid_empty_discovery() {
+        let root = temporary_root("no-tests");
+        assert!(discover(&root).expect("missing tests folder is allowed").is_empty());
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn event_fixtures_do_not_gain_synthetic_channel_or_guild_fields() {
+        let case = Case {
+            kind: Kind::Event,
+            route: "message_create".to_owned(),
+            path: PathBuf::from("tests/events/message_create.json"),
+            spec: json!({"payload": {"id": "message-1"}}),
+        };
+        assert_eq!(
+            event_payload(&case).expect("valid event fixture should parse"),
+            json!({"id": "message-1"})
+        );
+    }
+
+    #[test]
+    fn event_fixture_rejects_conflicting_top_level_and_payload_fields() {
+        let case = Case {
+            kind: Kind::Event,
+            route: "message_create".to_owned(),
+            path: PathBuf::from("tests/events/message_create.json"),
+            spec: json!({
+                "guild_id": "G1",
+                "payload": {"guild_id": "G2"}
+            }),
+        };
+        let error = event_payload(&case).expect_err("duplicate fields must be explicit");
+        assert!(error.contains("either at the top level or inside"));
+    }
+
+    #[test]
+    fn http_response_fixtures_validate_status_codes() {
+        assert_eq!(
+            http_responses(&json!({
+                "http_responses": [
+                    {"status": 201, "body": {"id": "message-1"}},
+                    {"status": 204}
+                ]
+            }))
+            .expect("valid mock responses should parse"),
+            vec![
+                (201, json!({"id": "message-1"})),
+                (204, serde_json::Value::Null)
+            ]
+        );
+        assert!(http_responses(&json!({
+            "http_responses": [{"status": 99}]
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn fingerprint_changes_when_event_or_job_sources_change() {
+        let root = temporary_root("fingerprint-triggers");
+        write(&root, "events/message_create.surql", "RETURN 1;");
+        write(&root, "jobs/daily-report.surql", "RETURN 2;");
+        let initial = fingerprint(&root).expect("project input should fingerprint");
+
+        write(&root, "events/message_create.surql", "RETURN 3;");
+        let after_event = fingerprint(&root).expect("event source should fingerprint");
+        assert_ne!(initial, after_event);
+
+        write(&root, "jobs/daily-report.surql", "RETURN 4;");
+        let after_job = fingerprint(&root).expect("job source should fingerprint");
+        assert_ne!(after_event, after_job);
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn test_receipt_becomes_stale_after_event_or_job_changes() {
+        let root = temporary_root("receipt-staleness");
+        write(&root, "events/message_create.surql", "RETURN 1;");
+        write(&root, "jobs/daily-report.surql", "RETURN 2;");
+        write_receipt(&root, 2).expect("a complete test run should write its receipt");
+        assert!(receipt_is_fresh(&root));
+
+        write(&root, "events/message_create.surql", "RETURN 3;");
+        assert!(!receipt_is_fresh(&root));
+        write_receipt(&root, 2).expect("the updated project can be receipted");
+        assert!(receipt_is_fresh(&root));
+
+        write(&root, "jobs/daily-report.surql", "RETURN 4;");
+        assert!(!receipt_is_fresh(&root));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fingerprint_rejects_symbolic_links_in_project_inputs() {
+        use std::os::unix::fs::symlink;
+
+        let root = temporary_root("fingerprint-symlink");
+        let outside = root.join("outside.surql");
+        write(&root, "outside.surql", "RETURN 1;");
+        fs::create_dir_all(root.join("events")).expect("event folder should be created");
+        symlink(&outside, root.join("events/message_create.surql"))
+            .expect("test symlink should be created");
+
+        let error = fingerprint(&root).expect_err("symlinked input must be rejected");
+        assert!(error.to_string().contains("symbolic link"));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[tokio::test]
+    async fn missing_expected_database_table_is_an_error_not_an_empty_table() {
+        let database = crate::test_db().await;
+        let error = crate::table_rows(&database, "missing_table")
+            .await
+            .expect_err("a missing expected table must fail the simulator case");
+        assert!(error.contains("missing_table"));
+    }
+}
