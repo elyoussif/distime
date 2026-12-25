@@ -292,11 +292,11 @@ Use `distime login` to configure a bot token and serving guild, then run doctor 
         args: "[target]",
         group: "verify",
         summary: "run simulator cases",
-        detail: r##"Runs the project's simulator cases without sending real Discord traffic. Each case gets a fresh harness with an in-memory database and a mock Discord client, so writes from one case do not leak into another.
+        detail: r##"Runs the project's simulator cases without sending real Discord traffic. Each case gets a fresh application database and mock Discord HTTP client. Fixtures are discovered deterministically from tests/commands/, events/, jobs/, views/, and functions/; malformed JSON, unreadable files, unsupported folders, and missing selected cases are reported instead of silently skipped.
 
-Expectations can inspect replies, outbound messages, scheduled instances, request paths, database tables, and expected load or runtime errors. Run the full suite or narrow it to the application, route kind, or individual route.
+Expectations can inspect replies, outbound messages, HTTP request methods/paths/headers/bodies, recurring and one-shot scheduler operations, database rows, and expected load or runtime errors. Fixtures can queue ordered mock HTTP responses. Database rows and scheduler observations are normalized for deterministic comparisons. See SIMULATOR.md for the fixture contract and examples.
 
-A successful, unfiltered suite writes a project fingerprint receipt. `distime run` checks that receipt and warns when it is missing or stale."##,
+A successful, unfiltered suite writes an atomic receipt fingerprinting commands/, views/, events/, jobs/, migrations/, assets/, and tests/. `distime run` checks that receipt and warns when it is missing or stale."##,
 
         examples: &["distime test", "distime test commands/hello"],
         related: &["trace", "lint", "run"],
