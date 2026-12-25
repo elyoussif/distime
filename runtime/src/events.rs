@@ -87,13 +87,13 @@ pub async fn persist_delivery(
 ) -> Result<String, String> {
     let id = delivery_id(session_id, sequence, system);
     db.query(
-        "INSERT IGNORE INTO distime_event_deliveries {              id: type::record('distime_event_deliveries', $id),              system: $system, event: $event, payload: $payload,              session_id: $session, sequence: $sequence, state: 'pending'          }",
+        "INSERT IGNORE INTO distime_event_deliveries {              id: type::record('distime_event_deliveries', $id),              system: $system, event: $event, payload: $payload,              session_id: $session_id, sequence: $sequence, state: 'pending'          }",
     )
     .bind(("id", id.clone()))
     .bind(("system", system.to_owned()))
     .bind(("event", event_name.to_owned()))
     .bind(("payload", payload.clone()))
-    .bind(("session", session_id.to_owned()))
+    .bind(("session_id", session_id.to_owned()))
     .bind(("sequence", sequence))
     .await
     .map_err(|error| format!("could not persist observer event: {error}"))?
