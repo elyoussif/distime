@@ -151,6 +151,7 @@ impl Harness {
             };
             out.push(value);
         }
+        out.sort_by_cached_key(|message| serde_json::to_string(message).unwrap_or_default());
         out
     }
 
