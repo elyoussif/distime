@@ -121,6 +121,9 @@ pub fn has_root_layout(project_root: &Path) -> bool {
     ]
     .iter()
     .any(|name| project_root.join(name).is_dir())
+        || ["events.json", "jobs.json"]
+            .iter()
+            .any(|name| project_root.join(name).is_file())
 }
 
 pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
@@ -460,6 +463,8 @@ mod feature_project_tests {
 
         fs::remove_file(root.join("commands/hello.json"))
             .expect("legacy command declaration should be removed");
+        fs::remove_dir(root.join("commands"))
+            .expect("empty commands directory should be removed");
         fs::write(root.join("events.json"), r#"{"message_create":{}}"#)
             .expect("legacy event manifest should be written");
 
@@ -469,7 +474,21 @@ mod feature_project_tests {
             errors
                 .iter()
                 .any(|error| error.to_string().contains("events.json")),
-            "legacy event manifest should be rejected clearly: {errors:#?}"
+            "legacy event manifest should be rejected even without project directories: {errors:#?}"
+        );
+
+        fs::remove_file(root.join("events.json"))
+            .expect("legacy event manifest should be removed");
+        fs::write(root.join("jobs.json"), r#"{"daily-report":{}}"#)
+            .expect("legacy job manifest should be written");
+
+        let (units, errors) = inspect(&root);
+        assert!(units.is_empty());
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("jobs.json")),
+            "legacy job manifest should be rejected even without project directories: {errors:#?}"
         );
 
         fs::remove_dir_all(&root).expect("temporary project should be removed");
