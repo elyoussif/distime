@@ -385,18 +385,24 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
                 ));
             }
             let path = entry.path();
-            let file_name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| {
-                Error::project(
-                    format!("test fixture '{}' has no valid file name", path.display()),
-                    "use UTF-8 fixture file names ending in .json",
-                )
-            })?;
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| {
+                    Error::project(
+                        format!("test fixture '{}' has no valid file name", path.display()),
+                        "use UTF-8 fixture file names ending in .json",
+                    )
+                })?;
             if file_name == ".gitkeep" {
                 continue;
             }
             if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
                 return Err(Error::project(
-                    format!("unsupported file '{}' in a fixture directory", path.display()),
+                    format!(
+                        "unsupported file '{}' in a fixture directory",
+                        path.display()
+                    ),
                     "fixture directories contain only .json files; keep documentation at the tests/ root",
                 ));
             }
@@ -559,9 +565,7 @@ fn http_responses(spec: &Value) -> std::result::Result<Vec<(u16, Value)>, String
             };
             for key in response.keys() {
                 if !["status", "body"].contains(&key.as_str()) {
-                    return Err(format!(
-                        "unknown field 'http_responses[{index}].{key}'"
-                    ));
+                    return Err(format!("unknown field 'http_responses[{index}].{key}'"));
                 }
             }
             let status = response
@@ -1371,18 +1375,18 @@ mod tests {
 
     #[test]
     fn command_payload_uses_discord_subcommand_group_option_types() {
-        let mut fixture = case(
-            Kind::Command,
-            json!({"options": {"target": "U1"}}),
-        );
+        let mut fixture = case(Kind::Command, json!({"options": {"target": "U1"}}));
         fixture.route = "admin/moderation/timeout".to_owned();
 
-        let payload = command_payload(&fixture)
-            .expect("a command group and its subcommand should build");
+        let payload =
+            command_payload(&fixture).expect("a command group and its subcommand should build");
         assert_eq!(payload["data"]["options"][0]["type"], 2);
         assert_eq!(payload["data"]["options"][0]["name"], "moderation");
         assert_eq!(payload["data"]["options"][0]["options"][0]["type"], 1);
-        assert_eq!(payload["data"]["options"][0]["options"][0]["name"], "timeout");
+        assert_eq!(
+            payload["data"]["options"][0]["options"][0]["name"],
+            "timeout"
+        );
         assert_eq!(
             payload["data"]["options"][0]["options"][0]["options"][0]["value"],
             "U1"
@@ -1404,8 +1408,8 @@ mod tests {
         let root = temporary_root("unexpected-fixture-extension");
         write(&root, "tests/commands/hello.yaml", "name: hello");
 
-        let error = discover(&root)
-            .expect_err("unsupported fixture files must not be silently ignored");
+        let error =
+            discover(&root).expect_err("unsupported fixture files must not be silently ignored");
         assert!(error.to_string().contains("unsupported file"));
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
