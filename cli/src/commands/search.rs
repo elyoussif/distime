@@ -288,13 +288,13 @@ fn explain_hits(n: &str) -> Vec<Hit> {
 
 fn project_hits(n: &str) -> Vec<Hit> {
     let mut files = Vec::new();
-    for directory in ["commands", "views", "api", "migrations"] {
+    for directory in ["commands", "views", "events", "jobs", "migrations"] {
         walk(Path::new(directory), &mut files);
     }
     let mut out = Vec::new();
     for path in files {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if !matches!(ext, "json" | "surql") {
+        if ext != "surql" {
             continue;
         }
         if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
