@@ -1230,9 +1230,9 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Case, Kind, SCHEDULER_BARRIER_PREFIX, discover, event_payload, fingerprint,
-        http_responses, receipt_is_fresh, schedule_message_value, spawn_scheduler_collector,
-        validate_case, write_receipt,
+        Case, Kind, SCHEDULER_BARRIER_PREFIX, discover, event_payload, fingerprint, http_responses,
+        receipt_is_fresh, schedule_message_value, spawn_scheduler_collector, validate_case,
+        write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
     use serde_json::json;
