@@ -1230,7 +1230,7 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        SCHEDULER_BARRIER_PREFIX, Case, Kind, discover, event_payload, fingerprint,
+        Case, Kind, SCHEDULER_BARRIER_PREFIX, discover, event_payload, fingerprint,
         http_responses, receipt_is_fresh, schedule_message_value, spawn_scheduler_collector,
         validate_case, write_receipt,
     };
@@ -1441,7 +1441,7 @@ mod tests {
             .expect_err("a missing expected table must fail the simulator case");
         assert!(error.contains("missing_table"));
     }
- 
+
     fn case(kind: Kind, spec: serde_json::Value) -> Case {
         Case {
             kind,
