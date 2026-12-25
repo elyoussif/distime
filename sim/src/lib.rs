@@ -12,7 +12,6 @@ use discord::http::DiscordClient;
 use manifest::project::build_unit;
 use runtime::Services;
 use serde_json::Value;
-use std::io::Write;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -24,6 +23,7 @@ pub mod harness;
 
 #[derive(Clone, Debug)]
 pub struct Recorded {
+    pub method: String,
     pub path: String,
     pub headers: BTreeMap<String, String>,
     pub body: Value,
