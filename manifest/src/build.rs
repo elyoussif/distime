@@ -445,7 +445,6 @@ fn scan_views(
     Ok(())
 }
 
-
 #[cfg(test)]
 mod feature_api_ownership_tests {
     use super::validate_feature_api_ownership;
