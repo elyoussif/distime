@@ -118,10 +118,10 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         namespace: "std",
-        slug: "guards",
-        title: "Standard library: operational guards",
-        summary: "Cooldown and idempotency middleware for operational safeguards.",
-        body: include_str!("pages/std-guards.md"),
+        slug: "middleware",
+        title: "Standard library: operational middleware",
+        summary: "Rate shaping and idempotency middleware, separate from Discord authorization.",
+        body: include_str!("pages/std-middleware.md"),
     },
     Topic {
         namespace: "std",
@@ -159,14 +159,14 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-2xxx · API and function resolution",
         title: "A route has no matching API handler",
         summary: "A Discord declaration or project API source resolved to a path without an executable API definition.",
-        body: "Distime derives conventional paths such as /commands/balance, /components/abc, /events/message_create, and /jobs/daily-report. Each executable route must have a matching DEFINE API OVERWRITE definition under its matching api/<kind>/ folder. Create the matching .surql file, use the exact path, and declare FOR post plus PERMISSIONS NONE. Run distime lint again. Invalid or un-installable API source is reported separately as DTM-2025.",
+        body: "Distime derives conventional paths such as /commands/balance, /components/abc, /events/message_create, and /jobs/daily-report. Each route's DEFINE API OVERWRITE belongs in its owning self-contained feature source: commands/<name>.surql, views/<name>.surql, events/<name>.surql, or jobs/<name>.surql. Keep the final typed declare::<kind>() return beside the API definition, use the exact conventional path, and declare FOR post plus PERMISSIONS NONE. Run distime lint again. Invalid or un-installable feature source is reported separately as DTM-2025.",
     },
     Diagnostic {
         code: "DTM-2025",
         family: "DTM-2xxx · API and function resolution",
         title: "API definitions could not be installed",
         summary: "A project API source contains an invalid definition or violates source installation rules.",
-        body: "Distime validates every API source before it is installed into the project's database. Check the SurrealQL syntax, DEFINE API OVERWRITE modifier, API path, and matching api/<kind>/ source folder. Each API source must contain at least one DEFINE API statement, and each API path must match its folder kind. Run distime lint to validate against an isolated in-memory database before changing the live project.",
+        body: "Distime validates each self-contained feature source before it is installed into the project's database. Check SurrealQL syntax, the DEFINE API OVERWRITE modifier, the conventional API path, the feature folder, and the final typed declaration return. Each API definition must belong to its owning command, view, event, or job declaration. Run distime lint to validate against an isolated in-memory database before changing the live project.",
     },
     Diagnostic {
         code: "DTM-3001",
@@ -179,8 +179,8 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         code: "DTM-4001",
         family: "DTM-4xxx · Discord declarations",
         title: "A source declaration is invalid",
-        summary: "A JSON manifest or source-level declaration failed parsing or validation.",
-        body: "The diagnostic includes a source span, a message describing the invalid field or declaration, and a help hint. Check required fields, field types, accepted Discord values, route names, and Distime-specific declaration rules. Use the LSP for live JSON diagnostics and completions, and distime explain api for executable API routing.",
+        summary: "A typed SurrealQL feature declaration failed parsing or validation.",
+        body: "The diagnostic includes a source span, a message describing the invalid field or declaration, and a help hint. Check required fields, field types, accepted Discord values, route names, and Distime-specific declaration rules. Use the LSP for SurrealQL completion, hover information, and route-context diagnostics; use distime lint for full project validation.",
     },
     Diagnostic {
         code: "DTM-4002",
@@ -215,7 +215,7 @@ pub const DIAGNOSTICS: &[Diagnostic] = &[
         family: "DTM-7xxx · Deployment and runtime",
         title: "A scheduled job failed",
         summary: "A job handler did not complete successfully.",
-        body: "The report identifies the system and job. Inspect the matching API under api/jobs/, its cron metadata, and its database operations. Jobs may be retried, so design externally visible work to be idempotent. Use distime jobs list, distime status, and distime tail to inspect the live scheduler and runtime logs.",
+        body: "The report identifies the application and job. Inspect the matching jobs/<name>.surql feature source, its typed cron and parameter metadata, and its database operations. Jobs may be retried, so design externally visible work to be idempotent. Use distime jobs list, distime status, and distime tail to inspect the live scheduler and runtime logs.",
     },
     Diagnostic {
         code: "DTM-7003",

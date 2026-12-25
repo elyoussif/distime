@@ -105,9 +105,9 @@ Run `distime doctor`, `distime lint`, and `distime test` before starting a bot y
         args: "<name>",
         group: "build",
         summary: "scaffold a project",
-        detail: r##"Creates a new Distime project with root-level `commands/`, `api/`, `migrations/`, `views/`, `assets/`, and `tests/` folders, plus one starter slash command and one SurrealQL function migration.
+        detail: r##"Creates a new Distime project with root-level `commands/`, `views/`, `events/`, `jobs/`, `migrations/`, `assets/`, and `tests/` folders, plus one self-contained starter command and one SurrealQL function migration.
 
-The scaffold intentionally starts small. Add more command declarations, API routes under `api/events/` and `api/jobs/`, views, migrations, assets, and tests as the bot grows. It does not create or configure a Discord application for you.
+Each command, view, event, and job keeps its helper functions, DEFINE API OVERWRITE handler, and final typed declaration in one `.surql` feature file. Shared schema and reusable application functions belong in migrations. It does not create or configure a Discord application for you.
 
 After scaffolding, enter the directory, run `distime login`, and inspect the generated files before adding behavior."##,
 
@@ -208,7 +208,7 @@ See GUIDE_AUTHORING.md in the repository for the chapter format, authoring workf
         summary: "search the guide, reference library, CLI commands, and project files",
         detail: r##"Searches Distime's knowledge sources with a case-insensitive phrase. The default searches the narrative guide, the `distime explain` knowledge library, CLI command descriptions, and project files.
 
-Choose a domain (`guide`, `explain`, `cli`, or `project`) to narrow the search. Project search reads JSON declarations and SurrealQL sources from the root-level `commands/`, `views/`, `api/`, and `migrations/` folders; it deliberately skips assets, credentials, and oversized files.
+Choose a domain (`guide`, `explain`, `cli`, or `project`) to narrow the search. Project search reads SurrealQL feature sources from the root-level `commands/`, `views/`, `events/`, `jobs/`, and `migrations/` folders; it deliberately skips assets, credentials, test fixtures, and oversized files.
 
 Use search to discover a reference page or locate where a route, function, or setting is described."##,
 
@@ -264,7 +264,7 @@ This is a route map, not a published-function call graph or runtime trace."##,
         args: "",
         group: "verify",
         summary: "validate the application, all problems at once",
-        detail: r##"Validates the application before it reaches the live runtime. Distime parses JSON command and view declarations, resolves each executable route to its API source, checks project-wide collisions, and validates the migration and API source set without starting the bot.
+        detail: r##"Validates the application before it reaches the live runtime. Distime installs and checks self-contained typed SurrealQL feature declarations, resolves each executable route to its owning API definition, checks project-wide collisions, and validates migrations without starting the bot.
 
 Lint does not connect to Discord or modify the configured on-disk database. It reports multiple problems together so you can fix a batch of issues in one pass.
 
@@ -308,7 +308,7 @@ A successful, unfiltered suite writes a project fingerprint receipt. `distime ru
         summary: "language server over stdio",
         detail: r##"Starts Distime's Language Server Protocol implementation over standard input and output. Configure your editor to launch `distime lsp` with the project root as its working directory.
 
-For SurrealQL sources, the language server provides function-aware `$ctx` completion, hover information, and route-context diagnostics. For JSON declarations, it calls the same transformation functions used by project loading to validate edits and offers top-level declaration-field completions.
+For feature and migration SurrealQL sources, the language server provides function-aware completion, hover information, and route-context diagnostics. Feature declarations are SurrealQL values, not separate JSON manifest files.
 
 The LSP process is a stdio server; it is not a bot runtime and does not connect to Discord."##,
 

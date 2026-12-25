@@ -28,4 +28,4 @@ This is a business audit row inside the handler's transaction. If the API respon
 
 Keep secrets and full untrusted payloads out of audit rows. Record the smallest set of identifiers and outcomes needed to explain a business decision.
 
-Related: distime explain execute and distime explain std guards.
+Related: distime explain execute and distime explain std middleware.

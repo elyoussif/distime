@@ -92,9 +92,11 @@ The input uses `distime_job_meta`. `cron` is typed as `option<distime_cron>`; Di
 
 COMMENT is documentation for Gateway event and job routes; their filters and schedules are not read from it. Command, component, and modal API COMMENT metadata may still carry interaction policy such as `defer`, `cooldown`, `limit`, `ttl`, and `params`.
 
-## Compatibility
+## Retired project layouts
 
-Projects without feature `.surql` files can still use the legacy JSON plus `api/` layout. Once a project contains unified feature sources, Distime rejects mixing those sources with JSON declarations or a separate `api/` tree.
+The old `commands/*.json` and `views/*.json` manifests, root-level `events.json` and `jobs.json` trigger files, and separate `api/` tree are no longer supported. Distime rejects them even when a project has no new feature sources; there is no legacy fallback.
+
+Move each command, view, event, or job into its matching folder as a self-contained `.surql` source. Keep helper functions, API definitions, and the final typed declaration together in that file.
 
 Run `distime lint` to validate migrations, feature sources, conventional route paths, and the invocation contract. Use `distime disasm` and `distime overview` to inspect the application's resolved routes.
 

@@ -32,4 +32,4 @@ fn::distime::schedule_in($system: string, $job: string, $delay: duration, $param
 
 These helpers enqueue a scheduling effect inside the caller's transaction. They do not execute the job immediately. The named job API must exist in the target system.
 
-Related: distime explain std discord, distime explain std guards, and distime explain DTM-7003.
+Related: distime explain std discord, distime explain std middleware, and distime explain DTM-7003.

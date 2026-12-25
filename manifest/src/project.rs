@@ -6,7 +6,7 @@ use std::{
 use diagnostics::{Error, Result};
 use serde_json::Value;
 
-use crate::build::{build_feature_manifest, build_manifest};
+use crate::build::build_feature_manifest;
 
 /// One system's Discord declarations, views, assets, and its filtered view of
 /// the project-wide native API route table.
@@ -24,42 +24,30 @@ pub struct SystemUnit {
 }
 
 pub fn build_unit(name: &str, dir: &Path) -> Result<SystemUnit> {
+    reject_legacy_layout(dir)?;
+
     let feature_sources = database::apis::collect_feature_sources(dir).map_err(|error| {
         Error::project(
             format!("could not read feature sources: {error}"),
             "check the commands/, views/, events/, and jobs/ directories",
         )
     })?;
+    let assets = crate::build::scan_assets(dir, name)?;
 
-    if !feature_sources.is_empty() {
-        reject_mixed_feature_layout(dir)?;
-        let assets = crate::build::scan_assets(dir, name)?;
-        return Ok(SystemUnit {
-            name: name.to_string(),
-            dir: dir.to_path_buf(),
-            routes: crate::types::Routes::default(),
-            api_routes: crate::resolve::RouteTable::default(),
-            commands: Vec::new(),
-            assets,
-            feature_sources,
-        });
-    }
-
-    let manifest = build_manifest(name, dir)?;
     Ok(SystemUnit {
         name: name.to_string(),
         dir: dir.to_path_buf(),
-        routes: manifest.routes,
+        routes: crate::types::Routes::default(),
         api_routes: crate::resolve::RouteTable::default(),
-        commands: manifest.commands,
-        assets: manifest.assets,
+        commands: Vec::new(),
+        assets,
         feature_sources,
     })
 }
 
-/// The unified layout is intentionally unambiguous. Do not let JSON manifests
-/// or a parallel api/ tree shadow declarations returned by feature sources.
-fn reject_mixed_feature_layout(dir: &Path) -> Result<()> {
+/// Reject retired project formats even when no SurrealQL feature sources exist.
+/// Distime has one supported application layout.
+fn reject_legacy_layout(dir: &Path) -> Result<()> {
     for folder in ["commands", "views"] {
         let directory = dir.join(folder);
         let entries = match std::fs::read_dir(&directory) {
@@ -85,10 +73,10 @@ fn reject_mixed_feature_layout(dir: &Path) -> Result<()> {
             {
                 return Err(Error::project(
                     format!(
-                        "'{}' uses the legacy JSON declaration format",
+                        "'{}' uses the retired JSON declaration format",
                         path.display()
                     ),
-                    "move the declaration into a self-contained .surql feature source; do not mix JSON and feature declarations",
+                    "move the declaration into a self-contained .surql feature source; JSON command and view manifests are no longer supported",
                 ));
             }
         }
@@ -96,7 +84,7 @@ fn reject_mixed_feature_layout(dir: &Path) -> Result<()> {
 
     if dir.join("api").is_dir() {
         return Err(Error::project(
-            "the api/ directory cannot be combined with self-contained feature sources",
+            "the separate api/ directory is retired",
             "move each DEFINE API into its owning commands/, views/, events/, or jobs/ .surql feature file",
         ));
     }
@@ -126,13 +114,16 @@ pub fn has_root_layout(project_root: &Path) -> bool {
         "views",
         "events",
         "jobs",
-        "api",
+        "api", // Recognized only to report the retired separate API layout.
         "migrations",
         "assets",
         "tests",
     ]
     .iter()
     .any(|name| project_root.join(name).is_dir())
+        || ["events.json", "jobs.json"]
+            .iter()
+            .any(|name| project_root.join(name).is_file())
 }
 
 pub fn inspect(project_root: &Path) -> (Vec<SystemUnit>, Vec<Error>) {
@@ -183,55 +174,40 @@ pub async fn resolve_apis(units: &mut [SystemUnit], project_root: &Path) -> Vec<
             "Fix the migration source reported above, then rerun distime lint.",
         )];
     }
-    let feature_sources = units
-        .first()
-        .map(|unit| unit.feature_sources.clone())
-        .unwrap_or_default();
-
-    if !feature_sources.is_empty() {
-        let applied = match database::apis::apply_feature_sources(&db, &feature_sources).await {
-            Ok(applied) => applied,
-            Err(error) => {
-                return vec![Error::api_source(
-                    format!("Project feature sources failed validation: {error}"),
-                    "Check the feature folder, final declare::<kind>() return, DEFINE API OVERWRITE paths, and SurrealQL source.",
-                )];
-            }
-        };
-
-        for unit in units.iter_mut() {
-            let manifest =
-                match build_feature_manifest(&unit.name, &unit.dir, &applied, &unit.assets) {
-                    Ok(manifest) => manifest,
-                    Err(error) => return vec![error],
-                };
-            unit.routes = manifest.routes;
-            unit.commands = manifest.commands;
-        }
-
-        let Some(unit) = units.first() else {
-            return vec![Error::project(
-                "feature declarations were installed without an application unit",
-                "create the project resource folders at the project root",
-            )];
-        };
-        let (routes, errors) =
-            crate::resolve::resolve_feature_sources(&unit.routes, &applied, project_root, &db)
-                .await;
-        for unit in units {
-            unit.api_routes = routes.clone();
-        }
-        return errors;
-    }
-
-    if let Err(error) = database::apis::apply_project_sources(&db, project_sources).await {
-        return vec![Error::api_source(
-            format!("Project API definitions failed validation: {error}"),
-            "Check the DEFINE API syntax, OVERWRITE modifier, and route path under api/.",
+    let Some(unit) = units.first() else {
+        return vec![Error::project(
+            "no application unit is available for feature resolution",
+            "create the project resource folders at the application root",
         )];
+    };
+    let feature_sources = unit.feature_sources.clone();
+    let applied = match database::apis::apply_feature_sources(&db, &feature_sources).await {
+        Ok(applied) => applied,
+        Err(error) => {
+            return vec![Error::api_source(
+                format!("Project feature sources failed validation: {error}"),
+                "Check the feature folder, final declare::<kind>() return, DEFINE API OVERWRITE paths, and SurrealQL source.",
+            )];
+        }
+    };
+
+    for unit in units.iter_mut() {
+        let manifest = match build_feature_manifest(&unit.name, &unit.dir, &applied, &unit.assets) {
+            Ok(manifest) => manifest,
+            Err(error) => return vec![error],
+        };
+        unit.routes = manifest.routes;
+        unit.commands = manifest.commands;
     }
 
-    let (routes, errors) = crate::resolve::resolve(project_root, &db).await;
+    let Some(unit) = units.first() else {
+        return vec![Error::project(
+            "feature declarations were installed without an application unit",
+            "create the project resource folders at the project root",
+        )];
+    };
+    let (routes, errors) =
+        crate::resolve::resolve_feature_sources(&unit.routes, &applied, project_root, &db).await;
     for unit in units {
         unit.api_routes = routes.clone();
     }
@@ -429,41 +405,88 @@ mod feature_project_tests {
     }
 
     #[tokio::test]
-    async fn unified_feature_layout_rejects_legacy_json_or_api_directories() {
+    async fn empty_unified_project_resolves_without_legacy_fallback() {
         let root = temporary_project();
         fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
+
+        let (mut units, inspect_errors) = inspect(&root);
+        assert!(
+            inspect_errors.is_empty(),
+            "empty unified project should inspect cleanly: {inspect_errors:#?}"
+        );
+        assert_eq!(units.len(), 1);
+        assert!(units[0].feature_sources.is_empty());
+
+        let errors = resolve_apis(&mut units, &root).await;
+        assert!(
+            errors.is_empty(),
+            "empty feature-source pipeline should resolve cleanly: {errors:#?}"
+        );
+        assert!(units[0].api_routes.commands.is_empty());
+        assert!(units[0].api_routes.events.is_empty());
+        assert!(units[0].api_routes.jobs.is_empty());
+
+        fs::remove_dir_all(&root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn legacy_layouts_are_rejected_even_without_feature_sources() {
+        let root = temporary_project();
         fs::create_dir_all(root.join("api/commands"))
             .expect("legacy API directory should be created");
-        fs::write(root.join("commands/hello.surql"), "RETURN NONE;")
-            .expect("feature source should be written");
 
         let (units, errors) = inspect(&root);
         assert!(units.is_empty());
         assert!(
-            errors
-                .iter()
-                .any(|error| error.to_string().contains("api/")),
-            "mixed layout should be explained: {errors:#?}"
+            errors.iter().any(|error| error
+                .to_string()
+                .contains("separate api/ directory is retired")),
+            "legacy api-only project should be rejected clearly: {errors:#?}"
         );
 
-        fs::remove_file(root.join("commands/hello.surql"))
-            .expect("feature source should be removed");
+        fs::remove_dir_all(root.join("api")).expect("legacy API directory should be removed");
+        fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
         fs::write(
             root.join("commands/hello.json"),
             r#"{"description":"Hello"}"#,
         )
         .expect("legacy command declaration should be written");
-        fs::create_dir_all(root.join("events")).expect("events directory should be created");
-        fs::write(root.join("events/message_create.surql"), "RETURN NONE;")
-            .expect("event feature source should be written");
 
         let (units, errors) = inspect(&root);
         assert!(units.is_empty());
         assert!(
             errors
                 .iter()
-                .any(|error| error.to_string().contains("legacy JSON")),
-            "mixed declaration formats should be explained: {errors:#?}"
+                .any(|error| error.to_string().contains("retired JSON declaration")),
+            "legacy JSON-only project should be rejected clearly: {errors:#?}"
+        );
+
+        fs::remove_file(root.join("commands/hello.json"))
+            .expect("legacy command declaration should be removed");
+        fs::remove_dir(root.join("commands")).expect("empty commands directory should be removed");
+        fs::write(root.join("events.json"), r#"{"message_create":{}}"#)
+            .expect("legacy event manifest should be written");
+
+        let (units, errors) = inspect(&root);
+        assert!(units.is_empty());
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("events.json")),
+            "legacy event manifest should be rejected even without project directories: {errors:#?}"
+        );
+
+        fs::remove_file(root.join("events.json")).expect("legacy event manifest should be removed");
+        fs::write(root.join("jobs.json"), r#"{"daily-report":{}}"#)
+            .expect("legacy job manifest should be written");
+
+        let (units, errors) = inspect(&root);
+        assert!(units.is_empty());
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("jobs.json")),
+            "legacy job manifest should be rejected even without project directories: {errors:#?}"
         );
 
         fs::remove_dir_all(&root).expect("temporary project should be removed");

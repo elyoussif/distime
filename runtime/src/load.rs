@@ -59,31 +59,21 @@ pub async fn load_systems(
         .first()
         .map(|unit| unit.feature_sources.clone())
         .unwrap_or_default();
-    if feature_sources.is_empty() {
-        database::apis::apply_project_sources(&services.database, project_root)
-            .await
-            .map_err(|error| {
-                Error::api_source(
-                    format!("Project API installation failed: {error}"),
-                    "Check DEFINE API syntax, OVERWRITE, and the api/<kind>/ folder and its matching /<kind>/<route> path.",
-                )
-            })?;
-    } else {
-        // Reuse the exact source strings already validated against memory.
-        database::apis::apply_feature_sources(&services.database, &feature_sources)
-            .await
-            .map_err(|error| {
-                Error::api_source(
-                    format!("Project feature-source installation failed: {error}"),
-                    "Check the feature declaration return value and its DEFINE API OVERWRITE definitions.",
-                )
-            })?;
-    }
+    // Reuse the exact source strings already validated against memory. An
+    // empty feature list is valid for a project that has not declared routes yet.
+    database::apis::apply_feature_sources(&services.database, &feature_sources)
+        .await
+        .map_err(|error| {
+            Error::api_source(
+                format!("Project feature-source installation failed: {error}"),
+                "Check the feature declaration return value and its DEFINE API OVERWRITE definitions.",
+            )
+        })?;
 
     if units.is_empty() {
         return Err(Error::project(
             "no application routes loaded -- refusing to register an empty command list",
-            "create commands/, views/, or api/ routes at the project root",
+            "create commands/, views/, events/, or jobs/ feature sources at the project root",
         ));
     }
 
