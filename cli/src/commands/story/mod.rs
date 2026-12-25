@@ -52,13 +52,13 @@ pub async fn run(action: Option<Action>) -> Result<()> {
     })?;
 
     match action {
-        None => match load_active(&store)? {
+        None => match load_active(&store, &campaign)? {
             Some(state) => play(state, &store, &campaign),
             None => begin(None, &store, &campaign),
         },
         Some(Action::Begin { name }) => begin(name, &store, &campaign),
         Some(Action::Resume) => {
-            let state = load_active(&store)?.ok_or_else(|| {
+            let state = load_active(&store, &campaign)?.ok_or_else(|| {
                 Error::project(
                     "there is no active story to resume",
                     "start one with 'distime story begin'",
@@ -77,7 +77,7 @@ pub async fn run(action: Option<Action>) -> Result<()> {
             })?;
             components::ui::ok("The Lantern Guild campaign is valid.");
             components::ui::note(
-                "Every scene is reachable, every choice has a destination, and every ending is terminal.",
+                "Every reachable flag state has a way forward, every scene is reachable, and an ending can be reached.",
             );
             components::ui::note("Campaign source: .distime/story/campaigns/lantern-guild.json");
             Ok(())
@@ -87,7 +87,7 @@ pub async fn run(action: Option<Action>) -> Result<()> {
 }
 
 fn begin(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    if load_active(store)?.is_some() {
+    if load_active(store, campaign)?.is_some() {
         return Err(Error::project(
             "a story run already exists",
             "continue it with 'distime story resume', or preserve it and start over with 'distime story replay'",
@@ -105,7 +105,7 @@ fn begin(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Resul
 }
 
 fn replay(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    let previous = load_active(store)?;
+    let previous = load_active(store, campaign)?;
     let player_name = match name {
         Some(name) => validate_player_name(&name)?,
         None => match previous.as_ref() {
@@ -125,8 +125,8 @@ fn replay(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Resu
     play(state, store, campaign)
 }
 
-fn load_active(store: &StoryStore) -> Result<Option<StoryState>> {
-    store.load_active().map_err(|error| {
+fn load_active(store: &StoryStore, campaign: &Campaign) -> Result<Option<StoryState>> {
+    store.load_active(campaign).map_err(|error| {
         Error::project(
             format!("could not load the active story: {error}"),
             "inspect .distime/story/ and restore a valid story save before continuing",
@@ -141,7 +141,7 @@ fn save_state(store: &StoryStore, state: &StoryState, campaign: &Campaign) -> Re
 }
 
 async fn verify_current_objective(store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    let mut state = load_active(store)?.ok_or_else(|| {
+    let mut state = load_active(store, campaign)?.ok_or_else(|| {
         Error::project(
             "there is no active story run",
             "start the Lantern Guild story with 'distime story begin'",
@@ -354,7 +354,7 @@ fn console_scene(
 }
 
 fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    let state = load_active(store)?.ok_or_else(|| {
+    let state = load_active(store, campaign)?.ok_or_else(|| {
         Error::project(
             "there is no active story run",
             "start the Lantern Guild story with 'distime story begin'",
