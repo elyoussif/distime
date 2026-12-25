@@ -9,7 +9,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("fmt", include_str!("../std/fmt.surql")),
     ("data", include_str!("../std/data.surql")),
     ("effects", include_str!("../std/effects.surql")),
-    ("guards", include_str!("../std/guards.surql")),
+    ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
 ];
