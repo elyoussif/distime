@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -23,8 +23,9 @@ pub mod harness;
 
 #[derive(Clone, Debug)]
 pub struct Recorded {
+    pub method: String,
     pub path: String,
-    pub headers: HashMap<String, String>,
+    pub headers: BTreeMap<String, String>,
     pub body: Value,
 }
 
@@ -40,30 +41,45 @@ impl Mock {
     }
 }
 
-/// Answers requests with `responses` in order (then 204). Any path
-/// containing "slow" is delayed by 400ms.
-/// Answers requests with `responses` in order (then 204). Any path
-/// containing "slow" is delayed by 400ms.
-pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+impl Drop for Mock {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+const MAX_MOCK_HEADER_BYTES: usize = 64 * 1024;
+const MAX_MOCK_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Answers requests with `responses` in arrival order (then 204). Any path
+/// containing "slow" is delayed by 400ms. The listener and its connection
+/// tasks are cancelled when the returned mock is dropped.
+pub async fn mock(responses: Vec<(u16, Value)>) -> std::io::Result<Mock> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
     let requests = Arc::new(Mutex::new(Vec::new()));
     let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
     let recorded = requests.clone();
 
     let task = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
         while let Ok((mut stream, _)) = listener.accept().await {
             let recorded = recorded.clone();
             let queue = queue.clone();
 
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 4096];
 
                 loop {
                     let head_end = loop {
                         if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                            if at + 4 > MAX_MOCK_HEADER_BYTES {
+                                return;
+                            }
                             break at + 4;
+                        }
+                        if buffer.len() > MAX_MOCK_HEADER_BYTES {
+                            return;
                         }
                         match stream.read(&mut chunk).await {
                             Ok(0) | Err(_) => return,
@@ -73,19 +89,28 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
 
                     let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
                     let mut lines = head.lines();
-                    let mut first = lines.next().unwrap().split(' ');
-                    first.next().unwrap();
-                    let path = first.next().unwrap().to_owned();
+                    let mut first = lines.next().unwrap_or_default().split_whitespace();
+                    let method = first.next().unwrap_or_default().to_owned();
+                    let path = first.next().unwrap_or_default().to_owned();
+                    if method.is_empty() || path.is_empty() {
+                        return;
+                    }
 
-                    let headers: HashMap<String, String> = lines
+                    let headers: BTreeMap<String, String> = lines
                         .filter_map(|l| l.split_once(':'))
                         .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_owned()))
                         .collect();
 
-                    let length: usize = headers
-                        .get("content-length")
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0);
+                    if headers.contains_key("transfer-encoding") {
+                        return;
+                    }
+                    let length: usize = match headers.get("content-length") {
+                        None => 0,
+                        Some(value) => match value.parse() {
+                            Ok(length) if length <= MAX_MOCK_BODY_BYTES => length,
+                            _ => return,
+                        },
+                    };
 
                     while buffer.len() < head_end + length {
                         match stream.read(&mut chunk).await {
@@ -99,17 +124,19 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
                     buffer.drain(..head_end + length);
 
                     recorded.lock().await.push(Recorded {
+                        method,
                         path: path.clone(),
                         headers,
                         body,
                     });
+                    // Reserve a response as soon as this request is recorded,
+                    // so a delayed request cannot steal a later request's reply.
+                    let (status, payload) =
+                        queue.lock().await.pop_front().unwrap_or((204, Value::Null));
 
                     if path.contains("slow") {
                         sleep(Duration::from_millis(400)).await;
                     }
-
-                    let (status, payload) =
-                        queue.lock().await.pop_front().unwrap_or((204, Value::Null));
                     let text = if payload.is_null() {
                         String::new()
                     } else {
@@ -129,24 +156,34 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> Mock {
         }
     });
 
-    Mock {
+    Ok(Mock {
         base,
         requests,
         task,
-    }
+    })
 }
 
-/// Rows of `table`, or none if it was never defined.
-pub async fn table_rows(db: &Connection, table: &str) -> Vec<Value> {
-    match db
+/// Read a table named by a test fixture and return rows in stable order.
+///
+/// A missing table is an error, not an empty result: otherwise a test that
+/// expected an empty table could pass even though its migration never ran.
+pub async fn table_rows(db: &Connection, table: &str) -> Result<Vec<Value>, String> {
+    if table.is_empty()
+        || !table
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(format!("invalid table name '{table}' in test expectation"));
+    }
+    let mut response = db
         .query(format!("SELECT * FROM {table}"))
         .await
-        .and_then(|mut response| response.take::<Vec<Value>>(0))
-    {
-        Ok(rows) => rows,
-        Err(e) if e.to_string().contains("does not exist") => Vec::new(),
-        Err(e) => panic!("reading '{table}' failed: {e}"),
-    }
+        .map_err(|error| format!("reading table '{table}' failed: {error}"))?;
+    let mut rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| format!("decoding rows from table '{table}' failed: {error}"))?;
+    rows.sort_by_cached_key(|row| serde_json::to_string(row).unwrap_or_default());
+    Ok(rows)
 }
 
 /// Fresh in-memory SurrealDB per test.
@@ -184,7 +221,8 @@ pub fn greeting_function(content: &str) -> String {
     format!("RETURN {{ channel: 'C1', content: '{content}' }};")
 }
 
-/// Builds `dir` as system `name` through the real boot pipeline.
+/// Builds `dir` using the same validation, migration, feature-source, and
+/// runtime registration order as production boot.
 pub async fn build_in(
     services: &Arc<Services>,
     dir: &std::path::Path,
@@ -193,25 +231,48 @@ pub async fn build_in(
     runtime::system::System,
     [tokio::sync::mpsc::Receiver<kernel::registry::Work>; 4],
 )> {
+    database::stdlib::bootstrap(&services.database)
+        .await
+        .map_err(|error| {
+            diagnostics::Error::internal(format!("standard-library bootstrap: {error}"))
+        })?;
+
+    let mut units = vec![build_unit(name, dir)?];
+    let mut errors = manifest::project::resolve_apis(&mut units, dir).await;
+    errors.extend(manifest::project::check_collisions(&units));
+    if !errors.is_empty() {
+        return Err(diagnostics::Error::batch(errors));
+    }
+
+    database::apply_project_schema(&services.database, dir)
+        .await
+        .map_err(|error| {
+            diagnostics::Error::migration(
+                format!("project migrations failed: {error}"),
+                "fix the migration source and retry the simulation",
+            )
+        })?;
+    let unit = units.remove(0);
+    database::apis::apply_feature_sources(&services.database, &unit.feature_sources)
+        .await
+        .map_err(|error| {
+            diagnostics::Error::api_source(
+                format!("project feature sources failed: {error}"),
+                "fix the owning .surql feature source and retry the simulation",
+            )
+        })?;
+
     let registry: kernel::registry::SystemsRegistry = Default::default();
     let env = runtime::system::BuildEnv {
         services,
         registry: &registry,
     };
-
-    let mut units = vec![build_unit(name, dir)?];
-
-    let errs = manifest::project::resolve_apis(&mut units, dir).await;
-    if !errs.is_empty() {
-        return Err(diagnostics::Error::batch(errs));
-    }
-
-    let unit = units.remove(0);
-
-    let (system, rxs) = runtime::system::build_system(&env, &unit).await?;
+    let (system, receivers) = runtime::system::build_system(&env, &unit).await?;
     registry
         .write()
         .await
         .insert(name.into(), system.handle.clone());
-    Ok((system, rxs))
+    runtime::register_recurring(&registry, &services.scheduler).await?;
+    runtime::register_pending(&services.database, &registry, &services.scheduler).await?;
+    Ok((system, receivers))
 }

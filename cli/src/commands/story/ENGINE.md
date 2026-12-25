@@ -62,7 +62,7 @@ Keep campaign document format versioning separate from the campaign content `ver
 
 ## Objective integration contract
 
-The engine validates that each objective has a valid `check.kind` slug and an object-valued `check.config`. It does not validate provider-specific fields.
+The engine validates that each objective has a valid `check.kind` identifier (lowercase initial, followed by lowercase letters, digits, underscores, or hyphens) and an object-valued `check.config`. It does not validate provider-specific fields.
 
 The project adapter in `verify.rs` owns a registry-by-match of supported checks. The current implementation supports:
 

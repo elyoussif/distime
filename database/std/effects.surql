@@ -49,7 +49,9 @@ DEFINE INDEX OVERWRITE distime_outbox_lease ON distime_outbox FIELDS state, leas
 
 DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: distime_effect_kind, $payload: object, $key: option<string>) -> record<distime_outbox> {
     LET $row = CREATE distime_outbox SET kind = $kind, payload = $payload, key = $key ?? <string>rand::uuid::v4();
-    RETURN $row.id;
+    // CREATE returns a one-row array; the function contract returns the
+    // single record id, not an array containing that id.
+    RETURN $row[0].id;
 } COMMENT "Record an effect inside the caller's transaction. Returns a record id, NOT a result.";
 
 DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: distime_channel_id, $content: distime_message_content) -> record<distime_outbox> {

@@ -258,7 +258,7 @@ impl Campaign {
                     objective.id
                 ));
             }
-            if !valid_slug(&objective.check.kind) {
+            if !valid_identifier(&objective.check.kind) {
                 return Err(format!(
                     "objective '{}' has an invalid check kind '{}'",
                     objective.id, objective.check.kind
@@ -681,6 +681,16 @@ fn valid_run_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.as_bytes()[0].is_ascii_lowercase()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
+        && !value.ends_with('-')
+        && !value.contains("--")
+}
+
 fn valid_slug(value: &str) -> bool {
     !value.is_empty()
         && value.as_bytes()[0].is_ascii_lowercase()
@@ -885,6 +895,20 @@ mod tests {
             error.contains("reachable state with no available choices"),
             "unexpected validation error: {error}"
         );
+    }
+
+    #[test]
+    fn objective_check_kinds_accept_snake_case_and_reject_invalid_identifiers() {
+        let mut source: serde_json::Value =
+            serde_json::from_str(bundled_campaign_source()).expect("bundled JSON should parse");
+        source["objectives"][0]["check"]["kind"] = serde_json::json!("external_project_check");
+        Campaign::parse(&source.to_string())
+            .expect("integration check kinds may use snake_case identifiers");
+
+        source["objectives"][0]["check"]["kind"] = serde_json::json!("Invalid Kind");
+        let error = Campaign::parse(&source.to_string())
+            .expect_err("check kinds must still be stable identifiers");
+        assert!(error.contains("invalid check kind"));
     }
 
     #[test]

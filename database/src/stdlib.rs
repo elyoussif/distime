@@ -234,10 +234,14 @@ mod bootstrap_tests {
             .expect("the outbox helper should execute")
             .check()
             .expect("the outbox helper should succeed");
-        let _: Value = emitted
+        let emitted_record: Value = emitted
             .take::<surrealdb::types::Value>(0)
             .expect("the outbox helper should return its record")
             .into_json_value();
+        assert!(
+            !emitted_record.is_array(),
+            "the outbox helper must return one record ID, not an array"
+        );
 
         let mut helper = db
             .query("RETURN fn::distime::discord::send('12345678901234567', 'hello from the typed helper')")

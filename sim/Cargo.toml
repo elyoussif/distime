@@ -8,6 +8,7 @@ surrealdb.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 chrono.workspace = true
+cron.workspace = true
 discord = { path = "../discord" }
 database = { path = "../database" }
 kernel = { path = "../kernel" }

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use diagnostics::Result;
+use diagnostics::{Error, Result};
 use sim::harness::{self, Case};
 
 use crate::components::ui;
@@ -27,12 +27,18 @@ fn selected(case: &Case, target: Option<&str>, filter: Option<&str>) -> bool {
 
 pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Result<()> {
     let root = Path::new(".");
-    let cases: Vec<Case> = harness::discover(root)
+    let cases: Vec<Case> = harness::discover(root)?
         .into_iter()
-        .filter(|c| selected(c, target, filter))
+        .filter(|case| selected(case, target, filter))
         .collect();
 
     if cases.is_empty() {
+        if target.is_some() || filter.is_some() {
+            return Err(Error::project(
+                "no test cases matched the requested selection",
+                "check the route name or filter, or run 'distime test' to list all discovered cases",
+            ));
+        }
         if json {
             println!(
                 "{}",
