@@ -1343,7 +1343,7 @@ mod tests {
 
     #[test]
     fn scheduler_observations_cover_recurring_one_shot_and_lifecycle_messages() {
-        let schedule: cron::Schedule = "*/5 * * * *".parse().expect("cron schedule should parse");
+        let schedule: cron::Schedule = "0 */5 * * * *".parse().expect("cron schedule should parse");
         let cron_text = schedule.to_string();
         let recurring = schedule_message_value(ScheduleMsg::Add {
             system: "app".into(),
