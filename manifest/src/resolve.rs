@@ -63,7 +63,8 @@ pub fn convention(_application: &str, kind: &str, route: &str) -> String {
     format!("/{kind}/{route}")
 }
 
-/// Parse interaction policy metadata from the owning feature API.\nfn policy_of_source(
+/// Parse interaction policy metadata from the owning feature API.
+fn policy_of_source(
     api: &ApiRef,
     file: &Path,
     source: &str,
@@ -94,9 +95,6 @@ pub fn convention(_application: &str, kind: &str, route: &str) -> String {
     Ok((policy, meta))
 }
 
-fn read(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
-}
 
 /// Every executable route is invoked with POST and must be private to the
 /// in-process runtime. Keep this contract common across all Discord route kinds.
