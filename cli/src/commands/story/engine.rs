@@ -344,10 +344,10 @@ impl Campaign {
                 ));
             }
 
-            reachable_scenes.insert(scene_id.clone());
             let scene = self
                 .scene(&scene_id)
                 .expect("validated campaign edges always target existing scenes");
+            reachable_scenes.insert(scene.id.as_str());
             if scene.ending {
                 reachable_ending = true;
                 continue;
