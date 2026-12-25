@@ -7,6 +7,7 @@ use std::{
 
 const SAVE_SCHEMA_VERSION: u32 = 1;
 const CAMPAIGN_FORMAT_VERSION: u32 = 1;
+const MAX_REACHABLE_CAMPAIGN_STATES: usize = 100_000;
 const BUNDLED_CAMPAIGN: &str = include_str!("campaigns/lantern-guild.json");
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -81,10 +82,15 @@ pub struct Objective {
     pub check: ObjectiveCheck,
 }
 
+/// An engine-neutral validation request. The engine validates its shape and
+/// stable kind identifier, while project integrations interpret the opaque
+/// configuration and decide whether the objective has actually been met.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectiveCheck {
-    GatewayEvent { event: String },
+#[serde(deny_unknown_fields)]
+pub struct ObjectiveCheck {
+    pub kind: String,
+    #[serde(default)]
+    pub config: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -235,15 +241,17 @@ impl Campaign {
                     objective.id
                 ));
             }
-            match &objective.check {
-                ObjectiveCheck::GatewayEvent { event } => {
-                    if manifest::intents::event_intents(event).is_none() {
-                        return Err(format!(
-                            "objective '{}' references an unknown Gateway event '{}'",
-                            objective.id, event
-                        ));
-                    }
-                }
+            if !valid_slug(&objective.check.kind) {
+                return Err(format!(
+                    "objective '{}' has an invalid check kind '{}'",
+                    objective.id, objective.check.kind
+                ));
+            }
+            if !objective.check.config.is_object() {
+                return Err(format!(
+                    "objective '{}' check config must be an object",
+                    objective.id
+                ));
             }
         }
 
@@ -311,24 +319,81 @@ impl Campaign {
             }
         }
 
-        let mut reachable = HashSet::new();
-        let mut pending = VecDeque::from([self.start_scene.as_str()]);
-        while let Some(id) = pending.pop_front() {
-            if !reachable.insert(id) {
-                continue;
-            }
-            if let Some(scene) = self.scene(id) {
-                pending.extend(scene.choices.iter().map(|choice| choice.target.as_str()));
-            }
-        }
-        if reachable.len() != scene_ids.len() {
-            let unreachable: Vec<_> = scene_ids.difference(&reachable).copied().collect();
-            return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
-        }
         if !self.scenes.iter().any(|scene| scene.ending) {
             return Err("campaign must contain at least one ending".into());
         }
 
+        // Explore the actual state graph, not just the scene adjacency graph.
+        // Each node includes the currently true flags, so a conditionally
+        // reachable scene can still be diagnosed when its choices are locked.
+        // Project objectives are external gates: for structural validation we
+        // model their eventual successful verification and keep their checks
+        // out of the engine.
+        let mut reachable_scenes = HashSet::new();
+        let mut reachable_states = HashSet::new();
+        let mut pending =
+            VecDeque::from([(self.start_scene.clone(), Vec::<String>::new())]);
+        let mut reachable_ending = false;
+
+        while let Some((scene_id, active_flag_ids)) = pending.pop_front() {
+            if !reachable_states.insert((scene_id.clone(), active_flag_ids.clone())) {
+                continue;
+            }
+            if reachable_states.len() > MAX_REACHABLE_CAMPAIGN_STATES {
+                return Err(format!(
+                    "campaign state-space exceeds the validation limit of {MAX_REACHABLE_CAMPAIGN_STATES} reachable states"
+                ));
+            }
+
+            reachable_scenes.insert(scene_id.clone());
+            let scene = self
+                .scene(&scene_id)
+                .expect("validated campaign edges always target existing scenes");
+            if scene.ending {
+                reachable_ending = true;
+                continue;
+            }
+
+            let active_flags: BTreeSet<String> = active_flag_ids.into_iter().collect();
+            let mut available_choices = 0;
+            for choice in scene.choices.iter().filter(|choice| {
+                choice
+                    .when
+                    .as_ref()
+                    .is_none_or(|condition| {
+                        active_flags.contains(&condition.flag) == condition.value
+                    })
+            }) {
+                available_choices += 1;
+                let mut next_flags = active_flags.clone();
+                if let Some(Effect::SetFlag { flag, value }) = &choice.effect {
+                    if *value {
+                        next_flags.insert(flag.clone());
+                    } else {
+                        next_flags.remove(flag);
+                    }
+                }
+                pending.push_back((
+                    choice.target.clone(),
+                    next_flags.into_iter().collect(),
+                ));
+            }
+
+            if available_choices == 0 {
+                return Err(format!(
+                    "scene '{}' has a reachable state with no available choices; its flag conditions can trap the player",
+                    scene.id
+                ));
+            }
+        }
+
+        if reachable_scenes.len() != scene_ids.len() {
+            let unreachable: Vec<_> = scene_ids.difference(&reachable_scenes).copied().collect();
+            return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
+        }
+        if !reachable_ending {
+            return Err("no ending is reachable under the campaign's flag conditions".into());
+        }
         Ok(())
     }
 
