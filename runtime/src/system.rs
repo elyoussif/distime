@@ -506,7 +506,7 @@ mod worker_supervisor_tests {
         );
 
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while restart_count.load(Ordering::Relaxed) == 0 {
+            while spawn_count.load(Ordering::Relaxed) < 2 {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         })
