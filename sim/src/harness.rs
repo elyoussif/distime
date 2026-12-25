@@ -1070,15 +1070,21 @@ static RECEIPT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub fn write_receipt(root: &Path, passed: usize) -> Result<()> {
     let fingerprint = fingerprint(root)?;
     let dir = root.join(".distime");
-    fs::create_dir_all(&dir)
-        .map_err(|error| Error::internal(format!("failed to create .distime/: {error}")))?;
-    let dir_metadata = fs::symlink_metadata(&dir)
-        .map_err(|error| Error::internal(format!("could not inspect .distime/: {error}")))?;
-    if dir_metadata.file_type().is_symlink() || !dir_metadata.is_dir() {
-        return Err(Error::project(
-            "'.distime/' must be a regular directory to write the test receipt",
-            "replace the path with a normal directory and retry",
-        ));
+    match fs::symlink_metadata(&dir) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(Error::project(
+                "'.distime/' must be a regular directory to write the test receipt",
+                "replace the path with a normal directory and retry",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&dir)
+                .map_err(|error| Error::internal(format!("failed to create .distime/: {error}")))?;
+        }
+        Err(error) => {
+            return Err(Error::internal(format!("could not inspect .distime/: {error}")));
+        }
     }
 
     let destination = dir.join("receipt.json");
@@ -1106,16 +1112,24 @@ pub fn write_receipt(root: &Path, passed: usize) -> Result<()> {
     });
     let bytes = serde_json::to_vec_pretty(&body)
         .map_err(|error| Error::internal(format!("could not encode the test receipt: {error}")))?;
-    let sequence = RECEIPT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temporary = dir.join(format!(".receipt-{}-{sequence}.tmp", std::process::id()));
-    let result = (|| {
-        let mut file = fs::OpenOptions::new()
+    let (temporary, mut file) = loop {
+        let sequence = RECEIPT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = dir.join(format!(".receipt-{}-{sequence}.tmp", std::process::id()));
+        match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temporary)
-            .map_err(|error| {
-                Error::internal(format!("could not create temporary test receipt: {error}"))
-            })?;
+        {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(Error::internal(format!(
+                    "could not create temporary test receipt: {error}"
+                )));
+            }
+        }
+    };
+    let result = (|| {
         file.write_all(&bytes)
             .map_err(|error| Error::internal(format!("could not write temporary test receipt: {error}")))?;
         file.sync_all()
@@ -1511,6 +1525,7 @@ mod tests {
             .expect("response should be readable");
         let response = String::from_utf8(response).expect("mock response should be UTF-8");
         assert!(response.starts_with("HTTP/1.1 201"));
+        assert!(response.contains("{\"created\":true}"));
 
         let requests = mock.requests().await;
         assert_eq!(requests.len(), 1);
