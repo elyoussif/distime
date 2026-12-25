@@ -601,7 +601,7 @@ mod current_context_tests {
             ("file:///project/views/shop.surql", "view"),
             ("file:///project/events/message_create.surql", "event"),
             ("file:///project/jobs/daily.surql", "job"),
-                ];
+        ];
         for (value, expected) in cases {
             let uri = value.parse::<Uri>().expect("URI should parse");
             assert_eq!(api_kind_for_uri(&uri), Some(expected));
