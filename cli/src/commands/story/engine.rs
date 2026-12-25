@@ -402,6 +402,10 @@ impl Campaign {
         let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let run_id = format!("run-{now}-{}-{sequence}", std::process::id());
 
+        let starts_at_ending = self
+            .scene(&self.start_scene)
+            .is_some_and(|scene| scene.ending);
+
         StoryState {
             schema_version: SAVE_SCHEMA_VERSION,
             campaign_id: self.id.clone(),
@@ -413,22 +417,137 @@ impl Campaign {
             decisions: BTreeMap::new(),
             flags: BTreeMap::new(),
             completed_objectives: BTreeSet::new(),
-            completed: false,
+            completed: starts_at_ending,
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
-            completed_at_unix_ms: None,
+            completed_at_unix_ms: starts_at_ending.then_some(now),
         }
     }
 
-    pub fn is_compatible_with(&self, state: &StoryState) -> bool {
-        state.schema_version == SAVE_SCHEMA_VERSION
-            && state.campaign_id == self.id
-            && state.campaign_version == self.version
-            && self.scene(&state.current_scene).is_some()
-            && state
-                .completed_objectives
+    /// Validate a persisted state before it is resumed, changed, or saved.
+    ///
+    /// Saves are untrusted input. Validate their references and invariants
+    /// against the active campaign instead of trusting their serialized fields.
+    pub fn validate_state(&self, state: &StoryState) -> Result<(), String> {
+        if state.schema_version != SAVE_SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported story save schema {}; this runtime supports {}",
+                state.schema_version, SAVE_SCHEMA_VERSION
+            ));
+        }
+        if state.campaign_id != self.id || state.campaign_version != self.version {
+            return Err("the save belongs to a different campaign or campaign version".into());
+        }
+        if !valid_run_id(&state.run_id) {
+            return Err("the save has an invalid run ID".into());
+        }
+
+        let player_name_length = state.player_name.chars().count();
+        if !(1..=32).contains(&player_name_length)
+            || state.player_name.chars().any(char::is_control)
+        {
+            return Err("the save has an invalid player name".into());
+        }
+        if state.created_at_unix_ms > state.updated_at_unix_ms {
+            return Err("the save update timestamp predates its creation timestamp".into());
+        }
+
+        if state.visited_scenes.is_empty()
+            || !state.visited_scenes.contains(&self.start_scene)
+            || !state.visited_scenes.contains(&state.current_scene)
+        {
+            return Err("the save's visited-scene history is incomplete".into());
+        }
+        for scene_id in &state.visited_scenes {
+            if self.scene(scene_id).is_none() {
+                return Err(format!(
+                    "the save references unknown visited scene '{scene_id}'"
+                ));
+            }
+        }
+
+        let mut produced_flags = HashSet::new();
+        for scene in &self.scenes {
+            for choice in &scene.choices {
+                if let Some(Effect::SetFlag { flag, .. }) = &choice.effect {
+                    produced_flags.insert(flag.as_str());
+                }
+            }
+        }
+        for flag in state.flags.keys() {
+            if !valid_flag(flag) || !produced_flags.contains(flag.as_str()) {
+                return Err(format!("the save contains unknown story flag '{flag}'"));
+            }
+        }
+
+        for (scene_id, choice_id) in &state.decisions {
+            if !state.visited_scenes.contains(scene_id) {
+                return Err(format!(
+                    "the save records a decision for unvisited scene '{scene_id}'"
+                ));
+            }
+            let scene = self.scene(scene_id).ok_or_else(|| {
+                format!("the save records a decision for unknown scene '{scene_id}'")
+            })?;
+            let choice = scene
+                .choices
                 .iter()
-                .all(|objective_id| self.objective(objective_id).is_some())
+                .find(|choice| choice.id == *choice_id)
+                .ok_or_else(|| {
+                    format!(
+                        "the save records unknown choice '{choice_id}' for scene '{scene_id}'"
+                    )
+                })?;
+            if !state.visited_scenes.contains(&choice.target) {
+                return Err(format!(
+                    "the save records choice '{choice_id}' but not its destination scene '{}'",
+                    choice.target
+                ));
+            }
+        }
+
+        for objective_id in &state.completed_objectives {
+            let objective = self.objective(objective_id).ok_or_else(|| {
+                format!("the save references unknown completed objective '{objective_id}'")
+            })?;
+            let assigned_scene = self
+                .scenes
+                .iter()
+                .find(|scene| scene.objective.as_deref() == Some(objective.id.as_str()));
+            if !assigned_scene.is_some_and(|scene| state.visited_scenes.contains(&scene.id)) {
+                return Err(format!(
+                    "the save marks objective '{objective_id}' complete without visiting its scene"
+                ));
+            }
+        }
+
+        let current_scene = self.scene(&state.current_scene).ok_or_else(|| {
+            format!(
+                "the save references unknown current scene '{}'",
+                state.current_scene
+            )
+        })?;
+        if state.completed != current_scene.ending {
+            return Err("the save completion flag does not match its current scene".into());
+        }
+        match (state.completed, state.completed_at_unix_ms) {
+            (true, Some(completed_at))
+                if (state.created_at_unix_ms..=state.updated_at_unix_ms)
+                    .contains(&completed_at) => {}
+            (true, _) => {
+                return Err("a completed save needs a valid completion timestamp".into());
+            }
+            (false, Some(_)) => {
+                return Err("an unfinished save cannot have a completion timestamp".into());
+            }
+            (false, None) => {}
+        }
+
+        Ok(())
+    }
+
+    pub fn is_compatible_with(&self, state: &StoryState) -> bool {
+        self.validate_state(state).is_ok()
     }
 
     pub fn objective(&self, id: &str) -> Option<&Objective> {
@@ -457,7 +576,7 @@ impl Campaign {
             return Err(format!("objective '{objective_id}' no longer exists"));
         }
         state.completed_objectives.insert(objective_id);
-        state.updated_at_unix_ms = unix_time_ms();
+        state.updated_at_unix_ms = unix_time_ms().max(state.updated_at_unix_ms);
         Ok(())
     }
 
@@ -495,7 +614,7 @@ impl Campaign {
         }
         state.current_scene = choice.target.clone();
         state.visited_scenes.insert(choice.target.clone());
-        state.updated_at_unix_ms = unix_time_ms();
+        state.updated_at_unix_ms = unix_time_ms().max(state.updated_at_unix_ms);
 
         let ending = self
             .scene(&choice.target)
@@ -504,6 +623,13 @@ impl Campaign {
         state.completed_at_unix_ms = ending.then_some(state.updated_at_unix_ms);
         Ok(())
     }
+}
+
+fn valid_run_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+        })
 }
 
 fn valid_slug(value: &str) -> bool {
@@ -649,4 +775,93 @@ mod tests {
                 .contains("references a flag that no choice sets")
         );
     }
+    #[test]
+    fn conditional_reachability_rejects_a_flag_locked_dead_end() {
+        let source = r#"{
+            "format_version": 1,
+            "id": "conditional-path",
+            "version": 1,
+            "start_scene": "start",
+            "scenes": [
+                {
+                    "id": "start",
+                    "title": "Start",
+                    "ending": false,
+                    "paragraphs": [{"text": "Choose a path."}],
+                    "choices": [
+                        {"id": "take-locked-path", "label": "Take the locked path", "target": "locked"},
+                        {
+                            "id": "set-the-flag",
+                            "label": "Set the flag",
+                            "target": "safe",
+                            "effect": {"kind": "set_flag", "flag": "ready", "value": true}
+                        }
+                    ]
+                },
+                {
+                    "id": "locked",
+                    "title": "Locked",
+                    "ending": false,
+                    "paragraphs": [{"text": "The door is closed."}],
+                    "choices": [
+                        {
+                            "id": "open-door",
+                            "label": "Open the door",
+                            "target": "ending",
+                            "when": {"flag": "ready", "value": true}
+                        }
+                    ]
+                },
+                {
+                    "id": "safe",
+                    "title": "Safe",
+                    "ending": false,
+                    "paragraphs": [{"text": "The safe road."}],
+                    "choices": [{"id": "finish", "label": "Finish", "target": "ending"}]
+                },
+                {
+                    "id": "ending",
+                    "title": "Ending",
+                    "ending": true,
+                    "paragraphs": [{"text": "The end."}],
+                    "choices": []
+                }
+            ]
+        }"#;
+
+        let error = Campaign::parse(source)
+            .expect_err("the locked branch must be rejected")
+            .to_string();
+        assert!(
+            error.contains("reachable state with no available choices"),
+            "unexpected validation error: {error}"
+        );
+    }
+
+    #[test]
+    fn objective_check_kind_and_config_are_opaque_to_the_engine() {
+        let mut source: serde_json::Value =
+            serde_json::from_str(bundled_campaign_source()).expect("bundled JSON should parse");
+        source["objectives"][0]["check"] = serde_json::json!({
+            "kind": "external_project_check",
+            "config": {"task": "verify-the-adapter"}
+        });
+
+        Campaign::parse(&source.to_string())
+            .expect("the engine should accept a valid, unknown project check kind");
+    }
+
+    #[test]
+    fn persisted_state_rejects_unknown_history_references() {
+        let campaign = bundled();
+        let mut state = campaign.new_state("Ada");
+        state.visited_scenes.insert("missing-scene".into());
+
+        let error = campaign
+            .validate_state(&state)
+            .expect_err("unknown saved scene references must be rejected");
+        assert!(error.contains("unknown visited scene"));
+        assert!(!campaign.is_compatible_with(&state));
+    }
+
 }
