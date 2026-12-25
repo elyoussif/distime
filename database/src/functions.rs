@@ -21,7 +21,7 @@ pub struct FunctionRef {
     pub args: Vec<FnArg>,
     pub returns: Option<String>,
     pub comment: Option<String>,
-    /// Migration file that defines it, for error help.
+    /// SurrealQL source file that defines it, for error help.
     pub source: Option<PathBuf>,
 }
 
@@ -146,7 +146,7 @@ fn function_from(name: &str, def: &Value) -> FunctionRef {
     f
 }
 
-/// Crude but honest: every `fn::<name>` a migration DEFINEs, for source mapping.
+/// Crude but honest: every `fn::<name>` a SurrealQL source DEFINEs, for source mapping.
 fn defined_names(sql: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = sql;
@@ -166,30 +166,51 @@ fn defined_names(sql: &str) -> Vec<String> {
     out
 }
 
-/// The application's functions, derived from root migrations on an isolated database.
+/// The application's functions, derived from migrations and self-contained
+/// feature sources on an isolated database.
 pub async fn for_application(project_root: &Path) -> Result<HashMap<String, FunctionRef>, String> {
     let db = crate::connect_memory()
         .await
         .map_err(|error| error.to_string())?;
+    crate::stdlib::bootstrap(&db).await?;
     crate::apply_schema(&db, project_root, "app").await?;
+
+    let feature_sources = crate::apis::collect_feature_sources(project_root)?;
+    if !feature_sources.is_empty() {
+        crate::apis::apply_feature_sources(&db, &feature_sources).await?;
+    }
+
     let mut fns = inventory(&db).await?;
-    let mdir = project_root.join("migrations");
-    if let Ok(entries) = fs::read_dir(&mdir) {
-        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    let migrations_dir = project_root.join("migrations");
+    if let Ok(entries) = fs::read_dir(&migrations_dir) {
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .collect();
         paths.sort();
         for path in paths {
-            if path.extension().and_then(|e| e.to_str()) != Some("surql") {
+            if path.extension().and_then(|extension| extension.to_str()) != Some("surql") {
                 continue;
             }
             let Ok(sql) = fs::read_to_string(&path) else {
                 continue;
             };
             for name in defined_names(&sql) {
-                if let Some(f) = fns.get_mut(&name) {
-                    f.source = Some(path.clone());
+                if let Some(function) = fns.get_mut(&name) {
+                    function.source = Some(path.clone());
                 }
             }
         }
     }
+
+    for source in feature_sources {
+        let path = project_root.join(&source.path);
+        for name in defined_names(&source.source) {
+            if let Some(function) = fns.get_mut(&name) {
+                function.source = Some(path.clone());
+            }
+        }
+    }
+
     Ok(fns)
 }
