@@ -1,7 +1,11 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use diagnostics::{Error, Result};
@@ -744,68 +748,240 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     }
 }
 
-fn hash_file(hash: &mut u64, path: &Path, root: &Path) {
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    for byte in rel.to_string_lossy().bytes() {
-        *hash ^= byte as u64;
+fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes {
+        *hash ^= u64::from(*byte);
         *hash = hash.wrapping_mul(0x100000001b3);
     }
-    if let Ok(bytes) = fs::read(path) {
-        for byte in bytes {
-            *hash ^= byte as u64;
-            *hash = hash.wrapping_mul(0x100000001b3);
-        }
-    }
 }
 
-fn walk(hash: &mut u64, dir: &Path, root: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            walk(hash, &path, root);
-        } else {
-            hash_file(hash, &path, root);
-        }
-    }
+fn hash_part(hash: &mut u64, tag: u8, bytes: &[u8]) {
+    hash_bytes(hash, &[tag]);
+    hash_bytes(hash, &(bytes.len() as u64).to_le_bytes());
+    hash_bytes(hash, bytes);
 }
 
-pub fn fingerprint(root: &Path) -> String {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for directory in ["commands", "views", "api", "migrations", "assets", "tests"] {
-        walk(&mut hash, &root.join(directory), root);
-    }
-    format!("{hash:016x}")
+fn relative_path(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
-pub fn write_receipt(root: &Path, passed: usize) -> Result<()> {
-    let dir = root.join(".distime");
-    fs::create_dir_all(&dir)
-        .map_err(|e| Error::internal(format!("failed to create .distime/: {e}")))?;
-    let body = json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "fingerprint": fingerprint(root),
-        "passed": passed,
-        "at": chrono::Utc::now().to_rfc3339(),
-    });
-    fs::write(
-        dir.join("receipt.json"),
-        serde_json::to_string_pretty(&body).unwrap_or_default(),
-    )
-    .map_err(|e| Error::internal(format!("failed to write the receipt: {e}")))?;
+fn hash_file(hash: &mut u64, path: &Path, root: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| {
+        Error::internal(format!(
+            "could not inspect project input '{}': {error}",
+            path.display()
+        ))
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::project(
+            format!("project input '{}' is not a regular file", path.display()),
+            "remove symbolic links and special files from application source directories",
+        ));
+    }
+    let bytes = fs::read(path).map_err(|error| {
+        Error::internal(format!(
+            "could not read project input '{}': {error}",
+            path.display()
+        ))
+    })?;
+    hash_part(hash, b'F', relative_path(path, root).as_bytes());
+    hash_part(hash, b'C', &bytes);
     Ok(())
 }
 
+fn walk(hash: &mut u64, dir: &Path, root: &Path) -> Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(Error::internal(format!(
+                "could not read project input directory '{}': {error}",
+                dir.display()
+            )));
+        }
+    };
+    let mut paths = entries
+        .map(|entry| {
+            entry.map(|entry| entry.path()).map_err(|error| {
+                Error::internal(format!(
+                    "could not read an entry in '{}': {error}",
+                    dir.display()
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    paths.sort();
+
+    for path in paths {
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            Error::internal(format!(
+                "could not inspect project input '{}': {error}",
+                path.display()
+            ))
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(Error::project(
+                format!("project input '{}' is a symbolic link", path.display()),
+                "keep application sources inside the project and use regular files",
+            ));
+        }
+        if metadata.is_dir() {
+            hash_part(hash, b'D', relative_path(&path, root).as_bytes());
+            walk(hash, &path, root)?;
+        } else if metadata.is_file() {
+            hash_file(hash, &path, root)?;
+        } else {
+            return Err(Error::project(
+                format!(
+                    "project input '{}' is not a regular file or directory",
+                    path.display()
+                ),
+                "remove sockets, device files, and other special entries from project source directories",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Fingerprint every source directory that can affect application loading,
+/// execution, and fixture expectations. Missing optional directories are fine.
+pub fn fingerprint(root: &Path) -> Result<String> {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for directory in [
+        "commands",
+        "views",
+        "events",
+        "jobs",
+        "migrations",
+        "assets",
+        "tests",
+        // Include the retired path so adding it also invalidates an old receipt.
+        "api",
+    ] {
+        let path = root.join(directory);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(Error::internal(format!(
+                    "could not inspect project directory '{}': {error}",
+                    path.display()
+                )));
+            }
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(Error::project(
+                format!(
+                    "project resource path '{}' must be a regular directory",
+                    path.display()
+                ),
+                "restore the expected project layout and remove symbolic links",
+            ));
+        }
+        hash_part(&mut hash, b'D', directory.as_bytes());
+        walk(&mut hash, &path, root)?;
+    }
+    Ok(format!("{hash:016x}"))
+}
+
+static RECEIPT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+pub fn write_receipt(root: &Path, passed: usize) -> Result<()> {
+    let fingerprint = fingerprint(root)?;
+    let dir = root.join(".distime");
+    fs::create_dir_all(&dir)
+        .map_err(|error| Error::internal(format!("failed to create .distime/: {error}")))?;
+    let dir_metadata = fs::symlink_metadata(&dir)
+        .map_err(|error| Error::internal(format!("could not inspect .distime/: {error}")))?;
+    if dir_metadata.file_type().is_symlink() || !dir_metadata.is_dir() {
+        return Err(Error::project(
+            "'.distime/' must be a regular directory to write the test receipt",
+            "replace the path with a normal directory and retry",
+        ));
+    }
+
+    let destination = dir.join("receipt.json");
+    match fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(Error::project(
+                "'.distime/receipt.json' must be a regular file",
+                "remove the symbolic link or special file before running distime test",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(Error::internal(format!(
+                "could not inspect test receipt: {error}"
+            )));
+        }
+    }
+
+    let body = serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "fingerprint": fingerprint,
+        "passed": passed,
+        "at": chrono::Utc::now().to_rfc3339(),
+    });
+    let bytes = serde_json::to_vec_pretty(&body)
+        .map_err(|error| Error::internal(format!("could not encode the test receipt: {error}")))?;
+    let sequence = RECEIPT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temporary = dir.join(format!(".receipt-{}-{sequence}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| {
+                Error::internal(format!("could not create temporary test receipt: {error}"))
+            })?;
+        file.write_all(&bytes)
+            .map_err(|error| Error::internal(format!("could not write temporary test receipt: {error}")))?;
+        file.sync_all()
+            .map_err(|error| Error::internal(format!("could not sync temporary test receipt: {error}")))?;
+        drop(file);
+        fs::rename(&temporary, &destination).map_err(|error| {
+            Error::internal(format!("could not atomically replace test receipt: {error}"))
+        })?;
+        if let Ok(directory) = fs::File::open(&dir) {
+            let _ = directory.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
 pub fn receipt_is_fresh(root: &Path) -> bool {
-    let Ok(src) = fs::read_to_string(root.join(".distime").join("receipt.json")) else {
+    let dir = root.join(".distime");
+    let Ok(dir_metadata) = fs::symlink_metadata(&dir) else {
         return false;
     };
-    let Ok(value) = serde_json::from_str::<Value>(&src) else {
+    if dir_metadata.file_type().is_symlink() || !dir_metadata.is_dir() {
+        return false;
+    }
+
+    let path = dir.join("receipt.json");
+    let Ok(metadata) = fs::symlink_metadata(&path) else {
         return false;
     };
-    value["fingerprint"].as_str() == Some(fingerprint(root).as_str())
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return false;
+    }
+    let Ok(source) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&source) else {
+        return false;
+    };
+    let Ok(current_fingerprint) = fingerprint(root) else {
+        return false;
+    };
+    value["fingerprint"].as_str() == Some(current_fingerprint.as_str())
         && value["version"].as_str() == Some(env!("CARGO_PKG_VERSION"))
 }
