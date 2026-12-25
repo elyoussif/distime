@@ -545,6 +545,117 @@ fn outbound_of(requests: &[Recorded]) -> Value {
     )
 }
 
+fn validate_case(case: &Case) -> std::result::Result<(), String> {
+    let spec = case
+        .spec
+        .as_object()
+        .ok_or_else(|| "the test file must be a JSON object".to_owned())?;
+    let allowed_inputs: &[&str] = match case.kind {
+        Kind::Command => &[
+            "guild_id",
+            "channel_id",
+            "user_id",
+            "options",
+            "resolved",
+            "http_responses",
+            "expect",
+        ],
+        Kind::Event => &[
+            "guild_id",
+            "channel_id",
+            "payload",
+            "http_responses",
+            "expect",
+        ],
+        Kind::Job => &["params", "http_responses", "expect"],
+        Kind::View => &["rows", "http_responses", "expect"],
+        Kind::Function => &["ctx", "http_responses", "expect"],
+    };
+    for key in spec.keys() {
+        if !allowed_inputs.contains(&key.as_str()) {
+            return Err(format!(
+                "unknown input field '{key}' for {} fixture",
+                case.kind.as_str()
+            ));
+        }
+    }
+
+    match case.kind {
+        Kind::Command => {
+            command_payload(case)?;
+        }
+        Kind::Event => {
+            event_payload(case)?;
+        }
+        Kind::Job => {
+            object_field(&case.spec, "params")?;
+        }
+        Kind::View => {
+            array_field(&case.spec, "rows")?;
+        }
+        Kind::Function => {
+            object_field(&case.spec, "ctx")?;
+        }
+    }
+    http_responses(&case.spec)?;
+
+    let expect = spec
+        .get("expect")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let Some(expect) = expect.as_object() else {
+        return Err("'expect' must be a JSON object".into());
+    };
+    let allowed_expectations = [
+        "reply",
+        "outbound",
+        "schedules",
+        "requests",
+        "http_requests",
+        "db",
+        "render",
+        "return",
+        "error",
+        "load_error",
+    ];
+    for key in expect.keys() {
+        if !allowed_expectations.contains(&key.as_str()) {
+            return Err(format!("unknown expectation field '{key}'"));
+        }
+    }
+    if expect.contains_key("error") && expect.contains_key("load_error") {
+        return Err("a fixture cannot expect both an invocation error and a load error".into());
+    }
+    for key in ["error", "load_error"] {
+        if let Some(value) = expect.get(key) {
+            if !value.is_string() {
+                return Err(format!("'expect.{key}' must be a string"));
+            }
+            if expect.len() != 1 {
+                return Err(format!("'expect.{key}' must be the only expectation in a negative case"));
+            }
+        }
+    }
+    if let Some(tables) = expect.get("db") {
+        let Some(tables) = tables.as_object() else {
+            return Err("'expect.db' must map table names to row arrays".into());
+        };
+        for (table, expected_rows) in tables {
+            if table.is_empty()
+                || !table
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                return Err(format!("invalid table name '{table}' in 'expect.db'"));
+            }
+            if !expected_rows.is_array() {
+                return Err(format!("'expect.db.{table}' must be an array"));
+            }
+        }
+    }
+    Ok(())
+}
+
 // ── Running ─────────────────────────────────────────────────────────
 
 pub struct Outcome {
@@ -573,17 +684,14 @@ fn bad(case: &Case, detail: impl Into<String>) -> Outcome {
 }
 
 pub async fn run_case(root: &Path, case: &Case) -> Outcome {
-    if !case.spec.is_object() {
-        return bad(case, "the test file must be a JSON object");
+    if let Err(error) = validate_case(case) {
+        return bad(case, error);
     }
     let expect = case
         .spec
         .get("expect")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    if !expect.is_object() {
-        return bad(case, "'expect' must be a JSON object");
-    }
 
     // Negative case: the manifest itself must fail to load.
     if let Some(want) = expect.get("load_error").and_then(Value::as_str) {
@@ -717,10 +825,10 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
             requests
                 .iter()
                 .map(|request| json!({
-                    "method": request.method,
-                    "path": request.path,
-                    "headers": request.headers,
-                    "body": request.body,
+                    "method": &request.method,
+                    "path": &request.path,
+                    "headers": &request.headers,
+                    "body": &request.body,
                 }))
                 .collect(),
         ),
