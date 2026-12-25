@@ -132,6 +132,87 @@ mod bootstrap_tests {
     }
 
     #[tokio::test]
+    async fn bootstrap_installs_typed_event_and_job_declaration_helpers() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        let mut response = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::event("message_create", {
+                    ignore_bots: true,
+                    channels: ["12345678901234567"]
+                });
+                RETURN fn::distime::declare::job("refresh_prices", {
+                    cron: "*/5 * * * *",
+                    params: {
+                        market: { type: "string", default: "general" }
+                    }
+                });
+                "#,
+            )
+            .await
+            .expect("typed declarations should execute")
+            .check()
+            .expect("event and job declarations should pass their types");
+
+        let event: Value = response
+            .take::<surrealdb::types::Value>(0)
+            .expect("event declaration should return")
+            .into_json_value();
+        let job: Value = response
+            .take::<surrealdb::types::Value>(1)
+            .expect("job declaration should return")
+            .into_json_value();
+
+        assert_eq!(event["kind"], "event");
+        assert!(event["spec"]["ignore_bots"].as_bool().unwrap_or(false));
+        assert_eq!(event["spec"]["channels"][0], "12345678901234567");
+        assert_eq!(job["kind"], "job");
+        assert_eq!(job["spec"]["cron"], "*/5 * * * *");
+        assert_eq!(job["spec"]["params"]["market"]["type"], "string");
+
+        let invalid = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::event("message_create", {
+                    ignore_bots: false,
+                    channels: ["invalid"]
+                });
+                "#,
+            )
+            .await
+            .expect("invalid call should reach type validation")
+            .check();
+        assert!(invalid.is_err(), "invalid channel IDs must be rejected");
+
+        let invalid_cron = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::job("refresh_prices", {
+                    cron: "",
+                    params: {}
+                });
+                "#,
+            )
+            .await
+            .expect("invalid cron call should reach type validation")
+            .check();
+        assert!(
+            invalid_cron.is_err(),
+            "empty cron expressions must be rejected"
+        );
+    }
+
+    #[tokio::test]
     async fn bootstrap_installs_types_functions_and_transactional_outbox() {
         let db = Surreal::new::<Mem>(Config::default())
             .await

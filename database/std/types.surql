@@ -53,11 +53,6 @@ DEFINE TYPE OVERWRITE distime_request_body AS {
     options: object
 };
 
-DEFINE TYPE OVERWRITE distime_job_meta AS {
-    cron: option<string>,
-    params: object
-};
-
 DEFINE TYPE IF NOT EXISTS distime_tx           AS 'commit' | 'rollback';
 DEFINE TYPE IF NOT EXISTS distime_response_kind AS 'none' | 'data' | 'reply' | 'render' | 'deny' | 'choices';
 DEFINE TYPE IF NOT EXISTS distime_outbox_state AS 'pending' | 'running' | 'retry_wait' | 'done' | 'dead';
@@ -71,6 +66,11 @@ DEFINE TYPE OVERWRITE distime_identifier AS string
 DEFINE TYPE OVERWRITE distime_cron AS string
     CONSTRAINT not_empty ASSERT string::len(string::trim($value)) > 0
     COMMENT 'Five-field cron, minute granularity, UTC.';
+
+DEFINE TYPE OVERWRITE distime_job_meta AS {
+    cron: option<distime_cron>,
+    params: object
+};
 
 
 DEFINE TYPE OVERWRITE distime_count AS int

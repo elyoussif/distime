@@ -71,7 +71,6 @@ async fn render_view(
                 system: system.name.clone(),
                 token: token.clone(),
                 params: bound,
-                owner_only: route.policy.owner_only,
                 limit: route.policy.limit,
                 ttl_secs: route.policy.ttl_secs,
             }],

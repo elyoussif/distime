@@ -84,8 +84,8 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         namespace: "std",
         slug: "declare",
-        title: "Standard library: declaration values",
-        summary: "Pure command and view declaration constructors with no persistent registry.",
+        title: "Standard library: declarations",
+        summary: "Pure typed command, view, Gateway event, and job declaration constructors.",
         body: include_str!("pages/std-declare.md"),
     },
     Topic {
