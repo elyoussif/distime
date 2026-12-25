@@ -702,4 +702,3 @@ fn insert_declared(
         _ => false,
     }
 }
-
