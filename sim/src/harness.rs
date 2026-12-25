@@ -1103,7 +1103,12 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Case, Kind, discover, event_payload, fingerprint, http_responses, receipt_is_fresh, write_receipt};
+    use super::{
+        Case, Kind, discover, event_payload, fingerprint, http_responses, receipt_is_fresh,
+        schedule_message_value, validate_case, write_receipt,
+    };
+    use kernel::scheduler::{ScheduleMsg, Spec};
+    use tokio::time::Instant;
     use serde_json::json;
     use std::{
         fs,
@@ -1286,4 +1291,130 @@ mod tests {
             .expect_err("a missing expected table must fail the simulator case");
         assert!(error.contains("missing_table"));
     }
+ 
+    fn case(kind: Kind, spec: serde_json::Value) -> Case {
+        Case {
+            kind,
+            route: "sample".to_owned(),
+            path: PathBuf::from(format!("tests/{}/sample.json", match kind {
+                Kind::Command => "commands",
+                Kind::Event => "events",
+                Kind::Job => "jobs",
+                Kind::View => "views",
+                Kind::Function => "functions",
+            })),
+            spec,
+        }
+    }
+
+    #[test]
+    fn fixture_validation_rejects_unknown_input_fields() {
+        let error = validate_case(&case(Kind::Job, json!({
+            "paramz": {"limit": 2},
+            "expect": {}
+        })))
+        .expect_err("unknown fixture input fields must be diagnosed");
+        assert!(error.contains("unknown input field 'paramz'"));
+    }
+
+    #[test]
+    fn fixture_validation_rejects_unknown_expectations_and_mixed_negative_cases() {
+        let unknown = validate_case(&case(Kind::Command, json!({
+            "expect": {"replly": {"content": "hello"}}
+        })))
+        .expect_err("unknown expectation keys must not be ignored");
+        assert!(unknown.contains("unknown expectation field 'replly'"));
+
+        let mixed = validate_case(&case(Kind::Command, json!({
+            "expect": {"error": "bad route", "reply": {"content": "not possible"}}
+        })))
+        .expect_err("negative expectations must be exclusive");
+        assert!(mixed.contains("must be the only expectation"));
+    }
+
+    #[test]
+    fn fixture_validation_requires_db_expectations_to_be_arrays() {
+        let error = validate_case(&case(Kind::Command, json!({
+            "expect": {"db": {"orders": {}}}
+        })))
+        .expect_err("database row expectations must be arrays");
+        assert!(error.contains("'expect.db.orders' must be an array"));
+    }
+
+    #[test]
+    fn scheduler_observations_cover_recurring_one_shot_and_lifecycle_messages() {
+        let schedule: cron::Schedule = "*/5 * * * *".parse().expect("cron schedule should parse");
+        let cron_text = schedule.to_string();
+        let recurring = schedule_message_value(ScheduleMsg::Add {
+            system: "app".into(),
+            job: "daily-report".into(),
+            spec: Box::new(Spec::Recurring(schedule)),
+        });
+        assert_eq!(recurring["kind"], "recurring");
+        assert_eq!(recurring["cron"], cron_text);
+
+        let once = schedule_message_value(ScheduleMsg::Add {
+            system: "app".into(),
+            job: "daily-report".into(),
+            spec: Box::new(Spec::Once {
+                at: Instant::now(),
+                params: json!({"period": "today"}),
+                id: Some("scheduled-1".into()),
+            }),
+        });
+        assert_eq!(once["kind"], "once");
+        assert_eq!(once["id"], "scheduled-1");
+        assert_eq!(once["params"]["period"], "today");
+
+        let remove = schedule_message_value(ScheduleMsg::RemoveRecurring {
+            system: "app".into(),
+            job: "daily-report".into(),
+        });
+        assert_eq!(remove["operation"], "remove_recurring");
+
+        let complete = schedule_message_value(ScheduleMsg::CompleteOnce {
+            id: "scheduled-1".into(),
+        });
+        assert_eq!(complete["operation"], "complete_once");
+    }
+
+    #[tokio::test]
+    async fn mock_http_server_returns_ordered_response_and_records_request() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mock = crate::mock(vec![(201, json!({"created": true}))])
+            .await
+            .expect("mock HTTP listener should bind");
+        let address = mock
+            .base
+            .strip_prefix("http://")
+            .expect("mock URL should use HTTP");
+        let mut stream = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("mock HTTP listener should accept connections");
+        let body = json!({"message": "hello"}).to_string();
+        let request = format!(
+            "POST /messages HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("request should be written");
+        let mut response = Vec::new();
+        stream
+            .read_to_end(&mut response)
+            .await
+            .expect("response should be readable");
+        let response = String::from_utf8(response).expect("mock response should be UTF-8");
+        assert!(response.starts_with("HTTP/1.1 201"));
+
+        let requests = mock.requests().await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].path, "/messages");
+        assert_eq!(requests[0].headers["content-type"], "application/json");
+        assert_eq!(requests[0].body, json!({"message": "hello"}));
+    }
+
 }
