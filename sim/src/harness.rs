@@ -113,22 +113,44 @@ impl Harness {
         self.mock.requests().await
     }
 
-    /// One-shot schedules enqueued by the application. Nothing fires: a test
-    /// observes the scheduling request, not the clock.
+    /// Scheduler registrations and lifecycle messages observed by the
+    /// harness. No clock is advanced and no scheduled job is executed.
     pub async fn schedules(&self) -> Vec<Value> {
         let mut rx = self.scheduler.lock().await;
         let mut out = Vec::new();
         while let Ok(msg) = rx.try_recv() {
-            if let ScheduleMsg::Add { system, job, spec } = msg
-                && let Spec::Once { params, .. } = *spec
-            {
-                out.push(json!({ "application": system, "job": job, "params": params }));
-            }
+            let value = match msg {
+                ScheduleMsg::Add { system, job, spec } => match *spec {
+                    Spec::Recurring(schedule) => json!({
+                        "application": system,
+                        "job": job,
+                        "kind": "recurring",
+                        "cron": schedule.to_string(),
+                    }),
+                    Spec::Once { params, id, .. } => json!({
+                        "application": system,
+                        "job": job,
+                        "kind": "once",
+                        "id": id,
+                        "params": params,
+                    }),
+                },
+                ScheduleMsg::RemoveRecurring { system, job } => json!({
+                    "operation": "remove_recurring",
+                    "application": system,
+                    "job": job,
+                }),
+                ScheduleMsg::CompleteOnce { id } => json!({
+                    "operation": "complete_once",
+                    "id": id,
+                }),
+            };
+            out.push(value);
         }
         out
     }
 
-    pub async fn rows(&self, table: &str) -> Vec<Value> {
+    pub async fn rows(&self, table: &str) -> std::result::Result<Vec<Value>, String> {
         table_rows(&self.services.database, table).await
     }
 }
@@ -554,6 +576,9 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
         .get("expect")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if !expect.is_object() {
+        return bad(case, "'expect' must be a JSON object");
+    }
 
     // Negative case: the manifest itself must fail to load.
     if let Some(want) = expect.get("load_error").and_then(Value::as_str) {
@@ -679,7 +704,21 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     actual.insert("schedules".into(), Value::Array(harness.schedules().await));
     actual.insert(
         "requests".into(),
-        json!(requests.iter().map(|r| &r.path).collect::<Vec<_>>()),
+        json!(requests.iter().map(|request| &request.path).collect::<Vec<_>>()),
+    );
+    actual.insert(
+        "http_requests".into(),
+        Value::Array(
+            requests
+                .iter()
+                .map(|request| json!({
+                    "method": request.method,
+                    "path": request.path,
+                    "headers": request.headers,
+                    "body": request.body,
+                }))
+                .collect(),
+        ),
     );
 
     if let Some(tables) = expect.get("db").and_then(Value::as_object) {
