@@ -12,3 +12,6 @@ chrono.workspace = true
 cron.workspace = true
 diagnostics = { path = "../diagnostics" }
 database = { path = "../database" }
+
+[dev-dependencies]
+tokio.workspace = true

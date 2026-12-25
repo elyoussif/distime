@@ -30,13 +30,13 @@ Every executable Distime API route must accept POST and declare PERMISSIONS NONE
 ~~~surql
 DEFINE API OVERWRITE "/commands/balance"
     FOR post
+    PERMISSIONS NONE
     THEN {
         fn::distime::reply({
             content: "The guild ledger is open.",
             ephemeral: true
-        })
-    }
-    PERMISSIONS NONE;
+        });
+    };
 
 RETURN fn::distime::declare::command("balance", {
     description: "View your guild balance",
@@ -53,10 +53,10 @@ Gateway observers declare their filters as a typed SurrealQL input instead of JS
 ~~~surql
 DEFINE API OVERWRITE "/events/message_create"
     FOR post
+    PERMISSIONS NONE
     THEN {
-        fn::app::observe_message($request.body.event)
-    }
-    PERMISSIONS NONE;
+        fn::app::observe_message($request.body.event);
+    };
 
 RETURN fn::distime::declare::event("message_create", {
     ignore_bots: true,
@@ -73,10 +73,10 @@ Jobs declare their schedule and parameter schemas directly:
 ~~~surql
 DEFINE API OVERWRITE "/jobs/daily-report"
     FOR post
+    PERMISSIONS NONE
     THEN {
-        fn::app::build_daily_report()
-    }
-    PERMISSIONS NONE;
+        fn::app::build_daily_report();
+    };
 
 RETURN fn::distime::declare::job("daily-report", {
     cron: "0 8 * * *",

@@ -385,17 +385,17 @@ mod bootstrap_tests {
             DEFINE API OVERWRITE "/test/audit_commit"
                 FOR post
                 MIDDLEWARE fn::distime::audit()
+                PERMISSIONS NONE
                 THEN {
-                    { status: 200, body: { "$distime": "none", "tx": "commit" } }
-                }
-                PERMISSIONS NONE;
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                };
             DEFINE API OVERWRITE "/test/audit_rollback"
                 FOR post
                 MIDDLEWARE fn::distime::audit()
+                PERMISSIONS NONE
                 THEN {
-                    { status: 409, body: { "$distime": "deny", "tx": "rollback", message: "no" } }
-                }
-                PERMISSIONS NONE;
+                    { status: 409, body: { "$distime": "deny", "tx": "rollback", message: "no" } };
+                };
             "#,
         )
         .await
