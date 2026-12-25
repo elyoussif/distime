@@ -331,8 +331,7 @@ impl Campaign {
         // out of the engine.
         let mut reachable_scenes = HashSet::new();
         let mut reachable_states = HashSet::new();
-        let mut pending =
-            VecDeque::from([(self.start_scene.clone(), Vec::<String>::new())]);
+        let mut pending = VecDeque::from([(self.start_scene.clone(), Vec::<String>::new())]);
         let mut reachable_ending = false;
 
         while let Some((scene_id, active_flag_ids)) = pending.pop_front() {
@@ -357,12 +356,9 @@ impl Campaign {
             let active_flags: BTreeSet<String> = active_flag_ids.into_iter().collect();
             let mut available_choices = 0;
             for choice in scene.choices.iter().filter(|choice| {
-                choice
-                    .when
-                    .as_ref()
-                    .is_none_or(|condition| {
-                        active_flags.contains(&condition.flag) == condition.value
-                    })
+                choice.when.as_ref().is_none_or(|condition| {
+                    active_flags.contains(&condition.flag) == condition.value
+                })
             }) {
                 available_choices += 1;
                 let mut next_flags = active_flags.clone();
@@ -373,10 +369,7 @@ impl Campaign {
                         next_flags.remove(flag);
                     }
                 }
-                pending.push_back((
-                    choice.target.clone(),
-                    next_flags.into_iter().collect(),
-                ));
+                pending.push_back((choice.target.clone(), next_flags.into_iter().collect()));
             }
 
             if available_choices == 0 {
@@ -494,9 +487,7 @@ impl Campaign {
                 .iter()
                 .find(|choice| choice.id == *choice_id)
                 .ok_or_else(|| {
-                    format!(
-                        "the save records unknown choice '{choice_id}' for scene '{scene_id}'"
-                    )
+                    format!("the save records unknown choice '{choice_id}' for scene '{scene_id}'")
                 })?;
             if !state.visited_scenes.contains(&choice.target) {
                 return Err(format!(
@@ -627,9 +618,9 @@ impl Campaign {
 
 fn valid_run_id(value: &str) -> bool {
     !value.is_empty()
-        && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn valid_slug(value: &str) -> bool {
@@ -863,5 +854,4 @@ mod tests {
         assert!(error.contains("unknown visited scene"));
         assert!(!campaign.is_compatible_with(&state));
     }
-
 }
