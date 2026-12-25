@@ -310,11 +310,13 @@ fn feature_api_path_allowed(folder: &str, id: &str, path: &str) -> bool {
         "commands" => {
             let command_prefix = format!("/commands/{id}");
             let autocomplete_prefix = format!("/autocomplete/{id}/");
-            (path == command_prefix
-                || path.strip_prefix(&command_prefix).is_some_and(|route| {
-                    route.starts_with('/') && !route.contains("//") && !route.ends_with('/')
-                }))
-                || valid_route(&autocomplete_prefix)
+            (path == command_prefix.as_str()
+                || path
+                    .strip_prefix(command_prefix.as_str())
+                    .is_some_and(|route| {
+                        route.starts_with('/') && !route.contains("//") && !route.ends_with('/')
+                    }))
+                || valid_route(autocomplete_prefix.as_str())
         }
         "views" => valid_route("/components/") || valid_route("/modals/"),
         "events" => valid_route("/events/"),
