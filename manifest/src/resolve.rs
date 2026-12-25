@@ -5,10 +5,7 @@ use crate::types::{CooldownDef, Defer, ParamSchema};
 use database::{Connection, apis::ApiRef};
 use diagnostics::{Error, Result};
 use serde_json::{Map, Value};
-use std::{
-    collections::HashMap,
-    path::Path,
-};
+use std::{collections::HashMap, path::Path};
 
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
@@ -94,7 +91,6 @@ fn policy_of_source(
     })?;
     Ok((policy, meta))
 }
-
 
 /// Every executable route is invoked with POST and must be private to the
 /// in-process runtime. Keep this contract common across all Discord route kinds.
