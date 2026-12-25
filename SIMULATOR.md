@@ -78,6 +78,8 @@ The command route is derived from the filename. `options` and `resolved` must be
 
 The event payload is passed through as written. The harness does not invent a `guild_id` or `channel_id`, because not every Discord event carries those fields. For convenience, `guild_id` and `channel_id` may instead be provided at the fixture's top level; a field must not appear in both places.
 
+Event fixtures invoke the resolved event handler directly. They exercise the declared `ignore_bots` and channel filters, the feature API, database effects, and outbound HTTP behavior. They do **not** exercise the Gateway dispatcher boundary: home-guild rejection, session/sequence deduplication, durable inbox persistence and acknowledgement, queue admission, or replay after a disconnected session. Those guarantees require dispatcher/Gateway integration tests.
+
 ### Jobs
 
 `tests/jobs/daily-report.json`:
