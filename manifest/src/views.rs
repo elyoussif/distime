@@ -541,7 +541,9 @@ mod unicode_id_tests {
 
     #[test]
     fn emoji_sequences_are_single_identifier_characters() {
-        assert!(validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_ok());
+        assert!(
+            validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_ok()
+        );
         assert!(validate_component_id("👨‍👩‍👧‍👦ab", "component", "views/shop.surql", "{}", &[]).is_ok());
     }
 
