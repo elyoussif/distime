@@ -263,6 +263,7 @@ impl Kind {
     }
 }
 
+#[derive(Debug)]
 pub struct Case {
     pub kind: Kind,
     /// `admin.close.json` addresses the route `admin/close`.
