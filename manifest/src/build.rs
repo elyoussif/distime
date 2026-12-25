@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use diagnostics::{Error, Result};
@@ -18,31 +18,6 @@ pub struct Manifest {
     pub routes: Routes,
     pub commands: Vec<Value>,
     pub assets: HashMap<String, Asset>,
-}
-
-pub fn build_manifest(system_name: &str, dir: &Path) -> Result<Manifest> {
-    let mut routes = Routes::default();
-    let assets = scan_assets(dir, system_name)?;
-    let commands = scan_commands(dir, system_name, &mut routes)?;
-    reject_legacy_trigger_files(dir, system_name)?;
-    scan_views(dir, system_name, &mut routes, &assets)?;
-
-    for (path, route) in &routes.commands {
-        if let Some(view_name) = &route.render
-            && !routes.views.contains_key(view_name)
-        {
-            return Err(Error::project(
-                format!("command '{path}' renders unknown view '{view_name}'"),
-                format!("create views/{view_name}.json or fix the name"),
-            ));
-        }
-    }
-
-    Ok(Manifest {
-        routes,
-        commands,
-        assets,
-    })
 }
 
 /// Flat directory, one file per asset. Subdirectories are a load error rather
@@ -108,7 +83,7 @@ pub fn build_feature_manifest(
                             declaration.id,
                             source.path.display()
                         ),
-                        "fix the returned command spec; it must satisfy the same Discord command schema as the legacy JSON declaration",
+                        "fix the returned command spec; it must satisfy the Discord command declaration schema",
                     )
                 })?;
 
@@ -162,7 +137,7 @@ pub fn build_feature_manifest(
                             declaration.id,
                             source.path.display()
                         ),
-                        "fix the returned view spec; it must satisfy the same component and modal schema as the legacy JSON view",
+                        "fix the returned view spec; it must satisfy the component and modal declaration schema",
                     )
                 })?;
 
@@ -324,125 +299,6 @@ pub fn scan_assets(dir: &Path, system_name: &str) -> Result<HashMap<String, Asse
         );
     }
     Ok(out)
-}
-
-fn scan_commands(dir: &Path, system_name: &str, routes: &mut Routes) -> Result<Vec<Value>> {
-    let mut commands: Vec<Value> = Vec::new();
-
-    let commands_dir = dir.join("commands");
-    if commands_dir.exists() {
-        let mut files: Vec<PathBuf> = fs::read_dir(&commands_dir)
-            .map_err(|e| {
-                Error::internal(format!("failed to read commands/ for '{system_name}': {e}"))
-            })?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().and_then(|x| x.to_str()) == Some("json"))
-            .collect();
-        files.sort();
-        for path in files {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| {
-                    Error::project(
-                        format!("command file has no name: {}", path.display()),
-                        "distime uses the file name to appoint the command name on discord",
-                    )
-                })?
-                .to_string();
-            let file = path.to_string_lossy().into_owned();
-
-            let src = fs::read_to_string(&path).map_err(|e| {
-                Error::internal(format!("failed to read commands/{name}.json: {e}"))
-            })?;
-
-            let transformed = crate::commands::transform_command(&name, &file, &src, system_name)?;
-
-            commands.push(transformed.payload);
-
-            for (route_path, route) in transformed.routes {
-                routes.commands.insert(route_path, route);
-            }
-
-            for (ac_path, ac_ref) in transformed.autocomplete {
-                routes.autocomplete.insert(ac_path, ac_ref);
-            }
-        }
-    }
-
-    Ok(commands)
-}
-fn reject_legacy_trigger_files(dir: &Path, _system_name: &str) -> Result<()> {
-    for (file, replacement) in [
-        ("events.json", "events/<event>.surql"),
-        ("jobs.json", "jobs/<job>.surql"),
-    ] {
-        if dir.join(file).exists() {
-            return Err(Error::project(
-                format!("{file} uses the retired trigger format"),
-                format!(
-                    "move the declaration to {replacement} and return a typed declare::event/job value"
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn scan_views(
-    dir: &Path,
-    system_name: &str,
-    routes: &mut Routes,
-    assets: &HashMap<String, Asset>,
-) -> Result<()> {
-    let views_dir = dir.join("views");
-    if views_dir.exists() {
-        let mut files: Vec<PathBuf> = fs::read_dir(&views_dir)
-            .map_err(|e| {
-                Error::internal(format!("failed to read views/ for '{system_name}': {e}"))
-            })?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().and_then(|x| x.to_str()) == Some("json"))
-            .collect();
-        files.sort();
-        for path in files {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| {
-                    Error::project(
-                        format!("view file has no name: {}", path.display()),
-                        "distime uses the file name to appoint the view in the commands folder",
-                    )
-                })?
-                .to_string();
-            let file = path.to_string_lossy().into_owned();
-            let src = fs::read_to_string(&path).map_err(|e| {
-                Error::project(
-                    format!("failed to read views/{name}.json: {e}"),
-                    "check the file exists and is readable",
-                )
-            })?;
-
-            let view = crate::views::transform_view(&name, &file, &src, system_name, assets)?;
-
-            // Register modal route
-            if let Some((id, route)) = &view.modal_route {
-                routes.modals.insert(id.clone(), *route);
-            }
-
-            // Register component routes
-            for (id, route) in &view.component_routes {
-                routes.components.insert(id.clone(), *route);
-            }
-
-            routes.views.insert(name, view);
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
