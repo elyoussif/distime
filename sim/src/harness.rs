@@ -78,7 +78,9 @@ impl Harness {
                     "fix the owning .surql feature source and rerun distime test",
                 )
             })?;
-        let mock = mock(responses).await;
+        let mock = mock(responses).await.map_err(|error| {
+            Error::internal(format!("could not start mock Discord HTTP server: {error}"))
+        })?;
         let (tx, rx) = mpsc::channel(64);
         let services = Arc::new(Services {
             database,
