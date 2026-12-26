@@ -518,13 +518,9 @@ mod feature_api_ownership_tests {
             },
         };
 
-        let error = super::build_feature_manifest(
-            "app",
-            Path::new("."),
-            &[source],
-            &HashMap::new(),
-        )
-        .expect_err("a component with an invalid ID should fail validation");
+        let error =
+            super::build_feature_manifest("app", Path::new("."), &[source], &HashMap::new())
+                .expect_err("a component with an invalid ID should fail validation");
         assert_source_diagnostic_at(error, 7);
     }
 
