@@ -47,9 +47,11 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
         .await?;
 
     if let Some(cooldown) = route.middleware.cooldown {
-        let key = cooldown_key(&system.name, &path, cooldown.mode, payload);
-        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
-        {
+        let key = cooldown_key(&system.name, &path, cooldown.mode, payload)
+            .ok_or_else(|| missing_cooldown_identity(system, &path, cooldown.mode))?;
+        let remaining = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await;
+        maybe_sweep_expired(system);
+        if let Some(remaining) = remaining {
             let seconds = remaining.as_secs();
             core.reply(json!({
                 "content": format!("Slow down — try again in {seconds}s."),
@@ -204,9 +206,10 @@ async fn route_stateful_interaction(
     };
 
     if let Some(cooldown) = route.middleware.cooldown {
-        let key = cooldown_key(&system.name, id, cooldown.mode, payload);
-        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
-        {
+        let key = cooldown_key(&system.name, id, cooldown.mode, payload)
+            .ok_or_else(|| missing_cooldown_identity(system, id, cooldown.mode))?;
+        let remaining = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await;
+        if let Some(remaining) = remaining {
             let seconds = remaining.as_secs();
             core.reply(json!({
                 "content": format!("Slow down — try again in {seconds}s."),
@@ -469,43 +472,64 @@ fn autocomplete_input(options: &[Value], focused_name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Builds the cooldown key based on mode.
+/// Builds an unambiguous cooldown key from the route and its configured identity.
 pub fn cooldown_key(
     system: &str,
     route_id: &str,
     mode: CooldownMode,
     interaction: &Value,
-) -> String {
-    match mode {
-        CooldownMode::User => {
-            let user_id = interaction
-                .pointer("/member/user/id")
-                .or_else(|| interaction.pointer("/user/id"))
-                .and_then(Value::as_str)
-                .unwrap_or("unknown");
-            format!("{system}:{route_id}:u:{user_id}")
-        }
-        CooldownMode::Channel => {
-            let channel_id = interaction["channel_id"].as_str().unwrap_or("unknown");
-            format!("{system}:{route_id}:c:{channel_id}")
-        }
+) -> Option<String> {
+    let (scope, identity) = match mode {
+        CooldownMode::User => (
+            "user",
+            non_empty_id(
+                interaction
+                    .pointer("/member/user/id")
+                    .or_else(|| interaction.pointer("/user/id")),
+            )?,
+        ),
+        CooldownMode::Channel => ("channel", non_empty_id(interaction.get("channel_id"))?),
         CooldownMode::Guild => {
-            // Guild cooldowns must be isolated by guild. In DMs there is no
-            // guild_id, so isolate the fallback by channel instead of making
-            // every DM interaction share one global "unknown guild" bucket.
-            let scope = interaction
-                .get("guild_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    format!(
-                        "dm:{}",
-                        interaction["channel_id"].as_str().unwrap_or("unknown")
-                    )
-                });
-            format!("{system}:{route_id}:g:{scope}")
+            if let Some(guild_id) = non_empty_id(interaction.get("guild_id")) {
+                ("guild", guild_id)
+            } else {
+                // Guild-scoped DMs fall back to their channel, never a shared
+                // placeholder that could make unrelated DMs block one another.
+                (
+                    "guild_dm_channel",
+                    non_empty_id(interaction.get("channel_id"))?,
+                )
+            }
         }
-    }
+    };
+
+    // Serialize the tuple rather than joining identifiers with delimiters:
+    // system names and route IDs must remain independent key dimensions.
+    Some(
+        serde_json::to_string(&(system, route_id, scope, identity))
+            .expect("a tuple of string slices always serializes"),
+    )
+}
+
+fn non_empty_id(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+}
+
+fn missing_cooldown_identity(system: &System, route_id: &str, mode: CooldownMode) -> Error {
+    let required = match mode {
+        CooldownMode::User => "member.user.id or user.id",
+        CooldownMode::Channel => "channel_id",
+        CooldownMode::Guild => "guild_id or the DM fallback channel_id",
+    };
+    Error::outbound(
+        system.name.clone(),
+        "cooldown admission",
+        format!(
+            "cannot enforce {mode:?}-scoped cooldown for route '{route_id}': interaction is missing {required}"
+        ),
+    )
 }
 
 pub async fn check_cooldown(
@@ -514,22 +538,33 @@ pub async fn check_cooldown(
     duration: Duration,
 ) -> Option<Duration> {
     let mut map = cooldowns.lock().await;
-    let now = Instant::now();
-    // Opportunistic eviction: an entry whose window has fully elapsed
-    // carries no information, and this map is the one thing in distime
-    // that otherwise only ever grows.
-    map.retain(|_, (at, window)| now.duration_since(*at) < *window);
-    if let Some((last, _)) = map.get(key) {
-        let elapsed = now.duration_since(*last);
-        if elapsed < duration {
-            return Some(duration - elapsed);
+    admit_cooldown(&mut map, key, duration, Instant::now())
+}
+
+/// Admit one attempt under the map lock. An active admission keeps the window
+/// that was in effect when it started, even if a route is hot-reloaded.
+fn admit_cooldown(
+    cooldowns: &mut HashMap<String, (Instant, Duration)>,
+    key: &str,
+    duration: Duration,
+    now: Instant,
+) -> Option<Duration> {
+    if let Some((started_at, admitted_duration)) = cooldowns.get(key) {
+        let elapsed = now.duration_since(*started_at);
+        if elapsed < *admitted_duration {
+            return Some(*admitted_duration - elapsed);
         }
     }
-    map.insert(key.to_string(), (now, duration));
+
+    cooldowns.insert(key.to_owned(), (now, duration));
     None
 }
 
-/// How long expired-state cleanup is allowed to sleep between sweeps.
+fn prune_expired_cooldowns(cooldowns: &mut HashMap<String, (Instant, Duration)>, now: Instant) {
+    cooldowns.retain(|_, (started_at, duration)| now.duration_since(*started_at) < *duration);
+}
+
+/// How long runtime expiry cleanup is allowed to sleep between sweeps.
 const CLEANUP_EVERY: Duration = Duration::from_secs(600);
 
 /// The interaction's author: member in a guild, bare user in DM-shaped payloads.
@@ -595,8 +630,8 @@ async fn state_reply(core: &Core, system: &str, message: &str) -> Result<()> {
         .map_err(|e| Error::outbound(system, "component state reply", e))
 }
 
-/// Opportunistic expiry sweep: keeps component_state from growing forever.
-/// Spawned, never awaited -- the click path must not pay for janitorial work.
+/// Opportunistic expiry sweep for cooldown entries and component state.
+/// Spawned, never awaited -- interaction handlers do not perform janitorial work.
 fn maybe_sweep_expired(system: &System) {
     let Ok(mut last) = system.last_component_cleanup.try_lock() else {
         return;
@@ -606,8 +641,14 @@ fn maybe_sweep_expired(system: &System) {
     }
     *last = Instant::now();
     drop(last);
+
     let db = system.db.clone();
+    let cooldowns = system.cooldowns.clone();
     tokio::task::spawn(async move {
+        {
+            let mut cooldowns = cooldowns.lock().await;
+            prune_expired_cooldowns(&mut cooldowns, Instant::now());
+        }
         let _ = db
             .query("DELETE FROM component_state WHERE expires_at <= time::now() LIMIT 500")
             .await;
@@ -627,13 +668,15 @@ mod cooldown_key_tests {
             "cmd",
             CooldownMode::Guild,
             &json!({ "guild_id": "guild-a" }),
-        );
+        )
+        .expect("a guild ID should produce a cooldown key");
         let second = cooldown_key(
             "app",
             "cmd",
             CooldownMode::Guild,
             &json!({ "guild_id": "guild-b" }),
-        );
+        )
+        .expect("a guild ID should produce a cooldown key");
 
         assert_ne!(first, second);
     }
@@ -645,13 +688,15 @@ mod cooldown_key_tests {
             "cmd",
             CooldownMode::Guild,
             &json!({ "guild_id": "guild-a", "channel_id": "channel-a" }),
-        );
+        )
+        .expect("a guild ID should produce a cooldown key");
         let second = cooldown_key(
             "app",
             "cmd",
             CooldownMode::Guild,
             &json!({ "guild_id": "guild-a", "channel_id": "channel-b" }),
-        );
+        )
+        .expect("a guild ID should produce a cooldown key");
 
         assert_eq!(first, second);
     }
@@ -663,14 +708,228 @@ mod cooldown_key_tests {
             "cmd",
             CooldownMode::Guild,
             &json!({ "channel_id": "dm-a" }),
-        );
+        )
+        .expect("a DM channel ID should produce a fallback cooldown key");
         let second = cooldown_key(
             "app",
             "cmd",
             CooldownMode::Guild,
             &json!({ "channel_id": "dm-b" }),
-        );
+        )
+        .expect("a DM channel ID should produce a fallback cooldown key");
 
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn cooldown_keys_keep_route_and_scope_dimensions_distinct() {
+        let user = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::User,
+            &json!({ "user": { "id": "same" } }),
+        )
+        .expect("a user ID should produce a cooldown key");
+        let channel = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Channel,
+            &json!({ "channel_id": "same" }),
+        )
+        .expect("a channel ID should produce a cooldown key");
+        let other_route = cooldown_key(
+            "app",
+            "other",
+            CooldownMode::User,
+            &json!({ "user": { "id": "same" } }),
+        )
+        .expect("a user ID should produce a cooldown key");
+        let other_system = cooldown_key(
+            "other",
+            "cmd",
+            CooldownMode::User,
+            &json!({ "user": { "id": "same" } }),
+        )
+        .expect("a user ID should produce a cooldown key");
+
+        assert_ne!(user, channel);
+        assert_ne!(user, other_route);
+        assert_ne!(user, other_system);
+    }
+
+    #[test]
+    fn user_cooldowns_accept_both_discord_user_payload_shapes() {
+        let member = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::User,
+            &json!({ "member": { "user": { "id": "user-1" } } }),
+        )
+        .expect("a guild member user ID should produce a cooldown key");
+        let direct = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::User,
+            &json!({ "user": { "id": "user-1" } }),
+        )
+        .expect("a direct user ID should produce a cooldown key");
+
+        assert_eq!(member, direct);
+    }
+
+    #[test]
+    fn blank_guild_id_uses_the_non_empty_dm_channel_fallback() {
+        let blank_guild = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "guild_id": " ", "channel_id": "dm-1" }),
+        )
+        .expect("a non-empty DM channel ID should produce a fallback key");
+        let no_guild = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "channel_id": "dm-1" }),
+        )
+        .expect("a non-empty DM channel ID should produce a fallback key");
+
+        assert_eq!(blank_guild, no_guild);
+    }
+
+    #[test]
+    fn missing_cooldown_identities_are_not_put_in_a_shared_unknown_bucket() {
+        assert!(cooldown_key("app", "cmd", CooldownMode::User, &json!({})).is_none());
+        assert!(cooldown_key("app", "cmd", CooldownMode::Channel, &json!({})).is_none());
+        assert!(
+            cooldown_key(
+                "app",
+                "cmd",
+                CooldownMode::Channel,
+                &json!({ "channel_id": " " })
+            )
+            .is_none()
+        );
+        assert!(cooldown_key("app", "cmd", CooldownMode::Guild, &json!({})).is_none());
+        assert!(
+            cooldown_key(
+                "app",
+                "cmd",
+                CooldownMode::User,
+                &json!({ "user": { "id": " " } })
+            )
+            .is_none()
+        );
+    }
+}
+
+#[cfg(test)]
+mod cooldown_admission_tests {
+    use super::{admit_cooldown, check_cooldown, prune_expired_cooldowns};
+    use std::{collections::HashMap, sync::Arc, time::Duration};
+    use tokio::sync::Mutex;
+    use tokio::time::Instant;
+
+    #[test]
+    fn an_admitted_attempt_keeps_the_duration_that_was_active_when_it_started() {
+        let now = Instant::now();
+        let mut cooldowns = HashMap::new();
+
+        assert_eq!(
+            admit_cooldown(&mut cooldowns, "key", Duration::from_secs(10), now),
+            None
+        );
+        assert_eq!(
+            admit_cooldown(
+                &mut cooldowns,
+                "key",
+                Duration::from_secs(2),
+                now + Duration::from_secs(4)
+            ),
+            Some(Duration::from_secs(6))
+        );
+        assert_eq!(
+            admit_cooldown(
+                &mut cooldowns,
+                "key",
+                Duration::from_secs(20),
+                now + Duration::from_secs(9)
+            ),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            admit_cooldown(
+                &mut cooldowns,
+                "key",
+                Duration::from_secs(20),
+                now + Duration::from_secs(10)
+            ),
+            None,
+            "the next admission starts a fresh window using the current route configuration"
+        );
+    }
+
+    #[test]
+    fn expiry_pruning_removes_only_elapsed_windows() {
+        let now = Instant::now();
+        let mut cooldowns = HashMap::new();
+        admit_cooldown(&mut cooldowns, "expired", Duration::from_secs(5), now);
+        admit_cooldown(&mut cooldowns, "active", Duration::from_secs(20), now);
+
+        prune_expired_cooldowns(&mut cooldowns, now + Duration::from_secs(5));
+
+        assert!(!cooldowns.contains_key("expired"));
+        assert!(cooldowns.contains_key("active"));
+    }
+
+    #[test]
+    fn expiry_pruning_releases_high_cardinality_cooldown_entries() {
+        let now = Instant::now();
+        let mut cooldowns = HashMap::new();
+
+        for index in 0..10_000 {
+            admit_cooldown(
+                &mut cooldowns,
+                &format!("key-{index}"),
+                Duration::from_secs(5),
+                now,
+            );
+        }
+        assert_eq!(cooldowns.len(), 10_000);
+
+        prune_expired_cooldowns(&mut cooldowns, now + Duration::from_secs(5));
+
+        assert!(cooldowns.is_empty());
+    }
+
+    #[tokio::test]
+    async fn concurrent_attempts_for_one_key_admit_exactly_once() {
+        const ATTEMPTS: usize = 32;
+        let cooldowns = Arc::new(Mutex::new(HashMap::new()));
+        let barrier = Arc::new(tokio::sync::Barrier::new(ATTEMPTS));
+        let mut tasks = Vec::with_capacity(ATTEMPTS);
+
+        for _ in 0..ATTEMPTS {
+            let cooldowns = cooldowns.clone();
+            let barrier = barrier.clone();
+            tasks.push(tokio::spawn(async move {
+                barrier.wait().await;
+                check_cooldown(&cooldowns, "shared-key", Duration::from_secs(60))
+                    .await
+                    .is_none()
+            }));
+        }
+
+        let mut admitted = 0;
+        for task in tasks {
+            if task
+                .await
+                .expect("cooldown admission task should complete successfully")
+            {
+                admitted += 1;
+            }
+        }
+
+        assert_eq!(admitted, 1);
     }
 }

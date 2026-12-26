@@ -104,7 +104,7 @@ Semantics:
 - Component/modal limits are **transaction-based**: committed work consumes a use; rolled-back/failed work releases it.
 - Discord response delivery failure after a committed transaction must not make the committed action executable again.
 
-Current route cooldown storage is in-memory and runtime-local. It is not a cross-process durable policy. Use database-native middleware when shared/durable enforcement is required.
+Current route cooldown storage is in-memory and runtime-local. It is not a cross-process durable policy. Use database-native middleware when shared/durable enforcement is required. Cooldown keys preserve the system, route, scope, and identity as separate dimensions. A missing required identity fails admission rather than falling into a shared placeholder bucket. Each admitted attempt keeps the duration that was active when it started. A throttled background sweep prunes expired cooldown entries and component state from cooldown-enabled command and stateful-interaction traffic; admissions do not scan the map on every interaction.
 
 ### Authorization and moderation
 
@@ -147,6 +147,8 @@ These are established directions and implementation milestones, not work to redo
 - Typed interaction middleware declarations.
 - Explicit interaction lifecycle/transaction guarantees.
 - Shared component/modal stateful-interaction routing.
+- Guild-scoped cooldown isolation with a channel-scoped DM fallback, atomic admission, and periodic expiry cleanup.
+- Deterministic story simulation with bounded state exploration, coverage reports, and shortest witness paths (PR #18).
 
 When changing these areas, extend their contracts rather than reintroducing older parallel paths.
 
@@ -158,10 +160,10 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Goal:** Ensure recently introduced runtime contracts are correct on the actual main branch.
 
-- [ ] Verify the guild cooldown scope fix is present on main. A guild-scoped key must include the guild ID; one guild must not block another.
-- [ ] Define and test the fallback for interactions without a guild (DMs). Intended behavior: channel-scoped fallback.
-- [ ] Audit user, channel, and guild cooldown key construction for missing identifiers and accidental cross-scope collisions.
-- [ ] Review cooldown map concurrency, expiry cleanup, and memory behavior under sustained interaction volume.
+- [x] Verify the guild cooldown scope fix is present on main. A guild-scoped key must include the guild ID; one guild must not block another.
+- [x] Define and test the fallback for interactions without a guild (DMs). Intended behavior: channel-scoped fallback.
+- [x] Audit user, channel, and guild cooldown key construction for missing identifiers and accidental cross-scope collisions.
+- [x] Review cooldown map concurrency, expiry cleanup, and memory behavior under sustained interaction volume.
 - [ ] Confirm click-claim release behavior for handler errors, transaction rollback, commit, and Discord response-delivery failure.
 - [ ] Keep tests for component and modal input differences so shared routing does not erase their distinct contracts.
 
@@ -171,12 +173,12 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Goal:** Add deterministic story coverage analysis without coupling it to core runtime work.
 
-- [ ] Update/rebase PR #18 against current main.
-- [ ] Re-run formatting, Clippy, and the full workspace test suite on the updated tree.
-- [ ] Review state deduplication, state-budget enforcement, witness reconstruction, and report-size bounds.
-- [ ] Confirm the simulator reports structural reachability without pretending to execute project objective checks.
-- [ ] Keep story simulate and its JSON output documented and deterministic.
-- [ ] Mark ready only after current-main CI is green; merge as an independent story-engine feature.
+- [x] Update/rebase PR #18 against current main.
+- [x] Re-run formatting, Clippy, and the full workspace test suite on the updated tree.
+- [x] Review state deduplication, state-budget enforcement, witness reconstruction, and report-size bounds.
+- [x] Confirm the simulator reports structural reachability without pretending to execute project objective checks.
+- [x] Keep story simulate and its JSON output documented and deterministic.
+- [x] Mark ready only after current-main CI is green; merge as an independent story-engine feature.
 
 **Why:** The feature is valuable and well-scoped, but its last recorded green CI predates substantial main-branch changes. Old green CI is not validation of the current combined tree.
 
