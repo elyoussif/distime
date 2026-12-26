@@ -169,7 +169,7 @@ pub async fn run(json: bool) -> diagnostics::Result<()> {
         ui::table(&rows);
     }
     ui::note(
-        "IDs are unique across the application and contain exactly three user-perceived characters (Unicode grapheme clusters). ':' is reserved by Distime; emoji sequences count as one character.",
+        "IDs are unique across the application and contain exactly three Unicode scalar values (Rust char values), not three grapheme clusters. Multi-scalar emoji sequences count as multiple values. ':' is reserved by Distime.",
     );
 
     ui::section("gateway and scheduling");
