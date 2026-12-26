@@ -306,10 +306,13 @@ fn feature_declaration(
     object.remove("id");
 
     let _ = file_name; // The filename supplies the public name, not the identity.
+    let span = crate::surql_scan::declaration_span(source, expected_kind)
+        .unwrap_or((0, source.len()));
     Ok(FeatureDeclaration {
         kind: expected_kind.to_owned(),
         id: actual_id.to_owned(),
         spec,
+        span,
     })
 }
 
