@@ -72,6 +72,43 @@ pub fn first_string(src: &str) -> Option<String> {
     None
 }
 
+/// Locate the declaration expression returned by a feature source.
+///
+/// This is deliberately a lexical location, not a SurrealQL parse: comments
+/// and quoted strings are skipped, and the exact helper name is preferred.
+/// The RETURN keyword is a useful fallback for valid custom declaration
+/// expressions that return the tagged Distime declaration value indirectly.
+pub fn declaration_span(src: &str, kind: &str) -> Option<(usize, usize)> {
+    let b = src.as_bytes();
+    let helper = format!("fn::distime::declare::{kind}");
+    let mut helper_span = None;
+    let mut return_span = None;
+    let mut i = 0usize;
+
+    while i < b.len() {
+        if at(src, i, "--") || b[i] == b'#' || at(src, i, "/*") {
+            i = skip_trivia(src, i);
+            continue;
+        }
+        if b[i] == b'\\'' || b[i] == b'"' {
+            i = skip_string(src, i);
+            continue;
+        }
+
+        if boundary(src, i, "RETURN".len()) && at(src, i, "RETURN") {
+            return_span = Some((i, "RETURN".len()));
+        }
+        if boundary(src, i, helper.len()) && at(src, i, &helper) {
+            helper_span = Some((i, helper.len()));
+            i += helper.len();
+            continue;
+        }
+        i += 1;
+    }
+
+    helper_span.or(return_span)
+}
+
 pub fn api_definitions(src: &str) -> Vec<ApiDef> {
     let b = src.as_bytes();
     let mut out = Vec::new();
