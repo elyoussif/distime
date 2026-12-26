@@ -257,6 +257,51 @@ async fn route_stateful_interaction(
     }
 }
 
+#[cfg(test)]
+mod stateful_interaction_kind_tests {
+    use super::StatefulInteractionKind;
+    use serde_json::json;
+
+    #[test]
+    fn component_interactions_keep_discord_selected_values() {
+        let data = json!({ "values": ["choice-a", "choice-b"] });
+        assert_eq!(
+            StatefulInteractionKind::Component.input_field(),
+            "values"
+        );
+        assert_eq!(
+            StatefulInteractionKind::Component.input_value(&data),
+            json!(["choice-a", "choice-b"])
+        );
+    }
+
+    #[test]
+    fn modal_interactions_flatten_submitted_fields() {
+        let data = json!({
+            "components": [{
+                "components": [
+                    { "custom_id": "name", "value": "Ada" },
+                    { "custom_id": "email", "value": "ada@example.test" }
+                ]
+            }]
+        });
+        assert_eq!(StatefulInteractionKind::Modal.input_field(), "fields");
+        assert_eq!(
+            StatefulInteractionKind::Modal.input_value(&data),
+            json!({ "name": "Ada", "email": "ada@example.test" })
+        );
+    }
+
+    #[test]
+    fn stateful_interaction_kinds_keep_distinct_context_names() {
+        assert_eq!(
+            StatefulInteractionKind::Component.context_kind(),
+            "component"
+        );
+        assert_eq!(StatefulInteractionKind::Modal.context_kind(), "modal");
+    }
+}
+
 async fn route_autocomplete(
     system: &System,
     core: &Core,
