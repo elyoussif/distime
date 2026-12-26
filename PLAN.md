@@ -187,6 +187,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 **Goal:** Make the project model predictable enough for real application development.
 
 - [x] Align the CLI overview's ID explanation with the validator's three-Unicode-scalar contract.
+- [x] Attach missing-handler DTM-2024 diagnostics to the owning feature declaration across command, subcommand, autocomplete, component, modal, event, and job routes.
 - [ ] Audit declaration helpers and typed contracts across commands, views, events, and jobs for consistency.
 - [ ] Ensure manifest loading, route resolution, compiler output, runtime registration, and diagnostics agree on one source of truth.
 - [ ] Verify that every invalid declaration fails early with a precise source location and useful explanation.
