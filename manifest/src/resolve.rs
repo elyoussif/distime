@@ -612,7 +612,7 @@ mod invocation_contract_tests {
             "/cmd",
             &json_comment,
             Path::new("commands/buy.surql"),
-            "DEFINE API OVERWRITE \"/cmd\" COMMENT \"{\\"defer\\":\\"ephemeral\\"}\";",
+            "DEFINE API OVERWRITE \"/cmd\" COMMENT \"{\\\"defer\\\":\\\"ephemeral\\\"}\";",
             (0, 1),
             &mut errors,
         );
