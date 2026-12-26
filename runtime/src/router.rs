@@ -92,43 +92,110 @@ async fn route_component(
     payload: &Value,
     data: &Value,
 ) -> Result<()> {
+    route_stateful_interaction(system, core, payload, data, StatefulInteractionKind::Component)
+        .await
+}
+
+async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
+    route_stateful_interaction(system, core, payload, data, StatefulInteractionKind::Modal).await
+}
+
+#[derive(Clone, Copy)]
+enum StatefulInteractionKind {
+    Component,
+    Modal,
+}
+
+impl StatefulInteractionKind {
+    fn stale_message(self) -> &'static str {
+        match self {
+            Self::Component => "This button is from an older version — re-run the command.",
+            Self::Modal => "This form is from an older version — re-run the command.",
+        }
+    }
+
+    fn expired_message(self) -> &'static str {
+        match self {
+            Self::Component => "This button has expired — re-run the command.",
+            Self::Modal => "This form has expired — re-run the command.",
+        }
+    }
+
+    fn limited_message(self) -> &'static str {
+        match self {
+            Self::Component => "This button has reached its limit.",
+            Self::Modal => "This form has reached its limit.",
+        }
+    }
+
+    fn context_kind(self) -> &'static str {
+        match self {
+            Self::Component => "component",
+            Self::Modal => "modal",
+        }
+    }
+
+    fn route<'a>(self, system: &'a System, id: &str) -> Option<&'a manifest::resolve::CommandRoute> {
+        match self {
+            Self::Component => system.state.api_routes.components.get(id),
+            Self::Modal => system.state.api_routes.modals.get(id),
+        }
+    }
+
+    fn input_field(self) -> &'static str {
+        match self {
+            Self::Component => "values",
+            Self::Modal => "fields",
+        }
+    }
+
+    fn input_value(self, data: &Value) -> Value {
+        match self {
+            Self::Component => data.get("values").cloned().unwrap_or_else(|| json!([])),
+            Self::Modal => modal_fields(data),
+        }
+    }
+
+    fn route_label(self) -> &'static str {
+        match self {
+            Self::Component => "component",
+            Self::Modal => "modal",
+        }
+    }
+}
+
+/// Shared stateful-interaction lifecycle. Components and modal submissions
+/// differ in Discord input shape and user-facing wording, but share the same
+/// acknowledgement, state, cooldown, claim, transaction, and delivery rules.
+async fn route_stateful_interaction(
+    system: &System,
+    core: &Core,
+    payload: &Value,
+    data: &Value,
+    kind: StatefulInteractionKind,
+) -> Result<()> {
     let custom_id = data["custom_id"].as_str().unwrap_or_default();
     let Some((id, token)) = custom_id.split_once(':') else {
-        state_reply(
-            core,
-            &system.name,
-            "This button is from an older version — re-run the command.",
-        )
-        .await?;
+        state_reply(core, &system.name, kind.stale_message()).await?;
         return Ok(());
     };
-    let Some(route) = system.state.api_routes.components.get(id) else {
-        state_reply(
-            core,
-            &system.name,
-            "This button is from an older version — re-run the command.",
-        )
-        .await?;
+    let Some(route) = kind.route(system, id) else {
+        state_reply(core, &system.name, kind.stale_message()).await?;
         return Ok(());
     };
 
-    // Component state lookup can hit the database; acknowledge first.
-    core.apply_defer(&system.name, route.middleware.defer)
-        .await?;
+    // Acknowledgement must precede the database state lookup.
+    core.apply_defer(&system.name, route.middleware.defer).await?;
     maybe_sweep_expired(system);
     let Some(state) = component_state(&system.db, &system.name, token).await? else {
-        state_reply(
-            core,
-            &system.name,
-            "This button has expired — re-run the command.",
-        )
-        .await?;
+        state_reply(core, &system.name, kind.expired_message()).await?;
         return Ok(());
     };
 
     if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, id, cooldown.mode, payload);
-        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        if let Some(remaining) =
+            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
             let seconds = remaining.as_secs();
             core.reply(json!({
@@ -142,25 +209,31 @@ async fn route_component(
     }
 
     if !claim_click(&system.db, &system.name, token).await? {
-        state_reply(core, &system.name, "This button has reached its limit.").await?;
+        state_reply(core, &system.name, kind.limited_message()).await?;
         return Ok(());
     }
 
     let result: Result<Outcome> = async {
         let stored = state.get("params").cloned().unwrap_or(json!({}));
         let params = bind_declared_params(&system.name, &route.middleware.params, &stored)?;
-        let context = json!({
-            "kind": "component",
+        let mut context = json!({
+            "kind": kind.context_kind(),
             "user_id": payload.pointer("/member/user/id")
                 .or_else(|| payload.pointer("/user/id")),
             "guild_id": payload.get("guild_id"),
             "channel_id": payload.get("channel_id"),
             "params": params,
             "resolved": resolved_of(payload),
-            "values": data.get("values").cloned().unwrap_or_else(|| json!([])),
         });
+        context
+            .as_object_mut()
+            .expect("interaction context is always an object")
+            .insert(kind.input_field().to_owned(), kind.input_value(data));
         let api = route.api.as_deref().ok_or_else(|| {
-            Error::internal(format!("component route '{id}' has no API endpoint"))
+            Error::internal(format!(
+                "{} route '{id}' has no API endpoint",
+                kind.route_label()
+            ))
         })?;
         invoke_api(system, Lane::Interaction, api, &context, payload).await
     }
@@ -169,103 +242,7 @@ async fn route_component(
     match result {
         Ok(outcome) => {
             // The API transaction has already committed or rolled back before
-            // this response is sent. A Discord delivery failure cannot undo a
-            // committed handler transaction, so it must not restore the click.
-            let release_claim = click_claim_should_be_released(outcome.verdict);
-            let response = respond_api(system, core, None, outcome, payload).await;
-            if release_claim {
-                release_click(&system.db, &system.name, token).await;
-            }
-            response
-        }
-        Err(error) => {
-            release_click(&system.db, &system.name, token).await;
-            Err(error)
-        }
-    }
-}
-
-async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
-    let custom_id = data["custom_id"].as_str().unwrap_or_default();
-    let Some((id, token)) = custom_id.split_once(':') else {
-        state_reply(
-            core,
-            &system.name,
-            "This form is from an older version — re-run the command.",
-        )
-        .await?;
-        return Ok(());
-    };
-    let Some(route) = system.state.api_routes.modals.get(id) else {
-        state_reply(
-            core,
-            &system.name,
-            "This form is from an older version — re-run the command.",
-        )
-        .await?;
-        return Ok(());
-    };
-
-    // Modal state lookup can hit the database; acknowledge first.
-    core.apply_defer(&system.name, route.middleware.defer)
-        .await?;
-    maybe_sweep_expired(system);
-    let Some(state) = component_state(&system.db, &system.name, token).await? else {
-        state_reply(
-            core,
-            &system.name,
-            "This form has expired — re-run the command.",
-        )
-        .await?;
-        return Ok(());
-    };
-
-    if let Some(cooldown) = route.middleware.cooldown {
-        let key = cooldown_key(&system.name, id, cooldown.mode, payload);
-        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
-        {
-            let seconds = remaining.as_secs();
-            core.reply(json!({
-                "content": format!("Slow down — try again in {seconds}s."),
-                "ephemeral": true,
-            }))
-            .await
-            .map_err(|error| Error::outbound(system.name.clone(), "cooldown reply", error))?;
-            return Ok(());
-        }
-    }
-
-    if !claim_click(&system.db, &system.name, token).await? {
-        state_reply(core, &system.name, "This form has reached its limit.").await?;
-        return Ok(());
-    }
-
-    let result: Result<Outcome> = async {
-        let stored = state.get("params").cloned().unwrap_or(json!({}));
-        let params = bind_declared_params(&system.name, &route.middleware.params, &stored)?;
-        let context = json!({
-            "kind": "modal",
-            "user_id": payload.pointer("/member/user/id")
-                .or_else(|| payload.pointer("/user/id")),
-            "guild_id": payload.get("guild_id"),
-            "channel_id": payload.get("channel_id"),
-            "params": params,
-            "resolved": resolved_of(payload),
-            "fields": modal_fields(data),
-        });
-        let api = route
-            .api
-            .as_deref()
-            .ok_or_else(|| Error::internal(format!("modal route '{id}' has no API endpoint")))?;
-        invoke_api(system, Lane::Interaction, api, &context, payload).await
-    }
-    .await;
-
-    match result {
-        Ok(outcome) => {
-            // The API transaction has already committed or rolled back before
-            // this response is sent. A Discord delivery failure cannot undo a
-            // committed handler transaction, so it must not restore the click.
+            // this response is sent. Delivery failure cannot undo a commit.
             let release_claim = click_claim_should_be_released(outcome.verdict);
             let response = respond_api(system, core, None, outcome, payload).await;
             if release_claim {
