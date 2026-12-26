@@ -455,7 +455,7 @@ mod feature_api_ownership_tests {
     }
 
     #[test]
-    fn records_source_origins_for_command_autocomplete_and_component_routes() {
+    fn records_source_origins_for_command_autocomplete_component_and_modal_routes() {
         let command = AppliedFeatureSource {
             path: PathBuf::from("commands/buy.surql"),
             source: "RETURN fn::distime::declare::command({ id: 'cmd' });".to_owned(),
@@ -466,13 +466,19 @@ mod feature_api_ownership_tests {
                 spec: serde_json::json!({
                     "description": "Buy an item",
                     "options": [{
-                        "name": "item",
-                        "description": "Which item?",
-                        "type": "string",
-                        "autocomplete": "ac1"
+                        "name": "confirm",
+                        "description": "Confirm purchase",
+                        "type": "subcommand",
+                        "id": "cnf",
+                        "options": [{
+                            "name": "item",
+                            "description": "Which item?",
+                            "type": "string",
+                            "autocomplete": "ac1"
+                        }]
                     }]
                 }),
-                span: (7, 34),
+                span: (7, 29),
             },
         };
         let view = AppliedFeatureSource {
@@ -494,14 +500,29 @@ mod feature_api_ownership_tests {
                         }]
                     }]
                 }),
-                span: (7, 31),
+                span: (7, 26),
+            },
+        };
+        let modal = AppliedFeatureSource {
+            path: PathBuf::from("views/form.surql"),
+            source: "RETURN fn::distime::declare::view({ id: 'frm' });".to_owned(),
+            api_definitions: Vec::new(),
+            declaration: FeatureDeclaration {
+                kind: "view".to_owned(),
+                id: "frm".to_owned(),
+                spec: serde_json::json!({
+                    "type": "modal",
+                    "title": "Form",
+                    "id": "mdl"
+                }),
+                span: (7, 26),
             },
         };
 
         let manifest = super::build_feature_manifest(
             "app",
             Path::new("."),
-            &[command, view],
+            &[command, view, modal],
             &HashMap::new(),
         )
         .expect("valid command and view declarations should build");
@@ -510,16 +531,16 @@ mod feature_api_ownership_tests {
             .routes
             .locations
             .commands
-            .get("buy")
-            .expect("command route should retain its feature source");
+            .get("buy/confirm")
+            .expect("subcommand route should retain its feature source");
         assert_eq!(command_location.path, PathBuf::from("commands/buy.surql"));
-        assert_eq!(command_location.span, (7, 34));
+        assert_eq!(command_location.span, (7, 29));
 
         let autocomplete_location = manifest
             .routes
             .locations
             .autocomplete
-            .get("buy/item")
+            .get("buy/confirm/item")
             .expect("autocomplete route should retain its feature source");
         assert_eq!(autocomplete_location.path, PathBuf::from("commands/buy.surql"));
 
@@ -530,6 +551,13 @@ mod feature_api_ownership_tests {
             .get("btn")
             .expect("component route should retain its view source");
         assert_eq!(component_location.path, PathBuf::from("views/shop.surql"));
-        assert_eq!(component_location.span, (7, 31));
-    }
-}
+        assert_eq!(component_location.span, (7, 29));
+
+        let modal_location = manifest
+            .routes
+            .locations
+            .modals
+            .get("mdl")
+            .expect("modal route should retain its view source");
+        assert_eq!(modal_location.path, PathBuf::from("views/form.surql"));
+}}
