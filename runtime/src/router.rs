@@ -614,7 +614,6 @@ fn maybe_sweep_expired(system: &System) {
     });
 }
 
-
 #[cfg(test)]
 mod cooldown_key_tests {
     use super::cooldown_key;
