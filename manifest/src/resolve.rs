@@ -137,6 +137,30 @@ fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>),
     Ok((ignore_bots, channels))
 }
 
+fn api_resolution_for_feature(
+    location: Option<&crate::types::FeatureLocation>,
+    sources: &[database::apis::AppliedFeatureSource],
+    project_root: &Path,
+    message: impl Into<String>,
+    help: impl Into<String>,
+) -> Error {
+    let message = message.into();
+    let help = help.into();
+    if let Some(location) = location
+        && let Some(source) = sources.iter().find(|source| source.path == location.path)
+    {
+        Error::api_resolution_source(
+            &project_root.join(&source.path),
+            &source.source,
+            location.span,
+            message,
+            help,
+        )
+    } else {
+        Error::api_resolution(message, help)
+    }
+}
+
 #[cfg(test)]
 mod event_option_tests {
     use super::parse_event_options;
@@ -222,19 +246,25 @@ pub async fn resolve_feature_sources(
                 }
                 continue;
             }
-            errors.push(Error::api_resolution(
+            errors.push(api_resolution_for_feature(
+                declarations.locations.commands.get(route),
+                sources,
+                project_root,
                 format!("no API handler is defined at '{expected}'"),
                 format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same commands feature source."
+                    "Define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in the same commands feature source."
                 ),
-            ));
+            ))
             continue;
         };
         let Some((source_index, span)) = locations.get(&expected).copied() else {
-            errors.push(Error::api_resolution(
+            errors.push(api_resolution_for_feature(
+                declarations.locations.commands.get(route),
+                sources,
+                project_root,
                 format!("API '{expected}' was not declared by a feature source"),
                 "keep the API definition in the command's .surql source file",
-            ));
+            ))
             continue;
         };
         let source = &sources[source_index];
@@ -277,6 +307,7 @@ pub async fn resolve_feature_sources(
             "components",
             id,
             &metadata.middleware,
+            declarations.locations.components.get(id),
             &apis,
             &locations,
             sources,
@@ -293,6 +324,7 @@ pub async fn resolve_feature_sources(
             "modals",
             id,
             &metadata.middleware,
+            declarations.locations.modals.get(id),
             &apis,
             &locations,
             sources,
@@ -310,19 +342,25 @@ pub async fn resolve_feature_sources(
             &metadata.id,
         );
         let Some(api) = apis.get(&expected) else {
-            errors.push(Error::api_resolution(
+            errors.push(api_resolution_for_feature(
+                declarations.locations.autocomplete.get(route),
+                sources,
+                project_root,
                 format!("no API handler is defined at '{expected}'"),
                 format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the command feature source."
+                    "Define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in the command feature source."
                 ),
-            ));
+            ))
             continue;
         };
         let Some((source_index, span)) = locations.get(&expected).copied() else {
-            errors.push(Error::api_resolution(
+            errors.push(api_resolution_for_feature(
+                declarations.locations.autocomplete.get(route),
+                sources,
+                project_root,
                 format!("API '{expected}' was not declared by a feature source"),
                 "keep the autocomplete API in the command's .surql source file",
-            ));
+            ))
             continue;
         };
         let source = &sources[source_index];
@@ -358,18 +396,25 @@ pub async fn resolve_feature_sources(
             _ => continue,
         };
         let expected = convention(crate::project::APPLICATION_NAME, kind, &declaration.id);
+        let source_location = crate::types::FeatureLocation {
+            path: source.path.clone(),
+            span: declaration.span,
+        };
         let feature_name = source
             .path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or_default();
         let Some(api) = apis.get(&expected) else {
-            errors.push(Error::api_resolution(
+            errors.push(api_resolution_for_feature(
+                Some(&source_location),
+                sources,
+                project_root,
                 format!("no API handler is defined at '{expected}'"),
                 format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same {kind} feature source."
+                    "Define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in the same {kind} feature source."
                 ),
-            ));
+            ))
             continue;
         };
         let Some(definition) = source
@@ -377,10 +422,13 @@ pub async fn resolve_feature_sources(
             .iter()
             .find(|definition| definition.path == expected)
         else {
-            errors.push(Error::api_resolution(
+            errors.push(api_resolution_for_feature(
+                Some(&source_location),
+                sources,
+                project_root,
                 format!("API '{expected}' is not in its owning feature source"),
                 format!("define '{expected}' in '{}'", source.path.display()),
-            ));
+            ))
             continue;
         };
         let file = project_root.join(&source.path);
@@ -485,6 +533,7 @@ fn resolve_interaction_route(
     kind: &str,
     route: &str,
     middleware: &RouteMiddleware,
+    source_location: Option<&crate::types::FeatureLocation>,
     apis: &HashMap<String, ApiRef>,
     locations: &HashMap<String, (usize, (usize, usize))>,
     sources: &[database::apis::AppliedFeatureSource],
@@ -494,17 +543,23 @@ fn resolve_interaction_route(
     errors: &mut Vec<Error>,
 ) {
     let Some(api) = apis.get(expected) else {
-        errors.push(Error::api_resolution(
+        errors.push(api_resolution_for_feature(
+            source_location,
+            sources,
+            project_root,
             format!("no API handler is defined at '{expected}'"),
-            format!("define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in its owning view source"),
-        ));
+            format!("define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in its owning view source"),
+        ))
         return;
     };
     let Some((source_index, span)) = locations.get(expected).copied() else {
-        errors.push(Error::api_resolution(
+        errors.push(api_resolution_for_feature(
+            source_location,
+            sources,
+            project_root,
             format!("API '{expected}' was not declared by a feature source"),
             "keep the component/modal API in its owning views/<name>.surql file",
-        ));
+        ))
         return;
     };
     let source = &sources[source_index];
