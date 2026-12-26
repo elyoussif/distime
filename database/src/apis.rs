@@ -88,7 +88,9 @@ pub fn validate_identifier(id: &str) -> Result<(), String> {
             "identifier '{id}' contains {count} Unicode scalar values; exactly 3 are required"
         ));
     }
-    if id.chars().any(|character| character.is_control() || matches!(character, '/' | ':' | '?' | '#' | '{' | '}')) {
+    if id.chars().any(|character| {
+        character.is_control() || matches!(character, '/' | ':' | '?' | '#' | '{' | '}')
+    }) {
         return Err(format!(
             "identifier '{id}' contains a reserved character; control characters, '/', ':', '?', '#', '{{', and '}}' are not allowed"
         ));
