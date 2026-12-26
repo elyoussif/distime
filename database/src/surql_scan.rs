@@ -106,7 +106,12 @@ pub fn declaration_span(src: &str, kind: &str) -> Option<(usize, usize)> {
         i += 1;
     }
 
-    helper_span.or(return_span)
+    match (helper_span, return_span) {
+        (Some(helper), Some(returned)) if helper.0 >= returned.0 => Some(helper),
+        (_, Some(returned)) => Some(returned),
+        (Some(helper), None) => Some(helper),
+        (None, None) => None,
+    }
 }
 
 pub fn api_definitions(src: &str) -> Vec<ApiDef> {
@@ -174,6 +179,17 @@ mod tests {
         let source = "-- fn::distime::declare::event({})\nRETURN custom::event_declaration();";
         let span = declaration_span(source, "event")
             .expect("the final RETURN expression should be located");
+        assert_eq!(&source[span.0..span.0 + span.1], "RETURN");
+    }
+
+    #[test]
+    fn prefers_the_final_return_over_a_helper_in_an_earlier_function() {
+        let source = r#"
+            fn::example() { RETURN fn::distime::declare::event({ id: "old" }); };
+            RETURN custom::event_declaration();
+        "#;
+        let span = declaration_span(source, "event")
+            .expect("the final declaration return should be located");
         assert_eq!(&source[span.0..span.0 + span.1], "RETURN");
     }
 
