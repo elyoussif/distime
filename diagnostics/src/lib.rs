@@ -550,7 +550,7 @@ mod diagnostic_code_tests {
                 Error::api_resolution_source(
                     std::path::Path::new("commands/buy.surql"),
                     "RETURN fn::distime::declare::command({ id: \"cmd\" });",
-                    (7, 34),
+                    (7, 29),
                     "no API handler is defined at '/cmd'",
                     "define the matching API in this feature source",
                 ),
