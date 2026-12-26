@@ -37,3 +37,10 @@ DEFINE FUNCTION OVERWRITE fn::distime::declare::job($spec: distime_job_declarati
         "spec": $spec
     };
 } COMMENT "Return a typed job declaration.";
+
+DEFINE FUNCTION OVERWRITE fn::distime::declare::middleware($spec: distime_middleware) -> object {
+    RETURN {
+        "$distime": "middleware",
+        "spec": $spec
+    };
+} COMMENT "Return a typed interaction middleware configuration value.";

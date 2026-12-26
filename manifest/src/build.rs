@@ -210,7 +210,7 @@ pub fn build_feature_manifest(
                 validate_feature_api_ownership(source, dir, &expected_paths)?;
 
                 if let Some((id, route)) = &transformed.modal_route
-                    && routes.modals.insert(id.clone(), *route).is_some()
+                    && routes.modals.insert(id.clone(), route.clone()).is_some()
                 {
                     return Err(Error::project(
                         format!("duplicate modal id '{id}'"),
@@ -218,7 +218,11 @@ pub fn build_feature_manifest(
                     ));
                 }
                 for (id, route) in &transformed.component_routes {
-                    if routes.components.insert(id.clone(), *route).is_some() {
+                    if routes
+                        .components
+                        .insert(id.clone(), route.clone())
+                        .is_some()
+                    {
                         return Err(Error::project(
                             format!("duplicate component id '{id}'"),
                             "component IDs must be unique across the application",

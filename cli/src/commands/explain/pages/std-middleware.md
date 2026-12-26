@@ -1,21 +1,82 @@
-# Operational middleware
+# Middleware
 
-Distime's standard library provides two durable middleware primitives. They shape request lifecycle behavior; they do not interpret Discord permissions, role membership, or moderation policy.
+Distime has two middleware layers with different jobs.
 
-## Rate shaping
+## Distime-managed route middleware
 
-`fn::distime::rate::cooldown($scope: distime_cooldown_scope, $window: duration)` stores an expiry for the current route and selected subject. It supports user, channel, and guild scopes. The selected subject must exist in the request context; for example, a DM interaction cannot use a guild-scoped cooldown.
+Use `fn::distime::declare::middleware({ ... })` inside a command, executable subcommand, interactive component, or modal declaration. It configures behavior that Distime must apply around Discord interaction handling:
 
-A cooldown is a rate-shaping and reliability primitive. It does not decide whether a user is authorized to invoke a feature.
+- `defer`: send the initial Discord acknowledgement before state lookups or execution.
+- `cooldown`: apply an in-memory per-runtime cooldown scoped by user, channel, or guild.
+- `limit`: maximum successful uses of a component/modal state.
+- `ttl`: lifetime of component/modal state in seconds.
+- `params`: named parameter schemas bound from component row/state values.
 
-## Idempotency
+Commands and executable subcommands support `defer: "ephemeral"` or `defer: "public"`, plus `cooldown`. They cannot use `defer: "update"`; Discord's deferred message-update acknowledgement is for message-component interactions. A command group cannot own middleware; place it on each executable subcommand.
 
-`fn::distime::idempotency::once($key: string)` inserts a durable key protected by a unique index. Its keys are permanent in the current implementation: there is no automatic expiry or cleanup. A duplicate key fails the middleware and rolls back the handler's database writes.
+Interactive components can additionally use `defer: "update"`, `limit`, `ttl`, and `params`. Modal submissions support `defer: "ephemeral"` or `defer: "public"`, plus `limit`, `ttl`, and `params`, but reject `defer: "update"` because the modal may have been opened from a command rather than a message component. A regular view is a layout and cannot own middleware at its root; put it on each interactive component. A modal can own middleware on its modal declaration.
 
-Use a stable key when a state transition must happen at most once. This is an execution-safety guarantee, not a user access-control check.
+```surql
+RETURN fn::distime::declare::command({
+    id: "bal",
+    description: "View your balance",
+    middleware: fn::distime::declare::middleware({
+        defer: "ephemeral",
+        cooldown: { mode: "user", time: 5 }
+    }),
+    options: []
+});
+```
 
-## Discord authorization belongs to Discord
+```surql
+{
+    type: "button",
+    style: "primary",
+    label: "Refresh",
+    id: "rfr",
+    middleware: fn::distime::declare::middleware({
+        defer: "update",
+        limit: 1,
+        ttl: 3600,
+        params: {
+            page: { type: "integer", default: 1, min: 1 }
+        }
+    })
+}
+```
 
-Distime passes Discord context through to handlers as data. It does not interpret member permissions, role membership, or ownership as an application access-control policy. Use Discord-native controls where an action needs to be restricted.
+The helper takes a schema-checked `distime_middleware` object and returns a tagged declaration value. Distime validates the tag and all supported fields during project resolution. API COMMENT is documentation only; a JSON object comment is a compiler error.
 
-These helpers are available as middleware on executable API routes. See `distime explain api` and `distime explain std audit`.
+## SurrealDB API middleware
+
+Use SurrealDB's native `MIDDLEWARE` clause for composable database middleware. These functions receive the request and next handler, can run before/after the API body, and execute inside the same invocation transaction.
+
+```surql
+DEFINE API OVERWRITE "/aud"
+    FOR post
+    MIDDLEWARE fn::distime::audit()
+    PERMISSIONS NONE
+    THEN {
+        fn::distime::none();
+    };
+
+RETURN fn::distime::declare::event({
+    id: "aud",
+    ignore_bots: false,
+    channels: []
+});
+```
+
+Distime's standard library includes:
+
+- `fn::distime::audit()` records a transactional business audit row. The row commits or rolls back with the API invocation.
+- `fn::distime::idempotency::once($key)` guards a state transition with a durable unique key.
+- `fn::distime::rate::cooldown($scope, $window)` is a durable database cooldown primitive that can be composed into a custom API middleware chain.
+
+These native middleware functions are independent of route middleware configuration. Use route middleware for Discord acknowledgement and component-state behavior; use API middleware for request/transaction behavior close to the database.
+
+## Authorization
+
+Neither layer is an authorization system. Distime does not interpret roles, member permissions, or ownership as application access-control policy. Use Discord-native controls where an action needs to be restricted.
+
+See `distime explain api`, `distime explain std declare`, and `distime explain std audit`.

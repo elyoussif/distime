@@ -66,6 +66,39 @@ pub fn transform_command(
     let mut routes = HashMap::new();
     let mut autocomplete = HashMap::new();
 
+    let middleware_value = command.remove("middleware");
+    let root_middleware = crate::parsers::parse_route_middleware(middleware_value.as_ref())
+        .map_err(|message| {
+            Error::manifest(file, src)
+                .at(&["middleware"])
+                .message(format!(
+                    "command '{command_name}' has invalid middleware: {message}"
+                ))
+                .label("invalid middleware")
+                .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                .build()
+        })?;
+
+    if root_middleware.defer == Some(crate::types::Defer::Update) {
+        return Err(Error::manifest(file, src)
+            .at(&["middleware", "defer"])
+            .message("defer: update is only valid for message-component handlers")
+            .label("invalid defer mode")
+            .help("commands and subcommands must use ephemeral or public defer")
+            .build());
+    }
+    if !root_middleware.params.is_empty()
+        || root_middleware.limit.is_some()
+        || root_middleware.ttl_secs.is_some()
+    {
+        return Err(Error::manifest(file, src)
+            .at(&["middleware"])
+            .message("command middleware supports defer and cooldown only")
+            .label("unsupported middleware field")
+            .help("limit, ttl, and params belong to interactive view components and modals")
+            .build());
+    }
+
     let root_render = match command.remove("render") {
         None => None,
         Some(Value::String(view)) => Some(view),
@@ -104,6 +137,7 @@ pub fn transform_command(
                     "render",
                     "defer",
                     "cooldown",
+                    "middleware",
                     "nsfw",
                     "default_member_permissions",
                 ],
@@ -142,6 +176,14 @@ pub fn transform_command(
     };
 
     if has_subcommands {
+        if middleware_value.is_some() {
+            return Err(Error::manifest(file, src)
+                .at(&["middleware"])
+                .message("middleware belongs on executable subcommands, not a command group")
+                .label("misplaced middleware")
+                .help("move the typed middleware declaration onto each executable subcommand that needs it")
+                .build());
+        }
         if root_render.is_some() {
             return Err(Error::manifest(file, src)
                 .at(&["render"])
@@ -175,6 +217,7 @@ pub fn transform_command(
             CommandRoute {
                 id: command_id.to_owned(),
                 render: root_render,
+                middleware: root_middleware,
             },
         );
         if let Some(Value::Array(options)) = command.get_mut("options") {
@@ -266,6 +309,13 @@ fn walk_options_tree(
 
         match type_str.as_str() {
             "subcommand_group" => {
+                if obj.contains_key("middleware") {
+                    return Err(Error::manifest(file, src)
+                        .at_path(&crate::sub(&opt_path, "middleware"))
+                        .message("middleware belongs on an executable subcommand, not its group")
+                        .label("misplaced middleware")
+                        .build());
+                }
                 obj.insert("type".into(), json!(2));
                 let children = match obj.get_mut("options") {
                     Some(Value::Array(children)) if !children.is_empty() => children,
@@ -316,6 +366,37 @@ fn walk_options_tree(
                         .help("every Distime ID contains exactly 3 Unicode scalar values")
                         .build()
                 })?;
+                let middleware_value = obj.remove("middleware");
+                let middleware = crate::parsers::parse_route_middleware(middleware_value.as_ref())
+                    .map_err(|message| {
+                        Error::manifest(file, src)
+                            .at_path(&crate::sub(&opt_path, "middleware"))
+                            .message(format!("subcommand '{name}' has invalid middleware: {message}"))
+                            .label("invalid middleware")
+                            .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                            .build()
+                    })?;
+                if middleware.defer == Some(crate::types::Defer::Update) {
+                    return Err(Error::manifest(file, src)
+                        .at_path(&crate::sub(&opt_path, "middleware"))
+                        .message(format!("subcommand '{name}' cannot use defer: update"))
+                        .label("invalid defer mode")
+                        .help("defer: update is only valid for message-component handlers; use ephemeral or public here")
+                        .build());
+                }
+                if !middleware.params.is_empty()
+                    || middleware.limit.is_some()
+                    || middleware.ttl_secs.is_some()
+                {
+                    return Err(Error::manifest(file, src)
+                        .at_path(&crate::sub(&opt_path, "middleware"))
+                        .message(format!(
+                            "subcommand '{name}' middleware supports defer and cooldown only"
+                        ))
+                        .label("unsupported middleware field")
+                        .help("limit, ttl, and params belong to interactive view components and modals")
+                        .build());
+                }
                 let render = match obj.remove("render") {
                     None => None,
                     Some(Value::String(view)) => Some(view),
@@ -337,7 +418,14 @@ fn walk_options_tree(
                             .build());
                     }
                 }
-                routes.insert(current_path.clone(), CommandRoute { id, render });
+                routes.insert(
+                    current_path.clone(),
+                    CommandRoute {
+                        id,
+                        render,
+                        middleware,
+                    },
+                );
 
                 if let Some(Value::Array(params)) = obj.get_mut("options") {
                     walk_param_options(
@@ -591,6 +679,142 @@ mod identifier_route_tests {
 
         assert_eq!(transformed.routes["admin/close"].id, "cls");
         assert!(transformed.payload["options"][0].get("id").is_none());
+    }
+
+    #[test]
+    fn root_command_middleware_is_typed_and_removed_from_discord_payload() {
+        let transformed = transform_command(
+            "buy",
+            "cmd",
+            "commands/buy.surql",
+            r#"{
+                "description": "Buy an item",
+                "middleware": {
+                    "$distime": "middleware",
+                    "spec": {
+                        "defer": "ephemeral",
+                        "cooldown": { "mode": "user", "time": 5 }
+                    }
+                },
+                "options": []
+            }"#,
+            "app",
+        )
+        .expect("typed command middleware should transform");
+
+        let middleware = &transformed.routes["buy"].middleware;
+        assert_eq!(middleware.defer, Some(crate::types::Defer::Ephemeral));
+        assert_eq!(middleware.cooldown.expect("cooldown should exist").time, 5);
+        assert!(transformed.payload.get("middleware").is_none());
+    }
+
+    #[test]
+    fn subcommand_middleware_belongs_to_the_executable_leaf() {
+        let transformed = transform_command(
+            "admin",
+            "adm",
+            "commands/admin.surql",
+            r#"{
+                "description": "Administration",
+                "options": [{
+                    "name": "close",
+                    "description": "Close the incident",
+                    "type": "subcommand",
+                    "id": "cls",
+                    "middleware": {
+                        "$distime": "middleware",
+                        "spec": {
+                            "defer": "ephemeral",
+                            "cooldown": { "mode": "user", "time": 15 }
+                        }
+                    },
+                    "options": []
+                }]
+            }"#,
+            "app",
+        )
+        .expect("leaf middleware should transform");
+
+        let middleware = &transformed.routes["admin/close"].middleware;
+        assert_eq!(middleware.defer, Some(crate::types::Defer::Ephemeral));
+        assert_eq!(middleware.cooldown.expect("cooldown should exist").time, 15);
+        assert!(
+            transformed.payload["options"][0]
+                .get("middleware")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn command_group_cannot_hide_middleware_above_its_executable_leaves() {
+        let error = transform_command(
+            "admin",
+            "adm",
+            "commands/admin.surql",
+            r#"{
+                "description": "Administration",
+                "middleware": {
+                    "$distime": "middleware",
+                    "spec": { "defer": "ephemeral" }
+                },
+                "options": [{
+                    "name": "close",
+                    "description": "Close the incident",
+                    "type": "subcommand",
+                    "id": "cls",
+                    "options": []
+                }]
+            }"#,
+            "app",
+        )
+        .expect_err("command-tree middleware must live on executable leaves");
+        assert!(error.to_string().contains("executable subcommands"));
+    }
+
+    #[test]
+    fn command_middleware_rejects_update_defer() {
+        let error = transform_command(
+            "buy",
+            "cmd",
+            "commands/buy.surql",
+            r#"{
+                "description": "Buy an item",
+                "middleware": {
+                    "$distime": "middleware",
+                    "spec": { "defer": "update" }
+                }
+            }"#,
+            "app",
+        )
+        .expect_err("message-update defer cannot acknowledge a command");
+        assert!(
+            error
+                .to_string()
+                .contains("only valid for message-component handlers")
+        );
+    }
+
+    #[test]
+    fn command_middleware_rejects_component_state_fields() {
+        let error = transform_command(
+            "buy",
+            "cmd",
+            "commands/buy.surql",
+            r#"{
+                "description": "Buy an item",
+                "middleware": {
+                    "$distime": "middleware",
+                    "spec": { "limit": 1 }
+                }
+            }"#,
+            "app",
+        )
+        .expect_err("component state limits are not command middleware");
+        assert!(
+            error
+                .to_string()
+                .contains("supports defer and cooldown only")
+        );
     }
 
     #[test]

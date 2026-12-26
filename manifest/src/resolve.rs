@@ -1,20 +1,11 @@
 //! The API resolver: declarations + database inventory → one route table.
 //! This is the symbol table every other subsystem reads.
 
-use crate::types::{CooldownDef, Defer, ParamSchema};
+use crate::types::{ParamSchema, RouteMiddleware};
 use database::{Connection, apis::ApiRef};
 use diagnostics::{Error, Result};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, path::Path};
-
-#[derive(Clone, Debug, Default)]
-pub struct Policy {
-    pub defer: Option<Defer>,
-    pub cooldown: Option<CooldownDef>,
-    pub limit: Option<u64>,
-    pub ttl_secs: Option<i64>,
-    pub params: HashMap<String, ParamSchema>,
-}
 
 #[derive(Clone, Debug)]
 pub struct CommandRoute {
@@ -25,7 +16,7 @@ pub struct CommandRoute {
     pub api: Option<String>,
     pub render: Option<String>,
     pub pinned: Map<String, Value>,
-    pub policy: Policy,
+    pub middleware: RouteMiddleware,
 }
 
 #[derive(Clone, Debug)]
@@ -62,38 +53,6 @@ pub fn convention(_application: &str, _kind: &str, id: &str) -> String {
     format!("/{id}")
 }
 
-/// Parse interaction policy metadata from the owning feature API.
-fn policy_of_source(
-    api: &ApiRef,
-    file: &Path,
-    source: &str,
-    span: (usize, usize),
-) -> Result<(Policy, Value)> {
-    let raw = match api.comment.as_deref().map(str::trim) {
-        Some(s) if s.starts_with('{') => s,
-        _ => return Ok((Policy::default(), Value::Null)),
-    };
-    let meta: Value = serde_json::from_str(raw).map_err(|error| {
-        Error::source(
-            file,
-            source,
-            span,
-            format!("API COMMENT is not valid JSON: {error}"),
-            "API COMMENT is either prose or a JSON policy object for interaction routes",
-        )
-    })?;
-    let policy = policy_from_meta(&meta).map_err(|message| {
-        Error::source(
-            file,
-            source,
-            span,
-            message,
-            "check the JSON policy fields and their value types",
-        )
-    })?;
-    Ok((policy, meta))
-}
-
 /// Every executable route is invoked with POST and must be private to the
 /// in-process runtime. Keep this contract common across all Discord route kinds.
 fn invocation_contract_issues(api: &ApiRef) -> Vec<&'static str> {
@@ -116,20 +75,32 @@ fn validate_invocation_contract_source(
     errors: &mut Vec<Error>,
 ) -> bool {
     let issues = invocation_contract_issues(api);
-    if issues.is_empty() {
-        return true;
+    if !issues.is_empty() {
+        for issue in issues {
+            errors.push(Error::contract_source(
+                file,
+                source,
+                span,
+                format!("API '{path}' {issue}"),
+                "Every Distime API route must use FOR post and PERMISSIONS NONE.",
+            ));
+        }
+        return false;
     }
 
-    for issue in issues {
-        errors.push(Error::contract_source(
+    if let Some(comment) = api.comment.as_deref()
+        && serde_json::from_str::<Value>(comment.trim()).is_ok_and(|value| value.is_object())
+    {
+        errors.push(Error::source(
             file,
             source,
             span,
-            format!("API '{path}' {issue}"),
-            "Every Distime API route must use FOR post and PERMISSIONS NONE.",
+            format!("API '{path}' COMMENT cannot contain machine-readable policy metadata"),
+            "API COMMENT is human documentation only; move defer, cooldown, state limits, TTL, and params into fn::distime::declare::middleware({ ... }) on the owning command, subcommand, component, or modal",
         ));
+        return false;
     }
-    false
+    true
 }
 
 fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>), String> {
@@ -196,86 +167,6 @@ mod event_option_tests {
     }
 }
 
-/// Parse the policy subset shared by command, component, modal and API routes.
-/// Event/job-specific COMMENT keys are left in the metadata object for their
-/// respective resolvers.
-fn policy_from_meta(meta: &Value) -> std::result::Result<Policy, String> {
-    let Some(object) = meta.as_object() else {
-        return if meta.is_null() {
-            Ok(Policy::default())
-        } else {
-            Err("API policy COMMENT must contain a JSON object".into())
-        };
-    };
-
-    let defer = match object.get("defer") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(match value.as_str() {
-            "ephemeral" => Defer::Ephemeral,
-            "public" => Defer::Public,
-            "update" => Defer::Update,
-            _ => {
-                return Err(format!(
-                    "defer must be one of ephemeral, public, or update; got '{value}'"
-                ));
-            }
-        }),
-        Some(_) => return Err("defer must be a string".into()),
-    };
-
-    let cooldown = match object.get("cooldown") {
-        None | Some(Value::Null) => None,
-        Some(value) => {
-            let parsed: CooldownDef = serde_json::from_value(value.clone()).map_err(|error| {
-                format!("cooldown must be an object with mode and positive time: {error}")
-            })?;
-            if parsed.time == 0 {
-                return Err("cooldown time must be positive".into());
-            }
-            Some(parsed)
-        }
-    };
-
-    let limit = match object.get("limit") {
-        None | Some(Value::Null) => None,
-        Some(value) => match value.as_u64() {
-            Some(value) if value > 0 => Some(value),
-            _ => return Err("limit must be a positive integer".into()),
-        },
-    };
-
-    let ttl_secs = match object.get("ttl").or_else(|| object.get("ttl_secs")) {
-        None | Some(Value::Null) => None,
-        Some(value) => match value.as_i64() {
-            Some(value) if value > 0 => Some(value),
-            _ => return Err("ttl must be a positive number of seconds".into()),
-        },
-    };
-
-    let mut params = HashMap::new();
-    if let Some(value) = object.get("params") {
-        let Some(values) = value.as_object() else {
-            return Err("params must be an object of named parameter schemas".into());
-        };
-        for (name, value) in values {
-            let Some(schema) = value.as_object() else {
-                return Err(format!("param '{name}' must be an object"));
-            };
-            let schema = crate::parsers::parse_param_schema(schema)
-                .map_err(|error| format!("param '{name}': {error}"))?;
-            params.insert(name.clone(), schema);
-        }
-    }
-
-    Ok(Policy {
-        defer,
-        cooldown,
-        limit,
-        ttl_secs,
-        params,
-    })
-}
-
 /// Resolve declarations and API definitions installed from the same cached
 /// feature sources. Diagnostics use the exact SQL text executed by the installer.
 pub async fn resolve_feature_sources(
@@ -320,7 +211,7 @@ pub async fn resolve_feature_sources(
                         api: None,
                         render: metadata.render.clone(),
                         pinned: Map::new(),
-                        policy: Policy::default(),
+                        middleware: metadata.middleware.clone(),
                     },
                 );
                 if !inserted {
@@ -358,13 +249,6 @@ pub async fn resolve_feature_sources(
         ) {
             continue;
         }
-        let (policy, _) = match policy_of_source(api, &file, &source.source, span) {
-            Ok(value) => value,
-            Err(error) => {
-                errors.push(error);
-                continue;
-            }
-        };
         used_apis.insert(expected.clone());
         if !insert_declared(
             &mut table,
@@ -376,7 +260,7 @@ pub async fn resolve_feature_sources(
                 api: Some(expected.clone()),
                 render: metadata.render.clone(),
                 pinned: Map::new(),
-                policy,
+                middleware: metadata.middleware.clone(),
             },
         ) {
             errors.push(Error::project(
@@ -386,12 +270,13 @@ pub async fn resolve_feature_sources(
         }
     }
 
-    for id in declarations.components.keys() {
+    for (id, metadata) in &declarations.components {
         let expected = convention(crate::project::APPLICATION_NAME, "components", id);
         resolve_interaction_route(
             &expected,
             "components",
             id,
+            &metadata.middleware,
             &apis,
             &locations,
             sources,
@@ -401,12 +286,13 @@ pub async fn resolve_feature_sources(
             &mut errors,
         );
     }
-    for id in declarations.modals.keys() {
+    for (id, metadata) in &declarations.modals {
         let expected = convention(crate::project::APPLICATION_NAME, "modals", id);
         resolve_interaction_route(
             &expected,
             "modals",
             id,
+            &metadata.middleware,
             &apis,
             &locations,
             sources,
@@ -598,6 +484,7 @@ fn resolve_interaction_route(
     expected: &str,
     kind: &str,
     route: &str,
+    middleware: &RouteMiddleware,
     apis: &HashMap<String, ApiRef>,
     locations: &HashMap<String, (usize, (usize, usize))>,
     sources: &[database::apis::AppliedFeatureSource],
@@ -625,13 +512,6 @@ fn resolve_interaction_route(
     if !validate_invocation_contract_source(expected, api, &file, &source.source, span, errors) {
         return;
     }
-    let (policy, _) = match policy_of_source(api, &file, &source.source, span) {
-        Ok(value) => value,
-        Err(error) => {
-            errors.push(error);
-            return;
-        }
-    };
     used_apis.insert(expected.to_owned());
     let inserted = insert_declared(
         table,
@@ -643,7 +523,7 @@ fn resolve_interaction_route(
             api: Some(expected.to_owned()),
             render: None,
             pinned: Map::new(),
-            policy,
+            middleware: middleware.clone(),
         },
     );
     if !inserted {
@@ -660,6 +540,50 @@ fn resolve_interaction_route(
 mod invocation_contract_tests {
     use super::invocation_contract_issues;
     use database::apis::ApiRef;
+
+    #[test]
+    fn api_comment_is_documentation_not_machine_policy() {
+        use super::validate_invocation_contract_source;
+        use std::path::Path;
+
+        let json_comment = ApiRef {
+            methods: vec!["post".into()],
+            permissions_none: true,
+            comment: Some(r#"{"defer":"ephemeral"}"#.into()),
+            ..Default::default()
+        };
+        let mut errors = Vec::new();
+        let accepted = validate_invocation_contract_source(
+            "/cmd",
+            &json_comment,
+            Path::new("commands/buy.surql"),
+            "DEFINE API OVERWRITE \"/cmd\" COMMENT \"{\\\"defer\\\":\\\"ephemeral\\\"}\";",
+            (0, 1),
+            &mut errors,
+        );
+        assert!(!accepted);
+        assert!(
+            errors.iter().any(|error| error
+                .to_string()
+                .contains("COMMENT cannot contain machine-readable policy metadata")),
+            "JSON policy comments should produce a source diagnostic"
+        );
+
+        let prose_comment = ApiRef {
+            comment: Some("Handles a purchase.".into()),
+            ..json_comment
+        };
+        let mut errors = Vec::new();
+        assert!(validate_invocation_contract_source(
+            "/cmd",
+            &prose_comment,
+            Path::new("commands/buy.surql"),
+            "DEFINE API OVERWRITE \"/cmd\" COMMENT \"Handles a purchase.\";",
+            (0, 1),
+            &mut errors,
+        ));
+        assert!(errors.is_empty());
+    }
 
     #[test]
     fn executable_api_routes_require_post_and_private_permissions() {

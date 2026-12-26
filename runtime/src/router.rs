@@ -43,9 +43,10 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     })?;
 
     // Acknowledge before cooldown lookups, database work, or API evaluation.
-    core.apply_defer(&system.name, route.policy.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
 
-    if let Some(cooldown) = route.policy.cooldown {
+    if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, &path, cooldown.mode, payload);
         if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
@@ -112,7 +113,8 @@ async fn route_component(
     };
 
     // Component state lookup can hit the database; acknowledge first.
-    core.apply_defer(&system.name, route.policy.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
     maybe_sweep_expired(system);
     let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(
@@ -124,7 +126,7 @@ async fn route_component(
         return Ok(());
     };
 
-    if let Some(cooldown) = route.policy.cooldown {
+    if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, id, cooldown.mode, payload);
         if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
@@ -146,7 +148,7 @@ async fn route_component(
 
     let result: Result<Outcome> = async {
         let stored = state.get("params").cloned().unwrap_or(json!({}));
-        let params = bind_declared_params(&system.name, &route.policy.params, &stored)?;
+        let params = bind_declared_params(&system.name, &route.middleware.params, &stored)?;
         let context = json!({
             "kind": "component",
             "user_id": payload.pointer("/member/user/id")
@@ -202,7 +204,8 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
     };
 
     // Modal state lookup can hit the database; acknowledge first.
-    core.apply_defer(&system.name, route.policy.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
     maybe_sweep_expired(system);
     let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(
@@ -214,7 +217,7 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
         return Ok(());
     };
 
-    if let Some(cooldown) = route.policy.cooldown {
+    if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, id, cooldown.mode, payload);
         if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
@@ -236,7 +239,7 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
 
     let result: Result<Outcome> = async {
         let stored = state.get("params").cloned().unwrap_or(json!({}));
-        let params = bind_declared_params(&system.name, &route.policy.params, &stored)?;
+        let params = bind_declared_params(&system.name, &route.middleware.params, &stored)?;
         let context = json!({
             "kind": "modal",
             "user_id": payload.pointer("/member/user/id")

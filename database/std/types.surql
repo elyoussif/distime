@@ -77,6 +77,19 @@ DEFINE TYPE OVERWRITE distime_job_meta AS {
     params: object
 };
 
+DEFINE TYPE OVERWRITE distime_cooldown_definition AS {
+    mode: distime_cooldown_scope,
+    time: int
+};
+
+DEFINE TYPE OVERWRITE distime_middleware AS {
+    defer: option<distime_defer>,
+    cooldown: option<distime_cooldown_definition>,
+    limit: option<int>,
+    ttl: option<int>,
+    params: option<object>
+};
+
 
 DEFINE TYPE OVERWRITE distime_count AS int
     CONSTRAINT not_negative ASSERT $value >= 0 DEFAULT 0;

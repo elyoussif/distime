@@ -223,6 +223,83 @@ mod bootstrap_tests {
     }
 
     #[tokio::test]
+    async fn declaration_helper_returns_typed_middleware_values() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        let mut response = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::middleware({
+                    defer: "ephemeral",
+                    cooldown: { mode: "user", time: 15 },
+                    limit: 2,
+                    ttl: 3600,
+                    params: {
+                        page: { type: "integer", default: 1, min: 1 }
+                    }
+                });
+                "#,
+            )
+            .await
+            .expect("typed middleware helper should execute")
+            .check()
+            .expect("typed middleware values should satisfy the standard type");
+
+        let middleware: Value = response
+            .take::<surrealdb::types::Value>(0)
+            .expect("middleware declaration should return")
+            .into_json_value();
+        assert_eq!(middleware["$distime"], "middleware");
+        assert_eq!(middleware["spec"]["defer"], "ephemeral");
+        assert_eq!(middleware["spec"]["cooldown"]["mode"], "user");
+        assert_eq!(middleware["spec"]["cooldown"]["time"], 15);
+        assert_eq!(middleware["spec"]["limit"], 2);
+        assert_eq!(middleware["spec"]["ttl"], 3600);
+        assert_eq!(middleware["spec"]["params"]["page"]["default"], 1);
+
+        let invalid_defer = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::middleware({
+                    defer: "later"
+                });
+                "#,
+            )
+            .await
+            .expect("invalid defer should reach typed validation")
+            .check();
+        assert!(
+            invalid_defer.is_err(),
+            "unknown defer modes must be rejected"
+        );
+
+        let invalid_cooldown_scope = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::middleware({
+                    cooldown: { mode: "member", time: 15 }
+                });
+                "#,
+            )
+            .await
+            .expect("invalid cooldown scope should reach typed validation")
+            .check();
+        assert!(
+            invalid_cooldown_scope.is_err(),
+            "unknown cooldown scopes must be rejected"
+        );
+    }
+
+    #[tokio::test]
     async fn bootstrap_installs_types_functions_and_transactional_outbox() {
         let db = Surreal::new::<Mem>(Config::default())
             .await

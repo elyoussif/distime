@@ -11,6 +11,7 @@ pub enum CooldownMode {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CooldownDef {
     pub mode: CooldownMode,
     pub time: u64,
@@ -37,17 +38,31 @@ pub enum Defer {
     Update,
 }
 
+/// Distime-managed behavior attached to one executable command, component, or modal route.
+/// Database middleware functions remain attached through SurrealDB's DEFINE API MIDDLEWARE clause.
+#[derive(Clone, Debug, Default)]
+pub struct RouteMiddleware {
+    pub defer: Option<Defer>,
+    pub cooldown: Option<CooldownDef>,
+    pub limit: Option<u64>,
+    /// Expiration window for component/modal state, in seconds.
+    pub ttl_secs: Option<i64>,
+    pub params: HashMap<String, ParamSchema>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CommandRoute {
     /// Global Distime execution ID; the public command name comes from its file name.
     pub id: String,
     pub render: Option<String>,
+    pub middleware: RouteMiddleware,
 }
 
-/// Routing marker retained by a view transform. Execution policy is
-/// resolved exclusively from the matching DEFINE API COMMENT.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ComponentRoute;
+/// Routing metadata harvested from an interactive view component.
+#[derive(Clone, Debug, Default)]
+pub struct ComponentRoute {
+    pub middleware: RouteMiddleware,
+}
 
 /// A Discord option's autocomplete handler ID. Its public key remains the
 /// command/option route; this ID resolves the executable API endpoint.
@@ -131,6 +146,7 @@ pub enum ParamKind {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ParamSchema {
     #[serde(alias = "type")]
     pub kind: ParamKind,
