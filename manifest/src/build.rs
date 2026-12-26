@@ -560,4 +560,6 @@ mod feature_api_ownership_tests {
             .get("mdl")
             .expect("modal route should retain its view source");
         assert_eq!(modal_location.path, PathBuf::from("views/form.surql"));
-}}
+    }
+}
+
