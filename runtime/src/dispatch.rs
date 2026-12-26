@@ -597,6 +597,7 @@ mod tests {
     fn route() -> CommandRoute {
         CommandRoute {
             system: "app".into(),
+            id: "tst".into(),
             api: None,
             render: None,
             pinned: Map::new(),
