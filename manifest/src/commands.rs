@@ -787,7 +787,11 @@ mod identifier_route_tests {
             "app",
         )
         .expect_err("message-update defer cannot acknowledge a command");
-        assert!(error.to_string().contains("only valid for message-component handlers"));
+        assert!(
+            error
+                .to_string()
+                .contains("only valid for message-component handlers")
+        );
     }
 
     #[test]
