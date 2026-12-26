@@ -81,6 +81,10 @@ pub fn build_feature_manifest(
             source.path.display()
         );
         register_distime_id(&mut identifiers, &declaration.id, &owner)?;
+        let feature_location = crate::types::FeatureLocation {
+            path: source.path.clone(),
+            span: declaration.span,
+        };
         let file = dir.join(&source.path).to_string_lossy().into_owned();
         let spec = serde_json::to_string(&declaration.spec).map_err(|error| {
             Error::internal(format!(
@@ -139,6 +143,19 @@ pub fn build_feature_manifest(
                     )
                     .collect::<HashSet<_>>();
                 validate_feature_api_ownership(source, dir, &expected_paths)?;
+
+                for route in transformed.routes.keys() {
+                    routes
+                        .locations
+                        .commands
+                        .insert(route.clone(), feature_location.clone());
+                }
+                for route in transformed.autocomplete.keys() {
+                    routes
+                        .locations
+                        .autocomplete
+                        .insert(route.clone(), feature_location.clone());
+                }
 
                 commands.push(transformed.payload);
                 for (route_path, route) in transformed.routes {
@@ -208,6 +225,19 @@ pub fn build_feature_manifest(
                     )
                     .collect::<HashSet<_>>();
                 validate_feature_api_ownership(source, dir, &expected_paths)?;
+
+                for id in transformed.component_routes.keys() {
+                    routes
+                        .locations
+                        .components
+                        .insert(id.clone(), feature_location.clone());
+                }
+                if let Some((id, _)) = &transformed.modal_route {
+                    routes
+                        .locations
+                        .modals
+                        .insert(id.clone(), feature_location.clone());
+                }
 
                 if let Some((id, route)) = &transformed.modal_route
                     && routes.modals.insert(id.clone(), route.clone()).is_some()
