@@ -137,6 +137,16 @@ fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>),
     Ok((ignore_bots, channels))
 }
 
+fn declaration_source_error(
+    file: &Path,
+    source: &str,
+    declaration: &database::apis::FeatureDeclaration,
+    message: impl Into<String>,
+    help: impl Into<String>,
+) -> Error {
+    Error::source(file, source, declaration.span, message, help)
+}
+
 fn api_resolution_for_feature(
     location: Option<&crate::types::FeatureLocation>,
     sources: &[database::apis::AppliedFeatureSource],
@@ -163,8 +173,33 @@ fn api_resolution_for_feature(
 
 #[cfg(test)]
 mod event_option_tests {
-    use super::parse_event_options;
+    use super::{declaration_source_error, parse_event_options};
+    use database::apis::FeatureDeclaration;
+    use std::path::Path;
     use serde_json::json;
+
+    #[test]
+    fn event_declaration_errors_keep_the_declaration_source_span() {
+        let declaration = FeatureDeclaration {
+            kind: "event".to_owned(),
+            id: "evt".to_owned(),
+            spec: Value::Null,
+            span: (7, 29),
+        };
+        let source = "RETURN fn::distime::declare::event({ id: 'evt' });";
+        let error = declaration_source_error(
+            Path::new("events/message_create.surql"),
+            source,
+            &declaration,
+            "event declaration is invalid",
+            "fix the declaration",
+        );
+
+        match error {
+            Error::Manifest(source_error) => assert_eq!(source_error.span.offset(), 7),
+            other => panic!("expected a source-backed event diagnostic, got {other:?}"),
+        }
+    }
 
     #[test]
     fn typed_event_filters_validate_and_deduplicate_channels() {
@@ -445,10 +480,10 @@ pub async fn resolve_feature_sources(
 
         if kind == "events" {
             let Some(bits) = crate::intents::event_intents(feature_name) else {
-                errors.push(Error::source(
+                errors.push(declaration_source_error(
                     &file,
                     &source.source,
-                    declaration.span,
+                    declaration,
                     format!("unknown gateway event '{feature_name}'"),
                     "use a Discord Gateway event name such as message_create",
                 ));
@@ -457,10 +492,10 @@ pub async fn resolve_feature_sources(
             let (ignore_bots, channels) = match parse_event_options(&declaration.spec) {
                 Ok(options) => options,
                 Err(message) => {
-                    errors.push(Error::source(
+                    errors.push(declaration_source_error(
                         &file,
                         &source.source,
-                        declaration.span,
+                        declaration,
                         format!(
                             "event declaration '{}' is invalid: {message}",
                             declaration.id
