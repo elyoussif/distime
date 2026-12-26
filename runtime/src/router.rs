@@ -259,13 +259,17 @@ async fn route_stateful_interaction(
             let release_claim = click_claim_should_be_released(outcome.verdict);
             let response = respond_api(system, core, None, outcome, payload).await;
             if release_claim {
-                release_click(&system.db, &system.name, token).await;
+                release_click(&system.db, &system.name, token).await?;
             }
             response
         }
         Err(error) => {
-            release_click(&system.db, &system.name, token).await;
-            Err(error)
+            match release_click(&system.db, &system.name, token).await {
+                Ok(()) => Err(error),
+                Err(cleanup_error) => Err(Error::internal(format!(
+                    "{error}; additionally, click-claim cleanup failed: {cleanup_error}"
+                ))),
+            }
         }
     }
 }
@@ -412,19 +416,28 @@ mod click_lifecycle_tests {
 
 /// A click is consumed only by committed work. The claim is atomic (its
 /// WHERE enforces the limit); rollback is the compensating action.
-async fn release_click(db: &Connection, system: &str, token: &str) {
-    let result = db
+async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()> {
+    let mut response = db
         .query(
             "UPDATE component_state SET clicks -= 1 \
-             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0",
+             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0 \
+             RETURN AFTER",
         )
         .bind(("tk", token.to_string()))
         .bind(("system", system.to_string()))
         .await
-        .and_then(|r| r.check());
-    if let Err(e) = result {
-        tracing::error!(error = %e, "failed to release a component click -- its limit may be one short");
+        .map_err(|error| Error::internal(format!("failed to release component click claim: {error}")))?
+        .check()
+        .map_err(|error| Error::internal(format!("failed to release component click claim: {error}")))?;
+    let rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| Error::internal(format!("could not verify component click release: {error}")))?;
+    if rows.is_empty() {
+        return Err(Error::internal(format!(
+            "could not release component click claim for state '{token}' in system '{system}': no claim was updated"
+        )));
     }
+    Ok(())
 }
 
 fn modal_fields(data_json: &Value) -> Value {
@@ -1210,7 +1223,9 @@ mod click_claim_database_tests {
         assert_eq!(admitted, 1);
         assert_eq!(click_count(&db).await, 1);
 
-        release_click(&db, "app", TOKEN).await;
+        release_click(&db, "app", TOKEN)
+            .await
+            .expect("the released claim should be updated");
         assert_eq!(click_count(&db).await, 0);
         assert!(
             claim_click(&db, "app", TOKEN)
@@ -1234,11 +1249,14 @@ mod click_claim_database_tests {
         .await;
         let system = system(&db, unavailable_client());
 
-        assert!(
-            route_component(&system).await.is_err(),
-            "a thrown API handler error should fail the interaction"
+        let route_error = route_component(&system)
+            .await
+            .expect_err("a thrown API handler error should fail the interaction");
+        assert_eq!(
+            click_count(&db).await,
+            0,
+            "the handler error must release its claim; route returned: {route_error}"
         );
-        assert_eq!(click_count(&db).await, 0);
         assert_eq!(effect_count(&db).await, 0);
     }
 
