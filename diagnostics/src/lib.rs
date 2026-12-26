@@ -121,8 +121,24 @@ impl Error {
     }
 
     pub fn api_resolution(message: impl Into<String>, help: impl Into<String>) -> Self {
-        Self::ApiResolution(Box::new(api_resolution::Error {
+        Self::ApiResolution(Box::new(api_resolution::Error::Plain {
             message: message.into(),
+            help: help.into(),
+        }))
+    }
+
+    pub fn api_resolution_source(
+        file: &std::path::Path,
+        src: &str,
+        span: (usize, usize),
+        message: impl Into<String>,
+        help: impl Into<String>,
+    ) -> Self {
+        Self::ApiResolution(Box::new(api_resolution::Error::Source {
+            src: miette::NamedSource::new(file.display().to_string(), src.to_owned()),
+            span: miette::SourceSpan::new(span.0.into(), span.1),
+            message: message.into(),
+            label: "declaration".into(),
             help: help.into(),
         }))
     }
@@ -454,12 +470,25 @@ fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 pub mod api_resolution {
+    use miette::{NamedSource, SourceSpan};
+
     #[derive(Debug, thiserror::Error, miette::Diagnostic)]
-    #[error("{message}")]
-    #[diagnostic(code(distime::DTM_2024), help("{help}"))]
-    pub struct Error {
-        pub message: String,
-        pub help: String,
+    pub enum Error {
+        #[error("{message}")]
+        #[diagnostic(code(distime::DTM_2024), help("{help}"))]
+        Plain { message: String, help: String },
+
+        #[error("{message}")]
+        #[diagnostic(code(distime::DTM_2024), help("{help}"))]
+        Source {
+            #[source_code]
+            src: NamedSource<String>,
+            #[label("{label}")]
+            span: SourceSpan,
+            message: String,
+            label: String,
+            help: String,
+        },
     }
 }
 
