@@ -448,7 +448,7 @@ pub async fn resolve_feature_sources(
                 errors.push(Error::source(
                     &file,
                     &source.source,
-                    definition.span,
+                    declaration.span,
                     format!("unknown gateway event '{feature_name}'"),
                     "use a Discord Gateway event name such as message_create",
                 ));
@@ -460,7 +460,7 @@ pub async fn resolve_feature_sources(
                     errors.push(Error::source(
                         &file,
                         &source.source,
-                        definition.span,
+                        declaration.span,
                         format!(
                             "event declaration '{}' is invalid: {message}",
                             declaration.id
@@ -484,7 +484,7 @@ pub async fn resolve_feature_sources(
                 &declaration.spec,
                 &file,
                 &source.source,
-                definition.span,
+                declaration.span,
             ) {
                 Ok((cron, params)) => {
                     if table.jobs.contains_key(feature_name) {
