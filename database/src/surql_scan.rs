@@ -152,7 +152,30 @@ pub fn api_definitions(src: &str) -> Vec<ApiDef> {
 
 #[cfg(test)]
 mod tests {
-    use super::api_definitions;
+    use super::{api_definitions, declaration_span};
+
+    #[test]
+    fn locates_declaration_helper_but_ignores_comments_and_strings() {
+        let source = r#"
+            -- fn::distime::declare::command({ id: "bad" })
+            LET $example = "fn::distime::declare::command";
+            RETURN fn::distime::declare::command({ id: "cmd" });
+        "#;
+        let span = declaration_span(source, "command")
+            .expect("the declaration helper should be found");
+        assert_eq!(
+            &source[span.0..span.0 + span.1],
+            "fn::distime::declare::command"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_final_return_keyword_for_custom_declarations() {
+        let source = "-- fn::distime::declare::event({})\nRETURN custom::event_declaration();";
+        let span = declaration_span(source, "event")
+            .expect("the final RETURN expression should be located");
+        assert_eq!(&source[span.0..span.0 + span.1], "RETURN");
+    }
 
     #[test]
     fn reads_api_paths_and_overwrite_modifier() {
