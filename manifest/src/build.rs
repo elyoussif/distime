@@ -565,4 +565,3 @@ mod feature_api_ownership_tests {
         assert_eq!(modal_location.path, PathBuf::from("views/form.surql"));
     }
 }
-
