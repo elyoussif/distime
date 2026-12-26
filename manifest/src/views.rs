@@ -102,6 +102,14 @@ pub fn transform_view(
                     .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
                     .build()
             })?;
+        if middleware.defer == Some(crate::types::Defer::Update) {
+            return Err(Error::manifest(file, src)
+                .at(&["middleware", "defer"])
+                .message("modal middleware cannot use defer: update")
+                .label("invalid defer mode")
+                .help("a modal submission must use ephemeral or public defer; update defer is only valid for message-component handlers")
+                .build());
+        }
         reject_retired_execution_fields(obj, file, src, &[])?;
         modal_route = Some((modal_id.clone(), ComponentRoute { middleware }));
         // Remove `id` from payload for modals (it's in modal_route now)
@@ -637,6 +645,27 @@ mod route_middleware_tests {
         assert_eq!(route.middleware.defer, Some(crate::types::Defer::Ephemeral));
         assert_eq!(route.middleware.limit, Some(1));
         assert_eq!(route.middleware.ttl_secs, Some(600));
+    }
+
+    #[test]
+    fn modal_middleware_rejects_update_defer() {
+        let error = transform_view(
+            "confirm",
+            "vw1",
+            "views/confirm.surql",
+            &json!({
+                "type": "modal",
+                "id": "mdl",
+                "title": "Confirm",
+                "middleware": middleware(json!({ "defer": "update" })),
+                "components": []
+            })
+            .to_string(),
+            "app",
+            &HashMap::new(),
+        )
+        .expect_err("modal submissions cannot use message-update defer");
+        assert!(error.to_string().contains("cannot use defer: update"));
     }
 
     #[test]

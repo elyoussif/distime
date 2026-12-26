@@ -79,6 +79,14 @@ pub fn transform_command(
                 .build()
         })?;
 
+    if root_middleware.defer == Some(crate::types::Defer::Update) {
+        return Err(Error::manifest(file, src)
+            .at(&["middleware", "defer"])
+            .message("defer: update is only valid for message-component handlers")
+            .label("invalid defer mode")
+            .help("commands and subcommands must use ephemeral or public defer")
+            .build());
+    }
     if !root_middleware.params.is_empty()
         || root_middleware.limit.is_some()
         || root_middleware.ttl_secs.is_some()
@@ -368,6 +376,14 @@ fn walk_options_tree(
                             .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
                             .build()
                     })?;
+                if middleware.defer == Some(crate::types::Defer::Update) {
+                    return Err(Error::manifest(file, src)
+                        .at_path(&crate::sub(&opt_path, "middleware"))
+                        .message(format!("subcommand '{name}' cannot use defer: update"))
+                        .label("invalid defer mode")
+                        .help("defer: update is only valid for message-component handlers; use ephemeral or public here")
+                        .build());
+                }
                 if !middleware.params.is_empty()
                     || middleware.limit.is_some()
                     || middleware.ttl_secs.is_some()
@@ -707,7 +723,10 @@ mod identifier_route_tests {
                     "id": "cls",
                     "middleware": {
                         "$distime": "middleware",
-                        "spec": { "limit": 1, "ttl": 120 }
+                        "spec": {
+                            "defer": "ephemeral",
+                            "cooldown": { "mode": "user", "time": 15 }
+                        }
                     },
                     "options": []
                 }]
@@ -717,8 +736,8 @@ mod identifier_route_tests {
         .expect("leaf middleware should transform");
 
         let middleware = &transformed.routes["admin/close"].middleware;
-        assert_eq!(middleware.limit, Some(1));
-        assert_eq!(middleware.ttl_secs, Some(120));
+        assert_eq!(middleware.defer, Some(crate::types::Defer::Ephemeral));
+        assert_eq!(middleware.cooldown.expect("cooldown should exist").time, 15);
         assert!(
             transformed.payload["options"][0]
                 .get("middleware")
@@ -750,6 +769,25 @@ mod identifier_route_tests {
         )
         .expect_err("command-tree middleware must live on executable leaves");
         assert!(error.to_string().contains("executable subcommands"));
+    }
+
+    #[test]
+    fn command_middleware_rejects_update_defer() {
+        let error = transform_command(
+            "buy",
+            "cmd",
+            "commands/buy.surql",
+            r#"{
+                "description": "Buy an item",
+                "middleware": {
+                    "$distime": "middleware",
+                    "spec": { "defer": "update" }
+                }
+            }"#,
+            "app",
+        )
+        .expect_err("message-update defer cannot acknowledge a command");
+        assert!(error.to_string().contains("only valid for message-component handlers"));
     }
 
     #[test]

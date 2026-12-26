@@ -51,9 +51,9 @@ RETURN fn::distime::declare::command({
 });
 ```
 
-Commands and executable subcommands support `defer` (`ephemeral`, `public`, or `update`) and `cooldown` (`user`, `channel`, or `guild` scope with a positive `time` in seconds). A command tree puts middleware on each executable subcommand, not on the command group.
+Commands and executable subcommands support `defer` (`ephemeral` or `public`) and `cooldown` (`user`, `channel`, or `guild` scope with a positive `time` in seconds). They cannot use `defer: "update"`; that acknowledgement is reserved for message-component interactions. A command tree puts middleware on each executable subcommand, not on the command group.
 
-Interactive components and modal views can additionally use `limit` (positive click count), `ttl` (positive state lifetime in seconds), and `params` (named schemas bound to the row/state passed to the handler):
+Interactive components can additionally use `defer: "update"`, `limit` (positive click count), `ttl` (positive state lifetime in seconds), and `params` (named schemas bound from the row/state passed to the handler). Modal submissions support `defer` (`ephemeral` or `public`), `limit`, `ttl`, and `params`, but reject `defer: "update"` because they may be opened from command interactions:
 
 ```surql
 {
@@ -73,6 +73,7 @@ Interactive components and modal views can additionally use `limit` (positive cl
 ```
 
 Put that object inside the component tree in its owning `views/*.surql` file. A regular view is layout-only and cannot own route middleware itself; a modal can put middleware on its modal declaration. The compiler removes the Distime middleware value before building Discord's payload.
+
 
 ## Views
 

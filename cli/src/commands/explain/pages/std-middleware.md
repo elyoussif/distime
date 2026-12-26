@@ -12,7 +12,9 @@ Use `fn::distime::declare::middleware({ ... })` inside a command, executable sub
 - `ttl`: lifetime of component/modal state in seconds.
 - `params`: named parameter schemas bound from component row/state values.
 
-Commands and subcommands support `defer` and `cooldown`. Component and modal middleware additionally supports `limit`, `ttl`, and `params`. A command group cannot own middleware; place it on each executable subcommand. A regular view is a layout and cannot own middleware at its root; put it on each interactive component. A modal can own it directly.
+Commands and executable subcommands support `defer: "ephemeral"` or `defer: "public"`, plus `cooldown`. They cannot use `defer: "update"`; Discord's deferred message-update acknowledgement is for message-component interactions. A command group cannot own middleware; place it on each executable subcommand.
+
+Interactive components can additionally use `defer: "update"`, `limit`, `ttl`, and `params`. Modal submissions support `defer: "ephemeral"` or `defer: "public"`, plus `limit`, `ttl`, and `params`, but reject `defer: "update"` because the modal may have been opened from a command rather than a message component. A regular view is a layout and cannot own middleware at its root; put it on each interactive component. A modal can own middleware on its modal declaration.
 
 ```surql
 RETURN fn::distime::declare::command({

@@ -7,8 +7,8 @@ use crate::types::{ParamKind, ParamSchema};
 
 /// Parse the tagged value produced by fn::distime::declare::middleware.
 ///
-/// Requiring the helper's tag ensures every non-empty route middleware object
-/// crossed the typed SurrealQL declaration boundary before Rust consumes it.
+/// The tag distinguishes the helper's value shape; Rust still validates every
+/// field so forged or malformed wrappers cannot bypass compile-time checks.
 pub fn parse_route_middleware(
     value: Option<&Value>,
 ) -> std::result::Result<crate::types::RouteMiddleware, String> {
