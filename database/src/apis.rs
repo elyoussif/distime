@@ -413,7 +413,13 @@ pub async fn apply_feature_sources(
                 feature.path.display()
             )
         })?;
-        let declaration = feature_declaration(&folder, &file_name, &feature.path, returned)?;
+        let declaration = feature_declaration(
+            &folder,
+            &file_name,
+            &feature.path,
+            &feature.source,
+            returned,
+        )?;
         if !declaration_ids.insert(declaration.id.clone()) {
             return Err(format!(
                 "Distime ID '{}' is declared more than once (including '{}')",
