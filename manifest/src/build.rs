@@ -85,7 +85,8 @@ pub fn build_feature_manifest(
             path: source.path.clone(),
             span: declaration.span,
         };
-        let file = dir.join(&source.path).to_string_lossy().into_owned();
+        let feature_file = dir.join(&source.path);
+        let file = feature_file.to_string_lossy().into_owned();
         let spec = serde_json::to_string(&declaration.spec).map_err(|error| {
             Error::internal(format!(
                 "could not serialize the '{}' declaration in '{}': {error}",
@@ -104,7 +105,10 @@ pub fn build_feature_manifest(
                     system_name,
                 )
                 .map_err(|error| {
-                    Error::project(
+                    Error::source(
+                        &feature_file,
+                        &source.source,
+                        declaration.span,
                         format!(
                             "invalid command declaration '{}' in '{}': {error}",
                             declaration.id,
@@ -189,7 +193,10 @@ pub fn build_feature_manifest(
                     assets,
                 )
                 .map_err(|error| {
-                    Error::project(
+                    Error::source(
+                        &feature_file,
+                        &source.source,
+                        declaration.span,
                         format!(
                             "invalid view declaration '{}' in '{}': {error}",
                             declaration.id,
