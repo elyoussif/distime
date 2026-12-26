@@ -90,7 +90,7 @@ pub fn declaration_span(src: &str, kind: &str) -> Option<(usize, usize)> {
             i = skip_trivia(src, i);
             continue;
         }
-        if b[i] == b'\\'' || b[i] == b'"' {
+        if b[i] == b'\'' || b[i] == b'"' {
             i = skip_string(src, i);
             continue;
         }
