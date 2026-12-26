@@ -461,6 +461,73 @@ mod feature_api_ownership_tests {
         assert!(error.to_string().contains("does not belong"));
     }
 
+    fn assert_source_diagnostic_at(error: diagnostics::Error, expected_offset: usize) {
+        match error {
+            diagnostics::Error::Manifest(source) => {
+                assert_eq!(source.span.offset(), expected_offset);
+            }
+            other => panic!("expected a source-backed manifest diagnostic, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invalid_command_spec_points_to_its_feature_declaration() {
+        let source_text = "RETURN fn::distime::declare::command({ id: 'cmd' });";
+        let source = AppliedFeatureSource {
+            path: PathBuf::from("commands/buy.surql"),
+            source: source_text.to_owned(),
+            api_definitions: Vec::new(),
+            declaration: FeatureDeclaration {
+                kind: "command".to_owned(),
+                id: "cmd".to_owned(),
+                spec: serde_json::json!({ "options": [] }),
+                span: (7, 29),
+            },
+        };
+
+        let error = super::build_feature_manifest(
+            "app",
+            Path::new("."),
+            &[source],
+            &HashMap::new(),
+        )
+        .expect_err("a command without a description should fail validation");
+        assert_source_diagnostic_at(error, 7);
+    }
+
+    #[test]
+    fn invalid_view_spec_points_to_its_feature_declaration() {
+        let source_text = "RETURN fn::distime::declare::view({ id: 'shp' });";
+        let source = AppliedFeatureSource {
+            path: PathBuf::from("views/shop.surql"),
+            source: source_text.to_owned(),
+            api_definitions: Vec::new(),
+            declaration: FeatureDeclaration {
+                kind: "view".to_owned(),
+                id: "shp".to_owned(),
+                spec: serde_json::json!({
+                    "type": "container",
+                    "components": [{
+                        "type": "button",
+                        "style": "primary",
+                        "label": "Buy",
+                        "id": "xy"
+                    }]
+                }),
+                span: (7, 26),
+            },
+        };
+
+        let error = super::build_feature_manifest(
+            "app",
+            Path::new("."),
+            &[source],
+            &HashMap::new(),
+        )
+        .expect_err("a component with an invalid ID should fail validation");
+        assert_source_diagnostic_at(error, 7);
+    }
+
     #[test]
     fn records_source_origins_for_command_autocomplete_component_and_modal_routes() {
         let command = AppliedFeatureSource {
