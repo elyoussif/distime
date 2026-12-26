@@ -1,6 +1,10 @@
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::Duration,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +75,23 @@ pub struct AutocompleteRef {
     pub id: String,
 }
 
+/// The feature source that owns a resolved route.
+#[derive(Clone, Debug)]
+pub struct FeatureLocation {
+    pub path: PathBuf,
+    pub span: (usize, usize),
+}
+
+/// Source ownership for each executable route family. Keys match the
+/// corresponding route maps in Routes.
+#[derive(Clone, Debug, Default)]
+pub struct RouteLocations {
+    pub commands: HashMap<String, FeatureLocation>,
+    pub components: HashMap<String, FeatureLocation>,
+    pub modals: HashMap<String, FeatureLocation>,
+    pub autocomplete: HashMap<String, FeatureLocation>,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct Routes {
     pub commands: HashMap<String, CommandRoute>,
@@ -78,6 +99,7 @@ pub struct Routes {
     pub modals: HashMap<String, ComponentRoute>,
     pub autocomplete: HashMap<String, AutocompleteRef>,
     pub views: HashMap<String, TransformedView>,
+    pub locations: RouteLocations,
 }
 
 /// A call to an endpoint, wired where a `query = {}` would be today.
