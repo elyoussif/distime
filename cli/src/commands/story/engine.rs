@@ -1,6 +1,7 @@
+use super::simulation::SimulationReport;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -138,6 +139,14 @@ pub struct StoryState {
 
 impl Campaign {
     pub fn parse(source: &str) -> Result<Self, String> {
+        let (campaign, report) = Self::parse_with_simulation(source)?;
+        campaign.validate_simulation_report(&report)?;
+        Ok(campaign)
+    }
+
+    /// Parse a campaign and return its structural simulation report even when
+    /// reachable-state analysis discovers dead ends or unreachable content.
+    pub fn parse_with_simulation(source: &str) -> Result<(Self, SimulationReport), String> {
         let mut document: serde_json::Value = serde_json::from_str(source)
             .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
         let format_version = document
@@ -157,15 +166,16 @@ impl Campaign {
 
         let campaign: Self = serde_json::from_value(document)
             .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
-        campaign.validate()?;
-        Ok(campaign)
+        campaign.validate_structure()?;
+        let report = super::simulation::explore(&campaign, MAX_REACHABLE_CAMPAIGN_STATES)?;
+        Ok((campaign, report))
     }
 
     pub fn scene(&self, id: &str) -> Option<&Scene> {
         self.scenes.iter().find(|scene| scene.id == id)
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    fn validate_structure(&self) -> Result<(), String> {
         let mut scene_ids = HashSet::new();
         let mut choice_ids = HashSet::new();
         let mut produced_flags = HashSet::new();
@@ -340,68 +350,47 @@ impl Campaign {
             return Err("campaign must contain at least one ending".into());
         }
 
-        // Explore the actual state graph, not just the scene adjacency graph.
-        // Each node includes the currently true flags, so a conditionally
-        // reachable scene can still be diagnosed when its choices are locked.
-        // Project objectives are external gates: for structural validation we
-        // model their eventual successful verification and keep their checks
-        // out of the engine.
-        let mut reachable_scenes = HashSet::new();
-        let mut reachable_states = HashSet::new();
-        let mut pending = VecDeque::from([(self.start_scene.clone(), Vec::<String>::new())]);
-        let mut reachable_ending = false;
+        Ok(())
+    }
 
-        while let Some((scene_id, active_flag_ids)) = pending.pop_front() {
-            if !reachable_states.insert((scene_id.clone(), active_flag_ids.clone())) {
-                continue;
-            }
-            if reachable_states.len() > MAX_REACHABLE_CAMPAIGN_STATES {
-                return Err(format!(
-                    "campaign state-space exceeds the validation limit of {MAX_REACHABLE_CAMPAIGN_STATES} reachable states"
-                ));
-            }
+    pub fn simulate(&self) -> Result<SimulationReport, String> {
+        self.simulate_with_limit(MAX_REACHABLE_CAMPAIGN_STATES)
+    }
 
-            let scene = self
-                .scene(&scene_id)
-                .expect("validated campaign edges always target existing scenes");
-            reachable_scenes.insert(scene.id.as_str());
-            if scene.ending {
-                reachable_ending = true;
-                continue;
-            }
+    pub(crate) fn simulate_with_limit(
+        &self,
+        state_limit: usize,
+    ) -> Result<SimulationReport, String> {
+        self.validate_structure()?;
+        super::simulation::explore(self, state_limit)
+    }
 
-            let active_flags: BTreeSet<String> = active_flag_ids.into_iter().collect();
-            let mut available_choices = 0;
-            for choice in scene.choices.iter().filter(|choice| {
-                choice.when.as_ref().is_none_or(|condition| {
-                    active_flags.contains(&condition.flag) == condition.value
-                })
-            }) {
-                available_choices += 1;
-                let mut next_flags = active_flags.clone();
-                if let Some(Effect::SetFlag { flag, value }) = &choice.effect {
-                    if *value {
-                        next_flags.insert(flag.clone());
-                    } else {
-                        next_flags.remove(flag);
-                    }
-                }
-                pending.push_back((choice.target.clone(), next_flags.into_iter().collect()));
-            }
+    pub fn validate(&self) -> Result<(), String> {
+        let report = self.simulate()?;
+        self.validate_simulation_report(&report)
+    }
 
-            if available_choices == 0 {
-                return Err(format!(
-                    "scene '{}' has a reachable state with no available choices; its flag conditions can trap the player",
-                    scene.id
-                ));
-            }
+    pub(crate) fn validate_simulation_report(
+        &self,
+        report: &SimulationReport,
+    ) -> Result<(), String> {
+        if let Some(dead_end) = report.dead_ends.first() {
+            return Err(format!(
+                "scene '{}' has a reachable state with no available choices; its flag conditions can trap the player",
+                dead_end.scene_id
+            ));
         }
 
-        if reachable_scenes.len() != scene_ids.len() {
-            let unreachable: Vec<_> = scene_ids.difference(&reachable_scenes).copied().collect();
+        let unreachable: Vec<_> = report
+            .scenes
+            .iter()
+            .filter(|scene| scene.reachable_states == 0)
+            .map(|scene| scene.scene_id.as_str())
+            .collect();
+        if !unreachable.is_empty() {
             return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
         }
-        if !reachable_ending {
+        if report.endings.is_empty() {
             return Err("no ending is reachable under the campaign's flag conditions".into());
         }
         Ok(())

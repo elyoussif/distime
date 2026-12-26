@@ -45,6 +45,8 @@ A condition uses the same flag and a required boolean value. Flags are produced 
 
 The validator simulates reachable combinations of scene and active flags. It applies each choice's flag effect before exploring the destination, so it can find a dead end hidden behind a conditional choice even when the scene graph looks connected. Validation stops with a clear error if the campaign exceeds 100,000 reachable states; this keeps a pathological campaign from consuming unbounded validation time or memory.
 
+Use `distime story simulate` to inspect this exploration before validating. The command reports reachable-state counts for every scene, the states where each choice is available or locked, reachable endings, and any trapped states. It also prints deterministic witness paths from the start scene. Add `--json` for the complete machine-readable report. The simulator uses breadth-first exploration in authored choice order and stops explicitly at the 100,000-state limit; it never returns a partial report as if exploration were complete.
+
 Project objectives are treated as gates that may eventually pass during this structural simulation. The campaign validator does not pretend to know whether the project work is complete; `distime story verify` performs that external check at the objective scene.
 
 For the engine's module boundaries, save invariants, test strategy, and extension rules, see [ENGINE.md](ENGINE.md).
