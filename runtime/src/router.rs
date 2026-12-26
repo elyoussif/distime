@@ -259,14 +259,16 @@ async fn route_stateful_interaction(
             let release_claim = click_claim_should_be_released(outcome.verdict);
             let response = respond_api(system, core, None, outcome, payload).await;
             if release_claim {
-                release_click(&system.db, &system.name, token).await;
+                release_click(&system.db, &system.name, token).await?;
             }
             response
         }
-        Err(error) => {
-            release_click(&system.db, &system.name, token).await;
-            Err(error)
-        }
+        Err(error) => match release_click(&system.db, &system.name, token).await {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(Error::internal(format!(
+                "{error}; additionally, click-claim cleanup failed: {cleanup_error}"
+            ))),
+        },
     }
 }
 
@@ -412,19 +414,32 @@ mod click_lifecycle_tests {
 
 /// A click is consumed only by committed work. The claim is atomic (its
 /// WHERE enforces the limit); rollback is the compensating action.
-async fn release_click(db: &Connection, system: &str, token: &str) {
-    let result = db
+async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()> {
+    let mut response = db
         .query(
             "UPDATE component_state SET clicks -= 1 \
-             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0",
+             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0 \
+             RETURN AFTER",
         )
         .bind(("tk", token.to_string()))
         .bind(("system", system.to_string()))
         .await
-        .and_then(|r| r.check());
-    if let Err(e) = result {
-        tracing::error!(error = %e, "failed to release a component click -- its limit may be one short");
+        .map_err(|error| {
+            Error::internal(format!("failed to release component click claim: {error}"))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!("failed to release component click claim: {error}"))
+        })?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!("could not verify component click release: {error}"))
+    })?;
+    if rows.is_empty() {
+        return Err(Error::internal(format!(
+            "could not release component click claim for state '{token}' in system '{system}': no claim was updated"
+        )));
     }
+    Ok(())
 }
 
 fn modal_fields(data_json: &Value) -> Value {
@@ -931,5 +946,416 @@ mod cooldown_admission_tests {
         }
 
         assert_eq!(admitted, 1);
+    }
+}
+
+#[cfg(test)]
+mod click_claim_database_tests {
+    use super::{StatefulInteractionKind, claim_click, release_click, route_stateful_interaction};
+    use crate::{
+        Services,
+        render::{PendingState, commit_states},
+        system::System,
+    };
+    use database::Connection;
+    use discord::interaction::Core;
+    use kernel::registry::{SystemHandle, SystemState, SystemsRegistry};
+    use manifest::{
+        resolve::{CommandRoute, RouteTable},
+        types::RouteMiddleware,
+    };
+    use serde_json::{Value, json};
+    use std::{collections::HashMap, sync::Arc};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::{Mutex, RwLock, mpsc},
+        task::JoinHandle,
+        time::Instant,
+    };
+
+    const TOKEN: &str = "claim-token";
+
+    async fn database(limit: u64) -> Connection {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("Distime's standard schema should install");
+        db.query("DEFINE TABLE component_state SCHEMALESS; DEFINE TABLE click_effect SCHEMALESS;")
+            .await
+            .expect("test tables should be defined")
+            .check()
+            .expect("test table definitions should succeed");
+        commit_states(
+            &db,
+            &[PendingState {
+                system: "app".into(),
+                token: TOKEN.into(),
+                params: json!({}),
+                limit: Some(limit),
+                ttl_secs: Some(3600),
+            }],
+            None,
+        )
+        .await
+        .expect("component state should be stored");
+        db
+    }
+
+    async fn click_count(db: &Connection) -> u64 {
+        let mut response = db
+            .query("SELECT * FROM type::record('component_state', $state_token)")
+            .bind(("state_token", TOKEN.to_owned()))
+            .await
+            .expect("component state should be readable")
+            .check()
+            .expect("component state query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("component state rows should decode");
+        rows.first()
+            .and_then(|row| row.get("clicks"))
+            .and_then(Value::as_u64)
+            .expect("component state should contain an unsigned click count")
+    }
+
+    async fn effect_count(db: &Connection) -> usize {
+        let mut response = db
+            .query("SELECT * FROM click_effect")
+            .await
+            .expect("click side effects should be queryable")
+            .check()
+            .expect("click side effect query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("click side effect rows should decode");
+        rows.len()
+    }
+
+    async fn define_click_api(db: &Connection, body: &str) {
+        let query = format!(
+            "DEFINE API OVERWRITE \"/test/click\" FOR post PERMISSIONS NONE THEN {{\n{body}\n}};"
+        );
+        db.query(query)
+            .await
+            .expect("test click API should be defined")
+            .check()
+            .expect("test click API definition should succeed");
+    }
+
+    async fn callback_server(
+        response_status: u16,
+    ) -> (Arc<discord::http::DiscordClient>, JoinHandle<Value>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mock Discord server should bind");
+        let address = listener
+            .local_addr()
+            .expect("mock Discord server should have an address");
+
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener
+                .accept()
+                .await
+                .expect("Discord callback should connect");
+            let mut request = Vec::new();
+            let (body_start, body_length) = loop {
+                let mut buffer = [0u8; 4096];
+                let read = stream
+                    .read(&mut buffer)
+                    .await
+                    .expect("mock Discord server should read the request");
+                assert_ne!(read, 0, "callback request ended before its body arrived");
+                request.extend_from_slice(&buffer[..read]);
+
+                if let Some(header_end) =
+                    request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .expect("callback request should include Content-Length");
+                    let body_start = header_end + 4;
+                    if request.len() >= body_start + length {
+                        break (body_start, length);
+                    }
+                }
+            };
+
+            let callback: Value =
+                serde_json::from_slice(&request[body_start..body_start + body_length])
+                    .expect("callback request should contain JSON");
+            let (reason, response_body) = match response_status {
+                204 => ("No Content", ""),
+                500 => (
+                    "Internal Server Error",
+                    r#"{"message":"temporary failure"}"#,
+                ),
+                _ => ("Test Response", ""),
+            };
+            let response = format!(
+                "HTTP/1.1 {response_status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                response_body.len()
+            );
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("mock Discord server should reply");
+            callback
+        });
+
+        let client = Arc::new(
+            discord::http::DiscordClient::with_base(
+                "test-token".into(),
+                format!("http://{address}"),
+            )
+            .expect("mock Discord client should be constructed"),
+        );
+        (client, task)
+    }
+
+    fn system(db: &Connection, client: Arc<discord::http::DiscordClient>) -> System {
+        let route = CommandRoute {
+            system: "app".into(),
+            id: "btn".into(),
+            api: Some("/test/click".into()),
+            render: None,
+            pinned: Default::default(),
+            middleware: RouteMiddleware::default(),
+        };
+        let mut api_routes = RouteTable::default();
+        api_routes.components.insert("btn".into(), route);
+        let state = Arc::new(SystemState {
+            api_routes,
+            ..SystemState::default()
+        });
+        let (handle, _receivers) = SystemHandle::channel(state.clone());
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        let (scheduler, _scheduler_receiver) = mpsc::channel(4);
+        let services = Arc::new(Services {
+            database: db.clone(),
+            client,
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        });
+
+        System {
+            name: "app".into(),
+            services,
+            db: db.clone(),
+            handle,
+            state,
+            cooldowns: Arc::new(Mutex::new(HashMap::new())),
+            registry,
+            last_component_cleanup: Arc::new(Mutex::new(Instant::now())),
+        }
+    }
+
+    fn component_payload() -> Value {
+        json!({
+            "id": "111111111111111111",
+            "application_id": "222222222222222222",
+            "token": "interaction-token",
+            "type": 3,
+            "guild_id": "333333333333333333",
+            "channel_id": "444444444444444444",
+            "member": { "user": { "id": "555555555555555555" } },
+            "data": {
+                "custom_id": format!("btn:{TOKEN}"),
+                "values": ["selected"]
+            }
+        })
+    }
+
+    async fn route_component(system: &System) -> diagnostics::Result<()> {
+        let payload = component_payload();
+        let core = Core::new(system.services.client.clone(), &payload)
+            .expect("component interaction should construct");
+        route_stateful_interaction(
+            system,
+            &core,
+            &payload,
+            &payload["data"],
+            StatefulInteractionKind::Component,
+        )
+        .await
+    }
+
+    fn unavailable_client() -> Arc<discord::http::DiscordClient> {
+        Arc::new(
+            discord::http::DiscordClient::with_base(
+                "test-token".into(),
+                "http://127.0.0.1:1".into(),
+            )
+            .expect("unavailable test client should construct"),
+        )
+    }
+
+    #[tokio::test]
+    async fn concurrent_claims_never_exceed_the_state_limit_and_can_be_released() {
+        const ATTEMPTS: usize = 32;
+        let db = database(1).await;
+        let barrier = Arc::new(tokio::sync::Barrier::new(ATTEMPTS));
+        let mut tasks = Vec::with_capacity(ATTEMPTS);
+
+        for _ in 0..ATTEMPTS {
+            let db = db.clone();
+            let barrier = barrier.clone();
+            tasks.push(tokio::spawn(async move {
+                barrier.wait().await;
+                claim_click(&db, "app", TOKEN)
+                    .await
+                    .expect("click claim query should succeed")
+            }));
+        }
+
+        let mut admitted = 0;
+        for task in tasks {
+            admitted += usize::from(task.await.expect("concurrent click claim should finish"));
+        }
+
+        assert_eq!(admitted, 1);
+        assert_eq!(click_count(&db).await, 1);
+
+        release_click(&db, "app", TOKEN)
+            .await
+            .expect("the released claim should be updated");
+        assert_eq!(click_count(&db).await, 0);
+        assert!(
+            claim_click(&db, "app", TOKEN)
+                .await
+                .expect("a released claim should be available"),
+            "rollback compensation should make the remaining use available"
+        );
+        assert_eq!(click_count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_api_response_releases_the_click_claim_and_rolls_back_handler_writes() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET value = "must-roll-back";
+            {
+                status: 200,
+                body: { "$distime": "invalid", "tx": "commit" }
+            }
+            "#,
+        )
+        .await;
+        let system = system(&db, unavailable_client());
+
+        let route_error = route_component(&system)
+            .await
+            .expect_err("an invalid Distime response should fail the invocation");
+        assert!(
+            route_error
+                .to_string()
+                .contains("unknown Distime response kind"),
+            "the invocation should fail during response decoding, not Discord delivery: {route_error}"
+        );
+        assert_eq!(click_count(&db).await, 0);
+        assert_eq!(effect_count(&db).await, 0);
+    }
+
+    #[tokio::test]
+    async fn explicit_transaction_rollback_releases_the_click_claim() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET value = "must-roll-back";
+            {
+                status: 409,
+                body: {
+                    "$distime": "deny",
+                    "tx": "rollback",
+                    "message": "the action was not applied"
+                }
+            }
+            "#,
+        )
+        .await;
+        let (client, callback) = callback_server(204).await;
+        let system = system(&db, client);
+
+        route_component(&system)
+            .await
+            .expect("a deliberate rollback is a completed interaction");
+        let callback = callback.await.expect("Discord callback should complete");
+
+        assert_eq!(callback["type"], 4);
+        assert_eq!(click_count(&db).await, 0);
+        assert_eq!(effect_count(&db).await, 0);
+    }
+
+    #[tokio::test]
+    async fn committed_work_keeps_the_click_claim() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET value = "committed";
+            {
+                status: 200,
+                body: { "$distime": "none", "tx": "commit" }
+            }
+            "#,
+        )
+        .await;
+        let (client, callback) = callback_server(204).await;
+        let system = system(&db, client);
+
+        route_component(&system)
+            .await
+            .expect("committed component invocation should finish");
+        let callback = callback.await.expect("Discord callback should complete");
+
+        assert_eq!(callback["type"], 6);
+        assert_eq!(click_count(&db).await, 1);
+        assert_eq!(effect_count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn failed_discord_delivery_does_not_release_a_committed_click_claim() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET value = "committed";
+            {
+                status: 200,
+                body: {
+                    "$distime": "reply",
+                    "tx": "commit",
+                    "payload": { "content": "the action completed" }
+                }
+            }
+            "#,
+        )
+        .await;
+        let (client, callback) = callback_server(500).await;
+        let system = system(&db, client);
+
+        assert!(
+            route_component(&system).await.is_err(),
+            "Discord response delivery should report its transport failure"
+        );
+        let callback = callback
+            .await
+            .expect("mock Discord should capture the callback");
+
+        assert_eq!(callback["type"], 4);
+        assert_eq!(click_count(&db).await, 1);
+        assert_eq!(effect_count(&db).await, 1);
     }
 }

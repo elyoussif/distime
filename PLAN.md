@@ -164,8 +164,8 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [x] Define and test the fallback for interactions without a guild (DMs). Intended behavior: channel-scoped fallback.
 - [x] Audit user, channel, and guild cooldown key construction for missing identifiers and accidental cross-scope collisions.
 - [x] Review cooldown map concurrency, expiry cleanup, and memory behavior under sustained interaction volume.
-- [ ] Confirm click-claim release behavior for handler errors, transaction rollback, commit, and Discord response-delivery failure.
-- [ ] Keep tests for component and modal input differences so shared routing does not erase their distinct contracts.
+- [x] Confirm click-claim release behavior for handler errors, transaction rollback, commit, and Discord response-delivery failure with database-backed route tests.
+- [x] Keep tests for component and modal input differences so shared routing does not erase their distinct contracts.
 
 **Why first:** These are correctness and isolation properties. A bot should not leak one user's/server's state into another's or replay committed actions because a response failed.
 
