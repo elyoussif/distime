@@ -7,7 +7,7 @@ Distime has two middleware layers with different jobs.
 Use `fn::distime::declare::middleware({ ... })` inside a command, executable subcommand, interactive component, or modal declaration. It configures behavior that Distime must apply around Discord interaction handling:
 
 - `defer`: send the initial Discord acknowledgement before state lookups or execution.
-- `cooldown`: apply an in-memory per-runtime cooldown scoped by user, channel, or guild.
+- `cooldown`: apply an in-memory per-runtime cooldown scoped by user, channel, or guild. Guild scope is isolated per guild; in DMs, where no guild exists, it falls back to the interaction channel.
 - `limit`: maximum successful uses of a component/modal state.
 - `ttl`: lifetime of component/modal state in seconds.
 - `params`: named parameter schemas bound from component row/state values.
