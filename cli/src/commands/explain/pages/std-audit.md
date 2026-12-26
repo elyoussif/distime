@@ -10,16 +10,22 @@ fn::distime::audit($req: object, $next: function) -> object
 
 The middleware calls the next API middleware/handler, then records the request context's route, returned HTTP status, request ID, user ID, and audit timestamp.
 
-Attach it to an API definition:
+Attach it to an event API in its owning feature source. The filename supplies the Gateway event name; the three-scalar ID supplies the API route:
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/events/message_create"
+DEFINE API OVERWRITE "/aud"
     FOR post
     MIDDLEWARE fn::distime::audit()
     PERMISSIONS NONE
     THEN {
         fn::distime::none();
     };
+
+RETURN fn::distime::declare::event({
+    id: "aud",
+    ignore_bots: false,
+    channels: []
+});
 ~~~
 
 ## Important transaction semantics

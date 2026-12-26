@@ -22,7 +22,7 @@ DEFINE FUNCTION OVERWRITE fn::app::balance($user_id: string) -> int {
     RETURN 0;
 };
 
-DEFINE API OVERWRITE "/commands/balance"
+DEFINE API OVERWRITE "/bal"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -31,7 +31,8 @@ DEFINE API OVERWRITE "/commands/balance"
         });
     };
 
-RETURN fn::distime::declare::command("balance", {
+RETURN fn::distime::declare::command({
+    id: "bal",
     description: "View your balance",
     options: []
 });
