@@ -168,9 +168,12 @@ async fn route_component(
 
     match result {
         Ok(outcome) => {
-            let consume_click = outcome.verdict == Verdict::Commit;
+            // The API transaction has already committed or rolled back before
+            // this response is sent. A Discord delivery failure cannot undo a
+            // committed handler transaction, so it must not restore the click.
+            let release_claim = click_claim_should_be_released(outcome.verdict);
             let response = respond_api(system, core, None, outcome, payload).await;
-            if !consume_click || response.is_err() {
+            if release_claim {
                 release_click(&system.db, &system.name, token).await;
             }
             response
@@ -260,9 +263,12 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
 
     match result {
         Ok(outcome) => {
-            let consume_click = outcome.verdict == Verdict::Commit;
+            // The API transaction has already committed or rolled back before
+            // this response is sent. A Discord delivery failure cannot undo a
+            // committed handler transaction, so it must not restore the click.
+            let release_claim = click_claim_should_be_released(outcome.verdict);
             let response = respond_api(system, core, None, outcome, payload).await;
-            if !consume_click || response.is_err() {
+            if release_claim {
                 release_click(&system.db, &system.name, token).await;
             }
             response
@@ -349,9 +355,31 @@ fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String
     (map, focused)
 }
 
-/// A click is consumed only by a run that completed without error. The claim
-/// is atomic (its WHERE enforces the limit); this is the compensating action,
-/// so a transient failure cannot burn a `limit: 1` button forever.
+/// A click claim follows the database transaction verdict, not Discord
+/// response delivery. Once committed, a failed outbound response must not
+/// make the handler executable again; rolled-back work releases its claim.
+fn click_claim_should_be_released(verdict: Verdict) -> bool {
+    verdict == Verdict::Rollback
+}
+
+#[cfg(test)]
+mod click_lifecycle_tests {
+    use super::click_claim_should_be_released;
+    use kernel::outcome::Verdict;
+
+    #[test]
+    fn committed_work_keeps_its_click_claim_even_if_reply_delivery_fails() {
+        assert!(!click_claim_should_be_released(Verdict::Commit));
+    }
+
+    #[test]
+    fn rolled_back_work_releases_its_click_claim() {
+        assert!(click_claim_should_be_released(Verdict::Rollback));
+    }
+}
+
+/// A click is consumed only by committed work. The claim is atomic (its
+/// WHERE enforces the limit); rollback is the compensating action.
 async fn release_click(db: &Connection, system: &str, token: &str) {
     let result = db
         .query(
