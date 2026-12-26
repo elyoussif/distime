@@ -59,7 +59,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
                 Err(Error::project(
                     format!("the Gateway event route '{event}' is not registered"),
                     format!(
-                        "create events/{event}.surql, define API OVERWRITE \"/events/{event}\" FOR post PERMISSIONS NONE, and finish with RETURN fn::distime::declare::event(\"{event}\", {{ ignore_bots: false, channels: [] }});"
+                        "create events/{event}.surql, choose a globally unique 3-scalar ID (for example \"aud\"), define API OVERWRITE \"/<id>\" FOR post PERMISSIONS NONE, and finish with RETURN fn::distime::declare::event({{ id: \"<id>\", ignore_bots: false, channels: [] }});"
                     ),
                 ))
             }
@@ -127,14 +127,15 @@ mod tests {
 
         fs::write(
             events.join("guild_audit_log_entry_create.surql"),
-            r#"DEFINE API OVERWRITE "/events/guild_audit_log_entry_create"
+            r#"DEFINE API OVERWRITE "/aud"
     FOR post
     PERMISSIONS NONE
     THEN {
         RETURN { received: $request.body.event };
     };
 
-RETURN fn::distime::declare::event("guild_audit_log_entry_create", {
+RETURN fn::distime::declare::event({
+    id: "aud",
     ignore_bots: false,
     channels: []
 });"#,
