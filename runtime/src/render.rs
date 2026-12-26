@@ -220,9 +220,9 @@ fn create_pending(
             ),
         )
     })?;
-    let params = bind_declared_params("render", &route.policy.params, row)?;
-    let limit = route.policy.limit;
-    let ttl_secs = route.policy.ttl_secs;
+    let params = bind_declared_params("render", &route.middleware.params, row)?;
+    let limit = route.middleware.limit;
+    let ttl_secs = route.middleware.ttl_secs;
     obj.insert("custom_id".into(), json!(format!("{route_id}:{token}")));
     pending.push(PendingState {
         system: system.to_owned(),

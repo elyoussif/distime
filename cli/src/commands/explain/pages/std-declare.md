@@ -35,6 +35,45 @@ The API ID is not derived from the Discord command name. Renaming `buy.surql` ch
 
 For a command with subcommands, each executable subcommand has its own `id` field. An autocomplete-enabled option sets `autocomplete` to its own three-scalar ID rather than `true`; Distime still emits Discord's required boolean marker in the registered payload.
 
+## Route middleware
+
+Route middleware is part of the declaration value, not API COMMENT text. Create it with the typed standard-library helper:
+
+```surql
+RETURN fn::distime::declare::command({
+    id: "buy",
+    description: "Buy an item",
+    middleware: fn::distime::declare::middleware({
+        defer: "ephemeral",
+        cooldown: { mode: "user", time: 5 }
+    }),
+    options: []
+});
+```
+
+Commands and executable subcommands support `defer` (`ephemeral`, `public`, or `update`) and `cooldown` (`user`, `channel`, or `guild` scope with a positive `time` in seconds). A command tree puts middleware on each executable subcommand, not on the command group.
+
+Interactive components and modal views can additionally use `limit` (positive click count), `ttl` (positive state lifetime in seconds), and `params` (named schemas bound to the row/state passed to the handler):
+
+```surql
+{
+    type: "button",
+    style: "primary",
+    label: "Next",
+    id: "nxt",
+    middleware: fn::distime::declare::middleware({
+        defer: "update",
+        limit: 1,
+        ttl: 3600,
+        params: {
+            page: { type: "integer", default: 1, min: 1 }
+        }
+    })
+}
+```
+
+Put that object inside the component tree in its owning `views/*.surql` file. A regular view is layout-only and cannot own route middleware itself; a modal can put middleware on its modal declaration. The compiler removes the Distime middleware value before building Discord's payload.
+
 ## Views
 
 `views/cameras_dashboard.surql` defines a view whose human-facing name is `cameras_dashboard`:
@@ -115,4 +154,4 @@ SurrealDB API paths are absolute, so the leading slash remains required. The pat
 
 There are no category prefixes, and the compiler rejects duplicate IDs and APIs that do not belong to the declaration that owns them.
 
-API definitions stay beside their owning feature and must use `FOR post PERMISSIONS NONE`. Their `COMMENT` is currently retained for API documentation and legacy interaction metadata; moving those policies into first-class middleware is the next core-syntax step.
+API definitions stay beside their owning feature and must use `FOR post PERMISSIONS NONE`. API `COMMENT` is human documentation only; JSON policy comments are rejected.

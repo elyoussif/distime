@@ -93,7 +93,9 @@ The input uses `distime_job_declaration`. Distime validates the five-field expre
 
 ## API COMMENT
 
-API comments remain documentation metadata. Command, component, and modal COMMENT metadata still supports the current interaction policy reader; the intended next step is to replace that machine-readable convention with first-class SurrealDB middleware.
+API comments are human documentation only. A JSON object in an API comment is a compile error; Distime no longer reads execution policy from comments.
+
+Use `fn::distime::declare::middleware({ ... })` on the executable command, subcommand, component, or modal declaration for Distime-managed interaction behavior. Use SurrealDB's native `MIDDLEWARE` clause on `DEFINE API` for database middleware functions such as audit and idempotency. These are separate layers with separate responsibilities.
 
 ## Retired project layouts
 

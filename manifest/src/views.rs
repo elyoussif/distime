@@ -90,12 +90,29 @@ pub fn transform_view(
                     .build());
             }
         };
+        let middleware_value = obj.remove("middleware");
+        let middleware = crate::parsers::parse_route_middleware(middleware_value.as_ref())
+            .map_err(|message| {
+                Error::manifest(file, src)
+                    .at(&["middleware"])
+                    .message(format!("modal view '{view_name}' has invalid middleware: {message}"))
+                    .label("invalid middleware")
+                    .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                    .build()
+            })?;
         reject_retired_execution_fields(obj, file, src, &[])?;
-        modal_route = Some((modal_id.clone(), ComponentRoute));
+        modal_route = Some((
+            modal_id.clone(),
+            ComponentRoute { middleware },
+        ));
         // Remove `id` from payload for modals (it's in modal_route now)
         obj.remove("id");
         // Remove `type` for modals (it's not a Discord component type)
         obj.remove("type");
+    } else {
+        // A normal view is a layout; attach middleware to each interactive
+        // component rather than to the view as a whole.
+        reject_retired_execution_fields(obj, file, src, &[])?;
     }
 
     // Walk the component tree: harvest routes, replace types
@@ -301,6 +318,16 @@ fn walk_and_transform(
                     }
                 }
 
+                let middleware_value = obj.remove("middleware");
+                let middleware = crate::parsers::parse_route_middleware(middleware_value.as_ref())
+                    .map_err(|message| {
+                        Error::manifest(file, src)
+                            .at_path(&crate::sub(path, "middleware"))
+                            .message(format!("component middleware is invalid: {message}"))
+                            .label("invalid middleware")
+                            .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                            .build()
+                    })?;
                 reject_retired_execution_fields(obj, file, src, path)?;
 
                 // Register the route
@@ -315,7 +342,7 @@ fn walk_and_transform(
                             .help("pick a different 3-scalar ID")
                             .build());
                     }
-                    routes.insert(id, ComponentRoute);
+                    routes.insert(id, ComponentRoute { middleware });
                 }
             } else {
                 reject_retired_execution_fields(obj, file, src, path)?;
@@ -375,13 +402,14 @@ fn reject_retired_execution_fields(
         "owner_only",
         "limit",
         "ttl",
+        "middleware",
     ] {
         if obj.contains_key(key) {
             return Err(Error::manifest(file, src)
                 .at_path(&crate::sub(path, key))
                 .message(format!("'{key}' is no longer view execution syntax"))
                 .label("retired pipeline syntax")
-                .help("views now describe layout only; put parameter schemas and execution policy in the matching API COMMENT")
+                .help("put route behavior inside a typed middleware value on the interactive component or modal declaration")
                 .build());
         }
     }
@@ -528,5 +556,101 @@ mod unicode_id_tests {
         for id in ["ab", "abcd", "a/b", "a:b", "a\nb"] {
             assert!(validate_component_id(id, "component", "views/shop.surql", "{}", &[]).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod route_middleware_tests {
+    use super::transform_view;
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+
+    fn middleware(spec: Value) -> Value {
+        json!({ "$distime": "middleware", "spec": spec })
+    }
+
+    #[test]
+    fn component_middleware_is_typed_and_removed_from_discord_payload() {
+        let transformed = transform_view(
+            "shop",
+            "vw1",
+            "views/shop.surql",
+            &json!({
+                "type": "container",
+                "components": [{
+                    "type": "button",
+                    "style": "primary",
+                    "label": "Refresh",
+                    "id": "rfr",
+                    "middleware": middleware(json!({
+                        "defer": "update",
+                        "limit": 2,
+                        "ttl": 300,
+                        "params": {
+                            "page": { "type": "integer", "default": 1, "min": 1 }
+                        }
+                    }))
+                }]
+            }).to_string(),
+            "app",
+            &HashMap::new(),
+        )
+        .expect("component middleware should transform");
+
+        let route = &transformed.component_routes["rfr"];
+        assert_eq!(route.middleware.defer, Some(crate::types::Defer::Update));
+        assert_eq!(route.middleware.limit, Some(2));
+        assert_eq!(route.middleware.ttl_secs, Some(300));
+        assert_eq!(route.middleware.params.len(), 1);
+        assert!(
+            transformed.payload["components"][0].get("middleware").is_none(),
+            "Distime middleware must not leak into the Discord payload"
+        );
+    }
+
+    #[test]
+    fn modal_middleware_is_attached_to_the_modal_route() {
+        let transformed = transform_view(
+            "confirm",
+            "vw1",
+            "views/confirm.surql",
+            &json!({
+                "type": "modal",
+                "id": "mdl",
+                "title": "Confirm",
+                "middleware": middleware(json!({
+                    "defer": "ephemeral",
+                    "limit": 1,
+                    "ttl": 600
+                })),
+                "components": []
+            }).to_string(),
+            "app",
+            &HashMap::new(),
+        )
+        .expect("modal middleware should transform");
+
+        let (_, route) = transformed.modal_route.expect("modal route should exist");
+        assert_eq!(route.middleware.defer, Some(crate::types::Defer::Ephemeral));
+        assert_eq!(route.middleware.limit, Some(1));
+        assert_eq!(route.middleware.ttl_secs, Some(600));
+    }
+
+    #[test]
+    fn regular_view_cannot_own_route_middleware() {
+        let error = transform_view(
+            "shop",
+            "vw1",
+            "views/shop.surql",
+            &json!({
+                "type": "container",
+                "middleware": middleware(json!({ "defer": "ephemeral" })),
+                "components": []
+            }).to_string(),
+            "app",
+            &HashMap::new(),
+        )
+        .expect_err("layout-only view root cannot own interaction middleware");
+        assert!(error.to_string().contains("no longer view execution syntax"));
     }
 }

@@ -63,7 +63,7 @@ async fn render_view(
             )
         })?;
         let bound =
-            manifest::params::bind_declared_params(&system.name, &route.policy.params, params)?;
+            manifest::params::bind_declared_params(&system.name, &route.middleware.params, params)?;
         let token = render::mint_token();
         commit_states(
             &system.db,
@@ -71,8 +71,8 @@ async fn render_view(
                 system: system.name.clone(),
                 token: token.clone(),
                 params: bound,
-                limit: route.policy.limit,
-                ttl_secs: route.policy.ttl_secs,
+                limit: route.middleware.limit,
+                ttl_secs: route.middleware.ttl_secs,
             }],
             owner,
         )
