@@ -252,9 +252,9 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("no API handler is defined at '{expected}'"),
                 format!(
-                    "Define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in the same commands feature source."
+                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same commands feature source."
                 ),
-            ))
+            ));
             continue;
         };
         let Some((source_index, span)) = locations.get(&expected).copied() else {
@@ -264,7 +264,7 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("API '{expected}' was not declared by a feature source"),
                 "keep the API definition in the command's .surql source file",
-            ))
+            ));
             continue;
         };
         let source = &sources[source_index];
@@ -348,9 +348,9 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("no API handler is defined at '{expected}'"),
                 format!(
-                    "Define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in the command feature source."
+                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the command feature source."
                 ),
-            ))
+            ));
             continue;
         };
         let Some((source_index, span)) = locations.get(&expected).copied() else {
@@ -360,7 +360,7 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("API '{expected}' was not declared by a feature source"),
                 "keep the autocomplete API in the command's .surql source file",
-            ))
+            ));
             continue;
         };
         let source = &sources[source_index];
@@ -412,9 +412,9 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("no API handler is defined at '{expected}'"),
                 format!(
-                    "Define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in the same {kind} feature source."
+                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same {kind} feature source."
                 ),
-            ))
+            ));
             continue;
         };
         let Some(definition) = source
@@ -428,7 +428,7 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("API '{expected}' is not in its owning feature source"),
                 format!("define '{expected}' in '{}'", source.path.display()),
-            ))
+            ));
             continue;
         };
         let file = project_root.join(&source.path);
@@ -548,8 +548,8 @@ fn resolve_interaction_route(
             sources,
             project_root,
             format!("no API handler is defined at '{expected}'"),
-            format!("define API OVERWRITE \\"{expected}\\" FOR post PERMISSIONS NONE in its owning view source"),
-        ))
+            format!("define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in its owning view source"),
+        ));
         return;
     };
     let Some((source_index, span)) = locations.get(expected).copied() else {
@@ -559,7 +559,7 @@ fn resolve_interaction_route(
             project_root,
             format!("API '{expected}' was not declared by a feature source"),
             "keep the component/modal API in its owning views/<name>.surql file",
-        ))
+        ));
         return;
     };
     let source = &sources[source_index];
@@ -612,7 +612,7 @@ mod invocation_contract_tests {
             "/cmd",
             &json_comment,
             Path::new("commands/buy.surql"),
-            "DEFINE API OVERWRITE \"/cmd\" COMMENT \"{\\\"defer\\\":\\\"ephemeral\\\"}\";",
+            "DEFINE API OVERWRITE \"/cmd\" COMMENT \"{\\"defer\\":\\"ephemeral\\"}\";",
             (0, 1),
             &mut errors,
         );
