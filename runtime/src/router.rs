@@ -431,9 +431,9 @@ async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()>
         .map_err(|error| {
             Error::internal(format!("failed to release component click claim: {error}"))
         })?;
-    let rows: Vec<Value> = response
-        .take(0)
-        .map_err(|error| Error::internal(format!("could not verify component click release: {error}")))?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!("could not verify component click release: {error}"))
+    })?;
     if rows.is_empty() {
         return Err(Error::internal(format!(
             "could not release component click claim for state '{token}' in system '{system}': no claim was updated"
