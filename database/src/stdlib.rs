@@ -150,7 +150,7 @@ mod bootstrap_tests {
             .query(
                 r#"
                 RETURN fn::distime::declare::event({
-                    id: "evt",
+                    id: "éx",
                     ignore_bots: true,
                     channels: ["12345678901234567"]
                 });
@@ -178,8 +178,8 @@ mod bootstrap_tests {
             .into_json_value();
 
         assert_eq!(event["kind"], "event");
-        assert_eq!(event["id"], "evt");
-        assert_eq!(event["spec"]["id"], "evt");
+        assert_eq!(event["id"], "éx");
+        assert_eq!(event["spec"]["id"], "éx");
         assert!(event["spec"]["ignore_bots"].as_bool().unwrap_or(false));
         assert_eq!(event["spec"]["channels"][0], "12345678901234567");
         assert_eq!(job["kind"], "job");
