@@ -5,14 +5,15 @@ A view is a Discord component tree returned by a self-contained feature source u
 A view file can define its interactive component and modal APIs in the same source, then return its view tree:
 
 ~~~surql
-DEFINE API OVERWRITE "/components/abc"
+DEFINE API OVERWRITE "/abc"
     FOR post
     PERMISSIONS NONE
     THEN {
         fn::distime::reply({ content: "The button was pressed." });
     };
 
-RETURN fn::distime::declare::view("notice-board", {
+RETURN fn::distime::declare::view({
+    id: "vw1",
     type: "container",
     accent_color: "violet.9",
     components: [
@@ -32,7 +33,7 @@ The `declare::view` helper returns a typed declaration value. The existing view 
 An API handler can return the standard render response from a command route:
 
 ~~~surql
-DEFINE API OVERWRITE "/commands/board"
+DEFINE API OVERWRITE "/brd"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -42,7 +43,8 @@ DEFINE API OVERWRITE "/commands/board"
         ]);
     };
 
-RETURN fn::distime::declare::command("board", {
+RETURN fn::distime::declare::command({
+    id: "brd",
     description: "Open the guild board",
     options: []
 });
@@ -50,7 +52,7 @@ RETURN fn::distime::declare::command("board", {
 
 The array returned as rows is available to the view's `each` components. String interpolation reads fields from the current row. Keep row shaping in SurrealQL functions and presentation structure in the view.
 
-Buttons and selects use component IDs to resolve follow-up API routes. Component IDs are project-wide and must meet the view transform's length and uniqueness rules. Their stored parameters and expiry policy are checked when a click arrives.
+Buttons, selects, and modals have their own IDs. Every Distime ID is exactly three Unicode scalar values and IDs are globally unique across commands, subcommands, autocomplete handlers, views, events, jobs, components, and modals. Their API paths are simply `/<id>`. Their stored parameters and expiry policy are checked when a click arrives.
 
 A modal is an interaction response; it cannot be posted as an ordinary channel message. View state is persisted before the runtime sends the message so that a button is not exposed before its route state exists.
 

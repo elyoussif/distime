@@ -4,10 +4,10 @@ By noon, the guild hall is full. Every adventurer wants to know their balance, a
 
 “Make it simple,” the steward says. “One command, one answer. And don't let the command itself become the place where all the database logic lives.”
 
-Create `commands/balance.surql`. The filename supplies the command name, so Discord will show `/balance`. Its final typed declaration stays beside the API handler:
+Create `commands/balance.surql`. The filename supplies the command name, so Discord will show `/balance`. Its three-scalar ID supplies the handler identity, independently of that public name:
 
 ~~~surql
-DEFINE API OVERWRITE "/commands/balance"
+DEFINE API OVERWRITE "/bal"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -22,7 +22,8 @@ DEFINE API OVERWRITE "/commands/balance"
         });
     };
 
-RETURN fn::distime::declare::command("balance", {
+RETURN fn::distime::declare::command({
+    id: "bal",
     description: "Show the guild balance",
     options: []
 });

@@ -24,7 +24,7 @@ cd my-bot
 distime login
 ```
 
-Each feature lives in one file under `commands/`, `views/`, `events/`, or `jobs/`. For example, `commands/hello.surql` contains its helper functions, `DEFINE API OVERWRITE "/commands/hello"`, and a final `RETURN fn::distime::declare::command("hello", { ... })`. Event and job files use `declare::event` and `declare::job` with typed metadata; they do not put runtime filters or schedules in API comments.
+Each feature lives in one file under `commands/`, `views/`, `events/`, or `jobs/`. The file name supplies its human-facing name; its one-object declaration supplies a globally unique three-Unicode-scalar ID. The matching API is `DEFINE API OVERWRITE "/<id>"`—no feature-kind prefix. Event and job files use typed declaration objects for their filters and schedules.
 
 Then validate the project and local setup before starting the runtime:
 

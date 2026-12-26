@@ -6,12 +6,6 @@ DEFINE TYPE OVERWRITE distime_snowflake AS string
        AND string::is_numeric($value)
     COMMENT 'A Discord ID.';
 
-DEFINE TYPE OVERWRITE distime_event_filters AS {
-    ignore_bots: option<bool>,
-    channels: option<array<distime_snowflake>>
-};
-
-
 -- Semantic aliases: inner checks run first, zero extra cost.
 DEFINE TYPE OVERWRITE distime_user_id    AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_channel_id AS distime_snowflake;
@@ -59,13 +53,24 @@ DEFINE TYPE IF NOT EXISTS distime_outbox_state AS 'pending' | 'running' | 'retry
 DEFINE TYPE IF NOT EXISTS distime_cooldown_scope AS 'user' | 'channel' | 'guild';
 
 DEFINE TYPE OVERWRITE distime_identifier AS string
-    CONSTRAINT lowercase_identifier
-    ASSERT string::len($value) >= 1 AND string::len($value) <= 32
-       AND $value = string::lowercase($value);
+    CONSTRAINT three_unicode_scalars
+    ASSERT string::len($value) = 3;
+
+DEFINE TYPE OVERWRITE distime_event_declaration AS {
+    id: distime_identifier,
+    ignore_bots: option<bool>,
+    channels: option<array<distime_snowflake>>
+};
 
 DEFINE TYPE OVERWRITE distime_cron AS string
     CONSTRAINT not_empty ASSERT string::len(string::trim($value)) > 0
     COMMENT 'Five-field cron, minute granularity, UTC.';
+
+DEFINE TYPE OVERWRITE distime_job_declaration AS {
+    id: distime_identifier,
+    cron: option<distime_cron>,
+    params: object
+};
 
 DEFINE TYPE OVERWRITE distime_job_meta AS {
     cron: option<distime_cron>,

@@ -33,7 +33,7 @@ pub fn run(root: &Path, name: &str) -> Result<()> {
     RETURN "Hello from Distime, " + $name + "!";
 };
 
-DEFINE API OVERWRITE "/commands/hello"
+DEFINE API OVERWRITE "/h3y"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -43,7 +43,8 @@ DEFINE API OVERWRITE "/commands/hello"
         });
     };
 
-RETURN fn::distime::declare::command("hello", {
+RETURN fn::distime::declare::command({
+    id: "h3y",
     description: "Say hello",
     options: []
 });
@@ -115,7 +116,7 @@ mod tests {
             .expect("the self-contained command should exist");
 
         assert!(command.contains("fn::app::greet"));
-        assert!(command.contains("/commands/hello"));
+        assert!(command.contains("/h3y"));
         assert!(command.contains("fn::distime::reply"));
         assert!(command.contains("fn::distime::declare::command"));
         assert!(!project.join("api").exists());
@@ -137,7 +138,7 @@ mod tests {
                 .commands
                 .get("hello")
                 .and_then(|route| route.api.as_deref()),
-            Some("/commands/hello")
+            Some("/h3y")
         );
 
         fs::remove_dir_all(&root).expect("temporary scaffold directory should be removed");

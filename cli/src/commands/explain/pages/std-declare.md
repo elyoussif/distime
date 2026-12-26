@@ -1,60 +1,96 @@
 # Declaration values
 
-Distime's declaration helpers are pure SurrealQL value constructors. They do not write a registry row or install an API route. The project loader consumes the returned value from each feature source.
+Distime's declaration helpers are pure SurrealQL value constructors. They do not write registry rows or install API routes. Each helper takes exactly one object, and the object contains the concept's application-wide ID.
 
-Every feature file returns exactly one declaration as its final statement. The declaration kind and identifier must match its directory and file name.
+Every feature file returns exactly one declaration as its final statement. The file name is the human-facing name; the declaration ID is the stable execution identity. Those are deliberately different things.
+
+## IDs
+
+Every Distime ID contains exactly three Unicode scalar values (Rust `char` values). It is not a UTF-8 byte count and not a grapheme-cluster count: a combining mark counts separately, and a joined emoji sequence can contain several ID characters.
+
+IDs are unique across the entire application: commands, views, events, jobs, command subcommands, autocomplete handlers, components, and modals all share the same namespace. A collision is a compiler error.
+
+The route delimiters `/`, `:`, `?`, `#`, `{`, and `}`, plus control characters, are reserved. Slash separates API path segments; colon separates Distime's component token; the other characters are reserved by route syntax.
 
 ## Commands
 
+`commands/buy.surql` registers a Discord command named `buy`. Its ID can be any valid three-scalar value:
+
 ```surql
-RETURN fn::distime::declare::command("buy", {
+DEFINE API OVERWRITE "/🦊a!"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+    };
+
+RETURN fn::distime::declare::command({
+    id: "🦊a!",
     description: "Buy an item",
     options: []
 });
 ```
 
-The command specification is validated and transformed by the manifest layer into the Discord application-command payload.
+The API ID is not derived from the Discord command name. Renaming `buy.surql` changes the public command name; it does not inherently change the execution ID.
+
+For a command with subcommands, each executable subcommand has its own `id` field. An autocomplete-enabled option sets `autocomplete` to its own three-scalar ID rather than `true`; Distime still emits Discord's required boolean marker in the registered payload.
 
 ## Views
 
+`views/cameras_dashboard.surql` defines a view whose human-facing name is `cameras_dashboard`:
+
 ```surql
-RETURN fn::distime::declare::view("shop", {
+RETURN fn::distime::declare::view({
+    id: "vïe",
     type: "container",
-    components: []
+    components: [
+        {
+            type: "button",
+            style: "primary",
+            label: "Refresh",
+            id: "rfr"
+        }
+    ]
 });
 ```
 
-The view specification is validated by the view transformer. Component and modal API definitions may live in the same file.
+The view has its own ID, and every interactive component or modal has a separate ID. A component API in this file uses `DEFINE API OVERWRITE "/rfr"`; there are no `/components/` or `/modals/` prefixes.
 
 ## Gateway events
 
+`events/message_create.surql` names the Gateway event handler. Its declaration ID is separate:
+
 ```surql
-DEFINE API OVERWRITE "/events/message_create"
+DEFINE API OVERWRITE "/evt"
     FOR post
     PERMISSIONS NONE
     THEN {
         { status: 200, body: { "$distime": "none", "tx": "commit" } };
     };
 
-RETURN fn::distime::declare::event("message_create", {
+RETURN fn::distime::declare::event({
+    id: "evt",
     ignore_bots: true,
     channels: ["12345678901234567"]
 });
 ```
 
-The second argument is typed as `distime_event_filters`. It defines `ignore_bots` and a list of Discord channel IDs. Invalid channel IDs are rejected by the standard-library type before the event can be installed.
+The object is typed as `distime_event_declaration`. Its channel IDs use `distime_snowflake`; the manifest validates the event name from the file name and derives the required Gateway intents.
 
 ## Jobs
 
+`jobs/schedule_date.surql` declares the job's public name, while the ID identifies its handler:
+
 ```surql
-DEFINE API OVERWRITE "/jobs/daily-report"
+DEFINE API OVERWRITE "/job"
     FOR post
     PERMISSIONS NONE
     THEN {
         { status: 200, body: { "$distime": "none", "tx": "commit" } };
     };
 
-RETURN fn::distime::declare::job("daily-report", {
+RETURN fn::distime::declare::job({
+    id: "job",
     cron: "0 8 * * *",
     params: {
         channel: { type: "string", default: "general" }
@@ -62,17 +98,21 @@ RETURN fn::distime::declare::job("daily-report", {
 });
 ```
 
-The second argument is typed as `distime_job_meta`. It contains an optional five-field UTC cron expression and a named parameter-schema object. The manifest layer validates cron syntax, parameter kinds, defaults, and the rule that recurring jobs must have defaults for every parameter.
+The object is typed as `distime_job_declaration`. It contains an optional five-field UTC cron expression and a named parameter-schema object. The manifest validates cron syntax, parameter kinds, defaults, and the rule that recurring jobs must have defaults for every parameter.
 
 A one-shot job sets `cron: NONE`. Its parameters may require values when the job is scheduled.
 
-## File contract
+## API path convention
 
-- `commands/<name>.surql` returns a `command` declaration with ID `<name>`.
-- `views/<name>.surql` returns a `view` declaration with ID `<name>`.
-- `events/<event>.surql` returns an `event` declaration with ID `<event>` and defines exactly `/events/<event>`.
-- `jobs/<job>.surql` returns a `job` declaration with ID `<job>` and defines exactly `/jobs/<job>`.
+SurrealDB API paths are absolute, so the leading slash remains required. The path after that slash is exactly the Distime ID:
 
-The API definitions remain in the feature source alongside their helper functions. Their `COMMENT` is documentation only; event filters and job scheduling metadata no longer need to be encoded as JSON inside a comment.
+- Command handler: `DEFINE API OVERWRITE "/<command-id>"`
+- Subcommand handler: `DEFINE API OVERWRITE "/<subcommand-id>"`
+- Autocomplete handler: `DEFINE API OVERWRITE "/<autocomplete-id>"`
+- Component or modal handler: `DEFINE API OVERWRITE "/<component-or-modal-id>"`
+- Event handler: `DEFINE API OVERWRITE "/<event-id>"`
+- Job handler: `DEFINE API OVERWRITE "/<job-id>"`
 
-The command and view specs are passed through to their existing validators. Event and job declarations use explicit standard-library types at their SurrealQL function boundaries.
+There are no category prefixes, and the compiler rejects duplicate IDs and APIs that do not belong to the declaration that owns them.
+
+API definitions stay beside their owning feature and must use `FOR post PERMISSIONS NONE`. Their `COMMENT` is currently retained for API documentation and legacy interaction metadata; moving those policies into first-class middleware is the next core-syntax step.

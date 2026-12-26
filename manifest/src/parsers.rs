@@ -21,7 +21,7 @@ pub fn parse_job_meta(
             src,
             span,
             format!("job '{name}' declaration spec must be an object"),
-            "return declare::job(name, { cron: NONE or a five-field expression, params: { ... } })",
+            r#"return declare::job({ id: "...", cron: NONE or a five-field expression, params: { ... } })"#,
         ));
     };
 
@@ -186,10 +186,10 @@ mod api_job_meta_tests {
             }"#,
         );
         let result = parse_job_meta(
-            "refresh_prices",
+            "schedule_date",
             &meta,
-            std::path::Path::new("api/jobs/refresh_prices.surql"),
-            "DEFINE API \"/jobs/refresh_prices\";",
+            std::path::Path::new("jobs/schedule_date.surql"),
+            "DEFINE API \"/job\";",
             (0, 1),
         );
         let (schedule, params) = result.expect("valid recurring job metadata should parse");
@@ -211,10 +211,10 @@ mod api_job_meta_tests {
             }"#,
         );
         let result = parse_job_meta(
-            "refresh_prices",
+            "schedule_date",
             &meta,
-            std::path::Path::new("api/jobs/refresh_prices.surql"),
-            "DEFINE API \"/jobs/refresh_prices\";",
+            std::path::Path::new("jobs/schedule_date.surql"),
+            "DEFINE API \"/job\";",
             (0, 1),
         );
         let (schedule, params) = result.expect("one-shot job metadata should parse");
@@ -232,10 +232,10 @@ mod api_job_meta_tests {
         );
         assert!(
             parse_job_meta(
-                "refresh_prices",
+                "schedule_date",
                 &meta,
-                std::path::Path::new("api/jobs/refresh_prices.surql"),
-                "DEFINE API \"/jobs/refresh_prices\";",
+                std::path::Path::new("jobs/schedule_date.surql"),
+                "DEFINE API \"/job\";",
                 (0, 1),
             )
             .is_err()

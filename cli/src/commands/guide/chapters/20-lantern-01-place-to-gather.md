@@ -20,7 +20,7 @@ distime new lantern-guild
 cd lantern-guild
 ~~~
 
-Distime gives the guild one application root and one database. A command is self-contained: `commands/hello.surql` keeps feature-local helpers, its `/commands/hello` API, and the final typed command declaration together. `views/`, `events/`, and `jobs/` follow the same pattern for their feature kinds. Shared schema and reusable behavior belong in `migrations/`, while presentation assets live in `assets/`. Open the generated `commands/hello.surql` and notice the helper, handler, and `declare::command` return in one file.
+Distime gives the guild one application root and one database. A command is self-contained: `commands/hello.surql` keeps feature-local helpers, its `/h3y` API, and the final typed command declaration together. `views/`, `events/`, and `jobs/` follow the same pattern for their feature kinds. Shared schema and reusable behavior belong in `migrations/`, while presentation assets live in `assets/`. Open the generated `commands/hello.surql` and notice the helper, handler, and `declare::command` return in one file.
 
 Mira asks how those pieces fit together. Rather than guessing, ask the reference library:
 
