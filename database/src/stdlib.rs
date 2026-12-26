@@ -89,7 +89,7 @@ mod bootstrap_tests {
 
         let mut response = db
             .query(
-                "RETURN fn::distime::declare::command('hello', { description: 'Say hello', options: [] }); RETURN fn::distime::declare::view('shop', { components: [] });",
+                "RETURN fn::distime::declare::command({ id: 'h3y', description: 'Say hello', options: [] }); RETURN fn::distime::declare::view({ id: 'vïe', components: [] });",
             )
             .await
             .expect("declaration helpers should execute")
@@ -111,8 +111,9 @@ mod bootstrap_tests {
             serde_json::json!({
                 "$distime": "declaration",
                 "kind": "command",
-                "id": "hello",
+                "id": "h3y",
                 "spec": {
+                    "id": "h3y",
                     "description": "Say hello",
                     "options": []
                 }
@@ -123,8 +124,9 @@ mod bootstrap_tests {
             serde_json::json!({
                 "$distime": "declaration",
                 "kind": "view",
-                "id": "shop",
+                "id": "vïe",
                 "spec": {
+                    "id": "vïe",
                     "components": []
                 }
             })
@@ -147,11 +149,13 @@ mod bootstrap_tests {
         let mut response = db
             .query(
                 r#"
-                RETURN fn::distime::declare::event("message_create", {
+                RETURN fn::distime::declare::event({
+                    id: "evt",
                     ignore_bots: true,
                     channels: ["12345678901234567"]
                 });
-                RETURN fn::distime::declare::job("refresh_prices", {
+                RETURN fn::distime::declare::job({
+                    id: "job",
                     cron: "*/5 * * * *",
                     params: {
                         market: { type: "string", default: "general" }
@@ -174,16 +178,21 @@ mod bootstrap_tests {
             .into_json_value();
 
         assert_eq!(event["kind"], "event");
+        assert_eq!(event["id"], "evt");
+        assert_eq!(event["spec"]["id"], "evt");
         assert!(event["spec"]["ignore_bots"].as_bool().unwrap_or(false));
         assert_eq!(event["spec"]["channels"][0], "12345678901234567");
         assert_eq!(job["kind"], "job");
+        assert_eq!(job["id"], "job");
+        assert_eq!(job["spec"]["id"], "job");
         assert_eq!(job["spec"]["cron"], "*/5 * * * *");
         assert_eq!(job["spec"]["params"]["market"]["type"], "string");
 
         let invalid = db
             .query(
                 r#"
-                RETURN fn::distime::declare::event("message_create", {
+                RETURN fn::distime::declare::event({
+                    id: "evt",
                     ignore_bots: false,
                     channels: ["invalid"]
                 });
@@ -197,7 +206,8 @@ mod bootstrap_tests {
         let invalid_cron = db
             .query(
                 r#"
-                RETURN fn::distime::declare::job("refresh_prices", {
+                RETURN fn::distime::declare::job({
+                    id: "job",
                     cron: "",
                     params: {}
                 });
