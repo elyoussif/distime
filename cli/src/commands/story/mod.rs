@@ -1,5 +1,6 @@
 mod engine;
 mod save;
+mod simulation;
 mod verify;
 
 use clap::Subcommand;
@@ -12,6 +13,7 @@ use std::{
 use crate::components::{self, tui};
 use engine::{Campaign, StoryState};
 use save::StoryStore;
+use simulation::{PathWitness, SimulationReport};
 
 #[derive(clap::Subcommand)]
 pub enum Action {
@@ -35,6 +37,12 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Explore reachable campaign states and report path coverage
+    Simulate {
+        /// Emit the full simulation report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Validate the project's editable campaign file
     Validate,
     /// Verify the current scene's project objective
@@ -44,12 +52,22 @@ pub enum Action {
 pub async fn run(action: Option<Action>) -> Result<()> {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let store = StoryStore::new(root);
-    let campaign = store.load_campaign().map_err(|error| {
+    let (campaign, simulation) = store.load_campaign_with_simulation().map_err(|error| {
         Error::project(
             format!("could not load the Lantern Guild campaign: {error}"),
-            "repair .distime/story/campaigns/lantern-guild.json or restore a valid campaign file",
+            "repair .distime/story/campaigns/lantern-guild.json or restore a structurally valid campaign file",
         )
     })?;
+    if !matches!(&action, Some(Action::Simulate { .. })) {
+        campaign
+            .validate_simulation_report(&simulation)
+            .map_err(|error| {
+                Error::project(
+                    format!("campaign validation failed: {error}"),
+                    "run 'distime story simulate' to inspect reachable paths and coverage",
+                )
+            })?;
+    }
 
     match action {
         None => match load_active(&store, &campaign)? {
@@ -68,13 +86,8 @@ pub async fn run(action: Option<Action>) -> Result<()> {
         }
         Some(Action::Replay { name }) => replay(name, &store, &campaign),
         Some(Action::Status { json }) => status(json, &store, &campaign),
+        Some(Action::Simulate { json }) => simulate(&campaign, &simulation, json),
         Some(Action::Validate) => {
-            campaign.validate().map_err(|error| {
-                Error::project(
-                    format!("campaign validation failed: {error}"),
-                    "edit the JSON campaign, then rerun distime story validate",
-                )
-            })?;
             components::ui::ok("The Lantern Guild campaign is valid.");
             components::ui::note(
                 "Every reachable flag state has a way forward, every scene is reachable, and an ending can be reached.",
@@ -351,6 +364,139 @@ fn console_scene(
         }
         components::ui::note("Choose one of the listed numbers, or q to leave the story.");
     }
+}
+
+fn simulate(campaign: &Campaign, report: &SimulationReport, json: bool) -> Result<()> {
+    if json {
+        let serialized = serde_json::to_string_pretty(report).map_err(|error| {
+            Error::internal(format!("could not serialize the story simulation: {error}"))
+        })?;
+        println!("{serialized}");
+        return Ok(());
+    }
+
+    components::ui::header(
+        "story simulation",
+        "The Lantern Guild",
+        "Deterministic breadth-first exploration of reachable scene and flag states.",
+    );
+    components::ui::item(&format!(
+        "States explored: {} / {}",
+        report.explored_states, report.state_limit
+    ));
+    components::ui::item(&format!(
+        "Available transitions explored: {}",
+        report.explored_transitions
+    ));
+    components::ui::item(&format!(
+        "Reachable scenes: {} / {}",
+        report
+            .scenes
+            .iter()
+            .filter(|scene| scene.reachable_states > 0)
+            .count(),
+        report.scenes.len()
+    ));
+    components::ui::item(&format!("Reachable endings: {}", report.endings.len()));
+
+    components::ui::note("Scene coverage:");
+    for scene in &report.scenes {
+        let status = if scene.reachable_states == 0 {
+            "unreachable".to_owned()
+        } else {
+            format!("{} reachable state(s)", scene.reachable_states)
+        };
+        components::ui::item(&format!("{}: {status}", scene.scene_id));
+        if let Some(witness) = &scene.witness {
+            components::ui::note(&format!("  witness: {}", format_witness(report, witness)));
+        }
+    }
+
+    components::ui::note("Choice coverage:");
+    for choice in &report.choices {
+        components::ui::item(&format!(
+            "{}/{}: available in {} state(s), locked in {} state(s)",
+            choice.scene_id, choice.choice_id, choice.available_states, choice.locked_states
+        ));
+        if let Some(witness) = &choice.witness {
+            components::ui::note(&format!("  witness: {}", format_witness(report, witness)));
+        }
+    }
+
+    components::ui::note("Ending witnesses:");
+    for ending in &report.endings {
+        components::ui::item(&ending.scene_id);
+        components::ui::note(&format!(
+            "  witness: {}",
+            format_witness(report, &ending.witness)
+        ));
+    }
+
+    if !report.dead_ends.is_empty() {
+        components::ui::note("Reachable dead ends:");
+        for dead_end in &report.dead_ends {
+            let flags = if dead_end.active_flags.is_empty() {
+                "none".to_owned()
+            } else {
+                dead_end.active_flags.join(", ")
+            };
+            components::ui::item(&format!(
+                "{} with active flags [{flags}]",
+                dead_end.scene_id
+            ));
+            components::ui::note(&format!(
+                "  witness: {}",
+                format_witness(report, &dead_end.witness)
+            ));
+        }
+    }
+
+    if report.dead_ends.is_empty()
+        && report.scenes.iter().all(|scene| scene.reachable_states > 0)
+        && !report.endings.is_empty()
+    {
+        components::ui::ok(
+            "Every scene is reachable, every reachable state can continue, and an ending is reachable.",
+        );
+    } else {
+        components::ui::note(
+            "The simulation found campaign paths that need attention. Run 'distime story validate' after fixing them.",
+        );
+    }
+
+    let authored_endings = campaign.scenes.iter().filter(|scene| scene.ending).count();
+    components::ui::item(&format!(
+        "Ending coverage: {} / {authored_endings}",
+        report.endings.len()
+    ));
+    Ok(())
+}
+
+fn format_witness(report: &SimulationReport, witness: &PathWitness) -> String {
+    if witness.transitions == 0 {
+        return "start scene".into();
+    }
+    if witness.transitions > 16 {
+        return format!(
+            "path #{} ({} transitions; use --json for the full path)",
+            witness.node_id, witness.transitions
+        );
+    }
+    report
+        .witness_steps(witness)
+        .map(|steps| {
+            steps
+                .iter()
+                .map(|step| {
+                    format!(
+                        "{} --{}--> {}",
+                        step.from_scene, step.choice_id, step.to_scene
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .unwrap_or_else(|error| format!("invalid witness: {error}"))
 }
 
 fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {

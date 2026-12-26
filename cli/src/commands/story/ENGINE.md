@@ -6,11 +6,12 @@ For the editable campaign JSON and authoring rules, start with [CAMPAIGN_AUTHORI
 
 ## Module boundaries
 
-The story command is currently split into four responsibilities:
+The story command is currently split into five responsibilities:
 
 | Module | Responsibility | Must not own |
 | --- | --- | --- |
-| `engine.rs` | Campaign data, conditions, choice effects, graph validation, state transitions, save-state invariants | Discord event schemas, Gateway intents, SurrealDB, filesystem I/O, terminal UI |
+| `engine.rs` | Campaign data, conditions, choice effects, structural validation, state transitions, save-state invariants | Discord event schemas, Gateway intents, SurrealDB, filesystem I/O, terminal UI |
+| `simulation.rs` | Deterministic state-space exploration, path witnesses, and scene/choice/ending coverage | Project objective interpretation, save-file writes, terminal UI |
 | `verify.rs` | Project-backed objective checks against the real feature-source and route-resolution pipeline | Scene navigation, narrative presentation, save-file writes |
 | `save.rs` | Campaign seeding, active-run pointer, run files, filesystem safety, atomic persistence | Campaign-specific check semantics, choice selection |
 | `mod.rs` | CLI command orchestration, TUI/console presentation, calls between engine, verifier, and store | Duplicating engine invariants or interpreting project check payloads |
@@ -51,6 +52,17 @@ The validator rejects:
 - a state space larger than the fixed 100,000-state safety limit.
 
 The state-space limit bounds validation work for campaigns with many independent flags. Do not silently remove the limit. If the model grows to support richer state, revisit the state representation and its complexity limits as part of that feature.
+
+The same traversal is exposed as `Campaign::simulate` and powers `distime story simulate`. The simulation report includes:
+- the number of distinct reachable scene/flag states and available transitions explored;
+- per-scene reachable-state counts and a shortest deterministic witness path to each reachable scene;
+- per-choice counts for the reachable states where it is available or locked, plus a witness path that traverses each available choice;
+- each reachable ending and a witness path to it;
+- reachable dead-end states, including their active flags and the path that reaches them.
+
+The traversal is breadth-first and follows authored choice order, so the first witness is deterministic and uses the fewest transitions for that state under the current model. States are marked discovered when enqueued, so converging branches are expanded only once. The simulator stores shared predecessor/path nodes and returns compact witness references; `SimulationReport::witness_steps` reconstructs an individual path on demand. The JSON report therefore grows with explored states and authored choices, not with the sum of every path length. The default state limit is 100,000. If it is exceeded, simulation fails explicitly instead of returning a partial report. `distime story simulate --json` emits the complete structured report. A structurally valid campaign with a reachable dead end or unreachable scene can still be simulated so the report can explain the problem; `distime story validate` continues to reject those campaigns.
+
+Objective gates are modeled as eventually verified, matching the structural validator. The simulator does not run project adapters or claim that project objectives have passed.
 
 Project objectives are treated as external gates that may eventually succeed for structural path analysis. This is not evidence that the project check passed. The separate `distime story verify` command performs the live project check when the player reaches that checkpoint.
 
@@ -108,6 +120,8 @@ From a Distime application:
 
 ```sh
 distime story validate
+distime story simulate
+distime story simulate --json
 distime story status
 distime story status --json
 distime story verify

@@ -1,4 +1,5 @@
 use super::engine::{Campaign, StoryState, bundled_campaign_source};
+use super::simulation::SimulationReport;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -27,6 +28,12 @@ impl StoryStore {
     }
 
     pub fn load_campaign(&self) -> Result<Campaign, String> {
+        let (campaign, report) = self.load_campaign_with_simulation()?;
+        campaign.validate_simulation_report(&report)?;
+        Ok(campaign)
+    }
+
+    pub fn load_campaign_with_simulation(&self) -> Result<(Campaign, SimulationReport), String> {
         let (_, _, campaigns_dir) = ensure_story_directories(&self.root)?;
         let path = campaigns_dir.join("lantern-guild.json");
         let source = match read_regular_file(&path)? {
@@ -39,7 +46,7 @@ impl StoryStore {
             }
         };
 
-        Campaign::parse(&source)
+        Campaign::parse_with_simulation(&source)
     }
 
     pub fn load_active(&self, campaign: &Campaign) -> Result<Option<StoryState>, String> {
