@@ -1239,13 +1239,16 @@ mod click_claim_database_tests {
     }
 
     #[tokio::test]
-    async fn handler_error_releases_the_click_claim_and_rolls_back_handler_writes() {
+    async fn invalid_api_response_releases_the_click_claim_and_rolls_back_handler_writes() {
         let db = database(1).await;
         define_click_api(
             &db,
             r#"
             CREATE click_effect:effect SET value = "must-roll-back";
-            THROW "simulated click handler failure";
+            {
+                status: 200,
+                body: { "$distime": "invalid", "tx": "commit" }
+            }
             "#,
         )
         .await;
@@ -1253,12 +1256,14 @@ mod click_claim_database_tests {
 
         let route_error = route_component(&system)
             .await
-            .expect_err("a thrown API handler error should fail the interaction");
-        assert_eq!(
-            click_count(&db).await,
-            0,
-            "the handler error must release its claim; route returned: {route_error}"
+            .expect_err("an invalid Distime response should fail the invocation");
+        assert!(
+            route_error
+                .to_string()
+                .contains("unknown Distime response kind"),
+            "the invocation should fail during response decoding, not Discord delivery: {route_error}"
         );
+        assert_eq!(click_count(&db).await, 0);
         assert_eq!(effect_count(&db).await, 0);
     }
 
