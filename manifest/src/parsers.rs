@@ -387,6 +387,27 @@ mod api_job_meta_tests {
     }
 
     #[test]
+    fn invalid_job_metadata_uses_the_supplied_declaration_span() {
+        let meta = metadata(r#"{ "cron": "not-a-cron" }"#);
+        let source = "RETURN fn::distime::declare::job({ id: 'job' });";
+        let error = parse_job_meta(
+            "schedule_date",
+            &meta,
+            std::path::Path::new("jobs/schedule_date.surql"),
+            source,
+            (7, 27),
+        )
+        .expect_err("an invalid cron expression should fail validation");
+
+        match error {
+            diagnostics::Error::Manifest(source_error) => {
+                assert_eq!(source_error.span.offset(), 7);
+            }
+            other => panic!("expected a source-backed job diagnostic, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn recurring_job_rejects_parameters_without_defaults() {
         let meta = metadata(
             r#"{
