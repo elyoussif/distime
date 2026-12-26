@@ -47,6 +47,21 @@ RETURN fn::distime::declare::command({
 
 The helper takes a schema-checked `distime_middleware` object and returns a tagged declaration value. Distime validates the tag and all supported fields during project resolution. API COMMENT is documentation only; a JSON object comment is a compiler error.
 
+### Interaction lifecycle guarantees
+
+For an executable interaction route, the runtime follows this order:
+
+1. Resolve the declared route and send its configured Discord acknowledgement before database lookups or API execution.
+2. For components and modals, validate the state token and expiry.
+3. Atomically admit or reject the route's cooldown bucket. A rejected interaction does not invoke the API.
+4. For components and modals, atomically claim one use against the state's `limit`.
+5. Invoke the API in a database transaction. The typed Distime response verdict decides commit or rollback; HTTP status alone does not.
+6. Deliver the resulting Discord response.
+
+Cooldowns are admission-based: an admitted attempt starts its cooldown even if the API later fails. Component/modal limits are transaction-based: committed work consumes the use, while rolled-back or failed invocations release it. Once the API transaction commits, a later Discord response-delivery failure does **not** restore the use; doing so could allow already-committed side effects to run again. A failed response is therefore a delivery failure, not a transaction rollback.
+
+Route cooldowns are currently held in the runtime's in-memory cooldown map. They are not a durable, cross-process rate limit; use SurrealDB API middleware when the policy must participate in the database transaction or be shared durably.
+
 ## SurrealDB API middleware
 
 Use SurrealDB's native `MIDDLEWARE` clause for composable database middleware. These functions receive the request and next handler, can run before/after the API body, and execute inside the same invocation transaction.
