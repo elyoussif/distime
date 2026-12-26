@@ -171,6 +171,8 @@ pub struct FeatureDeclaration {
     pub kind: String,
     pub id: String,
     pub spec: Value,
+    /// Byte span of the declaration helper (or its final RETURN expression).
+    pub span: (usize, usize),
 }
 
 /// The result of installing one feature source into the project database.
@@ -247,6 +249,7 @@ fn feature_declaration(
     folder: &str,
     file_name: &str,
     path: &Path,
+    source: &str,
     returned: surrealdb::types::Value,
 ) -> Result<FeatureDeclaration, String> {
     let expected_kind = match folder {
@@ -303,10 +306,13 @@ fn feature_declaration(
     object.remove("id");
 
     let _ = file_name; // The filename supplies the public name, not the identity.
+    let span =
+        crate::surql_scan::declaration_span(source, expected_kind).unwrap_or((0, source.len()));
     Ok(FeatureDeclaration {
         kind: expected_kind.to_owned(),
         id: actual_id.to_owned(),
         spec,
+        span,
     })
 }
 
@@ -407,7 +413,13 @@ pub async fn apply_feature_sources(
                 feature.path.display()
             )
         })?;
-        let declaration = feature_declaration(&folder, &file_name, &feature.path, returned)?;
+        let declaration = feature_declaration(
+            &folder,
+            &file_name,
+            &feature.path,
+            &feature.source,
+            returned,
+        )?;
         if !declaration_ids.insert(declaration.id.clone()) {
             return Err(format!(
                 "Distime ID '{}' is declared more than once (including '{}')",

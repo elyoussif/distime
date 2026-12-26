@@ -72,6 +72,48 @@ pub fn first_string(src: &str) -> Option<String> {
     None
 }
 
+/// Locate the declaration expression returned by a feature source.
+///
+/// This is deliberately a lexical location, not a SurrealQL parse: comments
+/// and quoted strings are skipped, and the exact helper name is preferred.
+/// The RETURN keyword is a useful fallback for valid custom declaration
+/// expressions that return the tagged Distime declaration value indirectly.
+pub fn declaration_span(src: &str, kind: &str) -> Option<(usize, usize)> {
+    let b = src.as_bytes();
+    let helper = format!("fn::distime::declare::{kind}");
+    let mut helper_span = None;
+    let mut return_span = None;
+    let mut i = 0usize;
+
+    while i < b.len() {
+        if at(src, i, "--") || b[i] == b'#' || at(src, i, "/*") {
+            i = skip_trivia(src, i);
+            continue;
+        }
+        if b[i] == b'\'' || b[i] == b'"' {
+            i = skip_string(src, i);
+            continue;
+        }
+
+        if boundary(src, i, "RETURN".len()) && at(src, i, "RETURN") {
+            return_span = Some((i, "RETURN".len()));
+        }
+        if boundary(src, i, helper.len()) && at(src, i, &helper) {
+            helper_span = Some((i, helper.len()));
+            i += helper.len();
+            continue;
+        }
+        i += 1;
+    }
+
+    match (helper_span, return_span) {
+        (Some(helper), Some(returned)) if helper.0 >= returned.0 => Some(helper),
+        (_, Some(returned)) => Some(returned),
+        (Some(helper), None) => Some(helper),
+        (None, None) => None,
+    }
+}
+
 pub fn api_definitions(src: &str) -> Vec<ApiDef> {
     let b = src.as_bytes();
     let mut out = Vec::new();
@@ -115,7 +157,41 @@ pub fn api_definitions(src: &str) -> Vec<ApiDef> {
 
 #[cfg(test)]
 mod tests {
-    use super::api_definitions;
+    use super::{api_definitions, declaration_span};
+
+    #[test]
+    fn locates_declaration_helper_but_ignores_comments_and_strings() {
+        let source = r#"
+            -- fn::distime::declare::command({ id: "bad" })
+            LET $example = "fn::distime::declare::command";
+            RETURN fn::distime::declare::command({ id: "cmd" });
+        "#;
+        let span =
+            declaration_span(source, "command").expect("the declaration helper should be found");
+        assert_eq!(
+            &source[span.0..span.0 + span.1],
+            "fn::distime::declare::command"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_final_return_keyword_for_custom_declarations() {
+        let source = "-- fn::distime::declare::event({})\nRETURN custom::event_declaration();";
+        let span = declaration_span(source, "event")
+            .expect("the final RETURN expression should be located");
+        assert_eq!(&source[span.0..span.0 + span.1], "RETURN");
+    }
+
+    #[test]
+    fn prefers_the_final_return_over_a_helper_in_an_earlier_function() {
+        let source = r#"
+            fn::example() { RETURN fn::distime::declare::event({ id: "old" }); };
+            RETURN custom::event_declaration();
+        "#;
+        let span = declaration_span(source, "event")
+            .expect("the final declaration return should be located");
+        assert_eq!(&source[span.0..span.0 + span.1], "RETURN");
+    }
 
     #[test]
     fn reads_api_paths_and_overwrite_modifier() {
