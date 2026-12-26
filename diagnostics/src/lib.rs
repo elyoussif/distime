@@ -547,6 +547,16 @@ mod diagnostic_code_tests {
                 "distime::DTM_2024",
             ),
             (
+                Error::api_resolution_source(
+                    std::path::Path::new("commands/buy.surql"),
+                    "RETURN fn::distime::declare::command({ id: \"cmd\" });",
+                    (7, 34),
+                    "no API handler is defined at '/cmd'",
+                    "define the matching API in this feature source",
+                ),
+                "distime::DTM_2024",
+            ),
+            (
                 Error::api_source("API source failed", "check the API definition"),
                 "distime::DTM_2025",
             ),
