@@ -735,7 +735,7 @@ mod feature_source_tests {
                 path: PathBuf::from("views/shop.surql"),
                 source: r#"
                     RETURN fn::distime::declare::view({
-                        id: "🦊a!",
+                        id: "éx",
                         type: "container",
                         components: []
                     });
@@ -784,7 +784,7 @@ mod feature_source_tests {
             .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "view")
             .expect("the view source should return a declaration");
-        assert_eq!(view.id, "🦊a!");
+        assert_eq!(view.id, "éx");
         assert_eq!(view.spec["type"], "container");
 
         let apis = inventory(&db)

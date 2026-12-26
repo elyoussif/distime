@@ -37,7 +37,7 @@ pub enum Defer {
     Update,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CommandRoute {
     /// Global Distime execution ID; the public command name comes from its file name.
     pub id: String,
@@ -51,7 +51,7 @@ pub struct ComponentRoute;
 
 /// A Discord option's autocomplete handler ID. Its public key remains the
 /// command/option route; this ID resolves the executable API endpoint.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct AutocompleteRef {
     pub id: String,
 }
