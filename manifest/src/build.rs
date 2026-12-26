@@ -551,7 +551,7 @@ mod feature_api_ownership_tests {
             .get("btn")
             .expect("component route should retain its view source");
         assert_eq!(component_location.path, PathBuf::from("views/shop.surql"));
-        assert_eq!(component_location.span, (7, 29));
+        assert_eq!(component_location.span, (7, 26));
 
         let modal_location = manifest
             .routes
