@@ -490,7 +490,20 @@ pub fn cooldown_key(
             format!("{system}:{route_id}:c:{channel_id}")
         }
         CooldownMode::Guild => {
-            format!("{system}:{route_id}:g")
+            // Guild cooldowns must be isolated by guild. In DMs there is no
+            // guild_id, so isolate the fallback by channel instead of making
+            // every DM interaction share one global "unknown guild" bucket.
+            let scope = interaction
+                .get("guild_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!(
+                        "dm:{}",
+                        interaction["channel_id"].as_str().unwrap_or("unknown")
+                    )
+                });
+            format!("{system}:{route_id}:g:{scope}")
         }
     }
 }
@@ -599,4 +612,65 @@ fn maybe_sweep_expired(system: &System) {
             .query("DELETE FROM component_state WHERE expires_at <= time::now() LIMIT 500")
             .await;
     });
+}
+
+#[cfg(test)]
+mod cooldown_key_tests {
+    use super::cooldown_key;
+    use manifest::types::CooldownMode;
+    use serde_json::json;
+
+    #[test]
+    fn guild_cooldowns_are_isolated_between_guilds() {
+        let first = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "guild_id": "guild-a" }),
+        );
+        let second = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "guild_id": "guild-b" }),
+        );
+
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn interactions_in_the_same_guild_share_a_guild_cooldown() {
+        let first = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "guild_id": "guild-a", "channel_id": "channel-a" }),
+        );
+        let second = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "guild_id": "guild-a", "channel_id": "channel-b" }),
+        );
+
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn dm_guild_cooldowns_fall_back_to_channel_scope() {
+        let first = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "channel_id": "dm-a" }),
+        );
+        let second = cooldown_key(
+            "app",
+            "cmd",
+            CooldownMode::Guild,
+            &json!({ "channel_id": "dm-b" }),
+        );
+
+        assert_ne!(first, second);
+    }
 }
