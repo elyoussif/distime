@@ -444,6 +444,7 @@ mod feature_api_ownership_tests {
                 kind: "view".to_owned(),
                 id: "shop".to_owned(),
                 spec: serde_json::json!({ "type": "container", "components": [] }),
+                span: (0, 1),
             },
         };
         let expected = HashSet::new();
