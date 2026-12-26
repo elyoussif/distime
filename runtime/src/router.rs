@@ -263,14 +263,12 @@ async fn route_stateful_interaction(
             }
             response
         }
-        Err(error) => {
-            match release_click(&system.db, &system.name, token).await {
-                Ok(()) => Err(error),
-                Err(cleanup_error) => Err(Error::internal(format!(
-                    "{error}; additionally, click-claim cleanup failed: {cleanup_error}"
-                ))),
-            }
-        }
+        Err(error) => match release_click(&system.db, &system.name, token).await {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(Error::internal(format!(
+                "{error}; additionally, click-claim cleanup failed: {cleanup_error}"
+            ))),
+        },
     }
 }
 
@@ -426,9 +424,13 @@ async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()>
         .bind(("tk", token.to_string()))
         .bind(("system", system.to_string()))
         .await
-        .map_err(|error| Error::internal(format!("failed to release component click claim: {error}")))?
+        .map_err(|error| {
+            Error::internal(format!("failed to release component click claim: {error}"))
+        })?
         .check()
-        .map_err(|error| Error::internal(format!("failed to release component click claim: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("failed to release component click claim: {error}"))
+        })?;
     let rows: Vec<Value> = response
         .take(0)
         .map_err(|error| Error::internal(format!("could not verify component click release: {error}")))?;
