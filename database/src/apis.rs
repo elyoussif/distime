@@ -171,6 +171,8 @@ pub struct FeatureDeclaration {
     pub kind: String,
     pub id: String,
     pub spec: Value,
+    /// Byte span of the declaration helper (or its final RETURN expression).
+    pub span: (usize, usize),
 }
 
 /// The result of installing one feature source into the project database.
@@ -247,6 +249,7 @@ fn feature_declaration(
     folder: &str,
     file_name: &str,
     path: &Path,
+    source: &str,
     returned: surrealdb::types::Value,
 ) -> Result<FeatureDeclaration, String> {
     let expected_kind = match folder {
