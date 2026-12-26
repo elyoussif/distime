@@ -668,13 +668,14 @@ mod tests {
         fs::create_dir_all(root.join("jobs")).expect("job feature directory should exist");
         fs::write(
             root.join("jobs/reminder.surql"),
-            r#"DEFINE API OVERWRITE "/jobs/reminder"
+            r#"DEFINE API OVERWRITE "/job"
     FOR post
     PERMISSIONS NONE
     THEN { fn::distime::none() }
     COMMENT "One-shot reminder job.";
 
-RETURN fn::distime::declare::job("reminder", {
+RETURN fn::distime::declare::job({
+    id: "job",
     cron: NONE,
     params: {}
 });"#,
