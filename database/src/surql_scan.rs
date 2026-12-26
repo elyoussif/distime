@@ -166,8 +166,8 @@ mod tests {
             LET $example = "fn::distime::declare::command";
             RETURN fn::distime::declare::command({ id: "cmd" });
         "#;
-        let span = declaration_span(source, "command")
-            .expect("the declaration helper should be found");
+        let span =
+            declaration_span(source, "command").expect("the declaration helper should be found");
         assert_eq!(
             &source[span.0..span.0 + span.1],
             "fn::distime::declare::command"
