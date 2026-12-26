@@ -92,8 +92,14 @@ async fn route_component(
     payload: &Value,
     data: &Value,
 ) -> Result<()> {
-    route_stateful_interaction(system, core, payload, data, StatefulInteractionKind::Component)
-        .await
+    route_stateful_interaction(
+        system,
+        core,
+        payload,
+        data,
+        StatefulInteractionKind::Component,
+    )
+    .await
 }
 
 async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
@@ -135,7 +141,11 @@ impl StatefulInteractionKind {
         }
     }
 
-    fn route<'a>(self, system: &'a System, id: &str) -> Option<&'a manifest::resolve::CommandRoute> {
+    fn route<'a>(
+        self,
+        system: &'a System,
+        id: &str,
+    ) -> Option<&'a manifest::resolve::CommandRoute> {
         match self {
             Self::Component => system.state.api_routes.components.get(id),
             Self::Modal => system.state.api_routes.modals.get(id),
@@ -185,7 +195,8 @@ async fn route_stateful_interaction(
     };
 
     // Acknowledgement must precede the database state lookup.
-    core.apply_defer(&system.name, route.middleware.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
     maybe_sweep_expired(system);
     let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(core, &system.name, kind.expired_message()).await?;
@@ -194,8 +205,7 @@ async fn route_stateful_interaction(
 
     if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, id, cooldown.mode, payload);
-        if let Some(remaining) =
-            check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
+        if let Some(remaining) = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await
         {
             let seconds = remaining.as_secs();
             core.reply(json!({
@@ -265,10 +275,7 @@ mod stateful_interaction_kind_tests {
     #[test]
     fn component_interactions_keep_discord_selected_values() {
         let data = json!({ "values": ["choice-a", "choice-b"] });
-        assert_eq!(
-            StatefulInteractionKind::Component.input_field(),
-            "values"
-        );
+        assert_eq!(StatefulInteractionKind::Component.input_field(), "values");
         assert_eq!(
             StatefulInteractionKind::Component.input_value(&data),
             json!(["choice-a", "choice-b"])
