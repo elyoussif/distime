@@ -542,7 +542,10 @@ mod feature_api_ownership_tests {
             .autocomplete
             .get("buy/confirm/item")
             .expect("autocomplete route should retain its feature source");
-        assert_eq!(autocomplete_location.path, PathBuf::from("commands/buy.surql"));
+        assert_eq!(
+            autocomplete_location.path,
+            PathBuf::from("commands/buy.surql")
+        );
 
         let component_location = manifest
             .routes
