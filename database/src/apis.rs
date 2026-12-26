@@ -88,10 +88,7 @@ pub fn validate_identifier(id: &str) -> Result<(), String> {
             "identifier '{id}' contains {count} Unicode scalar values; exactly 3 are required"
         ));
     }
-    if id.chars().any(|character| {
-        character.is_control()
-            || matches!(character, '/' | ':' | '?' | '#' | '{' | '}')
-    }) {
+    if id.chars().any(|character| character.is_control() || matches!(character, '/' | ':' | '?' | '#' | '{' | '}')) {
         return Err(format!(
             "identifier '{id}' contains a reserved character; control characters, '/', ':', '?', '#', '{{', and '}}' are not allowed"
         ));
@@ -216,7 +213,12 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
-        .ok_or_else(|| format!("feature source '{}' has no usable file name", path.display()))?;
+        .ok_or_else(|| {
+            format!(
+                "feature source '{}' has no usable file name",
+                path.display()
+            )
+        })?;
     let valid_name = name.len() <= 32
         && name.chars().all(|character| {
             character.is_ascii_lowercase()
@@ -271,11 +273,18 @@ fn feature_declaration(
         ));
     }
     let actual_id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-    validate_identifier(actual_id)
-        .map_err(|error| format!("feature source '{}' has an invalid declaration ID: {error}", path.display()))?;
+    validate_identifier(actual_id).map_err(|error| {
+        format!(
+            "feature source '{}' has an invalid declaration ID: {error}",
+            path.display()
+        )
+    })?;
 
     let mut spec = value.get("spec").cloned().ok_or_else(|| {
-        format!("feature source '{}' returned a declaration without a spec object", path.display())
+        format!(
+            "feature source '{}' returned a declaration without a spec object",
+            path.display()
+        )
     })?;
     let Some(object) = spec.as_object_mut() else {
         return Err(format!(
@@ -350,7 +359,12 @@ pub async fn apply_feature_sources(
             }
         }
 
-        prepared.push((feature, folder.to_owned(), file_name.to_owned(), definitions));
+        prepared.push((
+            feature,
+            folder.to_owned(),
+            file_name.to_owned(),
+            definitions,
+        ));
     }
 
     let transaction = db
@@ -401,7 +415,9 @@ pub async fn apply_feature_sources(
         }
         if matches!(folder.as_str(), "events" | "jobs") {
             let expected_path = format!("/{}", declaration.id);
-            if definitions.first().map(|definition| definition.path.as_str())
+            if definitions
+                .first()
+                .map(|definition| definition.path.as_str())
                 != Some(expected_path.as_str())
             {
                 return Err(format!(
@@ -464,7 +480,10 @@ mod identifier_tests {
     #[test]
     fn rejects_route_delimiters_and_controls() {
         for id in ["/ab", "a:b", "a?b", "a#b", "a{b", "a}b", "a\nb"] {
-            assert!(validate_identifier(id).is_err(), "accepted reserved ID {id:?}");
+            assert!(
+                validate_identifier(id).is_err(),
+                "accepted reserved ID {id:?}"
+            );
         }
     }
 }

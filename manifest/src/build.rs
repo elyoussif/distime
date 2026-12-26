@@ -60,14 +60,26 @@ pub fn build_feature_manifest(
 
     for source in sources {
         let declaration = &source.declaration;
-        let feature_name = source.path.file_stem()
+        let feature_name = source
+            .path
+            .file_stem()
             .and_then(|stem| stem.to_str())
-            .ok_or_else(|| Error::project(
-                format!("feature source '{}' has no valid file name", source.path.display()),
-                "use a UTF-8 .surql file name",
-            ))?
+            .ok_or_else(|| {
+                Error::project(
+                    format!(
+                        "feature source '{}' has no valid file name",
+                        source.path.display()
+                    ),
+                    "use a UTF-8 .surql file name",
+                )
+            })?
             .to_owned();
-        let owner = format!("{} feature '{}' ({})", declaration.kind, feature_name, source.path.display());
+        let owner = format!(
+            "{} feature '{}' ({})",
+            declaration.kind,
+            feature_name,
+            source.path.display()
+        );
         register_distime_id(&mut identifiers, &declaration.id, &owner)?;
         let file = dir.join(&source.path).to_string_lossy().into_owned();
         let spec = serde_json::to_string(&declaration.spec).map_err(|error| {

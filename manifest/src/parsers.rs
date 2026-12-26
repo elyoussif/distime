@@ -21,7 +21,7 @@ pub fn parse_job_meta(
             src,
             span,
             format!("job '{name}' declaration spec must be an object"),
-            "return declare::job({ id: "...", cron: NONE or a five-field expression, params: { ... } })",
+            r#"return declare::job({ id: "...", cron: NONE or a five-field expression, params: { ... } })"#,
         ));
     };
 

@@ -25,7 +25,9 @@ pub fn transform_view(
     database::apis::validate_identifier(view_id).map_err(|message| {
         Error::manifest(file, src)
             .at(&[])
-            .message(format!("view '{view_name}' has an invalid Distime ID: {message}"))
+            .message(format!(
+                "view '{view_name}' has an invalid Distime ID: {message}"
+            ))
             .label("invalid id")
             .help("every Distime ID contains exactly 3 Unicode scalar values")
             .build()
@@ -512,8 +514,12 @@ mod unicode_id_tests {
     #[test]
     fn counts_unicode_scalar_values_not_grapheme_clusters() {
         assert!(validate_component_id("🦊a!", "component", "views/shop.surql", "{}", &[]).is_ok());
-        assert!(validate_component_id("e\u{301}x", "component", "views/shop.surql", "{}", &[]).is_ok());
-        assert!(validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_err());
+        assert!(
+            validate_component_id("e\u{301}x", "component", "views/shop.surql", "{}", &[]).is_ok()
+        );
+        assert!(
+            validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_err()
+        );
         assert!(validate_component_id("👨‍👩‍👧‍👦", "component", "views/shop.surql", "{}", &[]).is_err());
     }
 

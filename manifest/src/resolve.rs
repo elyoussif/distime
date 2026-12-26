@@ -418,7 +418,11 @@ pub async fn resolve_feature_sources(
     }
 
     for (route, metadata) in &declarations.autocomplete {
-        let expected = convention(crate::project::APPLICATION_NAME, "autocomplete", &metadata.id);
+        let expected = convention(
+            crate::project::APPLICATION_NAME,
+            "autocomplete",
+            &metadata.id,
+        );
         let Some(api) = apis.get(&expected) else {
             errors.push(Error::api_resolution(
                 format!("no API handler is defined at '{expected}'"),
@@ -468,7 +472,9 @@ pub async fn resolve_feature_sources(
             _ => continue,
         };
         let expected = convention(crate::project::APPLICATION_NAME, kind, &declaration.id);
-        let feature_name = source.path.file_stem()
+        let feature_name = source
+            .path
+            .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or_default();
         let Some(api) = apis.get(&expected) else {

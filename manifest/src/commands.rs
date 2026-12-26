@@ -54,7 +54,9 @@ pub fn transform_command(
     database::apis::validate_identifier(command_id).map_err(|message| {
         Error::manifest(file, src)
             .at(&[])
-            .message(format!("command '{command_name}' has an invalid Distime ID: {message}"))
+            .message(format!(
+                "command '{command_name}' has an invalid Distime ID: {message}"
+            ))
             .label("invalid id")
             .help("every Distime ID contains exactly 3 Unicode scalar values")
             .build()
@@ -471,7 +473,9 @@ fn walk_param_options(
 
             autocomplete.insert(
                 format!("{command_path}/{name}"),
-                AutocompleteRef { id: autocomplete_id.to_owned() },
+                AutocompleteRef {
+                    id: autocomplete_id.to_owned(),
+                },
             );
             obj.insert("autocomplete".into(), json!(true));
         }
@@ -533,7 +537,6 @@ fn sort_options(options: &mut [Value]) {
     options.sort_by_key(|o| !o.get("required").and_then(Value::as_bool).unwrap_or(false));
 }
 
-
 #[cfg(test)]
 mod identifier_route_tests {
     use super::transform_command;
@@ -560,7 +563,10 @@ mod identifier_route_tests {
 
         assert_eq!(transformed.routes["buy"].id, "cmd");
         assert_eq!(transformed.autocomplete["buy/item"].id, "ac3");
-        assert_eq!(transformed.payload["options"][0]["autocomplete"], json!(true));
+        assert_eq!(
+            transformed.payload["options"][0]["autocomplete"],
+            json!(true)
+        );
     }
 
     #[test]
