@@ -176,9 +176,8 @@ mod event_option_tests {
     use super::{declaration_source_error, parse_event_options};
     use database::apis::FeatureDeclaration;
     use diagnostics::Error;
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use std::path::Path;
-    use serde_json::json;
 
     #[test]
     fn event_declaration_errors_keep_the_declaration_source_span() {
