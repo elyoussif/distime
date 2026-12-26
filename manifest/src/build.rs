@@ -389,7 +389,8 @@ mod feature_api_ownership_tests {
     #[test]
     fn rejects_duplicate_ids_across_feature_kinds() {
         let mut ids = HashMap::new();
-        super::register_distime_id(&mut ids, "evt", "event");
+        super::register_distime_id(&mut ids, "evt", "event")
+            .expect("the first ID registration should succeed");
         let error = super::register_distime_id(&mut ids, "evt", "component")
             .expect_err("IDs share one application-wide namespace");
         assert!(error.to_string().contains("Distime ID 'evt' is shared"));

@@ -51,7 +51,7 @@ pub struct ComponentRoute;
 
 /// A Discord option's autocomplete handler ID. Its public key remains the
 /// command/option route; this ID resolves the executable API endpoint.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AutocompleteRef {
     pub id: String,
 }
