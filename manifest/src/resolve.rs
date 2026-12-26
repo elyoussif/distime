@@ -563,7 +563,9 @@ mod invocation_contract_tests {
         );
         assert!(!accepted);
         assert!(
-            errors.iter().any(|error| error.to_string().contains("COMMENT cannot contain machine-readable policy metadata")),
+            errors.iter().any(|error| error
+                .to_string()
+                .contains("COMMENT cannot contain machine-readable policy metadata")),
             "JSON policy comments should produce a source diagnostic"
         );
 

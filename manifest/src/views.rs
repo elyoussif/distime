@@ -95,16 +95,15 @@ pub fn transform_view(
             .map_err(|message| {
                 Error::manifest(file, src)
                     .at(&["middleware"])
-                    .message(format!("modal view '{view_name}' has invalid middleware: {message}"))
+                    .message(format!(
+                        "modal view '{view_name}' has invalid middleware: {message}"
+                    ))
                     .label("invalid middleware")
                     .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
                     .build()
             })?;
         reject_retired_execution_fields(obj, file, src, &[])?;
-        modal_route = Some((
-            modal_id.clone(),
-            ComponentRoute { middleware },
-        ));
+        modal_route = Some((modal_id.clone(), ComponentRoute { middleware }));
         // Remove `id` from payload for modals (it's in modal_route now)
         obj.remove("id");
         // Remove `type` for modals (it's not a Discord component type)
@@ -591,7 +590,8 @@ mod route_middleware_tests {
                         }
                     }))
                 }]
-            }).to_string(),
+            })
+            .to_string(),
             "app",
             &HashMap::new(),
         )
@@ -603,7 +603,9 @@ mod route_middleware_tests {
         assert_eq!(route.middleware.ttl_secs, Some(300));
         assert_eq!(route.middleware.params.len(), 1);
         assert!(
-            transformed.payload["components"][0].get("middleware").is_none(),
+            transformed.payload["components"][0]
+                .get("middleware")
+                .is_none(),
             "Distime middleware must not leak into the Discord payload"
         );
     }
@@ -624,7 +626,8 @@ mod route_middleware_tests {
                     "ttl": 600
                 })),
                 "components": []
-            }).to_string(),
+            })
+            .to_string(),
             "app",
             &HashMap::new(),
         )
@@ -646,11 +649,16 @@ mod route_middleware_tests {
                 "type": "container",
                 "middleware": middleware(json!({ "defer": "ephemeral" })),
                 "components": []
-            }).to_string(),
+            })
+            .to_string(),
             "app",
             &HashMap::new(),
         )
         .expect_err("layout-only view root cannot own interaction middleware");
-        assert!(error.to_string().contains("no longer view execution syntax"));
+        assert!(
+            error
+                .to_string()
+                .contains("no longer view execution syntax")
+        );
     }
 }

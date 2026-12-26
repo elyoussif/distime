@@ -71,13 +71,18 @@ pub fn transform_command(
         .map_err(|message| {
             Error::manifest(file, src)
                 .at(&["middleware"])
-                .message(format!("command '{command_name}' has invalid middleware: {message}"))
+                .message(format!(
+                    "command '{command_name}' has invalid middleware: {message}"
+                ))
                 .label("invalid middleware")
                 .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
                 .build()
         })?;
 
-    if !root_middleware.params.is_empty() || root_middleware.limit.is_some() || root_middleware.ttl_secs.is_some() {
+    if !root_middleware.params.is_empty()
+        || root_middleware.limit.is_some()
+        || root_middleware.ttl_secs.is_some()
+    {
         return Err(Error::manifest(file, src)
             .at(&["middleware"])
             .message("command middleware supports defer and cooldown only")
@@ -363,10 +368,15 @@ fn walk_options_tree(
                             .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
                             .build()
                     })?;
-                if !middleware.params.is_empty() || middleware.limit.is_some() || middleware.ttl_secs.is_some() {
+                if !middleware.params.is_empty()
+                    || middleware.limit.is_some()
+                    || middleware.ttl_secs.is_some()
+                {
                     return Err(Error::manifest(file, src)
                         .at_path(&crate::sub(&opt_path, "middleware"))
-                        .message(format!("subcommand '{name}' middleware supports defer and cooldown only"))
+                        .message(format!(
+                            "subcommand '{name}' middleware supports defer and cooldown only"
+                        ))
                         .label("unsupported middleware field")
                         .help("limit, ttl, and params belong to interactive view components and modals")
                         .build());
@@ -709,7 +719,11 @@ mod identifier_route_tests {
         let middleware = &transformed.routes["admin/close"].middleware;
         assert_eq!(middleware.limit, Some(1));
         assert_eq!(middleware.ttl_secs, Some(120));
-        assert!(transformed.payload["options"][0].get("middleware").is_none());
+        assert!(
+            transformed.payload["options"][0]
+                .get("middleware")
+                .is_none()
+        );
     }
 
     #[test]
@@ -754,7 +768,11 @@ mod identifier_route_tests {
             "app",
         )
         .expect_err("component state limits are not command middleware");
-        assert!(error.to_string().contains("supports defer and cooldown only"));
+        assert!(
+            error
+                .to_string()
+                .contains("supports defer and cooldown only")
+        );
     }
 
     #[test]

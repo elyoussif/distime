@@ -277,7 +277,10 @@ mod bootstrap_tests {
             .await
             .expect("invalid defer should reach typed validation")
             .check();
-        assert!(invalid_defer.is_err(), "unknown defer modes must be rejected");
+        assert!(
+            invalid_defer.is_err(),
+            "unknown defer modes must be rejected"
+        );
 
         let invalid_cooldown_scope = db
             .query(

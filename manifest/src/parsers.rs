@@ -9,18 +9,24 @@ use crate::types::{ParamKind, ParamSchema};
 ///
 /// Requiring the helper's tag ensures every non-empty route middleware object
 /// crossed the typed SurrealQL declaration boundary before Rust consumes it.
-pub fn parse_route_middleware(value: Option<&Value>) -> std::result::Result<crate::types::RouteMiddleware, String> {
+pub fn parse_route_middleware(
+    value: Option<&Value>,
+) -> std::result::Result<crate::types::RouteMiddleware, String> {
     let Some(value) = value else {
         return Ok(crate::types::RouteMiddleware::default());
     };
     let Some(wrapper) = value.as_object() else {
-        return Err("middleware must be created with fn::distime::declare::middleware({ ... })".into());
+        return Err(
+            "middleware must be created with fn::distime::declare::middleware({ ... })".into(),
+        );
     };
     if wrapper.len() != 2
         || wrapper.get("$distime").and_then(Value::as_str) != Some("middleware")
         || !wrapper.contains_key("spec")
     {
-        return Err("middleware must be created with fn::distime::declare::middleware({ ... })".into());
+        return Err(
+            "middleware must be created with fn::distime::declare::middleware({ ... })".into(),
+        );
     }
     let Some(spec) = wrapper.get("spec").and_then(Value::as_object) else {
         return Err("typed middleware helper returned a non-object spec".into());
@@ -38,7 +44,11 @@ pub fn parse_route_middleware(value: Option<&Value>) -> std::result::Result<crat
             "ephemeral" => crate::types::Defer::Ephemeral,
             "public" => crate::types::Defer::Public,
             "update" => crate::types::Defer::Update,
-            _ => return Err(format!("defer must be ephemeral, public, or update; got '{value}'")),
+            _ => {
+                return Err(format!(
+                    "defer must be ephemeral, public, or update; got '{value}'"
+                ));
+            }
         }),
         Some(_) => return Err("defer must be a string".into()),
     };
@@ -46,8 +56,10 @@ pub fn parse_route_middleware(value: Option<&Value>) -> std::result::Result<crat
     let cooldown = match spec.get("cooldown") {
         None | Some(Value::Null) => None,
         Some(value) => {
-            let parsed: crate::types::CooldownDef = serde_json::from_value(value.clone())
-                .map_err(|error| format!("cooldown must contain mode and positive time: {error}"))?;
+            let parsed: crate::types::CooldownDef =
+                serde_json::from_value(value.clone()).map_err(|error| {
+                    format!("cooldown must contain mode and positive time: {error}")
+                })?;
             if parsed.time == 0 {
                 return Err("cooldown time must be positive".into());
             }
@@ -80,8 +92,8 @@ pub fn parse_route_middleware(value: Option<&Value>) -> std::result::Result<crat
             let Some(schema) = value.as_object() else {
                 return Err(format!("param '{name}' must be an object"));
             };
-            let schema = parse_param_schema(schema)
-                .map_err(|error| format!("param '{name}': {error}"))?;
+            let schema =
+                parse_param_schema(schema).map_err(|error| format!("param '{name}': {error}"))?;
             params.insert(name.clone(), schema);
         }
     }
@@ -279,8 +291,8 @@ mod route_middleware_tests {
                 "page": { "type": "integer", "default": 1, "min": 1 }
             }
         }));
-        let parsed = parse_route_middleware(Some(&middleware))
-            .expect("valid typed middleware should parse");
+        let parsed =
+            parse_route_middleware(Some(&middleware)).expect("valid typed middleware should parse");
         assert_eq!(parsed.defer, Some(crate::types::Defer::Ephemeral));
         assert_eq!(parsed.cooldown.expect("cooldown should exist").time, 15);
         assert_eq!(parsed.limit, Some(2));
@@ -303,12 +315,18 @@ mod route_middleware_tests {
         assert!(parse_route_middleware(Some(&tagged(json!({ "unknown": true })))).is_err());
         assert!(parse_route_middleware(Some(&tagged(json!({ "limit": 0 })))).is_err());
         assert!(parse_route_middleware(Some(&tagged(json!({ "ttl": -1 })))).is_err());
-        assert!(parse_route_middleware(Some(&tagged(json!({
-            "cooldown": { "mode": "user", "time": 0 }
-        })))).is_err());
-        assert!(parse_route_middleware(Some(&tagged(json!({
-            "params": { "page": { "type": "integer", "default": "one" } }
-        })))).is_err());
+        assert!(
+            parse_route_middleware(Some(&tagged(json!({
+                "cooldown": { "mode": "user", "time": 0 }
+            }))))
+            .is_err()
+        );
+        assert!(
+            parse_route_middleware(Some(&tagged(json!({
+                "params": { "page": { "type": "integer", "default": "one" } }
+            }))))
+            .is_err()
+        );
     }
 }
 

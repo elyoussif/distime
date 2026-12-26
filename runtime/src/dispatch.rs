@@ -584,7 +584,10 @@ async fn dispatch_event_with_session(
 mod tests {
     use super::{Dedupe, dispatch_event_with_session, reject_interaction};
     use kernel::registry::{Lane, SystemHandle, SystemState, SystemsRegistry};
-    use manifest::{resolve::{CommandRoute, RouteTable}, types::RouteMiddleware};
+    use manifest::{
+        resolve::{CommandRoute, RouteTable},
+        types::RouteMiddleware,
+    };
     use serde_json::{Map, Value, json};
     use std::{collections::HashMap, sync::Arc};
     use tokio::{

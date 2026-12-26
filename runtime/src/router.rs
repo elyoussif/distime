@@ -43,7 +43,8 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     })?;
 
     // Acknowledge before cooldown lookups, database work, or API evaluation.
-    core.apply_defer(&system.name, route.middleware.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
 
     if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, &path, cooldown.mode, payload);
@@ -112,7 +113,8 @@ async fn route_component(
     };
 
     // Component state lookup can hit the database; acknowledge first.
-    core.apply_defer(&system.name, route.middleware.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
     maybe_sweep_expired(system);
     let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(
@@ -202,7 +204,8 @@ async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value
     };
 
     // Modal state lookup can hit the database; acknowledge first.
-    core.apply_defer(&system.name, route.middleware.defer).await?;
+    core.apply_defer(&system.name, route.middleware.defer)
+        .await?;
     maybe_sweep_expired(system);
     let Some(state) = component_state(&system.db, &system.name, token).await? else {
         state_reply(
