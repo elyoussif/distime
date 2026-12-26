@@ -306,10 +306,11 @@ mod feature_project_tests {
             };
             "#,
         );
-        command.push_str(&api("/commands/hello"));
+        command.push_str(&api("/h3y"));
         command.push_str(
             r#"
-            RETURN fn::distime::declare::command("hello", {
+            RETURN fn::distime::declare::command({
+                id: "h3y",
                 description: "Say hello",
                 options: []
             });
@@ -321,7 +322,8 @@ mod feature_project_tests {
         fs::write(
             root.join("views/shop.surql"),
             r#"
-            RETURN fn::distime::declare::view("shop", {
+            RETURN fn::distime::declare::view({
+                id: "vïe",
                 type: "container",
                 components: []
             });
@@ -329,10 +331,11 @@ mod feature_project_tests {
         )
         .expect("view feature source should be written");
 
-        let mut event = api("/events/message_create");
+        let mut event = api("/evt");
         event.push_str(
             r#"
-            RETURN fn::distime::declare::event("message_create", {
+            RETURN fn::distime::declare::event({
+                id: "evt",
                 ignore_bots: true,
                 channels: ["12345678901234567"]
             });
@@ -341,10 +344,11 @@ mod feature_project_tests {
         fs::write(root.join("events/message_create.surql"), event)
             .expect("event feature source should be written");
 
-        let mut job = api("/jobs/refresh_prices");
+        let mut job = api("/job");
         job.push_str(
             r#"
-            RETURN fn::distime::declare::job("refresh_prices", {
+            RETURN fn::distime::declare::job({
+                id: "job",
                 cron: "*/5 * * * *",
                 params: {
                     market: { type: "string", default: "general" }
@@ -380,7 +384,7 @@ mod feature_project_tests {
                 .commands
                 .get("hello")
                 .and_then(|route| route.api.as_deref()),
-            Some("/commands/hello")
+            Some("/h3y")
         );
         assert_eq!(unit.api_routes.events.len(), 1);
         assert_eq!(unit.api_routes.events[0].name, "message_create");

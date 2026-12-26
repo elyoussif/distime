@@ -14,7 +14,7 @@ DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
 The feature's API handler can now ask the function for the answer instead of knowing how the ledger is shaped. Update the handler in `commands/balance.surql` and keep the final command declaration in the same file:
 
 ~~~surql
-DEFINE API OVERWRITE "/commands/balance"
+DEFINE API OVERWRITE "/bal"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -25,7 +25,8 @@ DEFINE API OVERWRITE "/commands/balance"
         });
     };
 
-RETURN fn::distime::declare::command("balance", {
+RETURN fn::distime::declare::command({
+    id: "bal",
     description: "Show the guild balance",
     options: []
 });

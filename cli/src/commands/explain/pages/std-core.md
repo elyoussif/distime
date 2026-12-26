@@ -25,7 +25,7 @@ Use deny() when writes made by the handler should disappear. Use refuse() when t
 ## Example
 
 ~~~surql
-DEFINE API OVERWRITE "/guild/commands/notice"
+DEFINE API OVERWRITE "/ntc"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -35,5 +35,7 @@ DEFINE API OVERWRITE "/guild/commands/notice"
         });
     };
 ~~~
+
+This API belongs in a feature source that returns a declaration with `id: "ntc"`; API IDs are global and are never inferred from the feature folder.
 
 Related: distime explain execute and distime explain api.

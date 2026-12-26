@@ -2,7 +2,6 @@ use diagnostics::{Error, Result};
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::types::{
     Asset, ComponentRoute, TransformedView, accent_color_to_int, button_style_to_int,
@@ -17,11 +16,21 @@ use crate::types::{
 /// This is the single entry point called from build_routes.
 pub fn transform_view(
     view_name: &str,
+    view_id: &str,
     file: &str,
     src: &str,
     _system_name: &str,
     assets: &HashMap<String, Asset>,
 ) -> Result<TransformedView> {
+    database::apis::validate_identifier(view_id).map_err(|message| {
+        Error::manifest(file, src)
+            .at(&[])
+            .message(format!("view '{view_name}' has an invalid Distime ID: {message}"))
+            .label("invalid id")
+            .help("every Distime ID contains exactly 3 Unicode scalar values")
+            .build()
+    })?;
+
     let mut payload: Value = serde_json::from_str(src).map_err(|e| {
         Error::manifest(file, src)
             .at(&[])
@@ -72,7 +81,7 @@ pub fn transform_view(
                 return Err(Error::manifest(file, src)
                     .at(&[("id")])
                     .message(format!(
-                        "modal view '{view_name}' needs an id (exactly 3 grapheme clusters)"
+                        "modal view '{view_name}' needs an id (exactly 3 Unicode scalar values)"
                     ))
                     .label("missing id")
                     .help("pick 3 creative characters: \"tkt\", \"🎫\", \"bän\" — anything goes")
@@ -167,6 +176,7 @@ pub fn transform_view(
     }
 
     Ok(TransformedView {
+        id: view_id.to_owned(),
         payload,
         is_modal,
         component_routes,
@@ -284,7 +294,7 @@ fn walk_and_transform(
                                 "interactive component in view '{view_name}' is missing 'id'"
                             ))
                             .label("missing id")
-                            .help("every button and select needs a routing id of exactly 3 grapheme clusters")
+                            .help("every button and select needs a routing id of exactly 3 Unicode scalar values")
                             .build());
                     }
                 }
@@ -300,7 +310,7 @@ fn walk_and_transform(
                                 "component id '{id}' is used twice in view '{view_name}'"
                             ))
                             .label("duplicate id")
-                            .help("pick a different 3-grapheme id")
+                            .help("pick a different 3-scalar ID")
                             .build());
                     }
                     routes.insert(id, ComponentRoute);
@@ -376,7 +386,7 @@ fn reject_retired_execution_fields(
     Ok(())
 }
 
-/// Validates a three-grapheme component routing ID.
+/// Validates a globally unique three-scalar Distime ID used by a component or modal.
 fn validate_component_id(
     id: &str,
     what: &str,
@@ -385,54 +395,14 @@ fn validate_component_id(
     path: &[String],
 ) -> Result<()> {
     let loc = &crate::sub(path, "id");
-    let len = id.graphemes(true).count();
-    if len != 3 {
-        return Err(Error::manifest(file, src)
+    database::apis::validate_identifier(id).map_err(|message| {
+        Error::manifest(file, src)
             .at_path(loc)
-            .message(format!("{what}: id '{id}' is {len} chars — only 3 allowed"))
+            .message(format!("{what}: {message}"))
             .label("invalid id")
-            .help("use exactly 3 user-perceived characters (grapheme clusters); emoji sequences count as one character")
-            .build());
-    }
-    // The stored token contributes `:token` (21 characters) to Discord's
-    // custom_id. Keep the entire value within Discord's 100-code-unit limit.
-    if id.encode_utf16().count() > 79 {
-        return Err(Error::manifest(file, src)
-            .at_path(loc)
-            .message(format!(
-                "{what}: id '{id}' is too long once Distime's routing token is appended"
-            ))
-            .label("invalid id")
-            .help(
-                "use three grapheme clusters whose UTF-16 representation is at most 79 code units",
-            )
-            .build());
-    }
-    if id.chars().any(char::is_control) {
-        return Err(Error::manifest(file, src)
-            .at_path(loc)
-            .message(format!("{what}: id contains a control character"))
-            .label("invalid id")
-            .help("use printable characters or emoji; control characters are not valid route IDs")
-            .build());
-    }
-    if id.contains(':') {
-        return Err(Error::manifest(file, src)
-            .at_path(loc)
-            .message(format!("{what}: id '{id}' contains ':'"))
-            .label("invalid id")
-            .help("':' is exclusive to distime, pick 3 characters without ':'")
-            .build());
-    }
-    if id.contains('{') || id.contains('}') {
-        return Err(Error::manifest(file, src)
-            .at_path(loc)
-            .message(format!("{what}: id '{id}' contains interpolation markers"))
-            .label("invalid id")
-            .help("ids are literal routes; {field} interpolation is not allowed here")
-            .build());
-    }
-    Ok(())
+            .help("use exactly 3 Unicode scalar values; do not count UTF-8 bytes or visible grapheme clusters")
+            .build()
+    })
 }
 
 /// `"asset": "banner.png"` → Discord's `attachment://` form. Authors write a
@@ -540,16 +510,17 @@ mod unicode_id_tests {
     use super::validate_component_id;
 
     #[test]
-    fn emoji_sequences_are_single_identifier_characters() {
-        assert!(
-            validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_ok()
-        );
-        assert!(validate_component_id("👨‍👩‍👧‍👦ab", "component", "views/shop.surql", "{}", &[]).is_ok());
+    fn counts_unicode_scalar_values_not_grapheme_clusters() {
+        assert!(validate_component_id("🦊a!", "component", "views/shop.surql", "{}", &[]).is_ok());
+        assert!(validate_component_id("e\u{301}x", "component", "views/shop.surql", "{}", &[]).is_ok());
+        assert!(validate_component_id("🎟️💰✨", "component", "views/shop.surql", "{}", &[]).is_err());
+        assert!(validate_component_id("👨‍👩‍👧‍👦", "component", "views/shop.surql", "{}", &[]).is_err());
     }
 
     #[test]
-    fn control_characters_and_wrong_grapheme_counts_are_rejected() {
-        assert!(validate_component_id("ab", "component", "views/shop.surql", "{}", &[]).is_err());
-        assert!(validate_component_id("a\nb", "component", "views/shop.surql", "{}", &[]).is_err());
+    fn reserved_characters_and_wrong_scalar_counts_are_rejected() {
+        for id in ["ab", "abcd", "a/b", "a:b", "a\nb"] {
+            assert!(validate_component_id(id, "component", "views/shop.surql", "{}", &[]).is_err());
+        }
     }
 }

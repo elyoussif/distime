@@ -216,7 +216,7 @@ fn create_pending(
             "interactive component",
             format!("component id '{route_id}' has no resolved API route"),
             format!(
-                "define API OVERWRITE for the component route under api/components/{route_id}.surql"
+                "define API OVERWRITE "/{route_id}" in the owning views/*.surql feature source"
             ),
         )
     })?;

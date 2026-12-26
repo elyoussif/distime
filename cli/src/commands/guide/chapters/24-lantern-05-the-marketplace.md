@@ -5,7 +5,8 @@ The Lantern Guild's marketplace opens in the courtyard. Its first notice is a ha
 The steward wants something clearer. Mira asks `distime explain render` how Distime separates presentation from the data that fills it. Then she creates `views/marketplace.surql`, returning the typed view declaration:
 
 ~~~surql
-RETURN fn::distime::declare::view("marketplace", {
+RETURN fn::distime::declare::view({
+    id: "vw1",
     type: "container",
     accent_color: "violet.9",
     components: [
@@ -21,7 +22,7 @@ The view is a component tree, not a query. The first text component is shown onc
 Next create `commands/marketplace.surql`. It holds the command's API and its final declaration:
 
 ~~~surql
-DEFINE API OVERWRITE "/commands/marketplace"
+DEFINE API OVERWRITE "/mar"
     FOR post
     PERMISSIONS NONE
     THEN {
@@ -32,7 +33,8 @@ DEFINE API OVERWRITE "/commands/marketplace"
         ]);
     };
 
-RETURN fn::distime::declare::command("marketplace", {
+RETURN fn::distime::declare::command({
+    id: "mar",
     description: "Browse the guild marketplace",
     options: []
 });

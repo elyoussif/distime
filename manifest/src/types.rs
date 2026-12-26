@@ -39,6 +39,8 @@ pub enum Defer {
 
 #[derive(Clone, Debug, Default)]
 pub struct CommandRoute {
+    /// Global Distime execution ID; the public command name comes from its file name.
+    pub id: String,
     pub render: Option<String>,
 }
 
@@ -47,10 +49,12 @@ pub struct CommandRoute {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ComponentRoute;
 
-/// Marker that a Discord option has autocomplete enabled. Its API endpoint is
-/// discovered by convention from the option route.
+/// A Discord option's autocomplete handler ID. Its public key remains the
+/// command/option route; this ID resolves the executable API endpoint.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct AutocompleteRef;
+pub struct AutocompleteRef {
+    pub id: String,
+}
 
 #[derive(Default, Clone, Debug)]
 pub struct Routes {
@@ -100,11 +104,13 @@ pub struct TransformedCommand {
 /// resolves into concrete values.
 #[derive(Clone, Debug)]
 pub struct TransformedView {
+    /// Global Distime identity, independent of the human-readable file name.
+    pub id: String,
     /// The Discord-ready component tree. Still has `id` and `each` markers.
     pub payload: Value,
     /// Whether this is a modal (affects rendering path).
     pub is_modal: bool,
-    /// Harvested component routes: three-grapheme id → ComponentRoute.
+    /// Harvested component routes: three-scalar id → ComponentRoute.
     pub component_routes: HashMap<String, ComponentRoute>,
     /// The modal's routing id (if is_modal).
     pub modal_route: Option<(String, ComponentRoute)>,

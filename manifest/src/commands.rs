@@ -24,6 +24,7 @@ const DISCORD_COMMAND_KEYS: &[&str] = &[
 /// This is the single entry point called from build_routes.
 pub fn transform_command(
     command_name: &str,
+    command_id: &str,
     file: &str,
     src: &str,
     _system_name: &str,
@@ -50,6 +51,14 @@ pub fn transform_command(
         .to_string();
 
     validate_name(command_name, "command", file, src, &[])?;
+    database::apis::validate_identifier(command_id).map_err(|message| {
+        Error::manifest(file, src)
+            .at(&[])
+            .message(format!("command '{command_name}' has an invalid Distime ID: {message}"))
+            .label("invalid id")
+            .help("every Distime ID contains exactly 3 Unicode scalar values")
+            .build()
+    })?;
     validate_description(&description, "command", file, src, &["description"])?;
 
     let mut routes = HashMap::new();
@@ -162,6 +171,7 @@ pub fn transform_command(
         routes.insert(
             command_name.to_string(),
             CommandRoute {
+                id: command_id.to_owned(),
                 render: root_render,
             },
         );
@@ -278,6 +288,32 @@ fn walk_options_tree(
             }
             "subcommand" => {
                 obj.insert("type".into(), json!(1));
+                let id = match obj.remove("id") {
+                    Some(Value::String(id)) => id,
+                    None => {
+                        return Err(Error::manifest(file, src)
+                            .at_path(&crate::sub(&opt_path, "id"))
+                            .message(format!("subcommand '{name}' is missing 'id'"))
+                            .label("missing id")
+                            .help("each executable subcommand needs its own 3-scalar Distime ID")
+                            .build());
+                    }
+                    Some(_) => {
+                        return Err(Error::manifest(file, src)
+                            .at_path(&crate::sub(&opt_path, "id"))
+                            .message(format!("subcommand '{name}' id must be a string"))
+                            .label("invalid id")
+                            .build());
+                    }
+                };
+                database::apis::validate_identifier(&id).map_err(|message| {
+                    Error::manifest(file, src)
+                        .at_path(&crate::sub(&opt_path, "id"))
+                        .message(format!("subcommand '{name}' has an invalid ID: {message}"))
+                        .label("invalid id")
+                        .help("every Distime ID contains exactly 3 Unicode scalar values")
+                        .build()
+                })?;
                 let render = match obj.remove("render") {
                     None => None,
                     Some(Value::String(view)) => Some(view),
@@ -299,7 +335,7 @@ fn walk_options_tree(
                             .build());
                     }
                 }
-                routes.insert(current_path.clone(), CommandRoute { render });
+                routes.insert(current_path.clone(), CommandRoute { id, render });
 
                 if let Some(Value::Array(params)) = obj.get_mut("options") {
                     walk_param_options(
@@ -416,16 +452,27 @@ fn walk_param_options(
                     .build());
             }
 
-            if ac_value.as_bool() != Some(true) {
-                return Err(Error::manifest(file, src)
+            let autocomplete_id = ac_value.as_str().ok_or_else(|| {
+                Error::manifest(file, src)
                     .at_path(&crate::sub(&opt_path, "autocomplete"))
-                    .message("autocomplete must be true")
+                    .message("autocomplete must be a 3-scalar Distime ID string")
                     .label("invalid autocomplete")
-                    .help("define its autocomplete API at /autocomplete/<command>/<option> in the owning commands/<command>.surql feature source")
-                    .build());
-            }
+                    .help("set autocomplete to an ID, then define the matching API at /<id>")
+                    .build()
+            })?;
+            database::apis::validate_identifier(autocomplete_id).map_err(|message| {
+                Error::manifest(file, src)
+                    .at_path(&crate::sub(&opt_path, "autocomplete"))
+                    .message(format!("autocomplete has an invalid ID: {message}"))
+                    .label("invalid id")
+                    .help("every Distime ID contains exactly 3 Unicode scalar values")
+                    .build()
+            })?;
 
-            autocomplete.insert(format!("{command_path}/{name}"), AutocompleteRef);
+            autocomplete.insert(
+                format!("{command_path}/{name}"),
+                AutocompleteRef { id: autocomplete_id.to_owned() },
+            );
             obj.insert("autocomplete".into(), json!(true));
         }
 
@@ -484,4 +531,80 @@ fn validate_description(
 
 fn sort_options(options: &mut [Value]) {
     options.sort_by_key(|o| !o.get("required").and_then(Value::as_bool).unwrap_or(false));
+}
+
+
+#[cfg(test)]
+mod identifier_route_tests {
+    use super::transform_command;
+    use serde_json::json;
+
+    #[test]
+    fn command_and_autocomplete_use_independent_global_ids() {
+        let transformed = transform_command(
+            "buy",
+            "cmd",
+            "commands/buy.surql",
+            r#"{
+                "description": "Buy an item",
+                "options": [{
+                    "name": "item",
+                    "description": "Which item?",
+                    "type": "string",
+                    "autocomplete": "ac3"
+                }]
+            }"#,
+            "app",
+        )
+        .expect("command declaration should transform");
+
+        assert_eq!(transformed.routes["buy"].id, "cmd");
+        assert_eq!(transformed.autocomplete["buy/item"].id, "ac3");
+        assert_eq!(transformed.payload["options"][0]["autocomplete"], json!(true));
+    }
+
+    #[test]
+    fn executable_subcommands_require_their_own_ids() {
+        let transformed = transform_command(
+            "admin",
+            "adm",
+            "commands/admin.surql",
+            r#"{
+                "description": "Administration",
+                "options": [{
+                    "name": "close",
+                    "description": "Close the incident",
+                    "type": "subcommand",
+                    "id": "cls",
+                    "options": []
+                }]
+            }"#,
+            "app",
+        )
+        .expect("subcommand should transform");
+
+        assert_eq!(transformed.routes["admin/close"].id, "cls");
+        assert!(transformed.payload["options"][0].get("id").is_none());
+    }
+
+    #[test]
+    fn autocomplete_must_be_an_id_not_a_boolean() {
+        let error = transform_command(
+            "buy",
+            "cmd",
+            "commands/buy.surql",
+            r#"{
+                "description": "Buy an item",
+                "options": [{
+                    "name": "item",
+                    "description": "Which item?",
+                    "type": "string",
+                    "autocomplete": true
+                }]
+            }"#,
+            "app",
+        )
+        .expect_err("boolean autocomplete should be rejected");
+        assert!(error.to_string().contains("3-scalar Distime ID"));
+    }
 }

@@ -56,9 +56,19 @@ pub fn build_feature_manifest(
 ) -> Result<Manifest> {
     let mut routes = Routes::default();
     let mut commands = Vec::new();
+    let mut identifiers = HashMap::<String, String>::new();
 
     for source in sources {
         let declaration = &source.declaration;
+        let feature_name = source.path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| Error::project(
+                format!("feature source '{}' has no valid file name", source.path.display()),
+                "use a UTF-8 .surql file name",
+            ))?
+            .to_owned();
+        let owner = format!("{} feature '{}' ({})", declaration.kind, feature_name, source.path.display());
+        register_distime_id(&mut identifiers, &declaration.id, &owner)?;
         let file = dir.join(&source.path).to_string_lossy().into_owned();
         let spec = serde_json::to_string(&declaration.spec).map_err(|error| {
             Error::internal(format!(
@@ -71,6 +81,7 @@ pub fn build_feature_manifest(
         match declaration.kind.as_str() {
             "command" => {
                 let transformed = crate::commands::transform_command(
+                    &feature_name,
                     &declaration.id,
                     &file,
                     &spec,
@@ -87,15 +98,32 @@ pub fn build_feature_manifest(
                     )
                 })?;
 
+                for (route, execution) in &transformed.routes {
+                    let default_route = route == &feature_name && execution.id == declaration.id;
+                    if !default_route {
+                        register_distime_id(
+                            &mut identifiers,
+                            &execution.id,
+                            &format!("command execution '{route}' in {}", source.path.display()),
+                        )?;
+                    }
+                }
+                for (route, autocomplete) in &transformed.autocomplete {
+                    register_distime_id(
+                        &mut identifiers,
+                        &autocomplete.id,
+                        &format!("autocomplete '{route}' in {}", source.path.display()),
+                    )?;
+                }
                 let expected_paths = transformed
                     .routes
-                    .keys()
-                    .map(|route| format!("/commands/{route}"))
+                    .values()
+                    .map(|route| format!("/{}", route.id))
                     .chain(
                         transformed
                             .autocomplete
-                            .keys()
-                            .map(|route| format!("/autocomplete/{route}")),
+                            .values()
+                            .map(|route| format!("/{}", route.id)),
                     )
                     .collect::<HashSet<_>>();
                 validate_feature_api_ownership(source, dir, &expected_paths)?;
@@ -124,6 +152,7 @@ pub fn build_feature_manifest(
             }
             "view" => {
                 let transformed = crate::views::transform_view(
+                    &feature_name,
                     &declaration.id,
                     &file,
                     &spec,
@@ -141,15 +170,29 @@ pub fn build_feature_manifest(
                     )
                 })?;
 
+                for id in transformed.component_routes.keys() {
+                    register_distime_id(
+                        &mut identifiers,
+                        id,
+                        &format!("component '{id}' in {}", source.path.display()),
+                    )?;
+                }
+                if let Some((id, _)) = &transformed.modal_route {
+                    register_distime_id(
+                        &mut identifiers,
+                        id,
+                        &format!("modal '{id}' in {}", source.path.display()),
+                    )?;
+                }
                 let expected_paths = transformed
                     .component_routes
                     .keys()
-                    .map(|id| format!("/components/{id}"))
+                    .map(|id| format!("/{id}"))
                     .chain(
                         transformed
                             .modal_route
                             .iter()
-                            .map(|(id, _)| format!("/modals/{id}")),
+                            .map(|(id, _)| format!("/{id}")),
                     )
                     .collect::<HashSet<_>>();
                 validate_feature_api_ownership(source, dir, &expected_paths)?;
@@ -172,11 +215,11 @@ pub fn build_feature_manifest(
                 }
                 if routes
                     .views
-                    .insert(declaration.id.clone(), transformed)
+                    .insert(feature_name.clone(), transformed)
                     .is_some()
                 {
                     return Err(Error::project(
-                        format!("duplicate view name '{}'", declaration.id),
+                        format!("duplicate view name '{feature_name}'"),
                         "view file names must be unique",
                     ));
                 }
@@ -213,6 +256,26 @@ pub fn build_feature_manifest(
         commands,
         assets: assets.clone(),
     })
+}
+
+fn register_distime_id(
+    identifiers: &mut HashMap<String, String>,
+    id: &str,
+    owner: &str,
+) -> Result<()> {
+    database::apis::validate_identifier(id).map_err(|message| {
+        Error::project(
+            format!("invalid Distime ID '{id}' for {owner}: {message}"),
+            "every Distime ID must contain exactly 3 Unicode scalar values and avoid route delimiters",
+        )
+    })?;
+    if let Some(previous) = identifiers.insert(id.to_owned(), owner.to_owned()) {
+        return Err(Error::project(
+            format!("Distime ID '{id}' is shared by {previous} and {owner}"),
+            "Distime IDs are application-wide and must be unique across commands, views, events, jobs, autocomplete, components, and modals",
+        ));
+    }
+    Ok(())
 }
 
 pub fn scan_assets(dir: &Path, system_name: &str) -> Result<HashMap<String, Asset>> {
@@ -307,17 +370,26 @@ mod feature_api_ownership_tests {
     use database::apis::{AppliedFeatureSource, FeatureDeclaration};
     use database::surql_scan::ApiDef;
     use std::{
-        collections::HashSet,
+        collections::{HashMap, HashSet},
         path::{Path, PathBuf},
     };
+
+    #[test]
+    fn rejects_duplicate_ids_across_feature_kinds() {
+        let mut ids = HashMap::new();
+        super::register_distime_id(&mut ids, "evt", "event");
+        let error = super::register_distime_id(&mut ids, "evt", "component")
+            .expect_err("IDs share one application-wide namespace");
+        assert!(error.to_string().contains("Distime ID 'evt' is shared"));
+    }
 
     #[test]
     fn rejects_view_api_paths_that_are_not_in_the_returned_view() {
         let source = AppliedFeatureSource {
             path: PathBuf::from("views/shop.surql"),
-            source: "DEFINE API OVERWRITE \"/components/not-in-shop\" FOR post;".to_owned(),
+            source: "DEFINE API OVERWRITE \"/bad\" FOR post;".to_owned(),
             api_definitions: vec![ApiDef {
-                path: "/components/not-in-shop".to_owned(),
+                path: "/bad".to_owned(),
                 overwrite: true,
                 span: (0, 1),
             }],
@@ -330,7 +402,7 @@ mod feature_api_ownership_tests {
         let expected = HashSet::new();
         let error = validate_feature_api_ownership(&source, Path::new("."), &expected)
             .expect_err("view sources cannot define component APIs absent from their tree");
-        assert!(error.to_string().contains("/components/not-in-shop"));
+        assert!(error.to_string().contains("/bad"));
         assert!(error.to_string().contains("does not belong"));
     }
 }

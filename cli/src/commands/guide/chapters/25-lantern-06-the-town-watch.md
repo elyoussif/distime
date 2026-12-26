@@ -5,14 +5,15 @@ A bell rings after midnight. The Town Watch finds a trail of suspicious messages
 Mira knows the application can listen to Discord Gateway events. She asks `distime explain api` how observers are declared, then creates `events/message_create.surql`:
 
 ~~~surql
-DEFINE API OVERWRITE "/events/message_create"
+DEFINE API OVERWRITE "/evt"
     FOR post
     PERMISSIONS NONE
     THEN {
         fn::distime::none();
     };
 
-RETURN fn::distime::declare::event("message_create", {
+RETURN fn::distime::declare::event({
+    id: "evt",
     ignore_bots: true
 });
 ~~~

@@ -76,6 +76,29 @@ pub async fn invoke(
     })
 }
 
+/// Validate an application-wide Distime identifier.
+///
+/// IDs are exactly three Unicode scalar values. They are not byte lengths or
+/// grapheme-cluster counts. Characters that would alter the one-segment API
+/// route or the component custom-ID delimiter are reserved.
+pub fn validate_identifier(id: &str) -> Result<(), String> {
+    let count = id.chars().count();
+    if count != 3 {
+        return Err(format!(
+            "identifier '{id}' contains {count} Unicode scalar values; exactly 3 are required"
+        ));
+    }
+    if id.chars().any(|character| {
+        character.is_control()
+            || matches!(character, '/' | ':' | '?' | '#' | '{' | '}')
+    }) {
+        return Err(format!(
+            "identifier '{id}' contains a reserved character; control characters, '/', ':', '?', '#', '{{', and '}}' are not allowed"
+        ));
+    }
+    Ok(())
+}
+
 /// A self-contained feature source, relative to the application root.
 #[derive(Clone, Debug)]
 pub struct FeatureSource {
@@ -189,60 +212,36 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
             path.display()
         ));
     }
-    let id = Path::new(file)
+    let name = Path::new(file)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "feature source '{}' has no usable identifier",
-                path.display()
-            )
-        })?;
-    let valid_identifier = id.len() <= 32
-        && id.chars().all(|character| {
+        .ok_or_else(|| format!("feature source '{}' has no usable file name", path.display()))?;
+    let valid_name = name.len() <= 32
+        && name.chars().all(|character| {
             character.is_ascii_lowercase()
                 || character.is_ascii_digit()
                 || matches!(character, '_' | '-')
         });
-    if !valid_identifier {
+    if !valid_name {
         return Err(format!(
-            "feature source '{}' has an invalid identifier '{id}'; use up to 32 lowercase letters, numbers, '_' or '-'",
+            "feature source '{}' has an invalid file name '{name}'; use up to 32 lowercase letters, numbers, '_' or '-'",
             path.display()
         ));
     }
-    Ok((folder, id))
+    Ok((folder, name))
 }
 
-fn feature_api_path_allowed(folder: &str, id: &str, path: &str) -> bool {
-    let valid_route = |prefix: &str| {
-        path.strip_prefix(prefix).is_some_and(|route| {
-            !route.is_empty() && !route.ends_with('/') && !route.contains("//")
-        })
+fn feature_api_path_allowed(_folder: &str, _name: &str, path: &str) -> bool {
+    let Some(id) = path.strip_prefix('/') else {
+        return false;
     };
-
-    match folder {
-        "commands" => {
-            let command_prefix = format!("/commands/{id}");
-            let autocomplete_prefix = format!("/autocomplete/{id}/");
-            (path == command_prefix.as_str()
-                || path
-                    .strip_prefix(command_prefix.as_str())
-                    .is_some_and(|route| {
-                        route.starts_with('/') && !route.contains("//") && !route.ends_with('/')
-                    }))
-                || valid_route(autocomplete_prefix.as_str())
-        }
-        "views" => valid_route("/components/") || valid_route("/modals/"),
-        "events" => valid_route("/events/"),
-        "jobs" => valid_route("/jobs/"),
-        _ => false,
-    }
+    !id.contains('/') && validate_identifier(id).is_ok()
 }
 
 fn feature_declaration(
     folder: &str,
-    id: &str,
+    file_name: &str,
     path: &Path,
     returned: surrealdb::types::Value,
 ) -> Result<FeatureDeclaration, String> {
@@ -255,10 +254,9 @@ fn feature_declaration(
     };
 
     let value = returned.into_json_value();
-
     if value.get("$distime").and_then(Value::as_str) != Some("declaration") {
         return Err(format!(
-            "feature source '{}' must end with RETURN fn::distime::declare::{expected_kind}(\"{id}\", {{ ... }})",
+            "feature source '{}' must end with RETURN fn::distime::declare::{expected_kind}({{ id: ..., ... }})",
             path.display()
         ));
     }
@@ -273,28 +271,30 @@ fn feature_declaration(
         ));
     }
     let actual_id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-    if actual_id != id {
-        return Err(format!(
-            "feature source '{}' declares id '{actual_id}', but its file name declares '{id}'",
-            path.display()
-        ));
-    }
-    let spec = value.get("spec").cloned().ok_or_else(|| {
-        format!(
-            "feature source '{}' returned a declaration without a spec object",
-            path.display()
-        )
+    validate_identifier(actual_id)
+        .map_err(|error| format!("feature source '{}' has an invalid declaration ID: {error}", path.display()))?;
+
+    let mut spec = value.get("spec").cloned().ok_or_else(|| {
+        format!("feature source '{}' returned a declaration without a spec object", path.display())
     })?;
-    if !spec.is_object() {
+    let Some(object) = spec.as_object_mut() else {
         return Err(format!(
             "feature source '{}' returned a non-object declaration spec",
             path.display()
         ));
+    };
+    if object.get("id").and_then(Value::as_str) != Some(actual_id) {
+        return Err(format!(
+            "feature source '{}' returned inconsistent declaration IDs",
+            path.display()
+        ));
     }
+    object.remove("id");
 
+    let _ = file_name; // The filename supplies the public name, not the identity.
     Ok(FeatureDeclaration {
         kind: expected_kind.to_owned(),
-        id: id.to_owned(),
+        id: actual_id.to_owned(),
         spec,
     })
 }
@@ -302,8 +302,8 @@ fn feature_declaration(
 /// Install feature sources as one atomic database change.
 ///
 /// Every feature source returns one tagged declaration through its final
-/// RETURN statement. API comments remain documentation only; event filters
-/// and job schedules/parameters are part of their returned declarations.
+/// RETURN statement. Event filters and job schedules/parameters are part of
+/// their returned declarations; filenames supply public names, not IDs.
 pub async fn apply_feature_sources(
     db: &Connection,
     sources: &[FeatureSource],
@@ -315,27 +315,19 @@ pub async fn apply_feature_sources(
     let mut api_paths: HashMap<String, PathBuf> = HashMap::new();
 
     for feature in ordered {
-        let (folder, id) = feature_identity(&feature.path)?;
+        let (folder, file_name) = feature_identity(&feature.path)?;
         let definitions = crate::surql_scan::api_definitions(&feature.source);
 
-        if matches!(folder, "events" | "jobs") {
-            let expected_path = format!("/{folder}/{id}");
-            if definitions.len() != 1
-                || definitions
-                    .first()
-                    .map(|definition| definition.path.as_str())
-                    != Some(expected_path.as_str())
-            {
-                return Err(format!(
-                    "feature source '{}' must define exactly one API at '{expected_path}'",
-                    feature.path.display()
-                ));
-            }
+        if matches!(folder, "events" | "jobs") && definitions.len() != 1 {
+            return Err(format!(
+                "feature source '{}' must define exactly one API for its declared ID",
+                feature.path.display()
+            ));
         }
         for definition in &definitions {
-            if !feature_api_path_allowed(folder, id, &definition.path) {
+            if !feature_api_path_allowed(folder, file_name, &definition.path) {
                 return Err(format!(
-                    "API '{}' in '{}' does not match the feature folder '{folder}/'",
+                    "API '{}' in '{}' must use a single-segment path with a valid three-scalar ID",
                     definition.path,
                     feature.path.display()
                 ));
@@ -358,7 +350,7 @@ pub async fn apply_feature_sources(
             }
         }
 
-        prepared.push((feature, folder.to_owned(), id.to_owned(), definitions));
+        prepared.push((feature, folder.to_owned(), file_name.to_owned(), definitions));
     }
 
     let transaction = db
@@ -368,7 +360,8 @@ pub async fn apply_feature_sources(
         .map_err(|error| format!("could not begin feature-source installation: {error}"))?;
     let mut applied = Vec::with_capacity(prepared.len());
 
-    for (feature, folder, id, definitions) in prepared {
+    let mut declaration_ids = std::collections::HashSet::new();
+    for (feature, folder, file_name, definitions) in prepared {
         let mut response = transaction
             .query(&feature.source)
             .await
@@ -398,7 +391,25 @@ pub async fn apply_feature_sources(
                 feature.path.display()
             )
         })?;
-        let declaration = feature_declaration(&folder, &id, &feature.path, returned)?;
+        let declaration = feature_declaration(&folder, &file_name, &feature.path, returned)?;
+        if !declaration_ids.insert(declaration.id.clone()) {
+            return Err(format!(
+                "Distime ID '{}' is declared more than once (including '{}')",
+                declaration.id,
+                feature.path.display()
+            ));
+        }
+        if matches!(folder.as_str(), "events" | "jobs") {
+            let expected_path = format!("/{}", declaration.id);
+            if definitions.first().map(|definition| definition.path.as_str())
+                != Some(expected_path.as_str())
+            {
+                return Err(format!(
+                    "feature source '{}' must define exactly one API at '{expected_path}'",
+                    feature.path.display()
+                ));
+            }
+        }
 
         applied.push(AppliedFeatureSource {
             path: feature.path.clone(),
@@ -438,6 +449,27 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
 }
 
 #[cfg(test)]
+mod identifier_tests {
+    use super::validate_identifier;
+
+    #[test]
+    fn counts_unicode_scalar_values_not_bytes_or_graphemes() {
+        assert!(validate_identifier("🦊a!").is_ok());
+        assert!(validate_identifier("e\u{301}x").is_ok());
+        assert!(validate_identifier("e\u{301}").is_err());
+        assert!(validate_identifier("👨‍👩‍👧‍👦").is_err());
+        assert!(validate_identifier("ab").is_err());
+    }
+
+    #[test]
+    fn rejects_route_delimiters_and_controls() {
+        for id in ["/ab", "a:b", "a?b", "a#b", "a{b", "a}b", "a\nb"] {
+            assert!(validate_identifier(id).is_err(), "accepted reserved ID {id:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod api_ref_tests {
     use super::ApiRef;
     use serde_json::json;
@@ -470,7 +502,7 @@ mod api_ref_tests {
     #[test]
     fn structured_security_values_are_case_insensitive() {
         let api = super::from_value(
-            "/economy/commands/buy",
+            "/buy",
             &json!({ "permissions": "none", "security": "invoker" }),
         );
         assert!(api.permissions_none);
@@ -681,7 +713,8 @@ mod feature_source_tests {
             FeatureSource {
                 path: PathBuf::from("views/shop.surql"),
                 source: r#"
-                    RETURN fn::distime::declare::view("shop", {
+                    RETURN fn::distime::declare::view({
+                        id: "🦊a!",
                         type: "container",
                         components: []
                     });
@@ -695,14 +728,15 @@ mod feature_source_tests {
                         RETURN "Hello from a feature source";
                     };
 
-                    DEFINE API OVERWRITE "/commands/hello"
+                    DEFINE API OVERWRITE "/h3y"
                         FOR post
                         PERMISSIONS NONE
                         THEN {
                             { status: 200, body: { "$distime": "none", "tx": "commit" } };
                         };
 
-                    RETURN fn::distime::declare::command("hello", {
+                    RETURN fn::distime::declare::command({
+                        id: "h3y",
                         description: "Say hello",
                         options: []
                     });
@@ -721,7 +755,7 @@ mod feature_source_tests {
             .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "command")
             .expect("the command source should return a declaration");
-        assert_eq!(command.id, "hello");
+        assert_eq!(command.id, "h3y");
         assert_eq!(command.spec["description"], "Say hello");
 
         let view = applied
@@ -729,45 +763,13 @@ mod feature_source_tests {
             .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "view")
             .expect("the view source should return a declaration");
-        assert_eq!(view.id, "shop");
+        assert_eq!(view.id, "🦊a!");
         assert_eq!(view.spec["type"], "container");
 
         let apis = inventory(&db)
             .await
             .expect("the installed API inventory should be readable");
-        assert!(apis.contains_key("/commands/hello"));
-    }
-
-    #[tokio::test]
-    async fn command_sources_cannot_define_another_commands_api_path() {
-        let db = database().await;
-        let source = FeatureSource {
-            path: PathBuf::from("commands/hello.surql"),
-            source: r#"
-                DEFINE API OVERWRITE "/commands/another-command"
-                    FOR post
-                    PERMISSIONS NONE
-                    THEN {
-                        { status: 200, body: { "$distime": "none", "tx": "commit" } };
-                    };
-                RETURN fn::distime::declare::command("hello", {
-                    description: "Say hello",
-                    options: []
-                });
-            "#
-            .to_owned(),
-        };
-
-        let error = apply_feature_sources(&db, &[source])
-            .await
-            .expect_err("a command source must only define its own route family");
-        assert!(error.contains("/commands/another-command"));
-        assert!(error.contains("commands/hello.surql"));
-
-        let apis = inventory(&db)
-            .await
-            .expect("API inventory should remain readable");
-        assert!(!apis.contains_key("/commands/another-command"));
+        assert!(apis.contains_key("/h3y"));
     }
 
     #[tokio::test]
@@ -777,14 +779,15 @@ mod feature_source_tests {
             FeatureSource {
                 path: PathBuf::from("events/message_create.surql"),
                 source: r#"
-                    DEFINE API OVERWRITE "/events/message_create"
+                    DEFINE API OVERWRITE "/evt"
                         FOR post
                         PERMISSIONS NONE
                         THEN {
                             { status: 200, body: { "$distime": "none", "tx": "commit" } };
                         };
 
-                    RETURN fn::distime::declare::event("message_create", {
+                    RETURN fn::distime::declare::event({
+                        id: "evt",
                         ignore_bots: true,
                         channels: ["12345678901234567"]
                     });
@@ -794,14 +797,15 @@ mod feature_source_tests {
             FeatureSource {
                 path: PathBuf::from("jobs/refresh_prices.surql"),
                 source: r#"
-                    DEFINE API OVERWRITE "/jobs/refresh_prices"
+                    DEFINE API OVERWRITE "/job"
                         FOR post
                         PERMISSIONS NONE
                         THEN {
                             { status: 200, body: { "$distime": "none", "tx": "commit" } };
                         };
 
-                    RETURN fn::distime::declare::job("refresh_prices", {
+                    RETURN fn::distime::declare::job({
+                        id: "job",
                         cron: "*/5 * * * *",
                         params: {
                             market: { type: "string", default: "general" }
@@ -822,7 +826,7 @@ mod feature_source_tests {
             .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "event")
             .expect("event declaration should be retained");
-        assert_eq!(event.id, "message_create");
+        assert_eq!(event.id, "evt");
         assert!(event.spec["ignore_bots"].as_bool().unwrap_or(false));
         assert_eq!(event.spec["channels"][0], "12345678901234567");
 
@@ -831,15 +835,15 @@ mod feature_source_tests {
             .map(|source| &source.declaration)
             .find(|declaration| declaration.kind == "job")
             .expect("job declaration should be retained");
-        assert_eq!(job.id, "refresh_prices");
+        assert_eq!(job.id, "job");
         assert_eq!(job.spec["cron"], "*/5 * * * *");
         assert_eq!(job.spec["params"]["market"]["type"], "string");
 
         let apis = inventory(&db)
             .await
             .expect("API inventory should be readable");
-        assert!(apis.contains_key("/events/message_create"));
-        assert!(apis.contains_key("/jobs/refresh_prices"));
+        assert!(apis.contains_key("/evt"));
+        assert!(apis.contains_key("/job"));
     }
 
     #[tokio::test]
@@ -848,13 +852,14 @@ mod feature_source_tests {
         let invalid_event = FeatureSource {
             path: PathBuf::from("events/message_create.surql"),
             source: r#"
-                DEFINE API OVERWRITE "/events/message_update"
+                DEFINE API OVERWRITE "/bad"
                     FOR post
                     PERMISSIONS NONE
                     THEN {
                         { status: 200, body: { "$distime": "none", "tx": "commit" } };
                     };
-                RETURN fn::distime::declare::event("message_create", {
+                RETURN fn::distime::declare::event({
+                    id: "evt",
                     ignore_bots: false,
                     channels: []
                 });
@@ -864,7 +869,7 @@ mod feature_source_tests {
         let error = apply_feature_sources(&db, &[invalid_event])
             .await
             .expect_err("event must own its conventional route");
-        assert!(error.contains("/events/message_create"));
+        assert!(error.contains("/evt"));
         assert!(error.contains("exactly one API"));
     }
 
@@ -874,13 +879,14 @@ mod feature_source_tests {
         let invalid = FeatureSource {
             path: PathBuf::from("events/message_create.surql"),
             source: r#"
-                DEFINE API OVERWRITE "/events/message_create"
+                DEFINE API OVERWRITE "/evt"
                     FOR post
                     PERMISSIONS NONE
                     THEN {
                         { status: 200, body: { "$distime": "none", "tx": "commit" } };
                     };
-                RETURN fn::distime::declare::event("message_create", {
+                RETURN fn::distime::declare::event({
+                    id: "evt",
                     ignore_bots: false,
                     channels: ["not-a-snowflake"]
                 });
@@ -894,7 +900,7 @@ mod feature_source_tests {
         let apis = inventory(&db)
             .await
             .expect("API inventory should remain readable");
-        assert!(!apis.contains_key("/events/message_create"));
+        assert!(!apis.contains_key("/evt"));
     }
 
     #[tokio::test]

@@ -5,14 +5,15 @@ The quartermaster falls asleep over a stack of supply reports. Every morning, so
 Mira opens `distime explain std effects`. The scheduler helpers can record a job request as a durable effect, while recurring jobs are discovered from typed job declarations. The quartermaster only needs a report at the same time each morning, so Mira creates `jobs/daily-report.surql`:
 
 ~~~surql
-DEFINE API OVERWRITE "/jobs/daily-report"
+DEFINE API OVERWRITE "/job"
     FOR post
     PERMISSIONS NONE
     THEN {
         fn::distime::none();
     };
 
-RETURN fn::distime::declare::job("daily-report", {
+RETURN fn::distime::declare::job({
+    id: "job",
     cron: "0 9 * * *",
     params: {}
 });

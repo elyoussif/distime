@@ -19,6 +19,8 @@ pub struct Policy {
 #[derive(Clone, Debug)]
 pub struct CommandRoute {
     pub system: String,
+    /// Global Distime execution ID, independent of the public Discord route.
+    pub id: String,
     /// None = render-only: no API, no transaction, no DB round-trip.
     pub api: Option<String>,
     pub render: Option<String>,
@@ -55,9 +57,9 @@ pub struct RouteTable {
     pub intents: u64,
 }
 
-/// API paths are global to the single application: /<kind>/<route>.
-pub fn convention(_application: &str, kind: &str, route: &str) -> String {
-    format!("/{kind}/{route}")
+/// API paths are global to the single application: /<id>.
+pub fn convention(_application: &str, _kind: &str, id: &str) -> String {
+    format!("/{id}")
 }
 
 /// Parse interaction policy metadata from the owning feature API.
@@ -305,7 +307,7 @@ pub async fn resolve_feature_sources(
     let mut used_apis = std::collections::HashSet::new();
 
     for (route, metadata) in &declarations.commands {
-        let expected = convention(crate::project::APPLICATION_NAME, "commands", route);
+        let expected = convention(crate::project::APPLICATION_NAME, "commands", &metadata.id);
         let Some(api) = apis.get(&expected) else {
             if metadata.render.is_some() {
                 let inserted = insert_declared(
@@ -314,6 +316,7 @@ pub async fn resolve_feature_sources(
                     route.clone(),
                     CommandRoute {
                         system: crate::project::APPLICATION_NAME.to_owned(),
+                        id: metadata.id.clone(),
                         api: None,
                         render: metadata.render.clone(),
                         pinned: Map::new(),
@@ -369,6 +372,7 @@ pub async fn resolve_feature_sources(
             route.clone(),
             CommandRoute {
                 system: crate::project::APPLICATION_NAME.to_owned(),
+                id: metadata.id.clone(),
                 api: Some(expected.clone()),
                 render: metadata.render.clone(),
                 pinned: Map::new(),
@@ -413,8 +417,8 @@ pub async fn resolve_feature_sources(
         );
     }
 
-    for route in declarations.autocomplete.keys() {
-        let expected = convention(crate::project::APPLICATION_NAME, "autocomplete", route);
+    for (route, metadata) in &declarations.autocomplete {
+        let expected = convention(crate::project::APPLICATION_NAME, "autocomplete", &metadata.id);
         let Some(api) = apis.get(&expected) else {
             errors.push(Error::api_resolution(
                 format!("no API handler is defined at '{expected}'"),
@@ -464,6 +468,9 @@ pub async fn resolve_feature_sources(
             _ => continue,
         };
         let expected = convention(crate::project::APPLICATION_NAME, kind, &declaration.id);
+        let feature_name = source.path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
         let Some(api) = apis.get(&expected) else {
             errors.push(Error::api_resolution(
                 format!("no API handler is defined at '{expected}'"),
@@ -497,12 +504,12 @@ pub async fn resolve_feature_sources(
         }
 
         if kind == "events" {
-            let Some(bits) = crate::intents::event_intents(&declaration.id) else {
+            let Some(bits) = crate::intents::event_intents(feature_name) else {
                 errors.push(Error::source(
                     &file,
                     &source.source,
                     definition.span,
-                    format!("unknown gateway event '{}'", declaration.id),
+                    format!("unknown gateway event '{feature_name}'"),
                     "use a Discord Gateway event name such as message_create",
                 ));
                 continue;
@@ -526,32 +533,32 @@ pub async fn resolve_feature_sources(
             table.intents |= bits;
             table.events.push(EventRoute {
                 system: crate::project::APPLICATION_NAME.to_owned(),
-                name: declaration.id.clone(),
+                name: feature_name.to_owned(),
                 api: expected.clone(),
                 ignore_bots,
                 channels,
             });
         } else {
             match crate::parsers::parse_job_meta(
-                &declaration.id,
+                feature_name,
                 &declaration.spec,
                 &file,
                 &source.source,
                 definition.span,
             ) {
                 Ok((cron, params)) => {
-                    if table.jobs.contains_key(&declaration.id) {
+                    if table.jobs.contains_key(feature_name) {
                         errors.push(Error::project(
-                            format!("duplicate job declaration '{}'", declaration.id),
+                            format!("duplicate job declaration '{feature_name}'"),
                             "job file names must be unique",
                         ));
                         continue;
                     }
                     table.jobs.insert(
-                        declaration.id.clone(),
+                        feature_name.to_owned(),
                         JobRoute {
                             system: crate::project::APPLICATION_NAME.to_owned(),
-                            name: declaration.id.clone(),
+                            name: feature_name.to_owned(),
                             api: expected.clone(),
                             cron,
                             params,
@@ -626,6 +633,7 @@ fn resolve_interaction_route(
         route.to_owned(),
         CommandRoute {
             system: crate::project::APPLICATION_NAME.to_owned(),
+            id: route.to_owned(),
             api: Some(expected.to_owned()),
             render: None,
             pinned: Map::new(),
