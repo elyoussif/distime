@@ -453,4 +453,83 @@ mod feature_api_ownership_tests {
         assert!(error.to_string().contains("/bad"));
         assert!(error.to_string().contains("does not belong"));
     }
+
+    #[test]
+    fn records_source_origins_for_command_autocomplete_and_component_routes() {
+        let command = AppliedFeatureSource {
+            path: PathBuf::from("commands/buy.surql"),
+            source: "RETURN fn::distime::declare::command({ id: 'cmd' });".to_owned(),
+            api_definitions: Vec::new(),
+            declaration: FeatureDeclaration {
+                kind: "command".to_owned(),
+                id: "cmd".to_owned(),
+                spec: serde_json::json!({
+                    "description": "Buy an item",
+                    "options": [{
+                        "name": "item",
+                        "description": "Which item?",
+                        "type": "string",
+                        "autocomplete": "ac1"
+                    }]
+                }),
+                span: (7, 34),
+            },
+        };
+        let view = AppliedFeatureSource {
+            path: PathBuf::from("views/shop.surql"),
+            source: "RETURN fn::distime::declare::view({ id: 'shp' });".to_owned(),
+            api_definitions: Vec::new(),
+            declaration: FeatureDeclaration {
+                kind: "view".to_owned(),
+                id: "shp".to_owned(),
+                spec: serde_json::json!({
+                    "type": "container",
+                    "components": [{
+                        "type": "row",
+                        "components": [{
+                            "type": "button",
+                            "style": "primary",
+                            "label": "Buy",
+                            "id": "btn"
+                        }]
+                    }]
+                }),
+                span: (7, 31),
+            },
+        };
+
+        let manifest = super::build_feature_manifest(
+            "app",
+            Path::new("."),
+            &[command, view],
+            &HashMap::new(),
+        )
+        .expect("valid command and view declarations should build");
+
+        let command_location = manifest
+            .routes
+            .locations
+            .commands
+            .get("buy")
+            .expect("command route should retain its feature source");
+        assert_eq!(command_location.path, PathBuf::from("commands/buy.surql"));
+        assert_eq!(command_location.span, (7, 34));
+
+        let autocomplete_location = manifest
+            .routes
+            .locations
+            .autocomplete
+            .get("buy/item")
+            .expect("autocomplete route should retain its feature source");
+        assert_eq!(autocomplete_location.path, PathBuf::from("commands/buy.surql"));
+
+        let component_location = manifest
+            .routes
+            .locations
+            .components
+            .get("btn")
+            .expect("component route should retain its view source");
+        assert_eq!(component_location.path, PathBuf::from("views/shop.surql"));
+        assert_eq!(component_location.span, (7, 31));
+    }
 }
