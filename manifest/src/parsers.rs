@@ -238,26 +238,47 @@ pub fn parse_params(
 }
 
 pub fn parse_param_schema(entry: &Map<String, Value>) -> std::result::Result<ParamSchema, String> {
-    let Some(kind) = entry.get("type").and_then(Value::as_str) else {
+    const ALLOWED_FIELDS: &[&str] = &["type", "default", "min", "max"];
+    for field in entry.keys() {
+        if !ALLOWED_FIELDS.contains(&field.as_str()) {
+            return Err(format!("has unknown field '{field}'"));
+        }
+    }
+
+    let Some(type_value) = entry.get("type") else {
         return Err("is missing 'type'".into());
     };
-    let kind = match kind {
+    let Some(type_name) = type_value.as_str() else {
+        return Err("'type' must be a string".into());
+    };
+    let kind = match type_name {
         "string" => ParamKind::String,
         "integer" | "int" => ParamKind::Integer,
         "number" | "float" => ParamKind::Number,
         "boolean" | "bool" => ParamKind::Boolean,
         other => return Err(format!("has unknown type {other:?}")),
     };
-    let min = entry.get("min").and_then(crate::json_f64);
-    let max = entry.get("max").and_then(crate::json_f64);
+
+    let min = parse_optional_bound(entry, "min")?;
+    let max = parse_optional_bound(entry, "max")?;
+    if !matches!(kind, ParamKind::Integer | ParamKind::Number)
+        && (min.is_some() || max.is_some())
+    {
+        return Err("'min' and 'max' are only supported for integer and number params".into());
+    }
     if let (Some(min), Some(max)) = (min, max)
         && min > max
     {
         return Err(format!("min ({min}) is greater than max ({max})"));
     }
+
+    let default = match entry.get("default") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.clone()),
+    };
     let schema = ParamSchema {
         kind,
-        default: entry.get("default").cloned(),
+        default,
         min,
         max,
     };
@@ -266,6 +287,18 @@ pub fn parse_param_schema(entry: &Map<String, Value>) -> std::result::Result<Par
             .map_err(|e| format!("default {e}"))?;
     }
     Ok(schema)
+}
+
+fn parse_optional_bound(
+    entry: &Map<String, Value>,
+    name: &str,
+) -> std::result::Result<Option<f64>, String> {
+    match entry.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => crate::json_f64(value)
+            .map(Some)
+            .ok_or_else(|| format!("'{name}' must be a number")),
+    }
 }
 
 #[cfg(test)]
@@ -425,5 +458,75 @@ mod api_job_meta_tests {
             )
             .is_err()
         );
+    }
+}
+#[cfg(test)]
+mod param_schema_tests {
+    use super::parse_param_schema;
+    use crate::types::ParamKind;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_supported_fields_and_null_optional_values() {
+        let value = json!({
+            "type": "integer",
+            "default": null,
+            "min": 1,
+            "max": 5
+        });
+        let schema = parse_param_schema(value.as_object().unwrap())
+            .expect("valid numeric parameter schema should parse");
+
+        assert!(matches!(schema.kind, ParamKind::Integer));
+        assert!(schema.default.is_none());
+        assert_eq!(schema.min, Some(1.0));
+        assert_eq!(schema.max, Some(5.0));
+    }
+
+    #[test]
+    fn rejects_unknown_parameter_schema_fields() {
+        let value = json!({
+            "type": "integer",
+            "defualt": 1
+        });
+        let error = parse_param_schema(value.as_object().unwrap())
+            .expect_err("unsupported schema fields must not be ignored");
+
+        assert!(error.contains("unknown field 'defualt'"));
+    }
+
+    #[test]
+    fn rejects_non_numeric_min_and_max_values() {
+        let min = json!({ "type": "number", "min": "1" });
+        let min_error = parse_param_schema(min.as_object().unwrap())
+            .expect_err("string min values must be rejected");
+        assert!(min_error.contains("'min' must be a number"));
+
+        let max = json!({ "type": "number", "max": true });
+        let max_error = parse_param_schema(max.as_object().unwrap())
+            .expect_err("boolean max values must be rejected");
+        assert!(max_error.contains("'max' must be a number"));
+    }
+
+    #[test]
+    fn rejects_numeric_bounds_for_non_numeric_parameter_types() {
+        let string = json!({ "type": "string", "min": 1 });
+        let string_error = parse_param_schema(string.as_object().unwrap())
+            .expect_err("string schemas cannot use numeric bounds");
+        assert!(string_error.contains("only supported for integer and number"));
+
+        let boolean = json!({ "type": "boolean", "max": 1 });
+        let boolean_error = parse_param_schema(boolean.as_object().unwrap())
+            .expect_err("boolean schemas cannot use numeric bounds");
+        assert!(boolean_error.contains("only supported for integer and number"));
+    }
+
+    #[test]
+    fn rejects_reversed_numeric_bounds() {
+        let value = json!({ "type": "number", "min": 10, "max": 1 });
+        let error = parse_param_schema(value.as_object().unwrap())
+            .expect_err("min must not exceed max");
+
+        assert!(error.contains("min (10) is greater than max (1)"));
     }
 }
