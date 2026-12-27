@@ -261,13 +261,28 @@ fn feature_declaration(
     };
 
     let value = returned.into_json_value();
-    if value.get("$distime").and_then(Value::as_str) != Some("declaration") {
+    let Some(wrapper) = value.as_object() else {
+        return Err(format!(
+            "feature source '{}' returned a non-object declaration wrapper",
+            path.display()
+        ));
+    };
+    if wrapper.get("$distime").and_then(Value::as_str) != Some("declaration") {
         return Err(format!(
             "feature source '{}' must end with RETURN fn::distime::declare::{expected_kind}({{ id: ..., ... }})",
             path.display()
         ));
     }
-    let actual_kind = value
+    const WRAPPER_FIELDS: &[&str] = &["$distime", "kind", "id", "spec"];
+    for field in wrapper.keys() {
+        if !WRAPPER_FIELDS.contains(&field.as_str()) {
+            return Err(format!(
+                "feature source '{}' returned a declaration with unknown wrapper field '{field}'",
+                path.display()
+            ));
+        }
+    }
+    let actual_kind = wrapper
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or_default();
@@ -277,7 +292,7 @@ fn feature_declaration(
             path.display()
         ));
     }
-    let actual_id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    let actual_id = wrapper.get("id").and_then(Value::as_str).unwrap_or_default();
     validate_identifier(actual_id).map_err(|error| {
         format!(
             "feature source '{}' has an invalid declaration ID: {error}",
@@ -285,7 +300,7 @@ fn feature_declaration(
         )
     })?;
 
-    let mut spec = value.get("spec").cloned().ok_or_else(|| {
+    let mut spec = wrapper.get("spec").cloned().ok_or_else(|| {
         format!(
             "feature source '{}' returned a declaration without a spec object",
             path.display()
@@ -304,6 +319,12 @@ fn feature_declaration(
         ));
     }
     object.remove("id");
+    if wrapper.len() != WRAPPER_FIELDS.len() {
+        return Err(format!(
+            "feature source '{}' must return exactly the declaration fields '$distime', 'kind', 'id', and 'spec'",
+            path.display()
+        ));
+    }
 
     let _ = file_name; // The filename supplies the public name, not the identity.
     let span =
@@ -803,6 +824,29 @@ mod feature_source_tests {
             .await
             .expect("the installed API inventory should be readable");
         assert!(apis.contains_key("/h3y"));
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_fields_in_tagged_declaration_wrappers() {
+        let db = database().await;
+        let forged = FeatureSource {
+            path: PathBuf::from("commands/hello.surql"),
+            source: r#"
+                RETURN {
+                    "$distime": "declaration",
+                    "kind": "command",
+                    "id": "cmd",
+                    "spec": { id: "cmd" },
+                    "extra": true
+                };
+            "#
+            .to_owned(),
+        };
+
+        let error = apply_feature_sources(&db, &[forged])
+            .await
+            .expect_err("declaration wrappers must match the helper's exact shape");
+        assert!(error.contains("unknown wrapper field 'extra'"));
     }
 
     #[tokio::test]
