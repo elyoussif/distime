@@ -292,7 +292,10 @@ fn feature_declaration(
             path.display()
         ));
     }
-    let actual_id = wrapper.get("id").and_then(Value::as_str).unwrap_or_default();
+    let actual_id = wrapper
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     validate_identifier(actual_id).map_err(|error| {
         format!(
             "feature source '{}' has an invalid declaration ID: {error}",
