@@ -261,9 +261,7 @@ pub fn parse_param_schema(entry: &Map<String, Value>) -> std::result::Result<Par
 
     let min = parse_optional_bound(entry, "min")?;
     let max = parse_optional_bound(entry, "max")?;
-    if !matches!(kind, ParamKind::Integer | ParamKind::Number)
-        && (min.is_some() || max.is_some())
-    {
+    if !matches!(kind, ParamKind::Integer | ParamKind::Number) && (min.is_some() || max.is_some()) {
         return Err("'min' and 'max' are only supported for integer and number params".into());
     }
     if let (Some(min), Some(max)) = (min, max)
@@ -460,6 +458,7 @@ mod api_job_meta_tests {
         );
     }
 }
+
 #[cfg(test)]
 mod param_schema_tests {
     use super::parse_param_schema;
@@ -524,8 +523,8 @@ mod param_schema_tests {
     #[test]
     fn rejects_reversed_numeric_bounds() {
         let value = json!({ "type": "number", "min": 10, "max": 1 });
-        let error = parse_param_schema(value.as_object().unwrap())
-            .expect_err("min must not exceed max");
+        let error =
+            parse_param_schema(value.as_object().unwrap()).expect_err("min must not exceed max");
 
         assert!(error.contains("min (10) is greater than max (1)"));
     }
