@@ -496,7 +496,11 @@ mod api_job_meta_tests {
             (7, 27),
         )
         .expect_err("null params must not be accepted as an empty object");
-        assert!(invalid_error.to_string().contains("params must be an object"));
+        assert!(
+            invalid_error
+                .to_string()
+                .contains("params must be an object")
+        );
     }
 
     #[test]
