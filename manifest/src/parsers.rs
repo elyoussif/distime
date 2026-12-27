@@ -115,9 +115,6 @@ pub fn parse_job_meta(
     span: (usize, usize),
 ) -> Result<(Option<cron::Schedule>, HashMap<String, ParamSchema>)> {
     let Some(object) = meta.as_object() else {
-        if meta.is_null() {
-            return Ok((None, HashMap::new()));
-        }
         return Err(Error::source(
             file,
             src,
@@ -126,10 +123,29 @@ pub fn parse_job_meta(
             r#"return declare::job({ id: "...", cron: NONE or a five-field expression, params: { ... } })"#,
         ));
     };
+    const ALLOWED_FIELDS: &[&str] = &["cron", "params"];
+    for field in object.keys() {
+        if !ALLOWED_FIELDS.contains(&field.as_str()) {
+            return Err(Error::source(
+                file,
+                src,
+                span,
+                format!("job '{name}' declaration has unknown field '{field}'"),
+                "use only the supported cron and params fields in declare::job({ ... })",
+            ));
+        }
+    }
 
-    if let Some(params) = object.get("params")
-        && !params.is_object()
-    {
+    let Some(params) = object.get("params") else {
+        return Err(Error::source(
+            file,
+            src,
+            span,
+            format!("job '{name}' declaration is missing 'params'"),
+            "always provide params: {}, even when the job takes no parameters",
+        ));
+    };
+    if !params.is_object() {
         return Err(Error::source(
             file,
             src,
@@ -419,7 +435,7 @@ mod api_job_meta_tests {
 
     #[test]
     fn invalid_job_metadata_uses_the_supplied_declaration_span() {
-        let meta = metadata(r#"{ "cron": "not-a-cron" }"#);
+        let meta = metadata(r#"{ "cron": "not-a-cron", "params": {} }"#);
         let source = "RETURN fn::distime::declare::job({ id: 'job' });";
         let error = parse_job_meta(
             "schedule_date",
@@ -436,6 +452,51 @@ mod api_job_meta_tests {
             }
             other => panic!("expected a source-backed job diagnostic, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn rejects_unknown_job_metadata_fields() {
+        let meta = metadata(
+            r#"{
+                "cron": null,
+                "params": {},
+                "timezone": "UTC"
+            }"#,
+        );
+        let error = parse_job_meta(
+            "refresh_prices",
+            &meta,
+            std::path::Path::new("jobs/refresh_prices.surql"),
+            "RETURN fn::distime::declare::job({ id: 'job' });",
+            (7, 27),
+        )
+        .expect_err("unknown job metadata fields must not be ignored");
+        assert!(error.to_string().contains("unknown field 'timezone'"));
+    }
+
+    #[test]
+    fn requires_job_params_to_be_an_object_even_when_empty() {
+        let missing = metadata(r#"{ "cron": null }"#);
+        let missing_error = parse_job_meta(
+            "refresh_prices",
+            &missing,
+            std::path::Path::new("jobs/refresh_prices.surql"),
+            "RETURN fn::distime::declare::job({ id: 'job' });",
+            (7, 27),
+        )
+        .expect_err("the typed job contract requires a params object");
+        assert!(missing_error.to_string().contains("missing 'params'"));
+
+        let invalid = metadata(r#"{ "cron": null, "params": null }"#);
+        let invalid_error = parse_job_meta(
+            "refresh_prices",
+            &invalid,
+            std::path::Path::new("jobs/refresh_prices.surql"),
+            "RETURN fn::distime::declare::job({ id: 'job' });",
+            (7, 27),
+        )
+        .expect_err("null params must not be accepted as an empty object");
+        assert!(invalid_error.to_string().contains("params must be an object"));
     }
 
     #[test]
