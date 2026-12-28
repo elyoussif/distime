@@ -1,7 +1,7 @@
 //! `distime search` — one needle, every surface distime knows about.
 //!
-//! Four domains: the guide, the explain library, the CLI command table, and
-//! the operator's own project. It walks only application source folders,
+//! Three domains: the explain library, the CLI command table, and the
+//! operator's own project. It walks only application source folders,
 //! keeping credentials, caches, and build output structurally out of reach.
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::commands::{explain, guide};
+use crate::commands::explain;
 use crate::components::ui;
 use diagnostics::{Error, Result};
 
@@ -18,18 +18,16 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Domain {
-    Guide,
     Cli,
     Explain,
     Project,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 4] = [Domain::Guide, Domain::Cli, Domain::Explain, Domain::Project];
+    pub const ALL: [Domain; 3] = [Domain::Cli, Domain::Explain, Domain::Project];
 
     fn parse(s: &str) -> Option<Domain> {
         Some(match s {
-            "guide" => Domain::Guide,
             "cli" => Domain::Cli,
             "explain" => Domain::Explain,
             "project" => Domain::Project,
@@ -39,7 +37,6 @@ impl Domain {
 
     fn name(self) -> &'static str {
         match self {
-            Domain::Guide => "guide",
             Domain::Cli => "cli",
             Domain::Explain => "explain",
             Domain::Project => "project",
@@ -48,7 +45,6 @@ impl Domain {
 
     fn title(self) -> &'static str {
         match self {
-            Domain::Guide => "the manual",
             Domain::Cli => "the commands",
             Domain::Explain => "concepts and diagnostics",
             Domain::Project => "your project",
@@ -121,36 +117,6 @@ fn hit(
         text: brief(text),
         source: text.to_string(),
     }
-}
-
-fn guide_hits(n: &str) -> Vec<Hit> {
-    let mut out = Vec::new();
-    for chapter in guide::CHAPTERS {
-        if matches_query(n, chapter.title) {
-            out.push(hit(Domain::Guide, chapter.slug, "title", 0, chapter.title));
-        }
-        if matches_query(n, chapter.summary) {
-            out.push(hit(
-                Domain::Guide,
-                chapter.slug,
-                "summary",
-                0,
-                chapter.summary,
-            ));
-        }
-        for (i, line) in chapter.body.lines().enumerate() {
-            if matches_query(n, line) {
-                out.push(hit(
-                    Domain::Guide,
-                    chapter.slug,
-                    format!("L{}", i + 1),
-                    i + 1,
-                    line,
-                ));
-            }
-        }
-    }
-    out
 }
 
 fn cli_hits(n: &str) -> Vec<Hit> {
@@ -327,7 +293,7 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
         [] => {
             return Err(Error::project(
                 "search needs a phrase",
-                "distime search <phrase>  ·  distime search guide <phrase>",
+                "distime search <phrase>  ·  distime search explain <phrase>",
             ));
         }
         [one] => (None, one.clone()),
@@ -351,7 +317,6 @@ pub fn run(args: &[String], json: bool) -> Result<()> {
     let mut groups: Vec<(Domain, Vec<Hit>, usize)> = Vec::new();
     for d in domains {
         let mut found = match d {
-            Domain::Guide => guide_hits(&needle),
             Domain::Cli => cli_hits(&needle),
             Domain::Explain => explain_hits(&needle),
             Domain::Project => project_hits(&needle),
@@ -453,7 +418,7 @@ mod tests {
     fn ranking_uses_the_full_source_line_not_the_shortened_snippet() {
         let source = format!("{} guild balance", "context ".repeat(16));
         let hit = Hit {
-            domain: Domain::Guide,
+            domain: Domain::Cli,
             at: "chapter".to_string(),
             tag: "L12".to_string(),
             line: 12,
