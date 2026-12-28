@@ -206,7 +206,7 @@ The editable campaign lives at `.distime/story/campaigns/lantern-guild.json`. Se
         name: "search",
         args: "[domain] <phrase>",
         group: "understand",
-        summary: "search the guide, reference library, CLI commands, and project files",
+        summary: "search the reference library, CLI commands, and project files",
         detail: r##"Searches Distime's knowledge sources with a case-insensitive phrase. The default searches the `distime explain` knowledge library, CLI command descriptions, and project files.
 
 Choose a domain (`explain`, `cli`, or `project`) to narrow the search. Project search reads SurrealQL feature sources from the root-level `commands/`, `views/`, `events/`, `jobs/`, and `migrations/` folders; it deliberately skips assets, credentials, test fixtures, and oversized files.
@@ -484,7 +484,7 @@ fn command_page(c: &Cmd, json: bool) -> Result<()> {
     ui::section("usage");
     ui::code_block(&usage[0]);
     ui::section("behavior");
-    crate::commands::guide::render::markdown(c.detail);
+    crate::components::markdown::markdown(c.detail);
     if !c.examples.is_empty() {
         ui::section("examples");
         for sample in c.examples {
