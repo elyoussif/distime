@@ -53,11 +53,19 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
             let migration = required_config_string(objective, "path")?;
             let relative = Path::new(migration);
             let safe_relative_path = !relative.as_os_str().is_empty()
-                && relative.extension().and_then(|extension| extension.to_str()) == Some("surql")
-                && relative.components().all(|component| matches!(component, Component::Normal(_)));
+                && relative
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    == Some("surql")
+                && relative
+                    .components()
+                    .all(|component| matches!(component, Component::Normal(_)));
             if !safe_relative_path {
                 return Err(Error::project(
-                    format!("objective '{}' has an invalid migration path '{migration}'", objective.id),
+                    format!(
+                        "objective '{}' has an invalid migration path '{migration}'",
+                        objective.id
+                    ),
                     "set config.path to a relative .surql file inside migrations/; do not use absolute paths or parent-directory components",
                 ));
             }
@@ -72,45 +80,73 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         }
         "command" => {
             let id = required_config_string(objective, "id")?;
-            if application.api_routes.commands.values().any(|route| route.id == id) {
+            if application
+                .api_routes
+                .commands
+                .values()
+                .any(|route| route.id == id)
+            {
                 Ok(())
             } else {
                 Err(Error::project(
                     format!("the command with Distime ID '{id}' is not registered"),
-                    format!("create a commands/<name>.surql feature with a resolved command declaration using id: \"{id}\" and its matching API route"),
+                    format!(
+                        "create a commands/<name>.surql feature with a resolved command declaration using id: \"{id}\" and its matching API route"
+                    ),
                 ))
             }
         }
         "view" => {
             let name = required_config_string(objective, "name")?;
-            if application.routes.views.values().any(|view| view.name == name) {
+            if application
+                .routes
+                .views
+                .values()
+                .any(|view| view.name == name)
+            {
                 Ok(())
             } else {
                 Err(Error::project(
                     format!("the view '{name}' is not registered"),
-                    format!("create views/{name}.surql and return a valid fn::distime::declare::view declaration"),
+                    format!(
+                        "create views/{name}.surql and return a valid fn::distime::declare::view declaration"
+                    ),
                 ))
             }
         }
         "job" => {
             let name = required_config_string(objective, "name")?;
-            if application.api_routes.jobs.values().any(|route| route.name == name) {
+            if application
+                .api_routes
+                .jobs
+                .values()
+                .any(|route| route.name == name)
+            {
                 Ok(())
             } else {
                 Err(Error::project(
                     format!("the scheduled job '{name}' is not registered"),
-                    format!("create jobs/{name}.surql with a matching API handler and typed fn::distime::declare::job declaration"),
+                    format!(
+                        "create jobs/{name}.surql with a matching API handler and typed fn::distime::declare::job declaration"
+                    ),
                 ))
             }
         }
         "gateway_event" => {
             let event = required_config_string(objective, "event")?;
-            if application.api_routes.events.iter().any(|route| route.name == event) {
+            if application
+                .api_routes
+                .events
+                .iter()
+                .any(|route| route.name == event)
+            {
                 Ok(())
             } else {
                 Err(Error::project(
                     format!("the Gateway event route '{event}' is not registered"),
-                    format!("create events/{event}.surql with a matching API handler and typed fn::distime::declare::event declaration"),
+                    format!(
+                        "create events/{event}.surql with a matching API handler and typed fn::distime::declare::event declaration"
+                    ),
                 ))
             }
         }
@@ -203,7 +239,10 @@ RETURN fn::distime::declare::event({
             id: id.into(),
             title: format!("Verify {id}"),
             instructions: format!("Complete {id}."),
-            check: ObjectiveCheck { kind: kind.into(), config },
+            check: ObjectiveCheck {
+                kind: kind.into(),
+                config,
+            },
         }
     }
 
@@ -228,7 +267,9 @@ RETURN fn::distime::declare::event({
 
 RETURN fn::distime::declare::command({ id: "bal", description: "Show the guild balance", options: [] });"#)
             .expect("command source should be written");
-        fs::write(root.join("views/marketplace.surql"), r#"RETURN fn::distime::declare::view({
+        fs::write(
+            root.join("views/marketplace.surql"),
+            r#"RETURN fn::distime::declare::view({
     id: "vw1",
     type: "container",
     accent_color: "violet.9",
@@ -237,28 +278,44 @@ RETURN fn::distime::declare::command({ id: "bal", description: "Show the guild b
         { type: "text_display", content: "{name} — {price} gold", each: true }
     ],
     empty: "The stalls are quiet today."
-});"#).expect("view source should be written");
-        fs::write(root.join("events/guild_audit_log_entry_create.surql"), r#"DEFINE API OVERWRITE "/aud"
+});"#,
+        )
+        .expect("view source should be written");
+        fs::write(
+            root.join("events/guild_audit_log_entry_create.surql"),
+            r#"DEFINE API OVERWRITE "/aud"
     FOR post
     PERMISSIONS NONE
     THEN { RETURN { received: $request.body.event }; };
 
-RETURN fn::distime::declare::event({ id: "aud", ignore_bots: false, channels: [] });"#)
-            .expect("event source should be written");
-        fs::write(root.join("jobs/daily-report.surql"), r#"DEFINE API OVERWRITE "/job"
+RETURN fn::distime::declare::event({ id: "aud", ignore_bots: false, channels: [] });"#,
+        )
+        .expect("event source should be written");
+        fs::write(
+            root.join("jobs/daily-report.surql"),
+            r#"DEFINE API OVERWRITE "/job"
     FOR post
     PERMISSIONS NONE
     THEN { fn::distime::none(); };
 
-RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"#)
-            .expect("job source should be written");
+RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"#,
+        )
+        .expect("job source should be written");
 
         let objectives = [
             project_objective("project", "project_valid", serde_json::json!({})),
-            project_objective("migration", "migration_file", serde_json::json!({"path":"V1__guild_ledger.surql"})),
+            project_objective(
+                "migration",
+                "migration_file",
+                serde_json::json!({"path":"V1__guild_ledger.surql"}),
+            ),
             project_objective("command", "command", serde_json::json!({"id":"bal"})),
             project_objective("view", "view", serde_json::json!({"name":"marketplace"})),
-            project_objective("event", "gateway_event", serde_json::json!({"event":"guild_audit_log_entry_create"})),
+            project_objective(
+                "event",
+                "gateway_event",
+                serde_json::json!({"event":"guild_audit_log_entry_create"}),
+            ),
             project_objective("job", "job", serde_json::json!({"name":"daily-report"})),
         ];
         for objective in &objectives {
@@ -267,10 +324,20 @@ RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"
             });
         }
 
-        let missing = project_objective("missing", "migration_file", serde_json::json!({"path":"V2__missing.surql"}));
+        let missing = project_objective(
+            "missing",
+            "migration_file",
+            serde_json::json!({"path":"V2__missing.surql"}),
+        );
         assert!(check(&root, &missing).await.is_err());
-        let unsafe_path = project_objective("unsafe", "migration_file", serde_json::json!({"path":"../outside.surql"}));
-        let error = check(&root, &unsafe_path).await.expect_err("unsafe migration path must fail");
+        let unsafe_path = project_objective(
+            "unsafe",
+            "migration_file",
+            serde_json::json!({"path":"../outside.surql"}),
+        );
+        let error = check(&root, &unsafe_path)
+            .await
+            .expect_err("unsafe migration path must fail");
         assert!(error.to_string().contains("invalid migration path"));
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
