@@ -1,18 +1,82 @@
 {
   "format_version": 2,
   "id": "lantern-guild",
-  "version": 1,
+  "version": 2,
   "start_scene": "the-old-road",
   "objectives": [
     {
-      "id": "open-audit-listening-post",
-      "title": "Open the audit listening post",
-      "instructions": "Create events/guild_audit_log_entry_create.surql. The filename supplies the Gateway event name; choose a globally unique three-Unicode-scalar ID (use \"aud\" for this objective), define API OVERWRITE \"/aud\" FOR post PERMISSIONS NONE in that file, then return fn::distime::declare::event({ id: \"aud\", ignore_bots: false, channels: [] }). The incoming audit-log payload is available as $request.body.event. Distime derives the GUILD_MODERATION Gateway intent from this event; live delivery also requires VIEW_AUDIT_LOG in Discord. Run distime story verify after installing the feature.",
+      "id": "create-guild-ledger",
+      "title": "Give the Guild a ledger that cannot contradict itself",
+      "instructions": "Create migrations/V1__guild_ledger.surql. Define a SCHEMAFULL guild_member table, a typed Discord user ID field, a gold field with a default, a joined_at timestamp, and a unique index on user_id. Keep this versioned migration immutable after it has been applied. Run distime story verify when the migration resolves.",
+      "check": {
+        "kind": "migration_file",
+        "config": {
+          "path": "V1__guild_ledger.surql"
+        }
+      }
+    },
+    {
+      "id": "add-balance-command",
+      "title": "Give every member a way to ask for their balance",
+      "instructions": "Create commands/balance.surql. Keep the command declaration and API handler in this feature file. Use globally unique three-scalar ID bal and API route /bal; read the invoking member from $request.body.ctx.user_id. Respect the privacy or transparency choice made in the story. Run distime story verify after the command resolves.",
+      "check": {
+        "kind": "command",
+        "config": {
+          "id": "bal"
+        }
+      }
+    },
+    {
+      "id": "extract-shared-balance-function",
+      "title": "Give the treasury one authoritative balance calculation",
+      "instructions": "Create migrations/R__functions.surql and move the guild balance query into fn::guild::balance with a typed user ID and integer result. Keep reusable database behavior in migrations rather than copying the same query into multiple handlers. Run distime story verify after the repeatable migration applies.",
+      "check": {
+        "kind": "migration_file",
+        "config": {
+          "path": "R__functions.surql"
+        }
+      }
+    },
+    {
+      "id": "open-the-marketplace-view",
+      "title": "Open a marketplace the whole Guild can read",
+      "instructions": "Create views/marketplace.surql and return a typed fn::distime::declare::view declaration. Use the stable view name marketplace and give it a component tree that can render rows supplied by a command. Keep the view as presentation, not as a database query. Run distime story verify after the view resolves.",
+      "check": {
+        "kind": "view",
+        "config": {
+          "name": "marketplace"
+        }
+      }
+    },
+    {
+      "id": "open-the-audit-chronicle",
+      "title": "Open the Guild's audit listening post",
+      "instructions": "Create events/guild_audit_log_entry_create.surql. Use a globally unique three-scalar ID such as aud, define API OVERWRITE \"/aud\" FOR post PERMISSIONS NONE in the same feature file, and return fn::distime::declare::event({ id: \"aud\", ignore_bots: false, channels: [] }). Read the incoming payload from $request.body.event. Distime derives the GUILD_MODERATION Gateway intent; the bot also needs VIEW_AUDIT_LOG in Discord. Run distime story verify after the event route resolves.",
       "check": {
         "kind": "gateway_event",
         "config": {
           "event": "guild_audit_log_entry_create"
         }
+      }
+    },
+    {
+      "id": "schedule-the-daily-report",
+      "title": "Give the quartermaster a reliable morning routine",
+      "instructions": "Create jobs/daily-report.surql with an internal POST API at /job and a typed fn::distime::declare::job declaration. A cron value of 0 9 * * * requests a daily run at 09:00 UTC. Jobs have no interaction token or initiating user. Run distime story verify after the scheduler declaration resolves.",
+      "check": {
+        "kind": "job",
+        "config": {
+          "name": "daily-report"
+        }
+      }
+    },
+    {
+      "id": "make-announcements-durable",
+      "title": "Give the courier a ledger of promises",
+      "instructions": "When the Guild records a business change that must send a Discord message, write a fn::distime::emit outbox effect in the same database transaction and give the logical announcement a stable idempotency key. Then run distime story verify. This check confirms the whole project resolves; it does not prove delivery behavior, exactly-once delivery, or retry safety. Those require explicit tests of the real effect path.",
+      "check": {
+        "kind": "project_valid",
+        "config": {}
       }
     }
   ],
@@ -23,16 +87,22 @@
       "ending": false,
       "paragraphs": [
         {
-          "text": "By late afternoon, the old king's road descends into a quiet valley. Weathered milestones still bear the crown that ruled here generations ago. At the end of the road sits a village of a few dozen houses, gathered around a hall with a single lantern burning in daylight."
+          "text": "By late afternoon, the old king's road descends into a quiet valley. Weathered milestones still bear a crown that ruled here generations ago. At the end of the road sits a small village gathered around a hall with a single lantern burning in daylight."
         },
         {
-          "text": "A gatekeeper steps out from beneath the arch. \"We were told someone might come. What should we call you, {player}?\""
+          "text": "A gatekeeper steps beneath the arch. \"We were told someone might come. What should we call you, {player}? The Guild has been waiting for a hand willing to help.\""
+        },
+        {
+          "text": "The Lantern Guild is more than a fantasy name: it is a model of a Discord guild, the community that gathers in one server. The hall is where people meet, the ledger remembers them, the market presents shared information, and the Watch observes what happens."
+        },
+        {
+          "text": "A playthrough belongs to a real Distime project. From a parent directory, create it with distime new lantern-guild, enter it, then begin with distime story begin --name <name>. The project root is where the Guild's features and local story save live."
         }
       ],
       "choices": [
         {
-          "id": "follow-the-lantern",
-          "label": "Follow the lantern toward the guild hall.",
+          "id": "walk-to-the-hall",
+          "label": "Follow the lantern toward the Guild hall.",
           "target": "the-guild-hall",
           "effect": {
             "kind": "set_flag",
@@ -41,7 +111,7 @@
           }
         },
         {
-          "id": "climb-the-watchtower",
+          "id": "climb-to-watchtower",
           "label": "Take the steep path to the old watchtower.",
           "target": "the-watchtower",
           "effect": {
@@ -54,20 +124,23 @@
     },
     {
       "id": "the-guild-hall",
-      "title": "The Lantern Guild",
+      "title": "A Place to Gather",
       "ending": false,
       "paragraphs": [
         {
-          "text": "The hall smells of rain-soaked timber and lamp oil. Mira, the guild's young keeper, is trying to organize three open ledgers while a dozen scraps of paper slide across the table."
+          "text": "The hall smells of rain-soaked timber and lamp oil. Mira, the Guild's young keeper, is trying to organize three open ledgers while scraps of paper slide across the table."
         },
         {
-          "text": "\"A kingdom once kept its history here,\" she says, brushing dust from an empty shelf. \"Now we can barely remember who came through the gate yesterday.\""
+          "text": "\"We don't need a grand system tonight,\" she says. \"We need a door that opens, a voice that answers when someone knocks, and somewhere to remember who came through the gate.\""
+        },
+        {
+          "text": "The generated Distime project gives the Guild one application root and one database. Commands, views, Gateway events, and jobs own their behavior in commands/, views/, events/, and jobs/; shared schema and reusable functions belong in migrations/. A feature keeps its declaration and API handler together."
         }
       ],
       "choices": [
         {
           "id": "offer-mira-help",
-          "label": "Offer to help Mira bring order to the ledgers.",
+          "label": "Offer to help Mira organize the Guild's records.",
           "target": "the-first-light",
           "effect": {
             "kind": "set_flag",
@@ -76,8 +149,8 @@
           }
         },
         {
-          "id": "ask-mira-about-the-kingdom",
-          "label": "Ask Mira what happened to the old kingdom.",
+          "id": "ask-about-old-kingdom",
+          "label": "Ask Mira why the old kingdom abandoned the valley.",
           "target": "the-first-light",
           "effect": {
             "kind": "set_flag",
@@ -97,11 +170,14 @@
         },
         {
           "text": "\"The watch used to see everything from up here,\" he says. \"These days, we notice trouble only after it has already passed through the village.\""
+        },
+        {
+          "text": "An old map on the wall shows roads leading from the village to the capital. Several routes have been crossed out, but the tower itself is still marked as a place where records were kept."
         }
       ],
       "choices": [
         {
-          "id": "help-orin-repair-the-lantern",
+          "id": "repair-watchtower-lantern",
           "label": "Help Orin repair the watchtower lantern.",
           "target": "the-first-light",
           "effect": {
@@ -111,8 +187,8 @@
           }
         },
         {
-          "id": "ask-orin-about-the-kingdom",
-          "label": "Ask Orin why the old kingdom fell.",
+          "id": "question-orin-history",
+          "label": "Ask Orin what happened to the old kingdom.",
           "target": "the-first-light",
           "effect": {
             "kind": "set_flag",
@@ -128,43 +204,53 @@
       "ending": false,
       "paragraphs": [
         {
-          "text": "Morning finds the village under a pale gold sky. The people you met yesterday have begun to gather around a table outside the hall. Something has happened during the night: a cluster of unfamiliar invitations has appeared on the noticeboard."
+          "text": "Morning finds the village under a pale gold sky. People you met yesterday have gathered outside the hall. A cluster of unfamiliar invitations has appeared on the noticeboard overnight."
         },
         {
-          "text": "Mira brings you a half-written ledger and asks you to help keep a careful record. She remembers that you offered to help.",
+          "text": "Mira brings you a half-written ledger. She seems relieved that someone finally offered to help.",
           "when": {
             "flag": "trusted_mira",
             "value": true
           }
         },
         {
-          "text": "Orin leaves a small brass key beside your cup. It opens the watchtower's old record cabinet. He trusts you with it after you helped repair the lantern.",
+          "text": "Orin leaves a small brass key beside your cup. It opens the watchtower's old record cabinet; he trusts you with it after you helped repair the lantern.",
           "when": {
             "flag": "helped_orin",
             "value": true
           }
         },
         {
-          "text": "The story of the old kingdom is not a simple tale of one battle. Its records were scattered during a long succession of wars, and the village was once a seat of power before the crown abandoned the valley.",
+          "text": "Mira and Orin agree on one thing: the old kingdom did not fall in a single battle. Its records were scattered over years of conflict, and the valley slowly forgot the part it once played.",
           "when": {
             "flag": "asked_about_history",
             "value": true
           }
         },
         {
-          "text": "Mira studies the invitations. \"We could guess at what they mean,\" she says, \"or we could start by noticing what is actually happening.\""
+          "text": "The invitations have already become a dozen different stories. Mira says, \"We could guess what they mean, or we could start by noticing what is actually happening.\""
         }
       ],
       "choices": [
         {
           "id": "join-the-watch",
-          "label": "Join the Watch and begin observing the village.",
-          "target": "the-watchhouse"
+          "label": "Join the Watch and begin with evidence.",
+          "target": "the-watchhouse",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "joined_watch",
+            "value": true
+          }
         },
         {
           "id": "visit-the-market",
-          "label": "Visit the market and learn where the invitations came from.",
-          "target": "the-market"
+          "label": "Visit the market and trace the invitations.",
+          "target": "the-market",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "visited_market",
+            "value": true
+          }
         }
       ]
     },
@@ -172,22 +258,35 @@
       "id": "the-watchhouse",
       "title": "The Watchhouse",
       "ending": false,
-      "objective": "open-audit-listening-post",
       "paragraphs": [
         {
-          "text": "The watchhouse is little more than a room beneath the tower. Mira places a blank ledger on the desk. \"We are not here to decide who is guilty,\" she says. \"First, we need to understand what is happening, and keep enough evidence to explain what we find.\""
+          "text": "The watchhouse is little more than a room beneath the tower. Mira places a blank ledger on the desk. \"We are not here to decide who is guilty. First, we need to understand what happened and keep enough evidence to explain what we find.\""
         },
         {
           "text": "Orin points to a shelf of old reports. \"A warning without a record is only a rumor. A record without context is only a pile of ink.\""
         },
         {
-          "text": "The room grows quiet. Mira turns the blank ledger toward you. \"Begin with the guild's audit records. We need to know what has happened before we decide what it means.\""
+          "text": "The Watch should observe and explain. It is not a replacement for Discord's permissions or AutoMod, and it does not get to punish people simply because an event looks suspicious."
+        },
+        {
+          "text": "Mira remembers that you offered to help her.",
+          "when": {
+            "flag": "trusted_mira",
+            "value": true
+          }
+        },
+        {
+          "text": "Orin trusts you with the tower's record key.",
+          "when": {
+            "flag": "helped_orin",
+            "value": true
+          }
         }
       ],
       "choices": [
         {
-          "id": "keep-the-chronicle",
-          "label": "Start a careful chronicle of observed activity.",
+          "id": "keep-a-chronicle",
+          "label": "Start a careful chronicle before sounding an alarm.",
           "target": "the-first-record",
           "effect": {
             "kind": "set_flag",
@@ -196,8 +295,8 @@
           }
         },
         {
-          "id": "sound-the-alarm",
-          "label": "Sound the alarm before gathering more evidence.",
+          "id": "raise-alarm-too-soon",
+          "label": "Sound the alarm before gathering evidence.",
           "target": "the-false-alarm",
           "effect": {
             "kind": "set_flag",
@@ -213,16 +312,19 @@
       "ending": false,
       "paragraphs": [
         {
-          "text": "The market is already busy. Shopkeepers have seen invitations arrive in sudden bursts, disappear, and return under different names. Nobody agrees on what it means. The stories are useful clues, but none of them is evidence yet."
+          "text": "The market is already busy. Shopkeepers have seen invitations arrive in sudden bursts, disappear, and return under different names. Nobody agrees on what it means. Their stories are useful clues, but none of them is evidence yet."
         },
         {
-          "text": "A trader offers you a bundle of yesterday's notices. \"Keep these,\" she says. \"If the same pattern returns, you'll have something to compare.\""
+          "text": "A trader offers you a bundle of yesterday's notices. \"Keep these,\" she says. \"If the same pattern returns, you will have something to compare.\""
+        },
+        {
+          "text": "The invitation records may one day become part of the Invitation Watch. For now, the Guild needs a clear distinction between a rumor, an observation, and a conclusion."
         }
       ],
       "choices": [
         {
-          "id": "record-invitation-patterns",
-          "label": "Preserve the notices and record invitation patterns.",
+          "id": "preserve-invitation-notices",
+          "label": "Preserve the notices and record the invitation pattern.",
           "target": "the-first-record",
           "effect": {
             "kind": "set_flag",
@@ -231,8 +333,8 @@
           }
         },
         {
-          "id": "leave-the-rumors-alone",
-          "label": "Leave the rumors alone and wait for clearer evidence.",
+          "id": "leave-rumors-unwritten",
+          "label": "Leave the rumors alone until clearer evidence appears.",
           "target": "the-quiet-ending",
           "effect": {
             "kind": "set_flag",
@@ -245,13 +347,10 @@
     {
       "id": "the-first-record",
       "title": "The First Record",
-      "ending": true,
+      "ending": false,
       "paragraphs": [
         {
           "text": "By evening, the Watch has its first reliable record. No one has been accused, and no one has been punished. The village has something better than a guess: a memory it can revisit, question, and build upon."
-        },
-        {
-          "text": "Mira opens a fresh ledger. \"One day, this may become more than a village watch. It may help us understand the whole kingdom.\""
         },
         {
           "text": "The chronicle begins with a careful account of the day's events.",
@@ -261,14 +360,23 @@
           }
         },
         {
-          "text": "The preserved invitations give the Watch its first comparison point. A pattern can now be tested instead of merely suspected.",
+          "text": "The preserved invitations give the Guild a comparison point. A pattern can now be tested instead of merely suspected.",
           "when": {
             "flag": "tracked_invites",
             "value": true
           }
+        },
+        {
+          "text": "Mira opens a fresh ledger. \"The story says we need to remember. Now let's give the Guild a real place to keep its promises.\""
         }
       ],
-      "choices": []
+      "choices": [
+        {
+          "id": "begin-guild-ledger",
+          "label": "Build the Guild's first durable ledger.",
+          "target": "the-guild-ledger"
+        }
+      ]
     },
     {
       "id": "the-false-alarm",
@@ -279,7 +387,7 @@
           "text": "The alarm sends the village running. Doors close, traders abandon their stalls, and the watchtower fills with frightened voices. But the Watch has no record to explain what happened, and the invitations turn out to be ordinary festival notices."
         },
         {
-          "text": "Orin does not scold you. He only asks that next time, the Watch should learn to observe before it warns. The village can recover, but trust will have to be rebuilt."
+          "text": "Orin does not scold you. He only asks that next time, the Watch learn to observe before it warns. The village can recover, but trust will have to be rebuilt."
         }
       ],
       "choices": []
@@ -294,6 +402,316 @@
         },
         {
           "text": "The village is peaceful for now. Yet when the same pattern returns, the Watch will have nothing to compare it with. Some opportunities disappear simply because nobody thought to write them down."
+        }
+      ],
+      "choices": []
+    },
+    {
+      "id": "the-guild-ledger",
+      "title": "The Guild Ledger",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The steward finds three more scraps on his desk. One adventurer paid twice for a room, another has two different gold totals, and a third insists their name was never written down. The Guild has a voice now, but its memory is still made of paper."
+        },
+        {
+          "text": "Mira explains the difference between a historical change and a replaceable definition. A versioned migration records a change that must not be rewritten after it has been applied; a repeatable migration is the right home for definitions that should follow their source."
+        },
+        {
+          "text": "Give the Guild a SCHEMAFULL member table, a typed Discord user ID, a default gold balance, a join timestamp, and a unique index. The database should refuse to keep two rows for the same member."
+        }
+      ],
+      "choices": [
+        {
+          "id": "protect-member-balances",
+          "label": "Keep each member's balance private by default.",
+          "target": "the-first-requests",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "private_balances",
+            "value": true
+          }
+        },
+        {
+          "id": "share-balance-openly",
+          "label": "Make the Guild's balance policy transparent and public.",
+          "target": "the-first-requests",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "public_balances",
+            "value": true
+          }
+        }
+      ],
+      "objective": "create-guild-ledger"
+    },
+    {
+      "id": "the-first-requests",
+      "title": "The First Requests",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "By noon, the Guild hall is full. Every adventurer wants to know their balance, and the steward is answering the same question over and over. Mira suggests giving members a command they can use themselves."
+        },
+        {
+          "text": "Create commands/balance.surql. The filename supplies the public command name; the declaration's three-scalar ID supplies its stable execution identity. Keep the API handler and typed command declaration in the same feature file."
+        },
+        {
+          "text": "A Distime API route is an internal POST handler with PERMISSIONS NONE; it is not an open HTTP endpoint. The invoking member is available from $request.body.ctx.user_id, so do not trust a user ID typed by the caller.",
+          "when": {
+            "flag": "private_balances",
+            "value": true
+          }
+        },
+        {
+          "text": "The Guild chooses transparency for this command. Make the response public only because that is the policy the community agreed to.",
+          "when": {
+            "flag": "public_balances",
+            "value": true
+          }
+        }
+      ],
+      "choices": [
+        {
+          "id": "centralize-balance-rule",
+          "label": "Ask the treasurer to keep the balance calculation in one place.",
+          "target": "the-treasury",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "centralized_balance",
+            "value": true
+          }
+        }
+      ],
+      "objective": "add-balance-command"
+    },
+    {
+      "id": "the-treasury",
+      "title": "The Guild's Treasury",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "By the end of the week, the balance query has been copied into three handlers. One copy has been changed to include a bonus; the others have not. Two members are receiving different answers to the same question."
+        },
+        {
+          "text": "Move the shared calculation into fn::guild::balance in migrations/R__functions.surql. The feature handler should ask the function for the answer instead of knowing how the ledger is shaped."
+        },
+        {
+          "text": "Mira also notices a purchase that was charged twice after a slow connection. Stable business identities and unique constraints make retries safer; a transaction cannot undo a Discord network request that happens after commit."
+        }
+      ],
+      "choices": [
+        {
+          "id": "open-marketplace",
+          "label": "Use the shared ledger to open the Guild marketplace.",
+          "target": "the-marketplace"
+        }
+      ],
+      "objective": "extract-shared-balance-function"
+    },
+    {
+      "id": "the-marketplace",
+      "title": "The Marketplace",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The marketplace opens in the courtyard. Its first notice is a handwritten list taped to a barrel: three wares, three prices, and a crowd of adventurers trying to read the same sheet at once."
+        },
+        {
+          "text": "Create views/marketplace.surql as a typed component tree. The view is presentation, not a query. A command can return rows to the named view, while the view controls how those rows are displayed."
+        },
+        {
+          "text": "The board can eventually become interactive with buttons, selects, and modals. Each interactive identifier must resolve to a real API route, and stored component state must be treated as expiring state rather than permanent truth."
+        }
+      ],
+      "choices": [
+        {
+          "id": "start-town-watch",
+          "label": "Give the Watch a reliable source of observed events.",
+          "target": "the-town-watch",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "marketplace_open",
+            "value": true
+          }
+        }
+      ],
+      "objective": "open-the-marketplace-view"
+    },
+    {
+      "id": "the-town-watch",
+      "title": "The Town Watch",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "A bell rings after midnight. The Town Watch has a trail of suspicious activity and a member who has been removed from the Guild's records. The captain wants important events recorded, but he does not want the application to turn suspicion into punishment."
+        },
+        {
+          "text": "Create an observer for guild_audit_log_entry_create. Its event payload is available as $request.body.event. Distime derives the required Gateway intent from the declared event; Discord still controls whether the bot has the permission and configuration needed to receive it."
+        },
+        {
+          "text": "A message-create observer can use ignore_bots: true when bot messages should be excluded. The audit chronicle has a different purpose: preserve the audit evidence as it arrives, then interpret it with context."
+        },
+        {
+          "text": "The captain repeats the rule: \"The Watch records what happened. It does not decide who deserves punishment.\""
+        }
+      ],
+      "choices": [
+        {
+          "id": "prepare-morning-report",
+          "label": "Give the quartermaster a way to summarize the records.",
+          "target": "the-adventurers-desk"
+        }
+      ],
+      "objective": "open-the-audit-chronicle"
+    },
+    {
+      "id": "the-adventurers-desk",
+      "title": "The Adventurers' Desk",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The quartermaster falls asleep over a stack of supply reports. Every morning, someone must count provisions, check the treasury, and remind the Guild which quests remain open. The work is predictable, but it cannot depend on a member remembering to ask for it."
+        },
+        {
+          "text": "Create jobs/daily-report.surql with a typed job declaration. The five cron fields are minute, hour, day, month, and weekday; 0 9 * * * asks for a run at 09:00 UTC every day."
+        },
+        {
+          "text": "A job has no Discord interaction attached to it: no initiating user and no interaction token. Inspect it with distime jobs list, distime status, and distime tail."
+        }
+      ],
+      "choices": [
+        {
+          "id": "give-courier-ledger",
+          "label": "Make every announcement a durable promise.",
+          "target": "a-guild-that-remembers"
+        }
+      ],
+      "objective": "schedule-the-daily-report"
+    },
+    {
+      "id": "a-guild-that-remembers",
+      "title": "A Guild That Remembers",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The festival announcement is written into the Guild ledger, but the courier slips on the wet road. The database says the work happened; the town square says otherwise."
+        },
+        {
+          "text": "A database commit and a Discord network request cannot be one atomic operation. Record the intention to send a message in the same transaction as the business change, then let the runtime deliver it after commit through the durable outbox."
+        },
+        {
+          "text": "Give each logical announcement a stable idempotency key. The outbox can retry delivery, but delivery is at-least-once: a crash after Discord accepts a message and before Distime records success can still create ambiguity. Never promise exactly-once delivery."
+        },
+        {
+          "text": "The story verifier checks that the project resolves. It does not prove the handler's business behavior or the live delivery path. Those guarantees need explicit tests against retries, duplicate effects, restarts, and failures."
+        }
+      ],
+      "choices": [
+        {
+          "id": "inspect-before-festival",
+          "label": "Inspect the application before opening the festival gates.",
+          "target": "preparing-for-the-festival"
+        }
+      ],
+      "objective": "make-announcements-durable"
+    },
+    {
+      "id": "preparing-for-the-festival",
+      "title": "Preparing for the Festival",
+      "ending": false,
+      "paragraphs": [
+        {
+          "text": "The festival lanterns are ready. The guild hall is full, the marketplace is stocked, the Town Watch has taken its place, and the courier knows which promises still need delivering."
+        },
+        {
+          "text": "Run distime lint, distime test, and distime doctor. Use distime overview to inspect the application and distime disasm to inspect resolved routes and handlers."
+        },
+        {
+          "text": "Before maintenance, stop the runtime and create a backup with distime database backup backups/before-festival. Keep the token and .distime/ configuration private, confirm required Discord intents and permissions, and use persistent storage for the configured database path."
+        },
+        {
+          "text": "Start the application with distime run. While the festival is underway, inspect distime status, distime jobs list, and distime tail. This version does not provide immutable artifact packaging or deployment promotion; do not build a release process around commands that do not exist."
+        }
+      ],
+      "choices": [
+        {
+          "id": "open-the-gates",
+          "label": "Open the gates with the checks and records you have prepared.",
+          "target": "the-kingdom-remembers",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "opened_carefully",
+            "value": true
+          }
+        },
+        {
+          "id": "rush-the-festival",
+          "label": "Open immediately and accept the gaps in the Watch's readiness.",
+          "target": "the-festival-with-blind-spots",
+          "effect": {
+            "kind": "set_flag",
+            "flag": "rushed_festival",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "the-kingdom-remembers",
+      "title": "The Watch That Remembers",
+      "ending": true,
+      "paragraphs": [
+        {
+          "text": "The festival opens beneath a line of steady lanterns. The Guild has more than a hall and a name now: it has a durable ledger, a command members can use, shared database behavior, a marketplace view, an audit observer, scheduled work, and a durable path for announcements."
+        },
+        {
+          "text": "The chronicle you chose to keep gives the Watch an evidence trail it can revisit.",
+          "when": {
+            "flag": "kept_chronicle",
+            "value": true
+          }
+        },
+        {
+          "text": "The invitations you preserved give the future Invitation Watch a second evidence trail to compare.",
+          "when": {
+            "flag": "tracked_invites",
+            "value": true
+          }
+        },
+        {
+          "text": "You chose privacy as the default for member balances.",
+          "when": {
+            "flag": "private_balances",
+            "value": true
+          }
+        },
+        {
+          "text": "You chose a more public and transparent balance policy.",
+          "when": {
+            "flag": "public_balances",
+            "value": true
+          }
+        },
+        {
+          "text": "The Audit Chronicle is the first working foundation of the Lantern Watch. The AutoMod Observatory, fuller Invitation Watch, Incident Ledger, and Watchtower can grow from here. They observe, correlate, explain, and notify; Discord's own moderation and permission controls remain authoritative."
+        },
+        {
+          "text": "Mira looks toward the old road. \"We have not rebuilt the whole kingdom,\" she says. \"But we have built something that can remember what happened—and help us decide what to learn from it.\""
+        }
+      ],
+      "choices": []
+    },
+    {
+      "id": "the-festival-with-blind-spots",
+      "title": "A Festival with Blind Spots",
+      "ending": true,
+      "paragraphs": [
+        {
+          "text": "The gates open before the Guild is ready. Some reports are missing, and the watchtower cannot explain every warning it receives. The ledger still remembers what was committed, but the people know that a working application is not the same as a reliable service."
+        },
+        {
+          "text": "Mira does not throw away the work. She asks you to return to the checks, test the retry paths, and make the Watch's gaps visible before the next festival."
         }
       ],
       "choices": []

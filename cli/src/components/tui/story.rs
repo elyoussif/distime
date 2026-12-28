@@ -9,6 +9,12 @@ use ratatui::{
 
 use super::{Page, PageMode, Palette, palette};
 
+#[derive(Clone, Debug)]
+pub struct StoryChoice {
+    pub id: String,
+    pub label: String,
+}
+
 pub struct StoryScenePage {
     title: String,
     body: String,

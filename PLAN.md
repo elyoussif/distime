@@ -176,6 +176,72 @@ Diagnostic code families:
 
 Diagnostic codes are public interfaces. Keep them stable, document them, test them, and avoid reusing retired codes for unrelated meanings.
 
+### The Lantern Guild story and the Lantern Watch
+
+`distime story` is a first-party product experience, not merely a tutorial command. It should welcome people who are drawn to games, series, manga, comics, and branching fiction, while making Distime understandable through the needs of a community. The story must work as an actual adventure: characters, discoveries, choices with consequences, optional paths, and endings that remember what the player did. Technical learning belongs inside the narrative rather than being presented as a checklist wearing fantasy names.
+
+**Lantern Guild is a deliberate model of a Discord guild/server community.** The setting is not interchangeable fantasy decoration:
+
+- The Guild hall is the shared community space.
+- The member ledger and treasury are persistent application data.
+- The marketplace is a user-facing view of shared information.
+- The Town Watch and watchtower are observer/operational surfaces.
+- The Adventurers' Desk represents scheduled work.
+- The Chronicle and courier represent durable records and effects.
+- The Guild's people and factions are the community whose needs motivate the application.
+
+The campaign's reward is a real Distime application that serves one Discord guild. The player should finish with a useful first version of the **Lantern Watch**, not merely a quiz score. The campaign is also Distime's first-party reference application and an integration acceptance test: each feature should exist because the story gives it a reason, and the finished application should exercise real declarations, migrations, API routes, commands, views, Gateway events, jobs, and durable effects.
+
+#### The original nine-chapter progression
+
+The legacy chapters are source material, not disposable CLI implementation. Their useful technical and narrative work is being re-authored into the branching campaign graph:
+
+| Original chapter | Campaign purpose | Distime capability exercised |
+| --- | --- | --- |
+| A Place to Gather | Establish the Guild, its people, the player's identity, and the first working door | Project scaffold, one-guild project model, feature ownership, Discord setup, explain/lint/doctor/run |
+| The Guild Ledger | Give the community durable and consistent memory | Versioned migrations, schema, typed identifiers, unique indexes |
+| The First Requests | Let members answer common questions themselves | Self-contained command feature, typed declaration, internal API route |
+| The Guild's Treasury | Stop copied business logic and inconsistent answers | Repeatable migrations, reusable SurrealQL functions, transaction/idempotency concepts |
+| The Marketplace | Make shared information understandable | Typed views, component trees, render data |
+| The Town Watch | Observe events and preserve evidence without becoming a moderator | Gateway event declarations, intents, audit context, observer boundaries |
+| The Adventurers' Desk | Prepare recurring work without a human prompt | Typed jobs, cron schedules, scheduler inspection |
+| A Guild That Remembers | Keep database changes and Discord effects honest across failures | Durable outbox, stable idempotency keys, at-least-once delivery, retry limits |
+| Preparing for the Festival | Prove the application is operationally understandable | lint, test, doctor, overview, disasm, backup, status, jobs, tail, run |
+
+The new campaign may split, reorder, or revisit these beats when the story needs it. Do not recreate the old linear guide reader or its Markdown objective parser. Preserve what the chapters teach and the characters/world details that make them memorable; retire only the old presentation and authoring machinery.
+
+#### The Lantern Watch
+
+The long-term observer application is composed of several connected surfaces:
+
+- **Audit Chronicle:** preserve audit and administrative evidence with enough context to revisit it.
+- **AutoMod Observatory:** observe and explain Discord AutoMod executions; do not replace AutoMod or invent a Distime moderation policy.
+- **Invitation Watch:** record invitation creation/use patterns so activity can be compared over time.
+- **Incident Ledger:** correlate observations into a durable incident history without assuming guilt.
+- **Watchtower:** expose operational state, ingestion gaps, retries, failures, and summaries to the people responsible for the Guild.
+
+The Watch observes, records, correlates, explains, and notifies. It does not autonomously punish, ban, or moderate. Discord remains the authority for native permissions and moderation controls. Do not add a Distime-owned permission/role/ownership framework to make the story work.
+
+**Reliability is never a player choice.** Every route and ending keeps the same runtime guarantees: accepted events must not disappear silently; duplicates must not create duplicate observations; failures must be retried or made visible; dead letters must be inspectable and recoverable; Gateway session loss must expose an ingestion gap; and database/Discord outages must not be reported as healthy operation. Choices can change story state, evidence priorities, views, jobs, or which optional Watch modules the player builds. They cannot disable deduplication, recovery, durability, or truthful health reporting.
+
+#### Current implementation versus the target experience
+
+The current story engine is intentionally smaller than the long-term game design. It already has stable scene/choice IDs, a graph campaign, Boolean flags, conditional paragraphs/choices, typed choice effects, project-backed objective descriptors, versioned saves, resume/replay, deterministic state-space simulation, and campaign validation. The project adapter checks resolved project/migration/command/view/event/job facts; a successful static check is not a claim about live Discord delivery or business behavior.
+
+The campaign presentation is currently a terminal scene-and-choice interface. Character/faction/world state, authored dialogue beats, discoveries, codex, journal, map navigation, richer objective kinds, branch-specific application composition, and full Lantern Watch modules remain future work. Do not pretend those systems exist just because the campaign prose describes the destination.
+
+Keep the boundaries logical before creating new crates:
+
+| Boundary | Responsibility |
+| --- | --- |
+| Story engine | Campaign state, graph transitions, conditions, registered effects |
+| Story content | Bundled Lantern Guild campaign, characters, places, lore, assets |
+| Story project adapter | Validate real Distime projects and objective evidence |
+| Story UI | Terminal presentation, dialogue, map, journal, codex, choices |
+| Story simulation | Deterministic path exploration, witnesses, campaign acceptance checks |
+
+These are module boundaries, not a demand for five crates. The story engine must not know Discord event schemas or Ratatui; the runtime must not know which character the player trusted. Build one excellent official campaign first. Do not build a public campaign marketplace or generic third-party story plugin system now.
+
 ## 4. Recently completed foundations
 
 These are established directions and implementation milestones, not work to redo:
@@ -190,6 +256,7 @@ These are established directions and implementation milestones, not work to redo
 - Shared component/modal stateful-interaction routing.
 - Guild-scoped cooldown isolation with a channel-scoped DM fallback, atomic admission, and periodic expiry cleanup.
 - Deterministic story simulation with bounded state exploration, coverage reports, and shortest witness paths (PR #18).
+- Re-authored the original Lantern Guild chapter progression into the graph campaign and added real project-backed objective checks.
 
 When changing these areas, extend their contracts rather than reintroducing older parallel paths.
 
@@ -237,7 +304,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Keep overview, graph, disasm, and explain aligned with the real resolved project model.
 - [ ] Identify missing DTM diagnostic coverage and add explanations for common failures.
 - [ ] Keep generated artifacts deterministic and avoid rebuilding or rewriting unchanged outputs unnecessarily.
-- [x] Retire the older `distime guide` command in favor of the branching `distime story` experience; remove duplicate guide surfaces and stale authoring references.
+- [x] Retire the old `distime guide` reader/parser and make `distime story` the single narrative CLI. Re-author the useful nine-chapter material inside the graph campaign instead of keeping a second linear guide surface.
 - [ ] Make typed API route templates the source of truth for command, view, and job handler parameters, with values available through SurrealDB's native `$request.params`.
 - [ ] Persist actual component route values in interaction state; remove the duplicate middleware parameter-schema mechanism.
 - [ ] Replace separate middleware authoring concepts with one coherent configuration that Distime lowers into runtime preflight, SurrealDB middleware, and component-state lifecycle work.
@@ -247,7 +314,24 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Why:** Users should be able to build a bot against a stable core while Distime continues evolving. The compiler and runtime must agree on what a feature means.
 
-### Phase D — Runtime and operational hardening
+### Phase D — Build the first-party Lantern Guild campaign
+
+**Goal:** Turn the existing branching story foundation into a memorable, project-backed adventure whose result is a real observer application.
+
+- [x] Rework the original nine Lantern Guild chapters into a connected campaign route, preserving their useful characters, story beats, and technical progression.
+- [x] Keep the old linear guide reader and Markdown objective parser retired; make the bundled graph campaign the one narrative experience.
+- [x] Add project-backed objective checks for migration files, resolved commands, views, Gateway events, jobs, and whole-project resolution.
+- [x] Keep the Watchhouse's core boundary explicit: observe and explain evidence; do not implement a Distime-owned moderation or permission system.
+- [ ] Add stronger objective adapters for behavior that static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
+- [ ] Add discoveries, codex, journal, and character/faction/world state only when real scenes need those primitives.
+- [ ] Grow the Lantern Watch through vertical slices: Audit Chronicle, AutoMod Observatory, Invitation Watch, Incident Ledger, and Watchtower.
+- [ ] Let story choices influence optional application modules or presentation without making foundational reliability guarantees optional.
+- [ ] Treat every playable path and ending as a campaign acceptance test; verify the resulting project with Distime's real compiler and simulator.
+- [ ] Keep the story engine, content, project adapter, UI, and simulation as logical module boundaries; split crates only when dependencies justify it.
+
+**Why:** The story is both Distime's audience bridge and its first-party reference application. It should teach by giving the player a reason to build useful systems, then prove that those systems work.
+
+### Phase E — Runtime and operational hardening
 
 **Goal:** Make long-running behavior understandable and resilient.
 
@@ -261,7 +345,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Why:** Correctness during normal operation is not enough. A toolkit needs explicit behavior during restarts, network failures, and maintenance.
 
-### Phase E — Simulation and testing quality
+### Phase F — Simulation and testing quality
 
 **Goal:** Make application behavior reproducible without requiring a live Discord bot for every test.
 
@@ -274,7 +358,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Why:** The test system should prove the behavior users actually run, not a parallel approximation.
 
-### Phase F — Release readiness and documentation
+### Phase G — Release readiness and documentation
 
 **Goal:** Decide what Distime can honestly promise before calling it production-ready.
 
@@ -351,7 +435,7 @@ For each development milestone:
 | distime explain is an authoritative reference | Strict systems need excellent diagnostics and explanations | Not expected; improve the library rather than removing it |
 | Route templates define handler parameter names and types | Avoid repeating one input contract in the API route and a separate Distime schema | A concrete Discord/runtime limitation requires a small additional mapping |
 | Build and transform are separate authoring operations | Keep object construction simple and make modifiers reusable across objects | A demonstrated authoring pattern makes the split confusing |
-| distime story replaces the old guide command | Keep one narrative onboarding experience instead of maintaining duplicate linear and branching Lantern Guild systems | The story is no longer the product's onboarding experience |
+| distime story replaces the old guide command | Keep one branching first-party experience; preserve and re-author the old chapters instead of deleting their teaching/story value or maintaining two readers | The story is no longer the product's audience bridge and reference application |
 
 ## 10. How to maintain this file
 
