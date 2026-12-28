@@ -10,7 +10,7 @@ use super::{Page, PageMode, Palette, palette};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HomeAction {
-    Guide,
+    Story,
     Reference,
 }
 
@@ -76,7 +76,7 @@ impl Page for HomePage {
 
         let entries = [
             ListItem::new(Line::from(vec![
-                Span::styled("Read the guide", Style::default().fg(self.palette.text)),
+                Span::styled("Play the story", Style::default().fg(self.palette.text)),
                 Span::styled(
                     "  ·  The Lantern Guild",
                     Style::default().fg(self.palette.muted),
@@ -129,7 +129,7 @@ impl Page for HomePage {
             KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(2),
             KeyCode::Enter => {
                 self.action = match self.selected {
-                    0 => Some(HomeAction::Guide),
+                    0 => Some(HomeAction::Story),
                     1 => Some(HomeAction::Reference),
                     _ => None,
                 };
@@ -150,140 +150,6 @@ impl Page for HomePage {
             {
                 return true;
             }
-            _ => {}
-        }
-        false
-    }
-}
-
-#[derive(Clone)]
-pub struct GuideEntry {
-    pub slug: String,
-    pub title: String,
-    pub summary: String,
-}
-
-pub struct GuideIndexPage {
-    entries: Vec<GuideEntry>,
-    selected: usize,
-    selected_slug: Option<String>,
-    palette: Palette,
-}
-
-impl GuideIndexPage {
-    pub fn new(entries: Vec<GuideEntry>) -> Self {
-        Self {
-            entries,
-            selected: 0,
-            selected_slug: None,
-            palette: palette(),
-        }
-    }
-
-    pub fn selected_slug(&self) -> Option<&str> {
-        self.selected_slug.as_deref()
-    }
-}
-
-impl Page for GuideIndexPage {
-    fn mode(&self) -> PageMode {
-        PageMode::Hybrid
-    }
-
-    fn viewport_height(&self) -> u16 {
-        (self.entries.len() as u16 + 8).clamp(12, 28)
-    }
-
-    fn render(&mut self, frame: &mut Frame<'_>) {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(3),
-                Constraint::Min(3),
-                Constraint::Length(2),
-            ])
-            .split(frame.area());
-
-        let heading = Paragraph::new(vec![
-            Line::from(Span::styled(
-                "The Lantern Guild",
-                Style::default()
-                    .fg(self.palette.accent)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            Line::from(Span::styled(
-                "Choose an episode. Your place in the story begins here.",
-                Style::default().fg(self.palette.muted),
-            )),
-        ]);
-        frame.render_widget(heading, chunks[0]);
-
-        let items: Vec<ListItem> = self
-            .entries
-            .iter()
-            .map(|chapter| {
-                ListItem::new(vec![
-                    Line::from(Span::styled(
-                        chapter.title.clone(),
-                        Style::default().fg(self.palette.text),
-                    )),
-                    Line::from(Span::styled(
-                        format!("{}  ·  {}", chapter.slug, chapter.summary),
-                        Style::default().fg(self.palette.muted),
-                    )),
-                ])
-            })
-            .collect();
-        let mut state = ListState::default();
-        if !self.entries.is_empty() {
-            state.select(Some(self.selected.min(self.entries.len() - 1)));
-        }
-        let list = List::new(items)
-            .block(
-                Block::default()
-                    .title(" Chapters ")
-                    .borders(Borders::ALL)
-                    .border_style(self.palette.border),
-            )
-            .highlight_symbol("› ")
-            .highlight_style(
-                Style::default()
-                    .fg(self.palette.accent)
-                    .add_modifier(Modifier::BOLD),
-            );
-        frame.render_stateful_widget(list, chunks[1], &mut state);
-
-        frame.render_widget(
-            Paragraph::new("↑/↓ choose   Enter open episode   Esc return")
-                .style(Style::default().fg(self.palette.muted)),
-            chunks[2],
-        );
-    }
-
-    fn handle_event(&mut self, event: ratatui::crossterm::event::Event) -> bool {
-        use ratatui::crossterm::event::{KeyCode, KeyEventKind};
-        let ratatui::crossterm::event::Event::Key(key) = event else {
-            return false;
-        };
-        if key.kind != KeyEventKind::Press {
-            return false;
-        }
-        if self.entries.is_empty() {
-            return matches!(key.code, KeyCode::Esc | KeyCode::Char('q'));
-        }
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(self.entries.len() - 1)
-            }
-            KeyCode::Enter => {
-                self.selected_slug = self
-                    .entries
-                    .get(self.selected)
-                    .map(|item| item.slug.clone());
-                return true;
-            }
-            KeyCode::Esc | KeyCode::Char('q') => return true,
             _ => {}
         }
         false
