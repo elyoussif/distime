@@ -76,18 +76,20 @@ Keep campaign document format versioning separate from the campaign content `ver
 
 The engine validates that each objective has a valid `check.kind` identifier (lowercase initial, followed by lowercase letters, digits, underscores, or hyphens) and an object-valued `check.config`. It does not validate provider-specific fields.
 
-The project adapter in `verify.rs` owns a registry-by-match of supported checks. The current implementation supports:
+The project adapter in `verify.rs` owns a registry-by-match of supported checks. The current project adapter supports `project_valid`, `migration_file`, `command`, `view`, `gateway_event`, and `job` checks. Examples:
 
 ```json
-{
-  "kind": "gateway_event",
-  "config": {
-    "event": "guild_audit_log_entry_create"
-  }
-}
+{ "kind": "migration_file", "config": { "path": "V1__guild_ledger.surql" } }
+{ "kind": "command", "config": { "id": "bal" } }
+{ "kind": "view", "config": { "name": "marketplace" } }
+{ "kind": "gateway_event", "config": { "event": "guild_audit_log_entry_create" } }
+{ "kind": "job", "config": { "name": "daily-report" } }
+{ "kind": "project_valid", "config": {} }
 ```
 
-That adapter inspects the project, runs the shared feature-source resolver, and checks the resolved event route. It can truthfully establish that the declaration exists and satisfies Distime's API invocation contract. It cannot establish that the handler behaves correctly, that the Gateway is connected, or that Discord will deliver an event under the current bot configuration.
+Every check first inspects the project, applies migrations to the validation database, resolves feature sources and API routes, and checks collisions. The adapter then verifies the requested artifact against that resolved project. `migration_file` additionally constrains its path to a relative `.surql` file under `migrations/`.
+
+These checks establish static project facts: a declaration exists and resolves, a migration file is present and applies, or the project can be resolved as a whole. They do not establish handler business behavior, live Gateway connectivity, Discord-side permission grants, scheduled execution, outbox delivery, or exactly-once effects. Those require runtime and integration tests against the behavior being claimed.
 
 When adding another objective kind:
 

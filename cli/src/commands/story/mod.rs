@@ -3,7 +3,6 @@ mod save;
 mod simulation;
 mod verify;
 
-use clap::Subcommand;
 use diagnostics::{Error, Result};
 use std::{
     io::{self, IsTerminal, Write},

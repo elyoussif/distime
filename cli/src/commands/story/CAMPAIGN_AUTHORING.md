@@ -73,9 +73,22 @@ A scene may refer to one objective with its optional `objective` field. Every ob
 
 The engine treats `check.kind` and `check.config` as an opaque integration request. This separation is intentional: the story engine does not import Discord event names, Gateway intents, or the project manifest. The project-verification adapter owns the meanings of check kinds.
 
-When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and feature-resolution pipeline used by `distime lint`, then the project adapter interprets the check. The current adapter supports `gateway_event` and reads its event name from `check.config.event`. A successful check confirms that the typed event declaration resolves to the requested route and satisfies Distime's invocation contract.
+When a player reaches an objective scene, its choices remain locked until `distime story verify` succeeds. The command runs the same project inspection and feature-resolution pipeline used by `distime lint`, then the project adapter interprets the check.
 
-A project objective is intentionally not a runtime or Discord-configuration test. It does not prove the handler's business logic, that the Gateway is connected, or that the bot has the Discord permissions needed to receive an event. For example, the audit-log objective still requires the bot to have `VIEW_AUDIT_LOG` in Discord. Distime derives the `GUILD_MODERATION` intent from the event declaration; it does not manage the bot's Discord permissions.
+The current project adapter supports these check kinds:
+
+| Kind | Required config | What success establishes |
+| --- | --- | --- |
+| `project_valid` | `{}` | Project inspection succeeds, migrations apply to the validation database, and feature/API declarations resolve. |
+| `migration_file` | `{ "path": "V1__guild_ledger.surql" }` | The relative `.surql` file exists inside `migrations/`; the shared pipeline also applies project migrations successfully. |
+| `command` | `{ "id": "bal" }` | A resolved command route with the requested three-scalar Distime ID exists. |
+| `view` | `{ "name": "marketplace" }` | The named view is present in the resolved project manifest. |
+| `gateway_event` | `{ "event": "guild_audit_log_entry_create" }` | The requested typed Gateway event route resolves. |
+| `job` | `{ "name": "daily-report" }` | The named scheduled-job declaration and API route resolve. |
+
+All checks use the real project pipeline, not a mock declaration parser. The adapter validates required config fields and rejects migration paths that are absolute, contain parent-directory components, or do not end in `.surql`.
+
+A project objective is intentionally not a runtime or Discord-configuration test. A successful command, view, or job check proves that its declaration resolves, not that its business logic is correct. A Gateway event check does not prove the Gateway is connected or that Discord will deliver the event; the audit-log objective still requires the bot to have `VIEW_AUDIT_LOG` in Discord. Distime derives the `GUILD_MODERATION` intent from the event declaration; it does not manage the bot's Discord permissions. The `project_valid` check also does not prove outbox delivery, retry safety, or exactly-once effects. Those guarantees need explicit tests against the actual execution path.
 
 The completed-objective set is stored in the story save. Saves created before this field existed remain readable and start with no objectives marked complete.
 
