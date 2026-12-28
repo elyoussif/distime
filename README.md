@@ -39,16 +39,15 @@ Simulator fixtures live under `tests/commands/`, `tests/events/`, `tests/jobs/`,
 
 ## Learn and inspect
 
-Distime includes three complementary documentation surfaces:
+Distime's learning and reference surfaces have different jobs:
 
-- `distime guide` is the interactive narrative manual. **The Lantern Guild** follows one fictional guild through connected story episodes while building a real Distime application.
-- `distime explain` is the reference library for concepts, standard-library topics, CLI commands, and stable `DTM-xxxx` diagnostic explanations.
-- Guide chapters are Markdown files discovered at build time. To edit the story or add an episode, see [GUIDE_AUTHORING.md](GUIDE_AUTHORING.md) and start with [GUIDE_CHAPTER_TEMPLATE.md](GUIDE_CHAPTER_TEMPLATE.md). Run `distime guide validate` to check chapter metadata and objectives.
-- To learn how the separate `distime story` project campaign works, read [campaign authoring](cli/src/commands/story/CAMPAIGN_AUTHORING.md) and the [story engine architecture guide](cli/src/commands/story/ENGINE.md). The first explains the editable campaign format; the second explains engine invariants, validation, persistence, integration boundaries, and how to extend it.
+- `distime story` is the interactive, branching Lantern Guild campaign. It follows one continuing playthrough, with project objectives that can be verified against the application you're building.
+- `distime explain` is the authoritative reference for concepts, standard-library topics, CLI commands, and stable `DTM-xxxx` diagnostic explanations.
+- Campaign authors can edit `.distime/story/campaigns/lantern-guild.json`. See the [campaign authoring guide](cli/src/commands/story/CAMPAIGN_AUTHORING.md) and [story engine architecture](cli/src/commands/story/ENGINE.md).
 
-Use `distime explain api`, `distime explain std effects`, or `distime explain DTM-5012` to open a reference. Use `distime search explain <phrase>` to search concepts and diagnostics; `distime search <phrase>` searches every documentation surface and the project. `distime overview` summarizes the application, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` inspect resolved routes and published-function dependencies.
+Use `distime explain api`, `distime explain std effects`, or `distime explain DTM-5012` to open a reference. Use `distime search explain <phrase>` to search concepts and diagnostics; `distime search <phrase>` searches the reference library, CLI command descriptions, and project files. `distime overview` summarizes the application, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` inspect resolved routes and published-function dependencies.
 
-Ratatui powers the interactive home screen, chapter picker, story reader, and shared widgets used by finite command output. Normal command output remains in terminal scrollback; streaming logs and prompts keep their own I/O path, and redirected output plus `--json` remain script-friendly. See [the terminal rendering notes](cli/src/components/tui/README.md) for the page modes and shared UI contract.
+Ratatui powers the interactive home screen, story experience, and shared widgets used by finite command output. Normal command output remains in terminal scrollback; streaming logs and prompts keep their own I/O path, and redirected output plus `--json` remain script-friendly. See [the terminal rendering notes](cli/src/components/tui/README.md) for the page modes and shared UI contract.
 
 Documentation code fences support syntax highlighting for JSON, SurrealQL/SQL, shell, and other common languages. Diagnostics and source excerpts use the same semantic theme as the rest of the CLI. `distime set theme.mode light` switches the CLI's palette scheme; `distime colors` shows the available color scales.
 
