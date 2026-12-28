@@ -74,18 +74,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The narrative manual
-    Guide {
-        chapter: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
     /// Play the branching Lantern Guild story
     Story {
         #[command(subcommand)]
         action: Option<commands::story::Action>,
     },
-    /// Search the guide, reference library, CLI, and project files
+    /// Search the reference library, CLI, and project files
     Search {
         args: Vec<String>,
         #[arg(long)]
@@ -216,7 +210,7 @@ async fn run_cli() -> diagnostics::Result<()> {
 
     // A bare program name introduces itself; it does not start a server.
     let Some(command) = cli.command else {
-        commands::explain::surface()?;
+        commands::explain::surface().await?;
         return Ok(());
     };
     if matches!(command, Command::Lsp) {
@@ -230,7 +224,6 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Status { json, .. }
         | Command::Colors { json, .. }
         | Command::Explain { json, .. }
-        | Command::Guide { json, .. }
         | Command::Search { json, .. }
         | Command::Overview { json }
         | Command::Disasm { json, .. }
@@ -251,7 +244,6 @@ async fn run_cli() -> diagnostics::Result<()> {
             | Command::Database { .. }
             | Command::Login
             | Command::Colors { .. }
-            | Command::Guide { .. }
             | Command::Story { .. }
             | Command::Lsp
     );
@@ -270,7 +262,6 @@ async fn run_cli() -> diagnostics::Result<()> {
         Command::Set { key, value } => commands::set::run(&key, &value),
         Command::Colors { palette, json } => commands::colors::run(palette.as_deref(), json),
         Command::Explain { topic, json } => commands::explain::one(&topic, json),
-        Command::Guide { chapter, json } => commands::guide::run(chapter.as_deref(), None, json),
         Command::Story { action } => commands::story::run(action).await,
         Command::Search { args, json } => commands::search::run(&args, json),
         Command::Overview { json } => commands::overview::run(json).await,
