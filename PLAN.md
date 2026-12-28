@@ -190,6 +190,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [x] Attach missing-handler DTM-2024 diagnostics to the owning feature declaration across command, subcommand, autocomplete, component, modal, event, and job routes.
 - [x] Anchor command/view validation and event/job metadata diagnostics to the owning feature declaration rather than synthetic JSON or API path spans.
 - [x] Reject unknown parameter-schema fields and malformed or unsupported numeric bounds in middleware and job declarations.
+- [x] Enforce exact tagged declaration envelopes and strict event/job metadata fields, including Discord channel snowflake validation and required job parameter objects.
 - [ ] Audit declaration helpers and typed contracts across commands, views, events, and jobs for consistency.
 - [ ] Ensure manifest loading, route resolution, compiler output, runtime registration, and diagnostics agree on one source of truth.
 - [ ] Verify that every invalid declaration fails early with a precise source location and useful explanation.
