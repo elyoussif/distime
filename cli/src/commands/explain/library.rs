@@ -438,9 +438,9 @@ fn topic(namespace: &str, slug: &str, json: bool) -> Result<()> {
         entry.title,
         entry.summary,
     );
-    crate::commands::guide::render::markdown(entry.body);
+    crate::components::markdown::markdown(entry.body);
     ui::blank();
-    ui::note("Related: distime guide · distime spec · distime search explain <phrase>");
+    ui::note("Related: distime story · distime search explain <phrase>");
     Ok(())
 }
 
@@ -503,7 +503,7 @@ fn diagnostic(value: &str, json: bool) -> Result<()> {
     ui::header("diagnostic reference", entry.code, entry.title);
     ui::section(entry.family);
     ui::prose(entry.summary);
-    crate::commands::guide::render::markdown(entry.body);
+    crate::components::markdown::markdown(entry.body);
     ui::blank();
     ui::note(
         "The code catalogue is versioned with Distime. Use the original message and source span for the specific instance details.",
