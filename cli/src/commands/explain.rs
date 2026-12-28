@@ -112,7 +112,7 @@ Each command, view, event, and job keeps its helper functions, DEFINE API OVERWR
 After scaffolding, enter the directory, run `distime login`, and inspect the generated files before adding behavior."##,
 
         examples: &["distime new my-bot", "cd my-bot", "distime login"],
-        related: &["login", "doctor", "guide"],
+        related: &["login", "doctor", "story"],
     },
     Cmd {
         name: "login",
@@ -164,7 +164,7 @@ This command is a reference and preview tool; it does not change the active them
             "distime colors violet",
             "distime colors --json",
         ],
-        related: &["set", "guide", "overview"],
+        related: &["set", "story", "overview"],
     },
     Cmd {
         name: "explain",
@@ -181,34 +181,35 @@ The code families are stable and versioned with Distime. Add --json to retrieve 
             "distime explain DTM-1024",
             "distime explain DTM-5012 --json",
         ],
-        related: &["guide", "search"],
+        related: &["story", "search"],
     },
     Cmd {
-        name: "guide",
-        args: "[chapter]",
+        name: "story",
+        args: "[begin|resume|replay|status|simulate|validate|verify]",
         group: "understand",
-        summary: "the narrative manual",
-        detail: r##"Opens the narrative documentation bundled with the CLI. The guide follows the Lantern Guild as its application grows from a first command into a reliable bot.
+        summary: "play the branching Lantern Guild campaign",
+        detail: r##"The Lantern Guild story is Distime's interactive learning campaign. Run `distime story` to continue the active playthrough or begin one when no save exists.
 
-When attached to a terminal, `distime guide` opens an interactive chapter picker and `distime guide <slug>` opens the selected story episode. Chapters are Markdown files; choice objectives pause the story until the reader selects the correct answer. Run `distime guide validate` to check chapter slugs, titles, summaries, code fences, and objective blocks. Without a TTY, the guide uses the readable text renderer. Add `--json` for structured chapter data.
+Use `begin` to start a named playthrough, `resume` to continue, and `replay` to start again while preserving previous runs. `status` inspects progress; `simulate` explores campaign paths; `validate` checks the campaign; and `verify` checks the current project's objective.
 
-See GUIDE_AUTHORING.md in the repository for the chapter format, authoring workflow, and template."##,
+The editable campaign lives at `.distime/story/campaigns/lantern-guild.json`. See the story campaign authoring and engine documentation in the repository."##,
 
         examples: &[
-            "distime guide",
-            "distime guide lantern-01-place-to-gather",
-            "distime guide validate",
+            "distime story",
+            "distime story begin --name Mira",
+            "distime story simulate",
+            "distime story verify",
         ],
-        related: &["explain", "search"],
+        related: &["explain", "search", "lint", "test"],
     },
     Cmd {
         name: "search",
         args: "[domain] <phrase>",
         group: "understand",
         summary: "search the guide, reference library, CLI commands, and project files",
-        detail: r##"Searches Distime's knowledge sources with a case-insensitive phrase. The default searches the narrative guide, the `distime explain` knowledge library, CLI command descriptions, and project files.
+        detail: r##"Searches Distime's knowledge sources with a case-insensitive phrase. The default searches the `distime explain` knowledge library, CLI command descriptions, and project files.
 
-Choose a domain (`guide`, `explain`, `cli`, or `project`) to narrow the search. Project search reads SurrealQL feature sources from the root-level `commands/`, `views/`, `events/`, `jobs/`, and `migrations/` folders; it deliberately skips assets, credentials, test fixtures, and oversized files.
+Choose a domain (`explain`, `cli`, or `project`) to narrow the search. Project search reads SurrealQL feature sources from the root-level `commands/`, `views/`, `events/`, `jobs/`, and `migrations/` folders; it deliberately skips assets, credentials, test fixtures, and oversized files.
 
 Use search to discover a reference page or locate where a route, function, or setting is described."##,
 
@@ -217,7 +218,7 @@ Use search to discover a reference page or locate where a route, function, or se
             "distime search explain component",
             "distime search project ticket",
         ],
-        related: &["guide", "explain"],
+        related: &["story", "explain"],
     },
     Cmd {
         name: "overview",
@@ -313,7 +314,7 @@ For feature and migration SurrealQL sources, the language server provides functi
 The LSP process is a stdio server; it is not a bot runtime and does not connect to Discord."##,
 
         examples: &["distime lsp"],
-        related: &["guide", "explain", "lint"],
+        related: &["story", "explain", "lint"],
     },
 ];
 
@@ -339,14 +340,14 @@ fn tint(group: &str) -> Style {
 
 /// A bare `distime` introduces the product and groups commands by the
 /// operator's workflow rather than presenting an undifferentiated list.
-pub fn surface() -> Result<()> {
+pub async fn surface() -> Result<()> {
     if crate::components::tui::available() {
         let mut page = crate::components::tui::HomePage::new();
         crate::components::tui::run(&mut page)
             .map_err(|error| Error::internal(format!("home terminal UI failed: {error}")))?;
         match page.action() {
-            Some(crate::components::tui::HomeAction::Guide) => {
-                crate::commands::guide::run(None, None, false)?;
+            Some(crate::components::tui::HomeAction::Story) => {
+                crate::commands::story::run(None).await?;
                 return Ok(());
             }
             Some(crate::components::tui::HomeAction::Reference) => {
@@ -379,7 +380,7 @@ pub fn surface() -> Result<()> {
         "Run `distime explain <command>` for purpose, usage, examples, behavior, and related commands.",
     );
     ui::note(
-        "Knowledge library: `distime explain` · Narrative guide: `distime guide` · Search: `distime search`",
+        "Knowledge library: `distime explain` · Narrative story: `distime story` · Search: `distime search`",
     );
     ui::note(&format!("Distime {}", env!("CARGO_PKG_VERSION")));
     Ok(())
@@ -393,7 +394,7 @@ pub fn one(args: &[String], json: bool) -> Result<()> {
     {
         if crate::components::ui::session_active() {
             crate::components::ui::header("reference", &title, &summary);
-            crate::commands::guide::render::markdown(&body);
+            crate::components::markdown::markdown(&body);
             return Ok(());
         }
         let mut page = crate::components::tui::DocumentPage::new(title, summary, &body);
