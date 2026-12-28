@@ -184,7 +184,7 @@ These are established directions and implementation milestones, not work to redo
 - Pure SurrealQL declaration helpers and feature-source installer.
 - Project-backed story objectives and stronger story-engine boundaries.
 - Simulator harness compatibility with unified feature sources and fixture contracts.
-- Global three-scalar IDs and flat API routes.
+- Global three-scalar IDs and ID-prefixed API routes.
 - Typed interaction middleware declarations.
 - Explicit interaction lifecycle/transaction guarantees.
 - Shared component/modal stateful-interaction routing.
