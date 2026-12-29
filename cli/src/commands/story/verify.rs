@@ -25,6 +25,30 @@ fn required_config_string<'a>(objective: &'a Objective, field: &str) -> Result<&
         })
 }
 
+fn require_schema_field_kind(
+    table_name: &str,
+    table: &database::schema::Table,
+    field_name: &str,
+    expected_kind: &str,
+) -> Result<()> {
+    let field = table.fields.iter().find(|field| field.name == field_name).ok_or_else(|| {
+        Error::project(
+            format!("table '{table_name}' is missing required field '{field_name}'"),
+            format!("define '{field_name}' on '{table_name}' as TYPE {expected_kind}"),
+        )
+    })?;
+    if field.kind.as_deref() != Some(expected_kind) {
+        return Err(Error::project(
+            format!(
+                "field '{field_name}' on table '{table_name}' has type '{}' instead of '{expected_kind}'",
+                field.kind.as_deref().unwrap_or("<unknown>")
+            ),
+            format!("define '{field_name}' on '{table_name}' as TYPE {expected_kind}"),
+        ));
+    }
+    Ok(())
+}
+
 fn valid_sql_identifier(value: &str) -> bool {
     let mut characters = value.chars();
     characters
@@ -137,6 +161,24 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
                 "store a source reference, its relationship/confidence, a note, source time, and link time",
             ));
         }
+    }
+    for (table_name, table, field_name, expected_kind) in [
+        (case_table, cases, "case_id", "string"),
+        (case_table, cases, "guild_id", "distime_snowflake"),
+        (case_table, cases, "title", "string"),
+        (case_table, cases, "status", "string"),
+        (case_table, cases, "created_at", "datetime"),
+        (case_table, cases, "updated_at", "datetime"),
+        (evidence_table, evidence, "case_id", "string"),
+        (evidence_table, evidence, "source_kind", "string"),
+        (evidence_table, evidence, "source_record_id", "string"),
+        (evidence_table, evidence, "relationship", "string"),
+        (evidence_table, evidence, "confidence", "string"),
+        (evidence_table, evidence, "note", "string"),
+        (evidence_table, evidence, "source_observed_at", "datetime"),
+        (evidence_table, evidence, "linked_at", "datetime"),
+    ] {
+        require_schema_field_kind(table_name, table, field_name, expected_kind)?;
     }
     if !cases.indexes.iter().any(|name| name == case_index) {
         return Err(Error::project(
@@ -264,6 +306,27 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
             format!("make {evidence_index} a UNIQUE index across case_id, source_kind, and source_record_id"),
         ));
     }
+
+    let second_case = format!(
+        "CREATE {case_table} SET case_id = 'incident-verifier-second-case', guild_id = '10000000000000001', title = 'Second investigation', status = 'open'"
+    );
+    db.query(&second_case).await
+        .map_err(|error| Error::internal(format!("could not create a second Incident Ledger case: {error}")))?
+        .check()
+        .map_err(|error| Error::project(
+            format!("Incident Ledger rejected a second valid case: {error}"),
+            "allow separate cases to investigate the same source without duplicating it within a case",
+        ))?;
+    let shared_source = format!(
+        "CREATE {evidence_table} SET case_id = 'incident-verifier-second-case', source_kind = 'audit', source_record_id = 'audit-entry-1', relationship = 'context', confidence = 'unassessed', note = 'The same source supports another investigation.', source_observed_at = time::now()"
+    );
+    db.query(&shared_source).await
+        .map_err(|error| Error::internal(format!("could not link a source into a second case: {error}")))?
+        .check()
+        .map_err(|error| Error::project(
+            format!("Incident Ledger incorrectly forbids a source from being referenced by a second case: {error}"),
+            "make the source-reference index unique on case_id, source_kind, and source_record_id—not on source identity alone",
+        ))?;
 
     let invalid_timestamp = format!(
         "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'invite', source_record_id = 'bad-timestamp', relationship = 'hypothesis', confidence = 'low', note = 'invalid timestamp', source_observed_at = 'not-a-timestamp'"
@@ -413,9 +476,9 @@ async fn verify_incident_ledger_view(
             "note": "Original observer records remain authoritative.",
             "source_observed_at": "2026-12-30T08:00:00Z",
             "linked_at": "2026-12-30T08:00:00Z",
-            "code_fingerprint": "private-fingerprint-sentinel",
-            "user_id": "10000000000000012",
-            "payload": { "private": true }
+            "code_fingerprint": "fingerprint-secret-sentinel",
+            "user_id": "member-id-secret-sentinel",
+            "payload": { "raw_payload_secret": true }
         }),
         serde_json::json!({
             "case_title": "Bellharbor evening review",
@@ -427,8 +490,8 @@ async fn verify_incident_ledger_view(
             "note": "The setting change fixes the timeline.",
             "source_observed_at": "2026-12-30T08:10:00Z",
             "linked_at": "2026-12-30T08:20:00Z",
-            "code_fingerprint": "private-fingerprint-sentinel",
-            "user_id": "10000000000000012",
+            "code_fingerprint": "fingerprint-secret-sentinel",
+            "user_id": "member-id-secret-sentinel",
             "payload": { "private": true }
         }),
     ];
@@ -462,10 +525,9 @@ async fn verify_incident_ledger_view(
         }
     }
     for private in [
-        "private-fingerprint-sentinel",
-        "10000000000000012",
-        "payload",
-        "private",
+        "fingerprint-secret-sentinel",
+        "member-id-secret-sentinel",
+        "raw_payload_secret",
     ] {
         if rendered.contains(private) {
             return Err(Error::project(
@@ -790,9 +852,9 @@ async fn verify_incident_ledger_command(
         Error::internal(format!("could not inspect rendered Incident Ledger timeline: {error}"))
     })?;
     for private in [
-        "private-fingerprint-sentinel",
-        "foreign-private-fingerprint",
-        "10000000000000012",
+        "fingerprint-secret-sentinel",
+        "foreign-fingerprint-secret-sentinel",
+        "member-id-secret-sentinel",
     ] {
         if rendered.contains(private) {
             return Err(Error::project(
@@ -1410,7 +1472,7 @@ async fn verify_observer_event_contract(
     let invalid_payload_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid payload probe', {source_field} = '{event_name}', {payload_field} = 'not-an-object', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_payload_probe, "10000000000000012").await? {
+    if !insert_is_rejected(&db, &invalid_payload_probe, "member-id-secret-sentinel").await? {
         return Err(Error::project(
             format!("observer field '{payload_field}' accepts a non-object payload"),
             "define the raw Gateway payload as TYPE object FLEXIBLE",
