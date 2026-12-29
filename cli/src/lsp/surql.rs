@@ -49,29 +49,64 @@ pub struct FnScope {
     pub body_end: usize,
 }
 
+fn skip_sql_string(bytes: &[u8], start: usize) -> usize {
+    let quote = bytes[start];
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index = (index + 2).min(bytes.len()),
+            byte if byte == quote => return index + 1,
+            _ => index += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn skip_sql_comment(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start..start + 2) == Some(b"--") || bytes.get(start) == Some(&b'#') {
+        let mut index = start;
+        while index < bytes.len() && bytes[index] != b'\n' {
+            index += 1;
+        }
+        return Some(index);
+    }
+    if bytes.get(start..start + 2) == Some(b"/*") {
+        let mut index = start + 2;
+        while index + 1 < bytes.len() {
+            if bytes.get(index..index + 2) == Some(b"*/") {
+                return Some(index + 2);
+            }
+            index += 1;
+        }
+        return Some(bytes.len());
+    }
+    None
+}
+
 fn matching_brace(text: &str, open: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut depth = 0usize;
-    let mut quote: Option<u8> = None;
-    for i in open..bytes.len() {
-        let c = bytes[i];
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            }
+    let mut index = open;
+    while index < bytes.len() {
+        if let Some(next) = skip_sql_comment(bytes, index) {
+            index = next;
             continue;
         }
-        match c {
-            b'\'' | b'"' => quote = Some(c),
+        if matches!(bytes[index], b'\\'' | b'"') {
+            index = skip_sql_string(bytes, index);
+            continue;
+        }
+        match bytes[index] {
             b'{' => depth += 1,
             b'}' => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
-                    return Some(i);
+                    return Some(index);
                 }
             }
             _ => {}
         }
+        index += 1;
     }
     None
 }
@@ -125,6 +160,102 @@ pub fn function_at(text: &str, offset: usize) -> Option<FnScope> {
         .find(|f| (f.body_start..=f.body_end).contains(&offset))
 }
 
+#[derive(Clone, Debug)]
+pub struct ApiScope {
+    pub path: String,
+    pub params: Vec<database::apis::ApiPathParam>,
+    pub body_start: usize,
+    pub body_end: usize,
+}
+
+fn sql_keyword_at(bytes: &[u8], index: usize, keyword: &str) -> bool {
+    let end = index + keyword.len();
+    if end > bytes.len() || !bytes[index..end].eq_ignore_ascii_case(keyword.as_bytes()) {
+        return false;
+    }
+    let before = index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+    let after = end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+    before && after
+}
+
+fn find_sql_keyword(text: &str, start: usize, keyword: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut index = start;
+    while index < bytes.len() {
+        if let Some(next) = skip_sql_comment(bytes, index) {
+            index = next;
+            continue;
+        }
+        if matches!(bytes[index], b'\\'' | b'"') {
+            index = skip_sql_string(bytes, index);
+            continue;
+        }
+        if sql_keyword_at(bytes, index, keyword) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn skip_sql_trivia(bytes: &[u8], mut index: usize) -> usize {
+    loop {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if let Some(next) = skip_sql_comment(bytes, index) {
+            index = next;
+        } else {
+            return index;
+        }
+    }
+}
+
+pub fn api_scope_at(text: &str, offset: usize) -> Option<ApiScope> {
+    for definition in database::surql_scan::api_definitions(text) {
+        let after_path = definition.span.0 + definition.span.1;
+        let Some(then) = find_sql_keyword(text, after_path, "THEN") else {
+            continue;
+        };
+        let bytes = text.as_bytes();
+        let body_start = skip_sql_trivia(bytes, then + "THEN".len());
+        if bytes.get(body_start) != Some(&b'{') {
+            continue;
+        }
+        let Some(body_end) = matching_brace(text, body_start) else {
+            continue;
+        };
+        if !(body_start..=body_end).contains(&offset) {
+            continue;
+        }
+        let template = database::apis::parse_api_path(&definition.path).ok()?;
+        return Some(ApiScope {
+            path: definition.path,
+            params: template.params,
+            body_start,
+            body_end,
+        });
+    }
+    None
+}
+
+fn property_remainder<'a>(chain: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = chain.strip_prefix(prefix)?;
+    if rest.is_empty() {
+        Some("")
+    } else {
+        rest.strip_prefix('.')
+    }
+}
+
+fn route_param_type(kind: database::apis::ApiPathParamType) -> &'static str {
+    match kind {
+        database::apis::ApiPathParamType::String => "string",
+        database::apis::ApiPathParamType::Int => "int",
+        database::apis::ApiPathParamType::Float => "float",
+        database::apis::ApiPathParamType::Bool => "bool",
+    }
+}
 /// A public function has no route request context; its parameters define its inputs.
 pub fn param_completions(chain: &str, f: &FnScope) -> Vec<CompletionItem> {
     let prefix = chain.strip_prefix('$').unwrap_or("");
@@ -223,11 +354,6 @@ const COMMAND_CTX: &[CtxField] = &[
 ];
 const COMPONENT_CTX: &[CtxField] = &[
     CtxField {
-        name: "params",
-        kind: "object",
-        note: "values bound when the view was rendered",
-    },
-    CtxField {
         name: "resolved",
         kind: "object",
         note: "Discord resolved interaction data",
@@ -240,11 +366,6 @@ const COMPONENT_CTX: &[CtxField] = &[
 ];
 const MODAL_CTX: &[CtxField] = &[
     CtxField {
-        name: "params",
-        kind: "object",
-        note: "values bound when the modal was opened",
-    },
-    CtxField {
         name: "resolved",
         kind: "object",
         note: "Discord resolved interaction data",
@@ -256,11 +377,6 @@ const MODAL_CTX: &[CtxField] = &[
     },
 ];
 const VIEW_CTX: &[CtxField] = &[
-    CtxField {
-        name: "params",
-        kind: "object",
-        note: "values bound when the view was rendered or modal was opened",
-    },
     CtxField {
         name: "resolved",
         kind: "object",
@@ -308,11 +424,6 @@ const JOB_CTX: &[CtxField] = &[
         note: "local job route name",
     },
     CtxField {
-        name: "params",
-        kind: "object",
-        note: "validated job parameters",
-    },
-    CtxField {
         name: "fired_at",
         kind: "datetime",
         note: "time this job execution started",
@@ -333,7 +444,7 @@ pub fn api_kind_for_uri(uri: &Uri) -> Option<&'static str> {
     .find_map(|(folder, kind)| path.contains(folder).then_some(kind))
 }
 
-pub fn ctx_fields(kind: &str) -> Vec<CtxField> {
+pub fn context_fields(kind: &str) -> Vec<CtxField> {
     let specific = match kind {
         "command" => COMMAND_CTX,
         "component" => COMPONENT_CTX,
@@ -349,18 +460,9 @@ pub fn ctx_fields(kind: &str) -> Vec<CtxField> {
 
 fn request_body_fields(kind: &str) -> &'static [(&'static str, &'static str)] {
     match kind {
-        "event" => &[
-            ("ctx", "Distime request context"),
-            ("event", "Discord Gateway event payload"),
-        ],
-        "job" => &[
-            ("ctx", "Distime request context"),
-            ("params", "raw scheduled job parameters"),
-        ],
-        _ => &[
-            ("ctx", "Distime request context"),
-            ("interaction", "original Discord interaction payload"),
-        ],
+        "event" => &[("event", "Discord Gateway event payload")],
+        "job" => &[],
+        _ => &[("interaction", "original Discord interaction payload")],
     }
 }
 
@@ -437,23 +539,42 @@ pub fn completions(
     schema: Option<&Schema>,
     api_kind: Option<&'static str>,
 ) -> Vec<CompletionItem> {
+    completions_with_scope(chain, statement, schema, api_kind, None)
+}
+
+pub fn completions_with_scope(
+    chain: &str,
+    statement: &str,
+    schema: Option<&Schema>,
+    api_kind: Option<&'static str>,
+    api_scope: Option<&ApiScope>,
+) -> Vec<CompletionItem> {
+    if let Some(scope) = api_scope
+        && let Some(prefix) = property_remainder(chain, "$request.params")
+    {
+        return scope.params
+            .iter()
+            .filter(|parameter| prefix.is_empty() || parameter.name.starts_with(prefix))
+            .map(|parameter| item(
+                &parameter.name,
+                CompletionItemKind::FIELD,
+                format!("{} · typed parameter from {}", route_param_type(parameter.kind), scope.path),
+            ))
+            .collect();
+    }
     if let Some(kind) = api_kind {
-        if let Some(rest) = chain.strip_prefix("$request.body.ctx") {
-            let prefix = rest.strip_prefix('.').unwrap_or(rest);
-            return ctx_fields(kind)
+        if let Some(prefix) = property_remainder(chain, "$request.context") {
+            return context_fields(kind)
                 .into_iter()
                 .filter(|field| prefix.is_empty() || field.name.starts_with(prefix))
-                .map(|field| {
-                    item(
-                        field.name,
-                        CompletionItemKind::FIELD,
-                        format!("{} · {}", field.kind, field.note),
-                    )
-                })
+                .map(|field| item(
+                    field.name,
+                    CompletionItemKind::FIELD,
+                    format!("{} · {}", field.kind, field.note),
+                ))
                 .collect();
         }
-        if let Some(rest) = chain.strip_prefix("$request.body") {
-            let prefix = rest.strip_prefix('.').unwrap_or(rest);
+        if let Some(prefix) = property_remainder(chain, "$request.body") {
             return request_body_fields(kind)
                 .iter()
                 .filter(|(name, _)| prefix.is_empty() || name.starts_with(prefix))
@@ -466,21 +587,15 @@ pub fn completions(
         return schema
             .and_then(|schema| schema.table(&name))
             .map(|table| {
-                table
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        item(
-                            &field.name,
-                            CompletionItemKind::FIELD,
-                            format!(
-                                "{}{}",
-                                field.kind.as_deref().unwrap_or("any"),
-                                if field.readonly { " · readonly" } else { "" }
-                            ),
-                        )
-                    })
-                    .collect()
+                table.fields.iter().map(|field| item(
+                    &field.name,
+                    CompletionItemKind::FIELD,
+                    format!(
+                        "{}{}",
+                        field.kind.as_deref().unwrap_or("any"),
+                        if field.readonly { " · readonly" } else { "" }
+                    ),
+                )).collect()
             })
             .unwrap_or_default();
     }
@@ -505,34 +620,66 @@ pub fn completions(
     out
 }
 
+
+
 pub fn hover(
     chain: &str,
     statement: &str,
     schema: Option<&Schema>,
     api_kind: Option<&'static str>,
 ) -> Option<String> {
-    if let Some(kind) = api_kind {
-        if let Some(name) = chain.strip_prefix("$request.body.ctx.") {
-            let field = ctx_fields(kind)
-                .into_iter()
-                .find(|field| field.name == name)?;
+    hover_with_scope(chain, statement, schema, api_kind, None)
+}
+
+pub fn hover_with_scope(
+    chain: &str,
+    statement: &str,
+    schema: Option<&Schema>,
+    api_kind: Option<&'static str>,
+    api_scope: Option<&ApiScope>,
+) -> Option<String> {
+    if let Some(scope) = api_scope
+        && let Some(name) = property_remainder(chain, "$request.params")
+    {
+        if name.is_empty() {
+            let details = scope.params.iter().map(|parameter|
+                format!("- {} — {}", parameter.name, route_param_type(parameter.kind))
+            ).collect::<Vec<_>>().join("\n");
+            let details = if details.is_empty() { "This route declares no parameters.".to_owned() } else { details };
             return Some(format!(
-                "$request.body.ctx.{name} — {}\n\n{}",
+                "$request.params — typed values captured from {}\n\n{}",
+                scope.path, details
+            ));
+        }
+        let name = name.split('.').next().unwrap_or(name);
+        let parameter = scope.params.iter().find(|parameter| parameter.name == name)?;
+        return Some(format!(
+            "$request.params.{name} — {}\n\nTyped route parameter captured from {}.",
+            route_param_type(parameter.kind),
+            scope.path
+        ));
+    }
+    if let Some(kind) = api_kind {
+        if let Some(name) = property_remainder(chain, "$request.context") {
+            if name.is_empty() {
+                return Some(format!("$request.context — Distime {kind} request metadata."));
+            }
+            let field = context_fields(kind).into_iter().find(|field| field.name == name)?;
+            return Some(format!(
+                "$request.context.{name} — {}\n\n{}",
                 field.kind, field.note
             ));
         }
-        if chain == "$request.body.ctx" {
-            return Some(format!("$request.body.ctx — Distime {kind} route context."));
-        }
-        if chain == "$request.body" {
-            let fields = request_body_fields(kind)
-                .iter()
-                .map(|(name, note)| format!("- {name} — {note}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            return Some(format!(
-                "$request.body — Distime {kind} request body\n\n{fields}"
-            ));
+        if let Some(name) = property_remainder(chain, "$request.body") {
+            if name.is_empty() {
+                let fields = request_body_fields(kind).iter()
+                    .map(|(name, note)| format!("- {name} — {note}"))
+                    .collect::<Vec<_>>().join("\n");
+                let details = if fields.is_empty() {
+                    "This API family has no request-body fields; use $request.params for typed route inputs.".to_owned()
+                } else { fields };
+                return Some(format!("$request.body — Distime {kind} request body\n\n{details}"));
+            }
         }
     }
     if let Some((left, right)) = chain.rsplit_once('.') {
@@ -565,14 +712,17 @@ pub fn hover(
     Some(out)
 }
 
-pub fn ctx_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, String)> {
-    let known: BTreeSet<&str> = ctx_fields(kind)
+
+
+pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, String)> {
+    let known: BTreeSet<&str> = context_fields(kind)
         .into_iter()
         .map(|field| field.name)
         .collect();
+    let prefix = "$request.context.";
     let mut out = Vec::new();
-    for (at, _) in src.match_indices("$request.body.ctx.") {
-        let start = at + "$request.body.ctx.".len();
+    for (at, _) in src.match_indices(prefix) {
+        let start = at + prefix.len();
         let name: String = src[start..]
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
@@ -583,15 +733,17 @@ pub fn ctx_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, Stri
         out.push((
             at,
             start + name.len(),
-            format!("$request.body.ctx.{name} is not available in {kind} API routes"),
+            format!("$request.context.{name} is not available in {kind} API routes"),
         ));
     }
     out
 }
 
+
+
 #[cfg(test)]
 mod current_context_tests {
-    use super::{api_kind_for_uri, ctx_diagnostics, ctx_fields, request_body_fields};
+    use super::{api_kind_for_uri, api_scope_at, completions_with_scope, context_diagnostics, context_fields, hover_with_scope, request_body_fields};
     use tower_lsp_server::ls_types::Uri;
 
     #[test]
@@ -614,7 +766,7 @@ mod current_context_tests {
 
     #[test]
     fn command_context_matches_the_runtime_request_contract() {
-        let fields = ctx_fields("command");
+        let fields = context_fields("command");
         let names: Vec<_> = fields.iter().map(|field| field.name).collect();
         for name in [
             "kind",
@@ -641,18 +793,19 @@ mod current_context_tests {
 
     #[test]
     fn route_contexts_do_not_leak_fields_between_families() {
-        let event: Vec<_> = ctx_fields("event").iter().map(|field| field.name).collect();
+        let event: Vec<_> = context_fields("event").iter().map(|field| field.name).collect();
         assert!(event.contains(&"event") && event.contains(&"payload"));
         assert!(!event.contains(&"options"));
-        let job: Vec<_> = ctx_fields("job").iter().map(|field| field.name).collect();
-        assert!(job.contains(&"job") && job.contains(&"params") && job.contains(&"fired_at"));
+        let job: Vec<_> = context_fields("job").iter().map(|field| field.name).collect();
+        assert!(job.contains(&"job") && job.contains(&"fired_at"));
+        assert!(!job.contains(&"params"));
     }
 
     #[test]
     fn context_diagnostics_reject_wrong_family_and_unknown_fields() {
         let source =
-            "$request.body.ctx.options.name; $request.body.ctx.values; $request.body.ctx.unknown;";
-        let issues = ctx_diagnostics(source, "command");
+            "$request.context.options.name; $request.context.values; $request.context.unknown;";
+        let issues = context_diagnostics(source, "command");
         assert_eq!(issues.len(), 2);
         assert!(issues[0].2.contains("values"));
         assert!(issues[1].2.contains("unknown"));
@@ -664,11 +817,48 @@ mod current_context_tests {
             .iter()
             .map(|(name, _)| *name)
             .collect();
-        assert_eq!(event, vec!["ctx", "event"]);
+        assert_eq!(event, vec!["event"]);
         let job: Vec<_> = request_body_fields("job")
             .iter()
             .map(|(name, _)| *name)
             .collect();
-        assert_eq!(job, vec!["ctx", "params"]);
+        assert!(job.is_empty());
     }
+    #[test]
+    fn typed_api_route_parameters_are_available_in_the_handler_scope() {
+        let source = r#"
+DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        RETURN $request.params.page;
+    };
+"#;
+        let cursor = source.find("$request.params.page").unwrap();
+        let scope = api_scope_at(source, cursor).expect("handler should resolve its API scope");
+        assert_eq!(scope.params.len(), 2);
+        assert_eq!(scope.params[0].name, "market");
+        assert_eq!(scope.params[1].name, "page");
+
+        let completions = completions_with_scope(
+            "$request.params",
+            "",
+            None,
+            Some("job"),
+            Some(&scope),
+        );
+        let labels: Vec<_> = completions.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["market", "page"]);
+
+        let hover = hover_with_scope(
+            "$request.params.page",
+            "",
+            None,
+            Some("job"),
+            Some(&scope),
+        ).expect("typed route parameter should have hover documentation");
+        assert!(hover.contains("int"));
+        assert!(hover.contains("/job/:market<string>/:page<int>"));
+    }
+
 }
