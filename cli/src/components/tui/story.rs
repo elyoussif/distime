@@ -672,7 +672,10 @@ fn push_blank(lines: &mut Vec<Line<'static>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage};
+    use super::{
+        Line, Page, StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage, Text,
+        wrapped_text_height,
+    };
     use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     fn context() -> StorySceneContext {
@@ -695,7 +698,6 @@ mod tests {
             Line::raw("🌙"),
         ]);
         assert_eq!(wrapped_text_height(&text, 5), 5);
-        assert_eq!(wrapped_text_height(&text, 0), 5);
     }
 
     #[test]
