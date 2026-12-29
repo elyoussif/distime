@@ -394,7 +394,10 @@ mod feature_project_tests {
             .jobs
             .get("refresh_prices")
             .expect("typed job declaration should become a scheduled route");
-        assert!(job.cron.is_none(), "typed values belong to scheduled one-shot jobs");
+        assert!(
+            job.cron.is_none(),
+            "typed values belong to scheduled one-shot jobs"
+        );
         let template = database::apis::parse_api_path(&job.api)
             .expect("job API route should define its typed inputs");
         assert_eq!(template.params.len(), 1);
