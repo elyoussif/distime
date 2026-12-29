@@ -87,15 +87,12 @@ pub fn transform_command(
             .help("commands and subcommands must use ephemeral or public defer")
             .build());
     }
-    if !root_middleware.params.is_empty()
-        || root_middleware.limit.is_some()
-        || root_middleware.ttl_secs.is_some()
-    {
+    if root_middleware.limit.is_some() || root_middleware.ttl_secs.is_some() {
         return Err(Error::manifest(file, src)
             .at(&["middleware"])
             .message("command middleware supports defer and cooldown only")
             .label("unsupported middleware field")
-            .help("limit, ttl, and params belong to interactive view components and modals")
+            .help("limit and ttl belong to interactive view components and modals")
             .build());
     }
 
@@ -384,17 +381,14 @@ fn walk_options_tree(
                         .help("defer: update is only valid for message-component handlers; use ephemeral or public here")
                         .build());
                 }
-                if !middleware.params.is_empty()
-                    || middleware.limit.is_some()
-                    || middleware.ttl_secs.is_some()
-                {
+                if middleware.limit.is_some() || middleware.ttl_secs.is_some() {
                     return Err(Error::manifest(file, src)
                         .at_path(&crate::sub(&opt_path, "middleware"))
                         .message(format!(
                             "subcommand '{name}' middleware supports defer and cooldown only"
                         ))
                         .label("unsupported middleware field")
-                        .help("limit, ttl, and params belong to interactive view components and modals")
+                        .help("limit and ttl belong to interactive view components and modals")
                         .build());
                 }
                 let render = match obj.remove("render") {
