@@ -27,11 +27,11 @@ DEFINE API OVERWRITE "/bal"
     PERMISSIONS NONE
     THEN {
         fn::distime::reply({
-            content: "Balance: " + <string>fn::app::balance($request.body.ctx.user_id)
+            content: "Balance: " + <string>fn::app::balance($request.context.user_id)
         });
     };
 
-RETURN fn::distime::declare::command({
+RETURN fn::distime::build::command({
     id: "bal",
     description: "View your balance",
     options: []
@@ -41,7 +41,7 @@ RETURN fn::distime::declare::command({
 An API handler can call a shared or feature-local function to keep the route body small:
 
 ~~~surql
-LET $balance = fn::guild::balance($request.body.ctx.user_id);
+LET $balance = fn::guild::balance($request.context.user_id);
 RETURN fn::distime::reply({
     content: "Your balance: " + <string>$balance
 });
