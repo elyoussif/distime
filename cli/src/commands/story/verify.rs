@@ -236,12 +236,9 @@ async fn invoke_observer_event(
         metadata["delivery_id"] = serde_json::json!(id);
     }
     let context = runtime::context::event(metadata, &route.system, &route.api, &payload);
-    let request = serde_json::json!({
-        "ctx": context,
-        "event": payload
-    });
+    let body = serde_json::json!({ "event": payload });
 
-    let reply = match database::apis::invoke(&tx, &route.api, request).await {
+    let reply = match database::apis::invoke(&tx, &route.api, body, context).await {
         Ok(reply) => reply,
         Err(error) => {
             let _ = tx.cancel().await;
