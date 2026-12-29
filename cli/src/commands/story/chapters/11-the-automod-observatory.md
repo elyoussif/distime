@@ -54,7 +54,7 @@ Create views/automod_observatory.surql as a typed container view with a root com
 
 :::objective id=build-automod-observatory-view title="Give the Observatory a readable board" kind=view config.name="automod_observatory"
 
-Create views/automod_observatory.surql and return fn::distime::declare::view({ id: "amv", type: "container", components: [...] }). Include a heading, a text_display component with each: true, and an empty message. Render the rule, user, trigger/action types, optional channel/message/alert references, source event, and received time using {field} interpolation. The view must not store or rewrite evidence. Run distime story verify to confirm the view resolves.
+Create views/automod_observatory.surql and return fn::distime::build::view({ id: "amv", type: "container", components: [...] }). Include a heading, a text_display component with each: true, and an empty message. Render the rule, user, trigger/action types, optional channel/message/alert references, source event, and received time using {field} interpolation. The view must not store or rewrite evidence. Run distime story verify to confirm the view resolves.
 
 :::
 
@@ -84,7 +84,7 @@ Create commands/automod.surql with command ID amc and API POST /amc PERMISSIONS 
 
 :::objective id=add-automod-observatory-command title="Let an operator inspect recent AutoMod executions" kind=command config.id="amc"
 
-Create commands/automod.surql with API POST /amc PERMISSIONS NONE. Select delivery_id, guild_id, user_id, rule_id, rule_trigger_type, action_type, channel_id, message_id, alert_system_message_id, source_event, and received_at from automod_execution, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("automod_observatory", $rows). Return fn::distime::declare::command with id "amc", a useful description, options [], and middleware fn::distime::declare::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; ephemeral delivery is not authorization. Run distime story verify after the feature resolves.
+Create commands/automod.surql with API POST /amc PERMISSIONS NONE. Select delivery_id, guild_id, user_id, rule_id, rule_trigger_type, action_type, channel_id, message_id, alert_system_message_id, source_event, and received_at from automod_execution, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("automod_observatory", $rows). Return fn::distime::build::command with id "amc", a useful description, options [], and middleware fn::distime::build::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; ephemeral delivery is not authorization. Run distime story verify after the feature resolves.
 
 :::
 
