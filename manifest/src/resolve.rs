@@ -124,7 +124,9 @@ fn command_leaf_options<'a>(
         let selected = options
             .iter()
             .find(|option| option.get("name").and_then(Value::as_str) == Some(segment))
-            .ok_or_else(|| format!("command route '{route}' is missing option group '{segment}'"))?;
+            .ok_or_else(|| {
+                format!("command route '{route}' is missing option group '{segment}'")
+            })?;
         match selected.get("type").and_then(Value::as_str) {
             Some("subcommand") | Some("subcommand_group") => {
                 options = selected
@@ -178,7 +180,10 @@ fn validate_command_inputs(
             ));
         }
 
-        let option_type = option.get("type").and_then(Value::as_str).unwrap_or_default();
+        let option_type = option
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let compatible = matches!(
             (option_type, parameter.kind),
             ("string", database::apis::ApiPathParamType::String)
@@ -200,8 +205,15 @@ fn validate_command_inputs(
     }
 
     for option in options {
-        let name = option.get("name").and_then(Value::as_str).unwrap_or_default();
-        if !template.params.iter().any(|parameter| parameter.name == name) {
+        let name = option
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !template
+            .params
+            .iter()
+            .any(|parameter| parameter.name == name)
+        {
             return Err(format!(
                 "Discord option '{name}' on '{route}' has no matching typed API route segment"
             ));
@@ -308,17 +320,15 @@ mod command_route_input_tests {
                 }
             ]
         });
-        let template = parse_api_path("/ban/:target<string>/:days<int>")
-            .expect("API route should parse");
-        assert!(
-            validate_command_inputs(&spec, "ban", "ban", &template).is_ok()
-        );
+        let template =
+            parse_api_path("/ban/:target<string>/:days<int>").expect("API route should parse");
+        assert!(validate_command_inputs(&spec, "ban", "ban", &template).is_ok());
     }
 
     #[test]
     fn command_route_rejects_missing_optional_extra_and_wrong_typed_options() {
-        let template = parse_api_path("/ban/:target<string>/:days<int>")
-            .expect("API route should parse");
+        let template =
+            parse_api_path("/ban/:target<string>/:days<int>").expect("API route should parse");
         let missing = json!({"options":[{"name":"target","type":"string","required":true}]});
         assert!(validate_command_inputs(&missing, "ban", "ban", &template).is_err());
 
@@ -377,9 +387,11 @@ mod command_route_input_tests {
                 }]
             }]
         });
-        let template = parse_api_path("/b01/:target<string>")
-            .expect("API route should parse");
-        assert!(validate_command_inputs(&spec, "moderate", "moderate/moderation/ban", &template).is_ok());
+        let template = parse_api_path("/b01/:target<string>").expect("API route should parse");
+        assert!(
+            validate_command_inputs(&spec, "moderate", "moderate/moderation/ban", &template)
+                .is_ok()
+        );
     }
 }
 
@@ -562,9 +574,12 @@ pub async fn resolve_feature_sources(
                 continue;
             }
         };
-        if let Err(message) =
-            validate_command_inputs(&source.declaration.spec, &feature_name_for_source(&source.path), route, &template)
-        {
+        if let Err(message) = validate_command_inputs(
+            &source.declaration.spec,
+            &feature_name_for_source(&source.path),
+            route,
+            &template,
+        ) {
             errors.push(Error::source(
                 &project_root.join(&source.path),
                 &source.source,
