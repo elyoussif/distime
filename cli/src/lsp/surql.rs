@@ -514,7 +514,8 @@ pub fn api_kind_for_uri(uri: &Uri) -> Option<&'static str> {
     // Only the immediate parent identifies a feature source. Searching the
     // whole URI lets a workspace directory named "commands" shadow a nested
     // views/events/jobs folder and produces the wrong request completions.
-    let parent = uri.to_string().rsplit('/').nth(1)?;
+    let uri_text = uri.to_string();
+    let parent = uri_text.rsplit('/').nth(1)?;
     match parent {
         "commands" => Some("command"),
         "views" => Some("view"),
