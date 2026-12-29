@@ -1,6 +1,6 @@
 pub(super) use super::content::{
-    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck, Scene, Story,
-    StoryBeat, STORY_CONTENT_VERSION,
+    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck,
+    STORY_CONTENT_VERSION, Scene, Story, StoryBeat,
 };
 use super::{content, simulation::SimulationReport};
 use serde::{Deserialize, Serialize};
