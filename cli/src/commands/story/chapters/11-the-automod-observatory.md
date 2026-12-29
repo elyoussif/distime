@@ -30,6 +30,8 @@ The bot needs MANAGE_GUILD to receive this Discord event. Distime requests AUTO_
 
 :::
 
+:::
+
 :::scene id=automod-observatory-view title="The Observatory Board"
 
 The first executions appear in the Watch's database. Sera asks for a view that can be read during a busy shift, not a raw dump of every field. Orin suggests grouping the display around the rule and action, with the user and any available message reference beside it. If Discord did not provide a message ID, the view must say so rather than inventing one.
