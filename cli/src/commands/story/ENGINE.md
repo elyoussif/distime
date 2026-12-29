@@ -78,7 +78,7 @@ The save layer stores only playthrough state:
 
 The Markdown chapters and character catalogue are compiled into the Distime binary. They are never copied into the project, seeded as editable JSON, or mutated by a playthrough. Each replay creates a new run while preserving previous runs. Atomic writes and symlink/special-file protections apply to the active pointer and run directory.
 
-The save deserializer tolerates the prototype's old `campaign_version` field as an alias for `story_version` and ignores the retired campaign identifier. New saves write only the story content revision. Preserve explicit compatibility behavior when evolving the serialized state.
+The save deserializer tolerates the prototype's old `campaign_version` field as an alias for `story_version` and ignores the retired campaign identifier. New saves write only the story content revision. Normal resume/status/verify paths strictly reject saves from another story revision. Replay is the deliberate exception: it may read only the previous run's validated identity (run ID and player name), create a fresh save at the current revision, and preserve the old run file unchanged. This is not permission to resume or mutate an incompatible save. Preserve explicit compatibility behavior when evolving the serialized state.
 
 ## Project verification
 

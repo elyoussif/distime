@@ -400,6 +400,38 @@ mod tests {
     }
 
     #[test]
+    fn previous_run_identity_rejects_a_tampered_player_name() {
+        let root = temporary_root("invalid-previous-player");
+        fs::create_dir(&root).expect("temporary project root should be created");
+        let store = StoryStore::new(root.clone());
+        let story = store.load_story().expect("story should load");
+        let mut state = story.new_state("Ada");
+        let runs = root.join(".distime/story/runs");
+        let save_path = runs.join(format!("{}.json", state.run_id));
+        state.player_name = "Ada\\nMira".into();
+        fs::write(
+            &save_path,
+            serde_json::to_vec_pretty(&state).expect("tampered save should serialize"),
+        )
+        .expect("tampered previous run should be written");
+        fs::write(
+            root.join(".distime/story/active.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schema_version": 1,
+                "run_id": state.run_id
+            }))
+            .expect("active pointer should serialize"),
+        )
+        .expect("active pointer should be written");
+
+        let error = store
+            .load_previous_run()
+            .expect_err("replay must not reuse an invalid previous character name");
+        assert!(error.contains("invalid player name"));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
     fn active_save_rejects_unknown_scene_references() {
         let root = temporary_root("corrupt-save");
         fs::create_dir(&root).expect("temporary project root should be created");
