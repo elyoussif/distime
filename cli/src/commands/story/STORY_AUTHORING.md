@@ -87,6 +87,8 @@ Required: id, title, and kind. Additional config.* attributes are collected as s
 
 The body contains the player-facing objective instructions. Each objective must be assigned to exactly one non-ending scene. The project adapter interprets the check kind and verifies the actual project; the story engine does not infer success from a choice.
 
+Optional `:::hint level=N` blocks may follow the objective block in the same scene. Levels must start at 1 and be contiguous in authored order. Hint bodies retain Markdown; players reveal them one at a time with `distime story hint`, and each reveal is saved with the current run. Keep early hints directional and later hints more concrete rather than repeating the entire objective.
+
 ## Character catalogue
 
 characters.md uses one :::character block per character:
@@ -103,7 +105,7 @@ Character IDs are stable references. Every dialogue speaker must exist in the ca
 
 - Narrative and dialogue bodies retain Markdown and are rendered by the presentation layer.
 - Fenced code blocks using backticks or tildes are treated as ordinary Markdown; apparent ::: lines inside them are not control points.
-- Control blocks cannot nest. Use a separate :::when around a passage or dialogue instead of nesting directives.
+- Control blocks cannot nest. Use a separate :::when around a passage or dialogue instead of nesting directives. Objective hints are sibling blocks placed after their objective, not nested inside it.
 - Attributes use key=value. Values containing whitespace must be double-quoted. Inside quoted values, only quote and backslash escapes are supported.
 - Duplicate attributes, unknown attributes, empty values, malformed quotes, missing required attributes, unknown directive names, and missing closing markers are errors.
 - Parser diagnostics include the bundled source path and 1-based line number.

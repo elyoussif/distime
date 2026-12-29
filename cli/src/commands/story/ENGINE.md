@@ -32,7 +32,8 @@ The parser compiles Markdown directly into one in-memory `Story`:
 - `StoryBeat` is either `Narration` or `Dialogue`. Both retain Markdown source; dialogue additionally references a stable character ID and may carry a mood hint.
 - `Character` provides a stable ID, display name, and authored description.
 - `Choice` has a stable ID, target scene, optional flag condition, and a registered effect.
-- `Objective` provides player-facing instructions and an engine-neutral project-check descriptor.
+- `Objective` provides player-facing instructions, optional progressive `ObjectiveHint` entries, and an engine-neutral project-check descriptor.
+- Hint levels are ordered, optional, and revealed one at a time; revealed progress belongs to the run save.
 - `Condition` and `Effect` are deliberately small typed primitives. Do not turn chapter directives into an arbitrary scripting language.
 
 Scene and choice IDs are save identities. Preserve them when prose, Markdown formatting, speaker metadata, or choice labels change. Do not repurpose an existing ID for a different decision. The single bundled story has an explicit content revision; bump it when changes make existing saves unsafe to resume.
@@ -63,7 +64,7 @@ Project objectives are not considered complete just because a player selected a 
 - run identity, player name, and timestamps;
 - current and visited scene references;
 - recorded decisions and destination history;
-- known flags and completed objective references;
+- known flags, completed objective references, and bounded hint progress for visited objective scenes;
 - ending state and completion timestamp consistency.
 
 The save layer stores only playthrough state:
@@ -93,7 +94,7 @@ External failures such as Discord outages, missing intents/access, rate limits, 
 - Story content integrity, unique IDs, known characters, chapter/scene membership, conditions, effects, objectives, and graph continuity.
 - Branch-specific state and conditional passage visibility.
 - Simulation coverage, deterministic witnesses, conditional dead ends, convergence, and state limits.
-- Save compatibility, objective gating, corrupt-state rejection, atomic writes, replay preservation, and symlink/special-file rejection.
+- Save compatibility, objective gating, progressive hint reveal and bounds, corrupt-state rejection, atomic writes, replay preservation, and symlink/special-file rejection.
 - Project-verification tests against real typed feature sources and route resolution.
 - Fresh-project end-to-end story play, verification, resume, replay, and a real TTY smoke test.
 
