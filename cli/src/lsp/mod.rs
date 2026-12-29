@@ -219,7 +219,9 @@ impl Backend {
         let Some(api_kind) = surql::api_kind_for_uri(&uri) else {
             return;
         };
-        let diagnostics = surql::context_diagnostics(src, api_kind)
+        let mut issues = surql::context_diagnostics(src, api_kind);
+        issues.extend(surql::route_param_diagnostics(src));
+        let diagnostics = issues
             .into_iter()
             .map(|(start, end, message)| Diagnostic {
                 range: Range::new(offset_to_position(src, start), offset_to_position(src, end)),
