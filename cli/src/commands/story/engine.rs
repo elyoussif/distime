@@ -1,6 +1,6 @@
 pub(super) use super::content::{
-    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck,
-    STORY_CONTENT_VERSION, Scene, Story, StoryBeat,
+    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck, Scene,
+    SourceLocation, Story, StoryBeat, STORY_CONTENT_VERSION,
 };
 use super::{content, simulation::SimulationReport};
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,12 @@ impl StoryBeat {
             Self::Narration { markdown, .. } | Self::Dialogue { markdown, .. } => markdown,
         }
     }
+
+    pub fn source(&self) -> &SourceLocation {
+        match self {
+            Self::Narration { source, .. } | Self::Dialogue { source, .. } => source,
+        }
+    }
 }
 
 impl Choice {
@@ -116,22 +122,34 @@ impl Story {
 
         for chapter in &self.chapters {
             if !valid_slug(&chapter.id) || !chapter_ids.insert(chapter.id.as_str()) {
-                return Err(format!(
-                    "empty, invalid, or duplicate chapter ID '{}'",
-                    chapter.id
+                return Err(source_error(
+                    &chapter.source,
+                    format!("empty, invalid, or duplicate chapter ID '{}'", chapter.id),
                 ));
             }
             if chapter.title.trim().is_empty() || chapter.scene_ids.is_empty() {
-                return Err(format!(
-                    "chapter '{}' needs a title and at least one scene",
-                    chapter.id
+                return Err(source_error(
+                    &chapter.source,
+                    format!(
+                        "chapter '{}' needs a title and at least one scene",
+                        chapter.id
+                    ),
                 ));
             }
             for scene_id in &chapter.scene_ids {
                 if !chapter_scene_ids.insert(scene_id.as_str()) {
-                    return Err(format!(
-                        "scene '{}' appears in more than one chapter",
-                        scene_id
+                    return Err(source_error(
+                        &chapter.source,
+                        format!("scene '{scene_id}' appears in more than one chapter"),
+                    ));
+                }
+                if !self.scenes.iter().any(|scene| scene.id == *scene_id) {
+                    return Err(source_error(
+                        &chapter.source,
+                        format!(
+                            "chapter '{}' lists a scene that does not exist: '{scene_id}'",
+                            chapter.id
+                        ),
                     ));
                 }
             }
@@ -139,90 +157,120 @@ impl Story {
 
         for character in &self.characters {
             if !valid_slug(&character.id) || !character_ids.insert(character.id.as_str()) {
-                return Err(format!(
-                    "empty, invalid, or duplicate character ID '{}'",
-                    character.id
+                return Err(source_error(
+                    &character.source,
+                    format!(
+                        "empty, invalid, or duplicate character ID '{}'",
+                        character.id
+                    ),
                 ));
             }
             if character.name.trim().is_empty() {
-                return Err(format!("character '{}' needs a display name", character.id));
+                return Err(source_error(
+                    &character.source,
+                    format!("character '{}' needs a display name", character.id),
+                ));
             }
         }
 
         for scene in &self.scenes {
             if !valid_slug(&scene.id) || !scene_ids.insert(scene.id.as_str()) {
-                return Err(format!(
-                    "empty, invalid, or duplicate scene ID '{}'",
-                    scene.id
+                return Err(source_error(
+                    &scene.source,
+                    format!("empty, invalid, or duplicate scene ID '{}'", scene.id),
                 ));
             }
             if !chapter_ids.contains(scene.chapter_id.as_str()) {
-                return Err(format!(
-                    "scene '{}' references unknown chapter '{}'",
-                    scene.id, scene.chapter_id
+                return Err(source_error(
+                    &scene.source,
+                    format!(
+                        "scene '{}' references unknown chapter '{}'",
+                        scene.id, scene.chapter_id
+                    ),
                 ));
             }
             if !chapter_scene_ids.contains(scene.id.as_str()) {
-                return Err(format!("scene '{}' is not listed by its chapter", scene.id));
+                return Err(source_error(
+                    &scene.source,
+                    format!("scene '{}' is not listed by its chapter", scene.id),
+                ));
             }
             if scene.title.trim().is_empty() || scene.beats.is_empty() {
-                return Err(format!(
-                    "scene '{}' needs a title and narrative beats",
-                    scene.id
+                return Err(source_error(
+                    &scene.source,
+                    format!("scene '{}' needs a title and narrative beats", scene.id),
                 ));
             }
             if scene.ending != scene.choices.is_empty() {
-                return Err(format!(
-                    "scene '{}' must either offer choices or be an ending",
-                    scene.id
+                return Err(source_error(
+                    &scene.source,
+                    format!(
+                        "scene '{}' must either offer choices or be an ending",
+                        scene.id
+                    ),
                 ));
             }
 
             for beat in &scene.beats {
                 if beat.markdown().trim().is_empty() {
-                    return Err(format!("scene '{}' contains an empty story beat", scene.id));
+                    return Err(source_error(
+                        beat.source(),
+                        format!("scene '{}' contains an empty story beat", scene.id),
+                    ));
                 }
                 if let StoryBeat::Dialogue { speaker, .. } = beat
                     && !character_ids.contains(speaker.as_str())
                 {
-                    return Err(format!(
-                        "scene '{}' references unknown dialogue character '{}'",
-                        scene.id, speaker
+                    return Err(source_error(
+                        beat.source(),
+                        format!(
+                            "scene '{}' references unknown dialogue character '{speaker}'",
+                            scene.id
+                        ),
                     ));
                 }
                 if let Some(condition) = beat.condition()
                     && !valid_flag(&condition.flag)
                 {
-                    return Err(format!(
-                        "scene '{}' uses an invalid story flag '{}'",
-                        scene.id, condition.flag
+                    return Err(source_error(
+                        beat.source(),
+                        format!(
+                            "scene '{}' uses an invalid story flag '{}'",
+                            scene.id, condition.flag
+                        ),
                     ));
                 }
             }
 
             for choice in &scene.choices {
                 if !valid_slug(&choice.id) || !choice_ids.insert(choice.id.as_str()) {
-                    return Err(format!(
-                        "empty, invalid, or duplicate choice ID '{}'",
-                        choice.id
+                    return Err(source_error(
+                        &choice.source,
+                        format!("empty, invalid, or duplicate choice ID '{}'", choice.id),
                     ));
                 }
                 if choice.label.trim().is_empty() {
-                    return Err(format!("choice '{}' needs a label", choice.id));
+                    return Err(source_error(
+                        &choice.source,
+                        format!("choice '{}' needs a label", choice.id),
+                    ));
                 }
                 if let Some(condition) = &choice.when
                     && !valid_flag(&condition.flag)
                 {
-                    return Err(format!(
-                        "choice '{}' uses an invalid condition flag '{}'",
-                        choice.id, condition.flag
+                    return Err(source_error(
+                        &choice.source,
+                        format!(
+                            "choice '{}' uses an invalid condition flag '{}'",
+                            choice.id, condition.flag
+                        ),
                     ));
                 }
                 if let Some(Effect::SetFlag { flag, .. }) = &choice.effect {
                     if !valid_flag(flag) {
-                        return Err(format!(
-                            "choice '{}' sets an invalid flag '{}'",
-                            choice.id, flag
+                        return Err(source_error(
+                            &choice.source,
+                            format!("choice '{}' sets an invalid flag '{flag}'", choice.id),
                         ));
                     }
                     produced_flags.insert(flag.as_str());
@@ -230,36 +278,36 @@ impl Story {
             }
         }
 
-        if chapter_scene_ids.len() != scene_ids.len()
-            || chapter_scene_ids.iter().any(|id| !scene_ids.contains(id))
-        {
-            return Err("chapter scene lists do not match the story's scene definitions".into());
-        }
-
         let mut objective_ids = HashSet::new();
         for objective in &self.objectives {
             if !valid_slug(&objective.id) || !objective_ids.insert(objective.id.as_str()) {
-                return Err(format!(
-                    "empty, invalid, or duplicate objective ID '{}'",
-                    objective.id
+                return Err(source_error(
+                    &objective.source,
+                    format!(
+                        "empty, invalid, or duplicate objective ID '{}'",
+                        objective.id
+                    ),
                 ));
             }
             if objective.title.trim().is_empty() || objective.instructions.trim().is_empty() {
-                return Err(format!(
-                    "objective '{}' needs a title and instructions",
-                    objective.id
+                return Err(source_error(
+                    &objective.source,
+                    format!("objective '{}' needs a title and instructions", objective.id),
                 ));
             }
             if !valid_identifier(&objective.check.kind) {
-                return Err(format!(
-                    "objective '{}' has an invalid check kind '{}'",
-                    objective.id, objective.check.kind
+                return Err(source_error(
+                    &objective.source,
+                    format!(
+                        "objective '{}' has an invalid check kind '{}'",
+                        objective.id, objective.check.kind
+                    ),
                 ));
             }
             if !objective.check.config.is_object() {
-                return Err(format!(
-                    "objective '{}' check config must be an object",
-                    objective.id
+                return Err(source_error(
+                    &objective.source,
+                    format!("objective '{}' check config must be an object", objective.id),
                 ));
             }
         }
@@ -268,35 +316,45 @@ impl Story {
         for scene in &self.scenes {
             if let Some(objective_id) = scene.objective.as_deref() {
                 if !objective_ids.contains(objective_id) {
-                    return Err(format!(
-                        "scene '{}' references missing objective '{}'",
-                        scene.id, objective_id
+                    return Err(source_error(
+                        &scene.source,
+                        format!(
+                            "scene '{}' references missing objective '{objective_id}'",
+                            scene.id
+                        ),
                     ));
                 }
                 if scene.ending {
-                    return Err(format!(
-                        "ending scene '{}' cannot require an objective",
-                        scene.id
+                    return Err(source_error(
+                        &scene.source,
+                        format!("ending scene '{}' cannot require an objective", scene.id),
                     ));
                 }
                 if !used_objectives.insert(objective_id) {
-                    return Err(format!(
-                        "objective '{}' is assigned to more than one scene",
-                        objective_id
+                    return Err(source_error(
+                        &scene.source,
+                        format!("objective '{objective_id}' is assigned to more than one scene"),
                     ));
                 }
             }
         }
-        if used_objectives.len() != objective_ids.len() {
-            let unused: Vec<_> = objective_ids
-                .difference(&used_objectives)
-                .copied()
-                .collect();
-            return Err(format!("unassigned objective(s): {}", unused.join(", ")));
+        if let Some(unused) = self
+            .objectives
+            .iter()
+            .find(|objective| !used_objectives.contains(objective.id.as_str()))
+        {
+            return Err(source_error(
+                &unused.source,
+                format!("objective '{}' is not assigned to a scene", unused.id),
+            ));
         }
 
         if !scene_ids.contains(self.start_scene.as_str()) {
-            return Err(format!("start scene '{}' does not exist", self.start_scene));
+            let source = &self.scenes[0].source;
+            return Err(source_error(
+                source,
+                format!("start scene '{}' does not exist", self.start_scene),
+            ));
         }
 
         for scene in &self.scenes {
@@ -304,36 +362,45 @@ impl Story {
                 if let Some(condition) = beat.condition()
                     && !produced_flags.contains(condition.flag.as_str())
                 {
-                    return Err(format!(
-                        "scene '{}' references a flag that no choice sets: '{}'",
-                        scene.id, condition.flag
+                    return Err(source_error(
+                        beat.source(),
+                        format!(
+                            "scene '{}' references a flag that no choice sets: '{}'",
+                            scene.id, condition.flag
+                        ),
                     ));
                 }
             }
             for choice in &scene.choices {
                 if !scene_ids.contains(choice.target.as_str()) {
-                    return Err(format!(
-                        "choice '{}' points to missing scene '{}'",
-                        choice.id, choice.target
+                    return Err(source_error(
+                        &choice.source,
+                        format!(
+                            "choice '{}' points to missing scene '{}'",
+                            choice.id, choice.target
+                        ),
                     ));
                 }
                 if let Some(condition) = &choice.when
                     && !produced_flags.contains(condition.flag.as_str())
                 {
-                    return Err(format!(
-                        "choice '{}' references a flag that no choice sets: '{}'",
-                        choice.id, condition.flag
+                    return Err(source_error(
+                        &choice.source,
+                        format!(
+                            "choice '{}' references a flag that no choice sets: '{}'",
+                            choice.id, condition.flag
+                        ),
                     ));
                 }
             }
         }
 
         if !self.scenes.iter().any(|scene| scene.ending) {
-            return Err("story must contain at least one ending".into());
+            let source = &self.scenes[self.scenes.len() - 1].source;
+            return Err(source_error(source, "story must contain at least one ending"));
         }
         Ok(())
     }
-
     pub fn simulate(&self) -> Result<SimulationReport, String> {
         self.simulate_with_limit(MAX_REACHABLE_STORY_STATES)
     }
@@ -356,22 +423,44 @@ impl Story {
         report: &SimulationReport,
     ) -> Result<(), String> {
         if let Some(dead_end) = report.dead_ends.first() {
+            if let Some(scene) = self.scene(&dead_end.scene_id) {
+                return Err(source_error(
+                    &scene.source,
+                    format!(
+                        "scene '{}' has a reachable state with no available choices; its flag conditions can trap the player",
+                        dead_end.scene_id
+                    ),
+                ));
+            }
             return Err(format!(
-                "scene '{}' has a reachable state with no available choices; its flag conditions can trap the player",
+                "simulation report references unknown dead-end scene '{}'",
                 dead_end.scene_id
             ));
         }
 
-        let unreachable: Vec<_> = report
+        if let Some(unreachable) = report
             .scenes
             .iter()
-            .filter(|scene| scene.reachable_states == 0)
-            .map(|scene| scene.scene_id.as_str())
-            .collect();
-        if !unreachable.is_empty() {
-            return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
+            .find(|scene| scene.reachable_states == 0)
+        {
+            if let Some(scene) = self.scene(&unreachable.scene_id) {
+                return Err(source_error(
+                    &scene.source,
+                    format!("scene '{}' is unreachable from the story's start", scene.id),
+                ));
+            }
+            return Err(format!(
+                "simulation report references unknown scene '{}'",
+                unreachable.scene_id
+            ));
         }
         if report.endings.is_empty() {
+            if let Some(start) = self.scene(&self.start_scene) {
+                return Err(source_error(
+                    &start.source,
+                    "no ending is reachable under the story's flag conditions",
+                ));
+            }
             return Err("no ending is reachable under the story's flag conditions".into());
         }
         Ok(())
@@ -602,6 +691,10 @@ impl Story {
     }
 }
 
+fn source_error(source: &SourceLocation, message: impl std::fmt::Display) -> String {
+    format!("{source}: {message}")
+}
+
 fn valid_run_id(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -768,5 +861,57 @@ mod tests {
         let restored: super::StoryState =
             serde_json::from_value(value).expect("prototype saves should deserialize");
         assert_eq!(restored.story_version, story.version);
+    }
+
+    #[test]
+    fn semantic_choice_diagnostics_report_the_authored_target_line() {
+        let source = r#"# Chapter 01 — Broken Route
+:::scene id=start title="Start"
+The path splits.
+:::choice id=take-bridge target=missing-destination
+Cross the bridge.
+:::
+:::
+:::scene id=ending title="Ending" ending=true
+The path ends.
+:::
+"#;
+        let story = super::content::parse_chapter_sources(
+            &[("broken-route.md", source)],
+            Vec::new(),
+        )
+        .expect("the Markdown syntax should parse before semantic validation");
+        let error = story
+            .validate_structure()
+            .expect_err("a missing choice target must fail semantic validation");
+        assert!(error.starts_with("broken-route.md:4:"));
+        assert!(error.contains("choice 'take-bridge' points to missing scene 'missing-destination'"));
+    }
+
+    #[test]
+    fn semantic_dialogue_diagnostics_report_the_authored_speaker_line() {
+        let source = r#"# Chapter 01 — Unknown Speaker
+:::scene id=start title="Start"
+:::dialogue speaker=ghost
+An unfamiliar voice answers.
+:::
+:::choice id=continue target=ending
+Continue.
+:::
+:::
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let story = super::content::parse_chapter_sources(
+            &[("unknown-speaker.md", source)],
+            Vec::new(),
+        )
+        .expect("the Markdown syntax should parse before semantic validation");
+        let error = story
+            .validate_structure()
+            .expect_err("an unknown dialogue speaker must fail semantic validation");
+        assert!(error.starts_with("unknown-speaker.md:3:"));
+        assert!(error.contains("references unknown dialogue character 'ghost'"));
     }
 }

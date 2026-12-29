@@ -14,16 +14,39 @@ pub(super) enum Effect {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SourceLocation {
+    pub path: String,
+    pub line: usize,
+}
+
+impl SourceLocation {
+    pub fn new(path: &str, line: usize) -> Self {
+        Self {
+            path: path.to_owned(),
+            line,
+        }
+    }
+}
+
+impl std::fmt::Display for SourceLocation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}:{}", self.path, self.line)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum StoryBeat {
     Narration {
         markdown: String,
         when: Option<Condition>,
+        source: SourceLocation,
     },
     Dialogue {
         speaker: String,
         mood: Option<String>,
         markdown: String,
         when: Option<Condition>,
+        source: SourceLocation,
     },
 }
 
@@ -34,6 +57,7 @@ pub(super) struct Choice {
     pub target: String,
     pub when: Option<Condition>,
     pub effect: Option<Effect>,
+    pub source: SourceLocation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +66,7 @@ pub(super) struct Objective {
     pub title: String,
     pub instructions: String,
     pub check: ObjectiveCheck,
+    pub source: SourceLocation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +80,7 @@ pub(super) struct Chapter {
     pub id: String,
     pub title: String,
     pub scene_ids: Vec<String>,
+    pub source: SourceLocation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +88,7 @@ pub(super) struct Character {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub source: SourceLocation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +100,7 @@ pub(super) struct Scene {
     pub choices: Vec<Choice>,
     pub ending: bool,
     pub objective: Option<String>,
+    pub source: SourceLocation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,6 +223,7 @@ fn parse_characters(path: &str, source: &str) -> Result<Vec<Character>, String> 
             id,
             name,
             description: description.trim().to_owned(),
+            source: SourceLocation::new(path, index + 1),
         });
         index = next;
     }
@@ -278,6 +307,7 @@ fn parse_chapter(
             id: chapter_id,
             title: title.to_owned(),
             scene_ids,
+            source: SourceLocation::new(path, header_index + 1),
         },
         scenes,
         objectives,
@@ -318,9 +348,10 @@ fn parse_scene(
         choices: Vec::new(),
         ending,
         objective: None,
+        source: SourceLocation::new(path, start + 1),
     };
     let mut objectives = Vec::new();
-    let mut narration = Vec::new();
+    let mut narration: Vec<(usize, String)> = Vec::new();
     let mut index = start + 1;
     let mut fence = None;
 
@@ -329,16 +360,16 @@ fn parse_scene(
         let trimmed = line.trim();
 
         if consume_fence_line(line, &mut fence) {
-            narration.push(line.to_owned());
+            narration.push((index + 1, line.to_owned()));
             index += 1;
             continue;
         }
         if trimmed == ":::" {
-            flush_narration(&mut narration, &mut scene.beats);
+            flush_narration(path, &mut narration, &mut scene.beats);
             return Ok((scene, objectives, index + 1));
         }
         if trimmed.starts_with(":::") {
-            flush_narration(&mut narration, &mut scene.beats);
+            flush_narration(path, &mut narration, &mut scene.beats);
             let (kind, attributes) = parse_header(path, index + 1, trimmed)?;
             let (body, next) = read_control_body(path, lines, index)?;
 
@@ -363,6 +394,7 @@ fn parse_scene(
                         mood,
                         markdown,
                         when,
+                        source: SourceLocation::new(path, index + 1),
                     });
                 }
                 "when" => {
@@ -380,6 +412,7 @@ fn parse_scene(
                     scene.beats.push(StoryBeat::Narration {
                         markdown,
                         when: Some(condition),
+                        source: SourceLocation::new(path, index + 1),
                     });
                 }
                 "choice" => {
@@ -407,6 +440,7 @@ fn parse_scene(
                         target,
                         when,
                         effect,
+                        source: SourceLocation::new(path, index + 1),
                     });
                 }
                 "objective" => {
@@ -448,6 +482,7 @@ fn parse_scene(
                             kind,
                             config: serde_json::Value::Object(config),
                         },
+                        source: SourceLocation::new(path, index + 1),
                     });
                 }
                 other => {
@@ -463,7 +498,7 @@ fn parse_scene(
             continue;
         }
 
-        narration.push(line.to_owned());
+        narration.push((index + 1, line.to_owned()));
         index += 1;
     }
 
@@ -474,13 +509,29 @@ fn parse_scene(
     ))
 }
 
-fn flush_narration(lines: &mut Vec<String>, beats: &mut Vec<StoryBeat>) {
-    let markdown = lines.join("\n").trim().to_owned();
+fn flush_narration(
+    path: &str,
+    lines: &mut Vec<(usize, String)>,
+    beats: &mut Vec<StoryBeat>,
+) {
+    let source_line = lines
+        .iter()
+        .find(|(_, line)| !line.trim().is_empty())
+        .map(|(line, _)| *line)
+        .unwrap_or(1);
+    let markdown = lines
+        .iter()
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned();
     lines.clear();
     if !markdown.is_empty() {
         beats.push(StoryBeat::Narration {
             markdown,
             when: None,
+            source: SourceLocation::new(path, source_line),
         });
     }
 }
@@ -802,6 +853,7 @@ The end.
                 id: "mira".into(),
                 name: "Mira".into(),
                 description: String::new(),
+                source: super::SourceLocation::new("parser-test.md", 1),
             }],
         )
         .expect("fenced directives should remain ordinary Markdown");
@@ -828,6 +880,7 @@ The end.
                 id: "mira".into(),
                 name: "Mira".into(),
                 description: String::new(),
+                source: super::SourceLocation::new("parser-test.md", 1),
             }],
         )
         .expect_err("unknown attributes must be rejected");
@@ -849,6 +902,7 @@ Text.
                 id: "mira".into(),
                 name: "Mira".into(),
                 description: String::new(),
+                source: super::SourceLocation::new("parser-test.md", 1),
             }],
         )
         .expect_err("unterminated quoted attributes must be rejected");
