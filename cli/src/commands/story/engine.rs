@@ -1,6 +1,6 @@
 pub(super) use super::content::{
-    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck, Scene,
-    SourceLocation, Story, StoryBeat, STORY_CONTENT_VERSION,
+    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck,
+    STORY_CONTENT_VERSION, Scene, SourceLocation, Story, StoryBeat,
 };
 use super::{content, simulation::SimulationReport};
 use serde::{Deserialize, Serialize};
@@ -143,7 +143,11 @@ impl Story {
                         format!("scene '{scene_id}' appears in more than one chapter"),
                     ));
                 }
-                if !self.scenes.iter().any(|scene| scene.id == *scene_id) {
+                if !self
+                    .scenes
+                    .iter()
+                    .any(|scene| scene.id.as_str() == scene_id.as_str())
+                {
                     return Err(source_error(
                         &chapter.source,
                         format!(
@@ -292,7 +296,10 @@ impl Story {
             if objective.title.trim().is_empty() || objective.instructions.trim().is_empty() {
                 return Err(source_error(
                     &objective.source,
-                    format!("objective '{}' needs a title and instructions", objective.id),
+                    format!(
+                        "objective '{}' needs a title and instructions",
+                        objective.id
+                    ),
                 ));
             }
             if !valid_identifier(&objective.check.kind) {
@@ -307,7 +314,10 @@ impl Story {
             if !objective.check.config.is_object() {
                 return Err(source_error(
                     &objective.source,
-                    format!("objective '{}' check config must be an object", objective.id),
+                    format!(
+                        "objective '{}' check config must be an object",
+                        objective.id
+                    ),
                 ));
             }
         }
@@ -397,7 +407,10 @@ impl Story {
 
         if !self.scenes.iter().any(|scene| scene.ending) {
             let source = &self.scenes[self.scenes.len() - 1].source;
-            return Err(source_error(source, "story must contain at least one ending"));
+            return Err(source_error(
+                source,
+                "story must contain at least one ending",
+            ));
         }
         Ok(())
     }
@@ -876,16 +889,16 @@ Cross the bridge.
 The path ends.
 :::
 "#;
-        let story = super::content::parse_chapter_sources(
-            &[("broken-route.md", source)],
-            Vec::new(),
-        )
-        .expect("the Markdown syntax should parse before semantic validation");
+        let story =
+            super::content::parse_chapter_sources(&[("broken-route.md", source)], Vec::new())
+                .expect("the Markdown syntax should parse before semantic validation");
         let error = story
             .validate_structure()
             .expect_err("a missing choice target must fail semantic validation");
         assert!(error.starts_with("broken-route.md:4:"));
-        assert!(error.contains("choice 'take-bridge' points to missing scene 'missing-destination'"));
+        assert!(
+            error.contains("choice 'take-bridge' points to missing scene 'missing-destination'")
+        );
     }
 
     #[test]
@@ -903,11 +916,9 @@ Continue.
 The end.
 :::
 "#;
-        let story = super::content::parse_chapter_sources(
-            &[("unknown-speaker.md", source)],
-            Vec::new(),
-        )
-        .expect("the Markdown syntax should parse before semantic validation");
+        let story =
+            super::content::parse_chapter_sources(&[("unknown-speaker.md", source)], Vec::new())
+                .expect("the Markdown syntax should parse before semantic validation");
         let error = story
             .validate_structure()
             .expect_err("an unknown dialogue speaker must fail semantic validation");

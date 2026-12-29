@@ -509,11 +509,7 @@ fn parse_scene(
     ))
 }
 
-fn flush_narration(
-    path: &str,
-    lines: &mut Vec<(usize, String)>,
-    beats: &mut Vec<StoryBeat>,
-) {
+fn flush_narration(path: &str, lines: &mut Vec<(usize, String)>, beats: &mut Vec<StoryBeat>) {
     let source_line = lines
         .iter()
         .find(|(_, line)| !line.trim().is_empty())
