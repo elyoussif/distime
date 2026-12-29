@@ -673,8 +673,8 @@ fn push_blank(lines: &mut Vec<Line<'static>>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Line, Page, StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage, Text,
-        wrapped_text_height,
+        Line, Page, StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage,
+        Text, wrapped_text_height,
     };
     use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
