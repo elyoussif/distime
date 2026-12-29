@@ -66,7 +66,7 @@ Create views/audit_chronicle.surql as a typed container view. Use the each: true
 
 :::objective id=build-audit-chronicle-view title="Give the Chronicle a readable window" kind=view config.name="audit_chronicle"
 
-Create views/audit_chronicle.surql and return fn::distime::declare::view({ id: "avw", type: "container", components: [...] }). Add a heading that explains the panel, then a text_display component with each: true. Render each row's action_type, discord_id, actor_id, target_id, reason, source_event, and received_at using {field} interpolation. Add an empty message for a Chronicle with no rows. Keep the view presentational; it must not query the database or rewrite evidence. Run distime story verify to confirm the view resolves.
+Create views/audit_chronicle.surql and return fn::distime::build::view({ id: "avw", type: "container", components: [...] }). Add a heading that explains the panel, then a text_display component with each: true. Render each row's action_type, discord_id, actor_id, target_id, reason, source_event, and received_at using {field} interpolation. Add an empty message for a Chronicle with no rows. Keep the view presentational; it must not query the database or rewrite evidence. Run distime story verify to confirm the view resolves.
 
 :::
 
@@ -102,7 +102,7 @@ Create commands/audit.surql. The human-facing command name comes from the file; 
 
 :::objective id=add-audit-chronicle-command title="Let an operator inspect recent audit entries" kind=command config.id="ach"
 
-Create commands/audit.surql with API POST /ach PERMISSIONS NONE. Select discord_id, guild_id, actor_id, target_id, action_type, reason, source_event, and received_at from guild_audit_entry, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("audit_chronicle", $rows). Return fn::distime::declare::command with id "ach", a useful description, options [], and middleware fn::distime::declare::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; an ephemeral response is not an authorization check. Run distime story verify after the feature resolves.
+Create commands/audit.surql with API POST /ach PERMISSIONS NONE. Select discord_id, guild_id, actor_id, target_id, action_type, reason, source_event, and received_at from guild_audit_entry, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("audit_chronicle", $rows). Return fn::distime::build::command with id "ach", a useful description, options [], and middleware fn::distime::build::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; an ephemeral response is not an authorization check. Run distime story verify after the feature resolves.
 
 :::
 
