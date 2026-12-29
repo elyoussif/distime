@@ -1004,6 +1004,428 @@ async fn verify_incident_ledger_command(
     Ok(())
 }
 
+async fn verify_watchtower_operational_view(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let migration = required_config_string(objective, "migration")?;
+    let table_name = required_config_string(objective, "table")?;
+    let job_name = required_config_string(objective, "job")?;
+    let job_id = required_config_string(objective, "job_id")?;
+    let command_name = required_config_string(objective, "command")?;
+    let command_id = required_config_string(objective, "command_id")?;
+    let view_name = required_config_string(objective, "view")?;
+
+    let relative = Path::new(migration);
+    if relative.as_os_str().is_empty()
+        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
+        || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::project(
+            format!("objective '{}' has an invalid Watchtower migration path '{migration}'", objective.id),
+            "set config.migration to a relative .surql file inside migrations/",
+        ));
+    }
+    if !root.join("migrations").join(relative).is_file() {
+        return Err(Error::project(
+            format!("the Watchtower migration 'migrations/{migration}' does not exist"),
+            format!("create migrations/{migration} before verifying the Watchtower"),
+        ));
+    }
+    if !valid_sql_identifier(table_name) {
+        return Err(Error::project(
+            format!("the Watchtower table identifier '{table_name}' is invalid"),
+            "use a plain SurrealQL table identifier",
+        ));
+    }
+
+    let command_payload = application.commands.iter().find(|payload| {
+        payload.get("name").and_then(Value::as_str) == Some(command_name)
+    }).ok_or_else(|| Error::project(
+        format!("the Watchtower command '{command_name}' is not registered"),
+        "create commands/watchtower.surql with a typed command declaration",
+    ))?;
+    if command_payload.get("default_member_permissions").and_then(Value::as_str) != Some("32") {
+        return Err(Error::project(
+            "the Watchtower command is not restricted by Discord's Manage Server permission",
+            "set default_member_permissions to \"32\"; private delivery is not authorization",
+        ));
+    }
+
+    let command = application.api_routes.commands.get(command_name).ok_or_else(|| {
+        Error::project(
+            format!("Watchtower command '{command_name}' is not executable"),
+            "define API POST /wtr and a matching command declaration",
+        )
+    })?;
+    if command.id != command_id
+        || !matches!(command.middleware.defer, Some(manifest::types::Defer::Ephemeral))
+    {
+        return Err(Error::project(
+            "the Watchtower command has the wrong execution ID or does not defer ephemerally",
+            "use ID wtr and fn::distime::build::middleware({ defer: 'ephemeral' })",
+        ));
+    }
+    let command_api = command.api.as_deref().ok_or_else(|| Error::project(
+        "the Watchtower command has no API handler",
+        "define API OVERWRITE '/wtr' FOR post PERMISSIONS NONE",
+    ))?;
+
+    let job = application.api_routes.jobs.values().find(|route| route.name == job_name).ok_or_else(|| {
+        Error::project(
+            format!("the Watchtower snapshot job '{job_name}' is not registered"),
+            "create jobs/watchtower_snapshot.surql with a typed five-minute job declaration",
+        )
+    })?;
+    if job.id != job_id || job.cron.is_none() {
+        return Err(Error::project(
+            "the Watchtower snapshot job is missing its stable ID or recurring cron schedule",
+            "use ID wts and a five-minute cron schedule",
+        ));
+    }
+    let job_api = job.api.as_str();
+
+    let view = application.routes.views.values().find(|view| view.name == view_name).ok_or_else(|| {
+        Error::project(
+            format!("the Watchtower view '{view_name}' is not registered"),
+            "create views/watchtower.surql as a typed container view",
+        )
+    })?;
+    if view.is_modal {
+        return Err(Error::project(
+            "the Watchtower report must be a message view, not a modal",
+            "declare watchtower as a container view",
+        ));
+    }
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start isolated Watchtower verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install Watchtower verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root).await.map_err(|error| {
+        Error::migration(
+            format!("project migrations failed during Watchtower verification: {error}"),
+            "fix the Watchtower migration and rerun distime story verify",
+        )
+    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
+        Error::api_source(
+            format!("Watchtower feature sources failed to install: {error}"),
+            "check the snapshot job, report command, and Watchtower view",
+        )
+    })?;
+
+    const GUILD: &str = "10000000000000001";
+    const SYSTEM: &str = "app";
+    let seed = r#"CREATE type::record('distime_event_deliveries', 'watchtower-event-pending')
+        SET system = 'app', event = 'invite_create', payload = { secret: 'raw-event-private-sentinel' },
+            session_id = 'watchtower-session', sequence = 1, state = 'pending', created_at = time::now() - 4m;
+CREATE type::record('distime_event_deliveries', 'watchtower-event-running')
+        SET system = 'app', event = 'invite_delete', payload = {}, session_id = 'watchtower-session',
+            sequence = 2, state = 'running', created_at = time::now() - 3m;
+CREATE type::record('distime_event_deliveries', 'watchtower-event-retrying')
+        SET system = 'app', event = 'guild_member_add', payload = {}, session_id = 'watchtower-session',
+            sequence = 3, state = 'retry_wait', attempts = 2, created_at = time::now() - 2m;
+CREATE type::record('distime_event_deliveries', 'watchtower-event-dead')
+        SET system = 'app', event = 'guild_audit_log_entry_create', payload = {},
+            session_id = 'watchtower-session', sequence = 4, state = 'dead', attempts = 12,
+            last_error = 'private-error-string-sentinel', created_at = time::now() - 1m;
+CREATE type::record('distime_event_deliveries', 'watchtower-event-done')
+        SET system = 'app', event = 'auto_moderation_action_execution', payload = {},
+            session_id = 'watchtower-session', sequence = 5, state = 'done', attempts = 1,
+            completed_at = time::now(), created_at = time::now() - 30s;
+
+CREATE type::record('distime_outbox', 'watchtower-outbox-pending')
+        SET kind = 'discord.message.create', key = 'watchtower-outbox-pending',
+            payload = { content: 'outbox-payload-private-sentinel' }, state = 'pending';
+CREATE type::record('distime_outbox', 'watchtower-outbox-running')
+        SET kind = 'discord.message.create', key = 'watchtower-outbox-running',
+            payload = {}, state = 'running', attempts = 1;
+CREATE type::record('distime_outbox', 'watchtower-outbox-retrying')
+        SET kind = 'discord.message.create', key = 'watchtower-outbox-retrying',
+            payload = {}, state = 'retry_wait', attempts = 2;
+CREATE type::record('distime_outbox', 'watchtower-outbox-dead')
+        SET kind = 'discord.message.create', key = 'watchtower-outbox-dead',
+            payload = {}, state = 'dead', attempts = 12,
+            last_error = 'private-outbox-error-sentinel';
+CREATE type::record('distime_outbox', 'watchtower-outbox-done')
+        SET kind = 'discord.message.create', key = 'watchtower-outbox-done',
+            payload = {}, state = 'done', attempts = 1, delivered_at = time::now();
+
+CREATE type::record('distime_scheduled', 'watchtower-scheduled-pending')
+        SET system = 'app', job = 'daily_report', at = time::now() + 1h, params = {},
+            state = 'pending', attempts = 0;
+CREATE type::record('distime_scheduled', 'watchtower-scheduled-retrying')
+        SET system = 'app', job = 'daily_report', at = time::now() + 1h, params = {},
+            state = 'pending', attempts = 3, last_error = 'private-scheduled-error-sentinel';
+CREATE type::record('distime_scheduled', 'watchtower-scheduled-dead')
+        SET system = 'app', job = 'daily_report', at = time::now() + 1h, params = {},
+            state = 'dead', attempts = 12, last_error = 'private-scheduled-error-sentinel';
+CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
+        SET system = 'app', job = 'daily_report', at = time::now() - 1h, params = {},
+            state = 'done', attempts = 1, completed_at = time::now() - 30m;"#;
+    db.query(seed).await.map_err(|error| {
+        Error::internal(format!("could not seed durable Watchtower work states: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not seed durable Watchtower work states: {error}"))
+    })?;
+
+    // The report must tell the operator that no measurement is not the same as zero.
+    let interaction = serde_json::json!({
+        "type": 2,
+        "data": { "name": command_name, "options": [] },
+        "id": "10000000000000001",
+        "guild_id": GUILD,
+        "channel_id": "10000000000000002",
+        "member": {
+            "user": { "id": "10000000000000003" },
+            "roles": [],
+            "permissions": "32"
+        }
+    });
+    let context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        command_api,
+        &interaction,
+    );
+    let tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Watchtower pre-sample verification: {error}"))
+    })?;
+    let reply = database::apis::invoke(
+        &tx,
+        command_api,
+        serde_json::json!({ "interaction": interaction }),
+        context,
+    ).await.map_err(|error| Error::project(
+        format!("Watchtower command failed before its first snapshot: {error}"),
+        "return an explicit 'Not sampled yet' report rather than displaying zero measurements",
+    ))?;
+    let outcome = kernel::outcome::decode(reply).map_err(|error| {
+        Error::internal(format!("Watchtower command returned an invalid response: {error}"))
+    })?;
+    let no_sample_rows = match outcome.response {
+        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        _ => {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                "Watchtower does not provide a clear response before the first successful sample",
+                "render one 'Not sampled yet' row and state that counts are unknown, not zero",
+            ));
+        }
+    };
+    tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish Watchtower pre-sample verification: {error}"))
+    })?;
+    if outcome.verdict != kernel::outcome::Verdict::Commit
+        || !no_sample_rows.as_array().is_some_and(|rows| {
+            rows.len() == 1
+                && rows[0].get("snapshot_status").and_then(Value::as_str) == Some("Not sampled yet")
+                && rows[0].get("summary").and_then(Value::as_str).is_some_and(|summary| summary.contains("unknown, not zero"))
+        })
+    {
+        return Err(Error::project(
+            "Watchtower does not distinguish an unmeasured queue from a measured zero",
+            "show 'Not sampled yet' before displaying any queue counts",
+        ));
+    }
+
+    let job_context = runtime::context::job(
+        serde_json::json!({ "kind": "job", "job": job_name }),
+        &job.system,
+        job_api,
+        GUILD,
+    );
+    let job_tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Watchtower snapshot verification: {error}"))
+    })?;
+    let job_reply = database::apis::invoke(&job_tx, job_api, serde_json::json!({}), job_context)
+        .await.map_err(|error| {
+            Error::project(
+                format!("Watchtower snapshot job failed: {error}"),
+                "count durable inbox, outbox, and one-shot states and persist one aggregate sample",
+            )
+        })?;
+    let job_outcome = kernel::outcome::decode(job_reply).map_err(|error| {
+        Error::internal(format!("Watchtower snapshot job returned an invalid response: {error}"))
+    })?;
+    if job_outcome.verdict != kernel::outcome::Verdict::Commit
+        || !matches!(job_outcome.response, kernel::outcome::Response::None)
+    {
+        let _ = job_tx.cancel().await;
+        return Err(Error::project(
+            "Watchtower snapshot job does not complete as a committing no-response job",
+            "write one sample and return fn::distime::none()",
+        ));
+    }
+    job_tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not commit Watchtower sample: {error}"))
+    })?;
+
+    let mut sample_response = db.query(format!(
+        "SELECT * FROM {table_name} WHERE guild_id = '{GUILD}' ORDER BY sampled_at DESC LIMIT 1"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not read the Watchtower snapshot: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect the Watchtower snapshot: {error}"))
+    })?;
+    let samples: Vec<Value> = sample_response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode the Watchtower snapshot: {error}"))
+    })?;
+    let Some(sample) = samples.first() else {
+        return Err(Error::project(
+            "Watchtower snapshot job did not persist a sample",
+            "create a watchtower_sample record with the current guild and aggregate queue counts",
+        ));
+    };
+    for (field, expected) in [
+        ("inbox_pending", 1_i64),
+        ("inbox_running", 1),
+        ("inbox_retrying", 1),
+        ("inbox_dead", 1),
+        ("outbox_pending", 1),
+        ("outbox_running", 1),
+        ("outbox_retrying", 1),
+        ("outbox_dead", 1),
+        ("scheduled_pending", 1),
+        ("scheduled_retrying", 1),
+        ("scheduled_dead", 1),
+    ] {
+        if sample.get(field).and_then(Value::as_i64) != Some(expected) {
+            return Err(Error::project(
+                format!("Watchtower snapshot field '{field}' does not equal the seeded state count"),
+                "count pending, running, retrying, and dead records in their own durable work table",
+            ));
+        }
+    }
+    if sample.get("inbox_last_received_at").is_none_or(Value::is_null)
+        || sample.get("outbox_last_delivered_at").is_none_or(Value::is_null)
+        || sample.get("scheduled_last_completed_at").is_none_or(Value::is_null)
+    {
+        return Err(Error::project(
+            "Watchtower snapshot is missing one of the latest successful/observed timestamps",
+            "store the latest inbox receipt, outbox delivery, and completed one-shot timestamps when they exist",
+        ));
+    }
+
+    let second_interaction = serde_json::json!({
+        "type": 2,
+        "data": { "name": command_name, "options": [] },
+        "id": "10000000000000004",
+        "guild_id": GUILD,
+        "channel_id": "10000000000000002",
+        "member": {
+            "user": { "id": "10000000000000003" },
+            "roles": [],
+            "permissions": "32"
+        }
+    });
+    let second_context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        command_api,
+        &second_interaction,
+    );
+    let second_tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Watchtower report verification: {error}"))
+    })?;
+    let second_reply = database::apis::invoke(
+        &second_tx,
+        command_api,
+        serde_json::json!({ "interaction": second_interaction }),
+        second_context,
+    ).await.map_err(|error| Error::project(
+        format!("Watchtower command failed after a successful sample: {error}"),
+        "render the most recent snapshot for the current guild",
+    ))?;
+    let second_outcome = kernel::outcome::decode(second_reply).map_err(|error| {
+        Error::internal(format!("Watchtower report returned an invalid response: {error}"))
+    })?;
+    let rows = match second_outcome.response {
+        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        _ => {
+            let _ = second_tx.cancel().await;
+            return Err(Error::project(
+                "Watchtower command does not render the most recent operational summary",
+                "return fn::distime::render('watchtower', $rows) from the private command API",
+            ));
+        }
+    };
+    second_tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish Watchtower report verification: {error}"))
+    })?;
+    if second_outcome.verdict != kernel::outcome::Verdict::Commit {
+        return Err(Error::project(
+            "Watchtower report does not commit its read-only summary",
+            "return the sampled report without mutating the queue or scheduler tables",
+        ));
+    }
+    let rows = rows.as_array().ok_or_else(|| Error::project(
+        "Watchtower report did not return an array of sections",
+        "render the event inbox, outbox, one-shot schedule, and coverage-gap sections",
+    ))?;
+    if rows.len() != 4
+        || rows[0].get("snapshot_status").and_then(Value::as_str) != Some("Recent")
+    {
+        return Err(Error::project(
+            "Watchtower report has the wrong sections or does not identify a recent snapshot",
+            "render four operational sections and mark a sample younger than fifteen minutes as Recent",
+        ));
+    }
+    for required in [
+        "Event inbox",
+        "Transactional outbox",
+        "Durable one-shot schedules",
+        "Known coverage gaps",
+        "Pending 1",
+        "Running 1",
+        "Retrying 1",
+        "Dead 1",
+        "Recurring scheduler runtime state",
+    ] {
+        let report = serde_json::to_string(rows).unwrap_or_default();
+        if !report.contains(required) {
+            return Err(Error::project(
+                format!("Watchtower report does not contain expected status '{required}'"),
+                "render the live sample counts and explain the limits of the observable runtime state",
+            ));
+        }
+    }
+
+    let (rendered, _) = runtime::render::render_message(
+        &application.name,
+        view,
+        rows,
+        &application.api_routes,
+    ).await.map_err(|error| Error::project(
+        format!("Watchtower report could not be rendered: {error}"),
+        "render the snapshot header and four operational sections with the real component renderer",
+    ))?;
+    let rendered = serde_json::to_string(&rendered).map_err(|error| {
+        Error::internal(format!("could not inspect rendered Watchtower output: {error}"))
+    })?;
+    for private in [
+        "raw-event-private-sentinel",
+        "outbox-payload-private-sentinel",
+        "private-error-string-sentinel",
+        "private-outbox-error-sentinel",
+        "private-scheduled-error-sentinel",
+        "payload",
+        "last_error",
+    ] {
+        if rendered.contains(private) {
+            return Err(Error::project(
+                "Watchtower renders an internal payload or error detail",
+                "show aggregate states and timestamps only; do not expose payload or last_error fields",
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result<()> {
     let table_name = required_config_string(objective, "table")?;
     let user_id_field = required_config_string(objective, "user_id_field")?;
@@ -2627,6 +3049,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         "incident_ledger_schema" => verify_incident_ledger_schema(root, objective).await,
         "incident_ledger_view" => verify_incident_ledger_view(application, objective).await,
         "incident_ledger_command" => verify_incident_ledger_command(root, application, objective).await,
+        "watchtower_operational_view" => verify_watchtower_operational_view(root, application, objective).await,
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
         "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
@@ -3822,6 +4245,203 @@ DEFINE INDEX OVERWRITE invite_observation_delivery ON invite_observation FIELDS 
         check(&root, &objective)
             .await
             .expect("the full Incident Ledger operator workflow should satisfy its contract");
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    fn watchtower_migration_source() -> &'static str {
+        r##"DEFINE TABLE OVERWRITE watchtower_sample SCHEMAFULL;
+DEFINE FIELD OVERWRITE sample_id ON watchtower_sample TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON watchtower_sample TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE sampled_at ON watchtower_sample TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE inbox_pending ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE inbox_running ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE inbox_retrying ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE inbox_dead ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE inbox_last_received_at ON watchtower_sample TYPE option<datetime>;
+DEFINE FIELD OVERWRITE outbox_pending ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE outbox_running ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE outbox_retrying ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE outbox_dead ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE outbox_last_delivered_at ON watchtower_sample TYPE option<datetime>;
+DEFINE FIELD OVERWRITE scheduled_pending ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE scheduled_retrying ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE scheduled_dead ON watchtower_sample TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE scheduled_last_completed_at ON watchtower_sample TYPE option<datetime>;
+DEFINE INDEX OVERWRITE watchtower_sample_id ON watchtower_sample FIELDS sample_id UNIQUE;
+DEFINE INDEX OVERWRITE watchtower_sample_recent ON watchtower_sample FIELDS guild_id, sampled_at;"##
+    }
+
+    fn watchtower_job_source() -> &'static str {
+        r##"DEFINE API OVERWRITE "/wts" FOR post PERMISSIONS NONE THEN {
+    IF !$request.context.guild_id THEN
+        RETURN fn::distime::deny(403, "The Watchtower needs a Discord guild context.");
+    END;
+    LET $system = $request.context.system;
+    LET $inbox_pending = (SELECT count() AS total FROM distime_event_deliveries WHERE system = $system AND state = "pending" GROUP ALL)[0].total ?? 0;
+    LET $inbox_running = (SELECT count() AS total FROM distime_event_deliveries WHERE system = $system AND state = "running" GROUP ALL)[0].total ?? 0;
+    LET $inbox_retrying = (SELECT count() AS total FROM distime_event_deliveries WHERE system = $system AND state = "retry_wait" GROUP ALL)[0].total ?? 0;
+    LET $inbox_dead = (SELECT count() AS total FROM distime_event_deliveries WHERE system = $system AND state = "dead" GROUP ALL)[0].total ?? 0;
+    LET $inbox_last = (SELECT VALUE created_at FROM distime_event_deliveries WHERE system = $system ORDER BY created_at DESC LIMIT 1)[0] ?? NONE;
+
+    LET $outbox_pending = (SELECT count() AS total FROM distime_outbox WHERE state = "pending" GROUP ALL)[0].total ?? 0;
+    LET $outbox_running = (SELECT count() AS total FROM distime_outbox WHERE state = "running" GROUP ALL)[0].total ?? 0;
+    LET $outbox_retrying = (SELECT count() AS total FROM distime_outbox WHERE state = "retry_wait" GROUP ALL)[0].total ?? 0;
+    LET $outbox_dead = (SELECT count() AS total FROM distime_outbox WHERE state = "dead" GROUP ALL)[0].total ?? 0;
+    LET $outbox_last = (SELECT VALUE delivered_at FROM distime_outbox WHERE state = "done" AND delivered_at IS NOT NONE ORDER BY delivered_at DESC LIMIT 1)[0] ?? NONE;
+
+    LET $scheduled_pending = (SELECT count() AS total FROM distime_scheduled WHERE system = $system AND state = "pending" AND attempts = 0 GROUP ALL)[0].total ?? 0;
+    LET $scheduled_retrying = (SELECT count() AS total FROM distime_scheduled WHERE system = $system AND state = "pending" AND attempts > 0 GROUP ALL)[0].total ?? 0;
+    LET $scheduled_dead = (SELECT count() AS total FROM distime_scheduled WHERE system = $system AND state = "dead" GROUP ALL)[0].total ?? 0;
+    LET $scheduled_last = (SELECT VALUE completed_at FROM distime_scheduled WHERE system = $system AND state = "done" AND completed_at IS NOT NONE ORDER BY completed_at DESC LIMIT 1)[0] ?? NONE;
+
+    LET $sample_id = <string>rand::uuid::v4();
+    CREATE type::record("watchtower_sample", $sample_id) SET
+        sample_id = $sample_id,
+        guild_id = $request.context.guild_id,
+        sampled_at = time::now(),
+        inbox_pending = $inbox_pending,
+        inbox_running = $inbox_running,
+        inbox_retrying = $inbox_retrying,
+        inbox_dead = $inbox_dead,
+        inbox_last_received_at = $inbox_last,
+        outbox_pending = $outbox_pending,
+        outbox_running = $outbox_running,
+        outbox_retrying = $outbox_retrying,
+        outbox_dead = $outbox_dead,
+        outbox_last_delivered_at = $outbox_last,
+        scheduled_pending = $scheduled_pending,
+        scheduled_retrying = $scheduled_retrying,
+        scheduled_dead = $scheduled_dead,
+        scheduled_last_completed_at = $scheduled_last;
+    RETURN fn::distime::none();
+};
+
+RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
+    }
+
+    fn watchtower_view_source() -> &'static str {
+        r##"RETURN fn::distime::declare::view({
+    id: "wtv",
+    type: "container",
+    components: [
+        { type: "text_display", content: "## Lantern Watchtower\n**Snapshot:** {snapshot_status} · **Sampled:** {sampled_at}" },
+        { type: "text_display", content: "**{report_label}**\n{summary}\nLast activity: {last_activity}\n{note}", each: true }
+    ],
+    empty: "No Watchtower sample is available yet."
+});"##
+    }
+
+    fn watchtower_command_source() -> &'static str {
+        r##"DEFINE API OVERWRITE "/wtr" FOR post PERMISSIONS NONE THEN {
+    IF !$request.context.guild_id THEN
+        RETURN fn::distime::deny(403, "The Watchtower is available only inside its Discord server.");
+    END;
+    LET $latest = (SELECT VALUE * FROM watchtower_sample
+        WHERE guild_id = $request.context.guild_id
+        ORDER BY sampled_at DESC
+        LIMIT 1)[0];
+    IF !$latest THEN
+        RETURN fn::distime::render("watchtower", [{
+            snapshot_status: "Not sampled yet",
+            sampled_at: "Not available",
+            report_label: "Snapshot unavailable",
+            summary: "No successful five-minute snapshot has been recorded. The queue counts are unknown, not zero.",
+            last_activity: "Not observed",
+            note: "Wait for the scheduled snapshot job; the panel will remain explicit about this coverage gap."
+        }]);
+    END;
+
+    LET $snapshot_status = IF $latest.sampled_at < time::now() - 15m THEN "Stale" ELSE "Recent" END;
+    LET $sampled_at = <string>$latest.sampled_at;
+    LET $last_event = IF !$latest.inbox_last_received_at THEN "Not yet observed" ELSE <string>$latest.inbox_last_received_at END;
+    LET $last_outbox = IF !$latest.outbox_last_delivered_at THEN "No successful delivery recorded" ELSE <string>$latest.outbox_last_delivered_at END;
+    LET $last_scheduled = IF !$latest.scheduled_last_completed_at THEN "No completed one-shot recorded" ELSE <string>$latest.scheduled_last_completed_at END;
+    LET $rows = [
+        {
+            snapshot_status: $snapshot_status,
+            sampled_at: $sampled_at,
+            report_label: "Durable event inbox",
+            summary: "Pending " + <string>$latest.inbox_pending + " · Running " + <string>$latest.inbox_running + " · Retrying " + <string>$latest.inbox_retrying + " · Dead " + <string>$latest.inbox_dead,
+            last_activity: $last_event,
+            note: "Dead letters are durable failed receipts. Completed receipts discard their original event payload."
+        },
+        {
+            snapshot_status: $snapshot_status,
+            sampled_at: $sampled_at,
+            report_label: "Transactional outbox",
+            summary: "Pending " + <string>$latest.outbox_pending + " · Running " + <string>$latest.outbox_running + " · Retrying " + <string>$latest.outbox_retrying + " · Dead " + <string>$latest.outbox_dead,
+            last_activity: $last_outbox,
+            note: "Payloads and internal error strings are intentionally excluded from this report."
+        },
+        {
+            snapshot_status: $snapshot_status,
+            sampled_at: $sampled_at,
+            report_label: "Durable one-shot schedules",
+            summary: "Pending " + <string>$latest.scheduled_pending + " · Retrying " + <string>$latest.scheduled_retrying + " · Dead " + <string>$latest.scheduled_dead,
+            last_activity: $last_scheduled,
+            note: "The durable one-shot table does not persist a running state."
+        },
+        {
+            snapshot_status: $snapshot_status,
+            sampled_at: $sampled_at,
+            report_label: "Known coverage gaps",
+            summary: "Recurring scheduler runtime state and live Gateway connectivity are not measured here.",
+            last_activity: "Not observable from project SQL",
+            note: "Discord intents and guild permissions must be checked in Discord; missing event receipts do not prove that no event occurred."
+        }
+    ];
+    RETURN fn::distime::render("watchtower", $rows);
+};
+
+RETURN fn::distime::declare::command({
+    id: "wtr",
+    description: "Inspect the Lantern Watchtower",
+    default_member_permissions: "32",
+    options: [],
+    middleware: fn::distime::build::middleware({ defer: "ephemeral" })
+});"##
+    }
+
+    #[tokio::test]
+    async fn watchtower_samples_durable_work_without_exposing_payloads_or_unknown_health() {
+        let root = temporary_root();
+        for directory in ["migrations", "commands", "views", "jobs"] {
+            fs::create_dir_all(root.join(directory))
+                .expect("Watchtower feature directory should be created");
+        }
+        fs::write(
+            root.join("migrations/V6__watchtower.surql"),
+            watchtower_migration_source(),
+        ).expect("Watchtower migration should be written");
+        fs::write(
+            root.join("jobs/watchtower_snapshot.surql"),
+            watchtower_job_source(),
+        ).expect("Watchtower snapshot job should be written");
+        fs::write(
+            root.join("views/watchtower.surql"),
+            watchtower_view_source(),
+        ).expect("Watchtower view should be written");
+        fs::write(
+            root.join("commands/watchtower.surql"),
+            watchtower_command_source(),
+        ).expect("Watchtower command should be written");
+
+        let objective = project_objective(
+            "build-watchtower",
+            "watchtower_operational_view",
+            serde_json::json!({
+                "migration": "V6__watchtower.surql",
+                "table": "watchtower_sample",
+                "job": "watchtower_snapshot",
+                "job_id": "wts",
+                "command": "watchtower",
+                "command_id": "wtr",
+                "view": "watchtower"
+            }),
+        );
+        check(&root, &objective)
+            .await
+            .expect("the Watchtower should report durable queue state and explicit coverage gaps");
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
