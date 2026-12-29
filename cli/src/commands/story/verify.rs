@@ -323,6 +323,448 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     Ok(())
 }
 
+async fn invoke_incident_api(
+    db: &database::Connection,
+    api_template: &str,
+    values: serde_json::Value,
+    guild_id: Option<&str>,
+) -> Result<kernel::outcome::Outcome> {
+    let path = database::apis::materialize_api_path(api_template, &values).map_err(|error| {
+        Error::project(
+            format!("could not materialize Incident Ledger route '{api_template}': {error}"),
+            "make each command option match its typed API route segment",
+        )
+    })?;
+    let interaction = serde_json::json!({
+        "type": 2,
+        "data": { "name": "incident", "options": [] },
+        "id": "10000000000000001",
+        "guild_id": guild_id,
+        "channel_id": "10000000000000002",
+        "member": {
+            "user": { "id": "10000000000000003" },
+            "roles": [],
+            "permissions": "32"
+        }
+    });
+    let context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        "app",
+        &path,
+        &interaction,
+    );
+    let tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Incident Ledger API verification: {error}"))
+    })?;
+    let reply = match database::apis::invoke(
+        &tx,
+        &path,
+        serde_json::json!({ "interaction": interaction }),
+        context,
+    ).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                format!("Incident Ledger API '{path}' failed during verification: {error}"),
+                "check the case handler, guild scoping, and source-table lookup",
+            ));
+        }
+    };
+    let outcome = kernel::outcome::decode(reply).map_err(|error| {
+        Error::internal(format!("Incident Ledger API returned an invalid Distime response: {error}"))
+    })?;
+    match outcome.verdict {
+        kernel::outcome::Verdict::Commit => tx.commit().await.map_err(|error| {
+            Error::internal(format!("could not commit Incident Ledger API '{path}': {error}"))
+        })?,
+        kernel::outcome::Verdict::Rollback => tx.cancel().await.map_err(|error| {
+            Error::internal(format!("could not roll back Incident Ledger API '{path}': {error}"))
+        })?,
+    }
+    Ok(outcome)
+}
+
+/// Execute the actual /incident subcommands against the source observer tables.
+/// The case file may reference those records, but may neither rewrite nor copy
+/// their payloads. Every route is guild-scoped and uses Discord-native access.
+async fn verify_incident_ledger_command(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let command_name = required_config_string(objective, "command_name")?;
+    let view_name = required_config_string(objective, "view")?;
+    let case_table = required_config_string(objective, "case_table")?;
+    let evidence_table = required_config_string(objective, "evidence_table")?;
+    let command_payload = application.commands.iter().find(|payload| {
+        payload.get("name").and_then(Value::as_str) == Some(command_name)
+    }).ok_or_else(|| Error::project(
+        format!("the Incident Ledger command '{command_name}' is not registered"),
+        "create commands/incident.surql with the open, link, review, and status subcommands",
+    ))?;
+    if command_payload.get("default_member_permissions").and_then(Value::as_str) != Some("32") {
+        return Err(Error::project(
+            "the Incident Ledger command is not restricted by Discord's Manage Server permission",
+            "set default_member_permissions to \"32\" (Manage Server); command privacy is not authorization",
+        ));
+    }
+
+    let route_specs = [
+        ("incident/open", "ino"),
+        ("incident/link", "inl"),
+        ("incident/review", "inr"),
+        ("incident/status", "ins"),
+    ];
+    let mut route_apis = std::collections::HashMap::new();
+    for (route_name, expected_id) in route_specs {
+        let route = application.api_routes.commands.get(route_name).ok_or_else(|| {
+            Error::project(
+                format!("Incident Ledger subcommand '{route_name}' is not executable"),
+                "define all four typed API routes next to the incident command declaration",
+            )
+        })?;
+        if route.id != expected_id {
+            return Err(Error::project(
+                format!("Incident Ledger subcommand '{route_name}' uses ID '{}', expected '{expected_id}'", route.id),
+                "keep the four execution IDs stable so the story and feature remain compatible",
+            ));
+        }
+        if !matches!(route.middleware.defer, Some(manifest::types::Defer::Ephemeral)) {
+            return Err(Error::project(
+                format!("Incident Ledger subcommand '{route_name}' does not defer ephemerally"),
+                "apply fn::distime::build::middleware({ defer: 'ephemeral' }) to every executable subcommand",
+            ));
+        }
+        route_apis.insert(route_name, route.api.clone().ok_or_else(|| {
+            Error::project(
+                format!("Incident Ledger subcommand '{route_name}' has no API handler"),
+                "define the matching typed DEFINE API in commands/incident.surql",
+            )
+        })?);
+    }
+
+    let view = application.routes.views.values().find(|view| view.name == view_name).ok_or_else(|| {
+        Error::project(
+            format!("the Incident Ledger view '{view_name}' is not registered"),
+            "create views/incident_ledger.surql as a typed container view",
+        )
+    })?;
+    if view.is_modal {
+        return Err(Error::project(
+            "the Incident Ledger timeline must be a message view, not a modal",
+            "declare incident_ledger as a container view",
+        ));
+    }
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start isolated Incident Ledger workflow verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install Incident Ledger verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root).await.map_err(|error| {
+        Error::migration(
+            format!("project migrations failed during Incident Ledger workflow verification: {error}"),
+            "fix the project migrations and rerun distime story verify",
+        )
+    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
+        Error::api_source(
+            format!("Incident Ledger feature sources failed to install: {error}"),
+            "check the incident command APIs and the incident_ledger view declaration",
+        )
+    })?;
+
+    const GUILD: &str = "10000000000000001";
+    const OTHER_GUILD: &str = "10000000000000004";
+    let seed = format!(
+        "CREATE type::record('guild_audit_entry', 'audit-seed') SET discord_id = '10000000000000011', guild_id = '{GUILD}', action_type = 1, source_event = 'guild_audit_log_entry_create', received_at = time::now() - 20m; \
+         CREATE type::record('automod_execution', 'automod-seed') SET delivery_id = 'automod-seed', guild_id = '{GUILD}', user_id = '10000000000000012', rule_id = '10000000000000013', rule_trigger_type = 1, action_type = 1, source_event = 'auto_moderation_action_execution', received_at = time::now() - 15m; \
+         CREATE type::record('invite_observation', 'invite-seed') SET delivery_id = 'invite-seed', guild_id = '{GUILD}', channel_id = '10000000000000014', code_fingerprint = 'private-fingerprint-sentinel', source_event = 'invite_create', received_at = time::now() - 10m; \
+         CREATE type::record('invite_observation', 'foreign-invite-seed') SET delivery_id = 'foreign-invite-seed', guild_id = '{OTHER_GUILD}', channel_id = '10000000000000014', code_fingerprint = 'foreign-private-fingerprint', source_event = 'invite_create', received_at = time::now() - 5m"
+    );
+    db.query(&seed).await.map_err(|error| {
+        Error::internal(format!("could not seed observer sources for Incident Ledger: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not seed observer sources for Incident Ledger: {error}"))
+    })?;
+
+    let open_api = &route_apis["incident/open"];
+    let opened = invoke_incident_api(
+        &db,
+        open_api,
+        serde_json::json!({ "title": "Bellharbor evening review" }),
+        Some(GUILD),
+    ).await?;
+    if !matches!(opened.response, kernel::outcome::Response::Reply(_))
+        || opened.verdict != kernel::outcome::Verdict::Commit
+    {
+        return Err(Error::project(
+            "the Incident Ledger open command did not create a case and return a private acknowledgement",
+            "create a guild-scoped watch_incident record and acknowledge it with fn::distime::reply",
+        ));
+    }
+    let mut case_response = db.query(format!(
+        "SELECT VALUE case_id FROM {case_table} WHERE title = 'Bellharbor evening review' AND guild_id = '{GUILD}' LIMIT 1"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not read the new Incident Ledger case: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not read the new Incident Ledger case: {error}"))
+    })?;
+    let cases: Vec<Value> = case_response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode the new Incident Ledger case: {error}"))
+    })?;
+    let case_id = cases.first().and_then(Value::as_str).ok_or_else(|| Error::project(
+        "the Incident Ledger did not persist the case identity",
+        "store case_id, guild_id, title, and status before acknowledging the new case",
+    ))?.to_owned();
+
+    let link_api = &route_apis["incident/link"];
+    for (kind, source_id, relationship, confidence, note) in [
+        ("audit", "10000000000000011", "context", "unassessed", "The audit entry fixes the administrative timeline."),
+        ("automod", "automod-seed", "corroborates", "medium", "The AutoMod execution occurred during the same watch."),
+        ("invite", "invite-seed", "hypothesis", "low", "The invite deletion may be relevant, but does not identify who used it."),
+    ] {
+        let linked = invoke_incident_api(
+            &db,
+            link_api,
+            serde_json::json!({
+                "case_id": case_id,
+                "source_kind": kind,
+                "source_record_id": source_id,
+                "relationship": relationship,
+                "confidence": confidence,
+                "note": note
+            }),
+            Some(GUILD),
+        ).await?;
+        if linked.verdict != kernel::outcome::Verdict::Commit
+            || !matches!(linked.response, kernel::outcome::Response::Reply(_))
+        {
+            return Err(Error::project(
+                format!("Incident Ledger could not attach the existing {kind} observer record"),
+                "look up the source in its owning observer table, check its guild_id, and store only its source reference and received_at",
+            ));
+        }
+    }
+
+    let duplicate = invoke_incident_api(
+        &db,
+        link_api,
+        serde_json::json!({
+            "case_id": case_id,
+            "source_kind": "audit",
+            "source_record_id": "10000000000000011",
+            "relationship": "contradicts",
+            "confidence": "high",
+            "note": "A second link must not overwrite the original assessment."
+        }),
+        Some(GUILD),
+    ).await?;
+    if duplicate.verdict != kernel::outcome::Verdict::Commit {
+        return Err(Error::project(
+            "a duplicate Incident Ledger source link is not handled safely",
+            "detect an existing case/source link and leave its first relationship, confidence, and note unchanged",
+        ));
+    }
+
+    let foreign = invoke_incident_api(
+        &db,
+        link_api,
+        serde_json::json!({
+            "case_id": case_id,
+            "source_kind": "invite",
+            "source_record_id": "foreign-invite-seed",
+            "relationship": "hypothesis",
+            "confidence": "low",
+            "note": "This cross-server record must not be attached."
+        }),
+        Some(GUILD),
+    ).await?;
+    if foreign.verdict != kernel::outcome::Verdict::Rollback
+        || !matches!(foreign.response, kernel::outcome::Response::Deny { .. })
+    {
+        return Err(Error::project(
+            "the Incident Ledger accepts a source record from another guild",
+            "verify source.guild_id equals $request.context.guild_id before linking evidence",
+        ));
+    }
+
+    let other_guild_case = invoke_incident_api(
+        &db,
+        open_api,
+        serde_json::json!({ "title": "Other server case" }),
+        Some(OTHER_GUILD),
+    ).await?;
+    if other_guild_case.verdict != kernel::outcome::Verdict::Commit {
+        return Err(Error::internal("could not create cross-guild Incident Ledger test case"));
+    }
+    let foreign_case = invoke_incident_api(
+        &db,
+        &route_apis["incident/review"],
+        serde_json::json!({ "case_id": case_id }),
+        Some(OTHER_GUILD),
+    ).await?;
+    if foreign_case.verdict != kernel::outcome::Verdict::Rollback
+        || !matches!(foreign_case.response, kernel::outcome::Response::Deny { .. })
+    {
+        return Err(Error::project(
+            "the Incident Ledger allows another guild to review a case",
+            "scope every case lookup by both case_id and $request.context.guild_id",
+        ));
+    }
+
+    let review = invoke_incident_api(
+        &db,
+        &route_apis["incident/review"],
+        serde_json::json!({ "case_id": case_id }),
+        Some(GUILD),
+    ).await?;
+    let rows = match review.response {
+        kernel::outcome::Response::Render { view: returned, rows, .. } if returned == view_name => rows,
+        _ => return Err(Error::project(
+            "the Incident Ledger review command does not render the requested case timeline",
+            "return fn::distime::render('incident_ledger', $rows) after looking up the case in the current guild",
+        )),
+    };
+    if review.verdict != kernel::outcome::Verdict::Commit {
+        return Err(Error::project(
+            "the Incident Ledger review query does not complete as a read-only report",
+            "return the rendered case timeline without mutating the original observer records",
+        ));
+    }
+    let rows = rows.as_array().ok_or_else(|| Error::project(
+        "the Incident Ledger review response does not contain a row array",
+        "render the case summary and source references as one array",
+    ))?;
+    if rows.len() != 4 {
+        return Err(Error::project(
+            format!("the Incident Ledger timeline returned {} rows; expected one case header and three source references", rows.len()),
+            "include one case summary row followed by all attached evidence rows",
+        ));
+    }
+    if rows[0].get("case_title").and_then(Value::as_str) != Some("Bellharbor evening review")
+        || rows[0].get("case_status").and_then(Value::as_str) != Some("open")
+        || rows.iter().filter(|row| row.get("source_kind").is_some()).count() != 4
+    {
+        return Err(Error::project(
+            "the Incident Ledger timeline is missing its case header or linked evidence",
+            "render the case title/status and the original source-kind/source-record references",
+        ));
+    }
+    let expected_links = [
+        ("audit", "10000000000000011", "context", "unassessed"),
+        ("automod", "automod-seed", "corroborates", "medium"),
+        ("invite", "invite-seed", "hypothesis", "low"),
+    ];
+    for (kind, source_id, relation, confidence) in expected_links {
+        if !rows.iter().any(|row| {
+            row.get("source_kind").and_then(Value::as_str) == Some(kind)
+                && row.get("source_record_id").and_then(Value::as_str) == Some(source_id)
+                && row.get("relationship").and_then(Value::as_str) == Some(relation)
+                && row.get("confidence").and_then(Value::as_str) == Some(confidence)
+        }) {
+            return Err(Error::project(
+                format!("the Incident Ledger timeline lost the {kind} source reference or its human assessment"),
+                "keep source kind, source record ID, relationship, and confidence as separate values",
+            ));
+        }
+    }
+
+    let (rendered, _) = runtime::render::render_message(
+        &application.name,
+        view,
+        rows,
+        &application.api_routes,
+    ).await.map_err(|error| Error::project(
+        format!("the Incident Ledger case could not render: {error}"),
+        "render the case header and source-reference timeline using the actual component renderer",
+    ))?;
+    let rendered = serde_json::to_string(&rendered).map_err(|error| {
+        Error::internal(format!("could not inspect rendered Incident Ledger timeline: {error}"))
+    })?;
+    for private in [
+        "private-fingerprint-sentinel",
+        "foreign-private-fingerprint",
+        "10000000000000012",
+    ] {
+        if rendered.contains(private) {
+            return Err(Error::project(
+                "the Incident Ledger rendered a copied invite fingerprint or member identity",
+                "render source references and human notes only; never surface observer payload fields",
+            ));
+        }
+    }
+    for required in [
+        "Bellharbor evening review",
+        "audit",
+        "automod",
+        "invite",
+        "corroborates",
+        "hypothesis",
+    ] {
+        if !rendered.contains(required) {
+            return Err(Error::project(
+                format!("the Incident Ledger view does not display '{required}'"),
+                "render the case title, source labels, relationships, and confidence from the rows",
+            ));
+        }
+    }
+
+    let status = invoke_incident_api(
+        &db,
+        &route_apis["incident/status"],
+        serde_json::json!({ "case_id": case_id, "status": "review" }),
+        Some(GUILD),
+    ).await?;
+    if status.verdict != kernel::outcome::Verdict::Commit
+        || !matches!(status.response, kernel::outcome::Response::Reply(_))
+    {
+        return Err(Error::project(
+            "the Incident Ledger cannot move a case into review",
+            "update only the case status and updated_at timestamp, scoped to the current guild",
+        ));
+    }
+    let mut status_response = db.query(format!(
+        "SELECT VALUE status FROM {case_table} WHERE case_id = $case_id AND guild_id = '{GUILD}'"
+    )).bind(("case_id", case_id.clone())).await.map_err(|error| {
+        Error::internal(format!("could not read Incident Ledger case status: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect Incident Ledger case status: {error}"))
+    })?;
+    let statuses: Vec<Value> = status_response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode Incident Ledger case status: {error}"))
+    })?;
+    if statuses.first().and_then(Value::as_str) != Some("review") {
+        return Err(Error::project(
+            "the Incident Ledger status command did not persist the requested review state",
+            "write open, review, or closed to the case status and update updated_at",
+        ));
+    }
+
+    let before_count: i64 = {
+        let mut result = db.query(format!(
+            "SELECT count() AS total FROM {evidence_table} WHERE case_id = $case_id GROUP ALL"
+        )).bind(("case_id", case_id.clone())).await.map_err(|error| {
+            Error::internal(format!("could not count Incident Ledger evidence: {error}"))
+        })?.check().map_err(|error| {
+            Error::internal(format!("could not inspect Incident Ledger evidence count: {error}"))
+        })?;
+        let values: Vec<Value> = result.take(0).map_err(|error| {
+            Error::internal(format!("could not decode Incident Ledger evidence count: {error}"))
+        })?;
+        values.first().and_then(|value| value.get("total")).and_then(Value::as_i64).unwrap_or_default()
+    };
+    if before_count != 3 {
+        return Err(Error::project(
+            format!("the Incident Ledger contains {before_count} source links; expected three"),
+            "preserve exactly one link per case/source pair, including when a command is retried",
+        ));
+    }
+    Ok(())
+}
+
 async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result<()> {
     let table_name = required_config_string(objective, "table")?;
     let user_id_field = required_config_string(objective, "user_id_field")?;
@@ -1944,6 +2386,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
             }
         }
         "incident_ledger_schema" => verify_incident_ledger_schema(root, objective).await,
+        "incident_ledger_command" => verify_incident_ledger_command(root, application, objective).await,
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
         "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
@@ -2778,6 +3221,312 @@ RETURN fn::distime::declare::command({
             "unexpected missing-index error: {error}"
         );
 
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    fn incident_ledger_feature_command_source() -> &'static str {
+        r##"DEFINE API OVERWRITE "/ino/:title<string>" FOR post PERMISSIONS NONE THEN {
+    IF $request.context.guild_id = NONE THEN
+        RETURN fn::distime::deny(403, "Incident cases can only be opened inside a Discord server.");
+    END;
+    LET $case_id = <string>rand::uuid::v4();
+    CREATE type::record("watch_incident", $case_id) SET
+        case_id = $case_id,
+        guild_id = $request.context.guild_id,
+        title = $request.params.title,
+        status = "open";
+    RETURN fn::distime::reply({
+        content: "Opened incident " + $case_id + ": " + $request.params.title,
+        ephemeral: true
+    });
+};
+
+DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_id<string>/:relationship<string>/:confidence<string>/:note<string>" FOR post PERMISSIONS NONE THEN {
+    IF $request.context.guild_id = NONE THEN
+        RETURN fn::distime::deny(403, "Incident cases can only be changed inside a Discord server.");
+    END;
+
+    LET $case = (SELECT VALUE case_id FROM watch_incident
+        WHERE case_id = $request.params.case_id
+          AND guild_id = $request.context.guild_id
+        LIMIT 1)[0];
+    IF $case = NONE THEN
+        RETURN fn::distime::deny(404, "That case does not exist in this server.");
+    END;
+
+    LET $audit = SELECT VALUE {
+        source_kind: "audit",
+        guild_id: guild_id,
+        source_observed_at: received_at
+    } FROM guild_audit_entry
+      WHERE <string>discord_id = $request.params.source_record_id
+        AND $request.params.source_kind = "audit";
+    LET $automod = SELECT VALUE {
+        source_kind: "automod",
+        guild_id: guild_id,
+        source_observed_at: received_at
+    } FROM automod_execution
+      WHERE delivery_id = $request.params.source_record_id
+        AND $request.params.source_kind = "automod";
+    LET $invites = SELECT VALUE {
+        source_kind: "invite",
+        guild_id: guild_id,
+        source_observed_at: received_at
+    } FROM invite_observation
+      WHERE delivery_id = $request.params.source_record_id
+        AND $request.params.source_kind = "invite";
+    LET $sources = array::concat($audit, $automod, $invites);
+    LET $source = $sources[0];
+    IF $source = NONE OR $source.guild_id != $request.context.guild_id THEN
+        RETURN fn::distime::deny(404, "That source record is not available in this server.");
+    END;
+
+    LET $existing = (SELECT VALUE id FROM incident_evidence
+        WHERE case_id = $request.params.case_id
+          AND source_kind = $request.params.source_kind
+          AND source_record_id = $request.params.source_record_id
+        LIMIT 1)[0];
+    IF $existing != NONE THEN
+        RETURN fn::distime::reply({
+            content: "That source is already attached to this case.",
+            ephemeral: true
+        });
+    END;
+
+    LET $evidence_id = crypto::sha256(
+        $request.params.case_id + ":" +
+        $request.params.source_kind + ":" +
+        $request.params.source_record_id
+    );
+    INSERT IGNORE INTO incident_evidence {
+        id: type::record("incident_evidence", $evidence_id),
+        case_id: $request.params.case_id,
+        source_kind: $request.params.source_kind,
+        source_record_id: $request.params.source_record_id,
+        relationship: $request.params.relationship,
+        confidence: $request.params.confidence,
+        note: $request.params.note,
+        source_observed_at: $source.source_observed_at,
+        linked_at: time::now()
+    };
+    RETURN fn::distime::reply({
+        content: "Attached " + $request.params.source_kind + " evidence to case " + $request.params.case_id + ".",
+        ephemeral: true
+    });
+};
+
+DEFINE API OVERWRITE "/inr/:case_id<string>" FOR post PERMISSIONS NONE THEN {
+    IF $request.context.guild_id = NONE THEN
+        RETURN fn::distime::deny(403, "Incident cases can only be reviewed inside a Discord server.");
+    END;
+    LET $case = (SELECT VALUE * FROM watch_incident
+        WHERE case_id = $request.params.case_id
+          AND guild_id = $request.context.guild_id
+        LIMIT 1)[0];
+    IF $case = NONE THEN
+        RETURN fn::distime::deny(404, "That case does not exist in this server.");
+    END;
+
+    LET $evidence = SELECT VALUE {
+        case_title: $case.title,
+        case_status: $case.status,
+        source_kind: source_kind,
+        source_record_id: source_record_id,
+        relationship: relationship,
+        confidence: confidence,
+        note: note,
+        source_observed_at: source_observed_at,
+        linked_at: linked_at
+    } FROM incident_evidence
+      WHERE case_id = $case.case_id
+      ORDER BY linked_at ASC;
+    LET $summary = [{
+        case_title: $case.title,
+        case_status: $case.status,
+        source_kind: "case overview",
+        source_record_id: $case.case_id,
+        relationship: "investigation",
+        confidence: "unassessed",
+        note: "Original evidence remains in its observer table. This file records the investigation's links, not a verdict.",
+        source_observed_at: $case.created_at,
+        linked_at: $case.created_at
+    }];
+    LET $rows = array::concat($summary, $evidence);
+    RETURN fn::distime::render("incident_ledger", $rows);
+};
+
+DEFINE API OVERWRITE "/ins/:case_id<string>/:status<string>" FOR post PERMISSIONS NONE THEN {
+    IF $request.context.guild_id = NONE THEN
+        RETURN fn::distime::deny(403, "Incident cases can only be changed inside a Discord server.");
+    END;
+    IF $request.params.status NOT IN ["open", "review", "closed"] THEN
+        RETURN fn::distime::deny(400, "Choose open, review, or closed.");
+    END;
+    LET $updated = UPDATE watch_incident
+        SET status = $request.params.status, updated_at = time::now()
+        WHERE case_id = $request.params.case_id
+          AND guild_id = $request.context.guild_id
+        RETURN AFTER;
+    IF array::len($updated) = 0 THEN
+        RETURN fn::distime::deny(404, "That case does not exist in this server.");
+    END;
+    RETURN fn::distime::reply({
+        content: "Case " + $request.params.case_id + " is now " + $request.params.status + ".",
+        ephemeral: true
+    });
+};
+
+RETURN fn::distime::declare::command({
+    id: "inc",
+    description: "Open and review evidence-backed incident cases",
+    default_member_permissions: "32",
+    options: [
+        {
+            name: "open",
+            type: "subcommand",
+            description: "Open a new case",
+            id: "ino",
+            middleware: fn::distime::build::middleware({ defer: "ephemeral" }),
+            options: [
+                { name: "title", description: "A short, neutral case title", type: "string", required: true, max_length: 100 }
+            ]
+        },
+        {
+            name: "link",
+            type: "subcommand",
+            description: "Attach an existing observer record",
+            id: "inl",
+            middleware: fn::distime::build::middleware({ defer: "ephemeral" }),
+            options: [
+                { name: "case_id", description: "The case to update", type: "string", required: true },
+                { name: "source_kind", description: "Which observer owns the source", type: "string", required: true, choices: [
+                    { name: "Audit Chronicle", value: "audit" },
+                    { name: "AutoMod Observatory", value: "automod" },
+                    { name: "Invitation Watch", value: "invite" }
+                ] },
+                { name: "source_record_id", description: "The source's existing record ID", type: "string", required: true },
+                { name: "relationship", description: "Why this source is attached", type: "string", required: true, choices: [
+                    { name: "Context", value: "context" },
+                    { name: "Corroborates", value: "corroborates" },
+                    { name: "Contradicts", value: "contradicts" },
+                    { name: "Hypothesis", value: "hypothesis" }
+                ] },
+                { name: "confidence", description: "How strongly the link is supported", type: "string", required: true, choices: [
+                    { name: "Unassessed", value: "unassessed" },
+                    { name: "Low", value: "low" },
+                    { name: "Medium", value: "medium" },
+                    { name: "High", value: "high" }
+                ] },
+                { name: "note", description: "Why this record matters (not a verdict)", type: "string", required: true, max_length: 500 }
+            ]
+        },
+        {
+            name: "review",
+            type: "subcommand",
+            description: "Read a case and its source timeline",
+            id: "inr",
+            middleware: fn::distime::build::middleware({ defer: "ephemeral" }),
+            options: [
+                { name: "case_id", description: "The case to review", type: "string", required: true }
+            ]
+        },
+        {
+            name: "status",
+            type: "subcommand",
+            description: "Change a case's review status",
+            id: "ins",
+            middleware: fn::distime::build::middleware({ defer: "ephemeral" }),
+            options: [
+                { name: "case_id", description: "The case to update", type: "string", required: true },
+                { name: "status", description: "The new case status", type: "string", required: true, choices: [
+                    { name: "Open", value: "open" },
+                    { name: "Review", value: "review" },
+                    { name: "Closed", value: "closed" }
+                ] }
+            ]
+        }
+    ]
+});"##
+    }
+
+    fn incident_ledger_feature_view_source() -> &'static str {
+        r##"RETURN fn::distime::declare::view({
+    id: "ilv",
+    type: "container",
+    components: [
+        { type: "text_display", content: "## Incident — {case_title}\n**Status:** {case_status}" },
+        { type: "text_display", content: "**{source_kind}** · {source_record_id}\n**Relationship:** {relationship} · **Confidence:** {confidence}\n{note}\nObserved: {source_observed_at} · Linked: {linked_at}", each: true }
+    ],
+    empty: "No incident cases are available in this server."
+});"##
+    }
+
+    fn incident_ledger_source_fixture_migration() -> &'static str {
+        r##"DEFINE TABLE OVERWRITE guild_audit_entry SCHEMAFULL;
+DEFINE FIELD OVERWRITE discord_id ON guild_audit_entry TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE guild_id ON guild_audit_entry TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE action_type ON guild_audit_entry TYPE int;
+DEFINE FIELD OVERWRITE source_event ON guild_audit_entry TYPE string;
+DEFINE FIELD OVERWRITE received_at ON guild_audit_entry TYPE datetime;
+
+DEFINE TABLE OVERWRITE automod_execution SCHEMAFULL;
+DEFINE FIELD OVERWRITE delivery_id ON automod_execution TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON automod_execution TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE user_id ON automod_execution TYPE distime_user_id;
+DEFINE FIELD OVERWRITE rule_id ON automod_execution TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE rule_trigger_type ON automod_execution TYPE int;
+DEFINE FIELD OVERWRITE action_type ON automod_execution TYPE int;
+DEFINE FIELD OVERWRITE source_event ON automod_execution TYPE string;
+DEFINE FIELD OVERWRITE received_at ON automod_execution TYPE datetime;
+DEFINE INDEX OVERWRITE automod_execution_delivery ON automod_execution FIELDS delivery_id UNIQUE;
+
+DEFINE TABLE OVERWRITE invite_observation SCHEMAFULL;
+DEFINE FIELD OVERWRITE delivery_id ON invite_observation TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON invite_observation TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE channel_id ON invite_observation TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE code_fingerprint ON invite_observation TYPE option<string>;
+DEFINE FIELD OVERWRITE source_event ON invite_observation TYPE string;
+DEFINE FIELD OVERWRITE received_at ON invite_observation TYPE datetime;
+DEFINE INDEX OVERWRITE invite_observation_delivery ON invite_observation FIELDS delivery_id UNIQUE;"##
+    }
+
+    #[tokio::test]
+    async fn incident_ledger_operator_workflow_is_private_guild_scoped_and_provenance_preserving() {
+        let root = temporary_root();
+        for directory in ["migrations", "commands", "views"] {
+            fs::create_dir_all(root.join(directory))
+                .expect("Incident Ledger workflow directory should be created");
+        }
+        fs::write(
+            root.join("migrations/V1__observer_source_fixtures.surql"),
+            incident_ledger_source_fixture_migration(),
+        ).expect("observer fixture migration should be written");
+        fs::write(
+            root.join("migrations/V5__incident_ledger.surql"),
+            incident_ledger_migration(),
+        ).expect("Incident Ledger migration should be written");
+        fs::write(
+            root.join("commands/incident.surql"),
+            incident_ledger_feature_command_source(),
+        ).expect("Incident Ledger command feature should be written");
+        fs::write(
+            root.join("views/incident_ledger.surql"),
+            incident_ledger_feature_view_source(),
+        ).expect("Incident Ledger view feature should be written");
+
+        let objective = project_objective(
+            "incident-ledger-operator-workflow",
+            "incident_ledger_command",
+            serde_json::json!({
+                "command_name": "incident",
+                "view": "incident_ledger",
+                "case_table": "watch_incident",
+                "evidence_table": "incident_evidence"
+            }),
+        );
+        check(&root, &objective)
+            .await
+            .expect("the full Incident Ledger operator workflow should satisfy its contract");
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
