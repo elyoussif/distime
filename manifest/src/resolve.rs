@@ -34,6 +34,7 @@ pub struct JobRoute {
     pub name: String,
     pub api: String,
     pub cron: Option<cron::Schedule>,
+    pub capabilities: Vec<crate::types::JobCapability>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -886,7 +887,7 @@ pub async fn resolve_feature_sources(
                 &source.source,
                 declaration.span,
             ) {
-                Ok(cron) => {
+                Ok((cron, capabilities)) => {
                     let template = match database::apis::parse_api_path(&expected) {
                         Ok(template) => template,
                         Err(message) => {
@@ -924,6 +925,7 @@ pub async fn resolve_feature_sources(
                             name: feature_name.to_owned(),
                             api: expected.clone(),
                             cron,
+                            capabilities,
                         },
                     );
                 }
