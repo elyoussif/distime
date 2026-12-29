@@ -726,12 +726,12 @@ mod tests {
         assert_eq!(page.revealed_beats, 1);
         assert!(!page.choices_revealed);
 
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(!page.handle_event(enter));
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
         assert_eq!(page.revealed_beats, 2);
         assert!(!page.choices_revealed);
 
-        assert!(!page.handle_event(enter));
+        assert!(!page.handle_event(enter()));
         assert!(page.choices_revealed);
         assert!(page.confirmed_choice().is_none());
     }
@@ -751,11 +751,11 @@ mod tests {
             None,
             false,
         );
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(!page.handle_event(enter));
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
         assert!(page.choices_revealed);
         assert!(page.confirmed_choice().is_none());
-        assert!(page.handle_event(enter));
+        assert!(page.handle_event(enter()));
         assert_eq!(page.confirmed_choice(), Some("stay"));
     }
 
@@ -781,11 +781,11 @@ mod tests {
             }),
             false,
         );
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(!page.handle_event(enter));
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
         assert_eq!(page.revealed_beats, 2);
         assert!(!page.choices_revealed);
-        assert!(!page.handle_event(enter));
+        assert!(!page.handle_event(enter()));
         assert!(page.choices_revealed);
         assert!(page.objective.is_some());
     }
@@ -802,8 +802,8 @@ mod tests {
             None,
             true,
         );
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(page.handle_event(enter));
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(page.handle_event(enter()));
         assert!(page.completed_ending());
     }
 
@@ -822,8 +822,8 @@ mod tests {
             }),
             false,
         );
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(!page.handle_event(enter));
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
         assert!(page.choices_revealed);
         assert!(!page.completed_ending());
     }
