@@ -443,6 +443,131 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn completed_watch_assembles_all_first_party_features_without_copying_source_secrets() {
+        let root = temporary_root("complete");
+        fs::create_dir_all(&root).expect("source project root should be created");
+        super::super::verify::tests::write_complete_watch_project(&root);
+
+        fs::create_dir_all(root.join("data")).expect("source data directory should be created");
+        fs::create_dir_all(root.join(".distime")).expect("source Distime config directory should be created");
+        fs::create_dir_all(root.join("notes")).expect("source notes directory should be created");
+        fs::write(root.join(".env"), "DISCORD_TOKEN=source-token-secret\n")
+            .expect("source environment file should be written");
+        fs::write(
+            root.join(".distime/config.json"),
+            r#"{"token":"source-config-token-secret","database":"data"}"#,
+        ).expect("source configuration should be written");
+        fs::write(root.join("data/source.db"), "source-database-sentinel")
+            .expect("source database sentinel should be written");
+        fs::write(root.join("notes/unrelated.txt"), "unrelated-project-sentinel")
+            .expect("unrelated project note should be written");
+
+        let (story, report) = Story::bundled_with_simulation()
+            .expect("bundled story and simulation should load");
+        let ending = report.endings.iter()
+            .find(|ending| ending.scene_id == "the-watchtower-ready")
+            .expect("the simulator should find the successful Watchtower ending");
+        let steps = report.witness_steps(&ending.witness)
+            .expect("the Watchtower witness should be reconstructable");
+        let mut state = story.new_state("Ada");
+        for step in steps {
+            if let Some(objective) = story.current_objective(&state) {
+                state.completed_objectives.insert(objective.id.clone());
+            }
+            story.choose(&mut state, &step.choice_id)
+                .expect("the deterministic witness should be a legal route");
+        }
+        assert!(state.completed, "the route should reach the Watchtower ending");
+        for objective_id in REQUIRED_OBJECTIVES {
+            assert!(
+                state.completed_objectives.contains(*objective_id),
+                "the selected route should visit and complete '{objective_id}'"
+            );
+        }
+
+        let store = StoryStore::new(root.clone());
+        store.save(&state, &story)
+            .expect("the completed story run should be persisted");
+        run(&root, &store, &story, Path::new("lantern-watch"))
+            .await
+            .expect("a completed, verified Watch project should assemble successfully");
+
+        let assembled = root.join("lantern-watch");
+        assert!(assembled.is_dir(), "the new project directory should exist");
+        for relative in WATCH_FILES {
+            assert!(
+                assembled.join(relative).is_file(),
+                "the assembled Watch is missing '{relative}'"
+            );
+        }
+        assert_eq!(
+            WATCH_FILES.len(),
+            21,
+            "the first-party allowlist should remain an explicit 21-file contract"
+        );
+        assert!(assembled.join("README.md").is_file());
+        assert!(assembled.join(".distime/config.json").is_file());
+
+        let assembled_config = fs::read_to_string(assembled.join(".distime/config.json"))
+            .expect("the new project config should be readable");
+        assert!(
+            !assembled_config.contains("source-config-token-secret"),
+            "the source token must not be copied into the assembled config"
+        );
+        assert!(
+            !assembled.join(".env").exists(),
+            "the source .env file must not be copied"
+        );
+        assert!(
+            !assembled.join("data").exists(),
+            "the source database must not be copied or initialized during assembly"
+        );
+        assert!(
+            !assembled.join(".distime/story").exists(),
+            "the player's story save must not be copied into the Watch project"
+        );
+        assert!(
+            !assembled.join("notes").exists(),
+            "unrelated project files must not be copied"
+        );
+
+        // Assembly must leave every source secret and database byte untouched.
+        assert_eq!(
+            fs::read_to_string(root.join(".env")).unwrap(),
+            "DISCORD_TOKEN=source-token-secret\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("data/source.db")).unwrap(),
+            "source-database-sentinel"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("notes/unrelated.txt")).unwrap(),
+            "unrelated-project-sentinel"
+        );
+
+        // The output is an ordinary project; inspect and resolve it independently
+        // after the assembler has already run its own validation pipeline.
+        let (mut units, inspect_errors) = manifest::project::inspect(&assembled);
+        assert!(
+            inspect_errors.is_empty(),
+            "assembled project inspection errors: {inspect_errors:#?}"
+        );
+        let resolve_errors = manifest::project::resolve_apis(&mut units, &assembled).await;
+        assert!(
+            resolve_errors.is_empty(),
+            "assembled project resolution errors: {resolve_errors:#?}"
+        );
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].commands.len(), 5);
+        assert_eq!(units[0].routes.views.len(), 5);
+        assert_eq!(units[0].api_routes.events.len(), 5);
+        assert_eq!(units[0].api_routes.jobs.len(), 1);
+        assert_eq!(units[0].api_routes.commands.len(), 8);
+
+        fs::remove_dir_all(root).expect("temporary source project should be removed");
+    }
+
+    #[tokio::test]
     async fn incomplete_story_cannot_assemble_a_watch_or_create_a_destination() {
         let root = temporary_root("incomplete");
         fs::create_dir_all(&root).expect("source project root should be created");
