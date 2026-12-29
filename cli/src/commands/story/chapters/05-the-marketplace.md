@@ -26,7 +26,7 @@ The board can eventually become interactive with buttons, selects, and modals. E
 
 :::objective id=open-the-marketplace-view title="Open a marketplace the whole Guild can read" kind=view config.name="marketplace"
 
-Create views/marketplace.surql and return a typed fn::distime::declare::view declaration. Use the stable view name marketplace and give it a component tree that can render rows supplied by a command. Keep the view as presentation, not as a database query. Run distime story verify after the view resolves.
+Create views/marketplace.surql and return a typed fn::distime::build::view declaration. Use the stable view name marketplace and give it a component tree that can render rows supplied by a command. Keep the view as presentation, not as a database query. Run distime story verify after the view resolves.
 
 :::
 
