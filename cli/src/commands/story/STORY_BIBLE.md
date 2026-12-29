@@ -197,6 +197,12 @@ The first observer surface is the Audit Chronicle. Its intake is the existing du
 
 The Chronicle keeps the raw event, source event name, guild, actor, target, action type, optional reason, and received timestamp. Human interpretation belongs beside the evidence and must never replace it. A Discord audit event says an action was recorded; it does not establish motive or prove every surrounding fact. The bot needs Discord's VIEW_AUDIT_LOG permission, and missing permission or unavailable Gateway data must be reported as a coverage limitation rather than invented evidence.
 
+## Audit Chronicle presentation
+
+The first Chronicle surface is intentionally small: a typed view over a bounded result set and a slash command that renders the latest ten entries. The view displays source-backed fields and a helpful empty state; the raw payload remains in the database for later investigation and is not dumped into a public channel.
+
+The command defers ephemerally to avoid broadcasting audit details in a shared channel. Ephemeral delivery is not authorization. Command availability must be governed by Discord's native controls, and the bot's own VIEW_AUDIT_LOG permission remains separate from the permissions of people invoking the command. Distime must not create its own roles or permission system.
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.

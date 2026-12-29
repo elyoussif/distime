@@ -42,6 +42,78 @@ Keep the event as it arrived. Add our interpretation beside it, never on top of 
 
 :::
 
+:::choice id=open-chronicle-view target=the-chronicle-view
+
+Give the Guild a clear way to read the records it has preserved.
+
+:::
+
+:::
+
+:::scene id=the-chronicle-view title="A Window into the Chronicle"
+
+The first audit entries are safely stored, but a locked archive is not yet a useful tool. Sera wants the Watch to answer a simple question without asking Edda to search the database by hand: what has the Guild actually recorded?
+
+Ilyan suggests a view that puts the action, actor, target, reason, source, and received time in one readable place. Joren asks that the raw event remain available for careful review, but not be dumped into a crowded channel as an undifferentiated wall of data. The view should show the fields a person needs to orient themselves; it should not replace the original evidence.
+
+:::dialogue speaker=chronicler mood=careful
+
+A record should be legible before it is interpreted. Show where it came from, what it says, and when we received it. Then let the reader decide what question to ask next.
+
+:::
+
+Create views/audit_chronicle.surql as a typed container view. Use the each: true marker on a direct child of the root components array so each returned row becomes one entry. The view's {field} markers are filled from that row; {index} is the one-based position in the returned list. Include a useful empty message for a new Guild with no audit entries yet.
+
+:::objective id=build-audit-chronicle-view title="Give the Chronicle a readable window" kind=view config.name="audit_chronicle"
+
+Create views/audit_chronicle.surql and return fn::distime::declare::view({ id: "avw", type: "container", components: [...] }). Add a heading that explains the panel, then a text_display component with each: true. Render each row's action_type, discord_id, actor_id, target_id, reason, source_event, and received_at using {field} interpolation. Add an empty message for a Chronicle with no rows. Keep the view presentational; it must not query the database or rewrite evidence. Run distime story verify to confirm the view resolves.
+
+:::
+
+Tavi reads the panel from the market doorway. It is no longer a pile of paper, but she can tell which entries were received recently and which details came from the source event. Joren approves of the small label at the bottom: "An audit entry records an action; it does not establish motive."
+
+:::dialogue speaker=skeptic mood=measured
+
+Better. The view tells me where to look without telling me what I must think. Now make sure the person asking for it is supposed to see it.
+
+:::
+
+:::choice id=add-private-chronicle-command target=the-chronicle-command
+
+Give the Watch a command that opens the Chronicle without broadcasting its contents.
+
+:::
+
+:::
+
+:::scene id=the-chronicle-command title="The Chronicle at a Desk"
+
+Sera wants an operator to be able to inspect the most recent entries while responding to a report. The Guild does not need a command that copies the entire archive into a public channel. It needs a bounded, readable answer that points to the underlying source-backed records.
+
+Joren makes one condition clear: an ephemeral response is private presentation, not authorization. The Guild must use Discord's native command availability controls for who can invoke the audit view. Distime's API route is internal to the runtime; it is not a Distime permissions framework, and it must not be treated as one.
+
+:::dialogue speaker=captain mood=practical
+
+The person asking should receive the answer without turning the whole hall into an audience. But privacy of delivery is not proof that the person was entitled to ask. Keep those questions separate.
+
+:::
+
+Create commands/audit.surql. The human-facing command name comes from the file; use the distinct execution ID ach and API route /ach. Query only the latest ten entries, ordered by received time descending, and pass those rows to fn::distime::render("audit_chronicle", $rows). Defer ephemerally so the rendered entries are visible only to the invoking user. Use Discord's native default_member_permissions or server command permissions to restrict command availability as the Guild requires; do not invent a Distime permission layer.
+
+:::objective id=add-audit-chronicle-command title="Let an operator inspect recent audit entries" kind=command config.id="ach"
+
+Create commands/audit.surql with API POST /ach PERMISSIONS NONE. Select discord_id, guild_id, actor_id, target_id, action_type, reason, source_event, and received_at from guild_audit_entry, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("audit_chronicle", $rows). Return fn::distime::declare::command with id "ach", a useful description, options [], and middleware fn::distime::declare::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; an ephemeral response is not an authorization check. Run distime story verify after the feature resolves.
+
+:::
+
+Orin checks the result against the raw event. The action, actor, target, reason, and source match. The Chronicle is now something the Watch can use without changing the evidence it preserves.
+
+:::dialogue speaker=orin mood=quiet
+
+There it is. A record we can find again, and a view that does not pretend to know more than the record says. That's a good beginning.
+
+:::
+
 :::choice id=prepare-morning-report target=the-adventurers-desk
 
 Give the quartermaster a way to summarise the records.
