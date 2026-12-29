@@ -179,6 +179,18 @@ These relationships should develop through shared events and decisions. They are
 - **Tavi and Neri:** trusted friends who exchange market records and road observations, while refusing to treat hearsay as proof.
 - **Edda and Mira:** Edda wants the Guild to keep promises accurately; Mira wants it to keep them generously. They should learn that both are necessary.
 
+## First-arc discoveries
+
+The opening chapter offers optional investigations before the first shared Watch/market decision. They are deliberately short branches that reconverge at the first-light scene, preserving the pace of the first session while letting the player decide which kind of evidence deserves attention.
+
+| Choice | Discovery | Later consequence |
+| --- | --- | --- |
+| inspect-the-ledger-room | Edda's treatment of a damaged member/wayhouse ledger | Preserve an exact damaged copy or mark the absence without inventing a name. |
+| ask-ilyan-to-compare-histories | The Crown Chronicle and a market-account fragment | Follow the official accusation or trace an earlier local copy. |
+| study-the-signal-ledger | Orin's inherited tower records | Preserve conflicting signal times or mark them unverified pending corroboration. |
+
+These choices do not determine which historical account is true. They determine which evidence the Guild has at hand and which question a character is likely to pursue next. Later scenes should echo those discoveries rather than turning them into a hidden score.
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.

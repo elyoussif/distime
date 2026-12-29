@@ -14,7 +14,7 @@ The chapter files are compiled into the Distime binary. They are not copied into
 
 Each chapter starts with one Markdown heading. A chapter may contain multiple scenes:
 
-\`\`\`md
+~~~md
 # Chapter 01 — A Place to Gather
 
 :::scene id=old-road title="The Road Beneath the Lantern"
@@ -33,7 +33,7 @@ Follow the lantern toward the Guild hall.
 
 :::
 :::
-\`\`\`
+~~~
 
 The scene block's final ::: closes the scene. Individual dialogue, condition, choice, and objective blocks use their own closing ::: before the scene closes.
 
@@ -83,11 +83,11 @@ The body contains the player-facing objective instructions. Each objective must 
 
 characters.md uses one :::character block per character:
 
-\`\`\`md
+~~~md
 :::character id=mira name="Mira Vale"
 The Guild's keeper. Warm, perceptive, and determined to make the hall a place where people can rely on one another.
 :::
-\`\`\`
+~~~
 
 Character IDs are stable references. Every dialogue speaker must exist in the catalogue. Names and descriptions are authored metadata; do not use display names as identity.
 

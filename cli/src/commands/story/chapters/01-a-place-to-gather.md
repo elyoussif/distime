@@ -62,6 +62,18 @@ Ask Mira why the old kingdom abandoned the valley.
 
 :::
 
+:::choice id=inspect-the-ledger-room target=the-ledger-room
+
+Ask Edda to show you the pages the Guild cannot reconcile.
+
+:::
+
+:::choice id=ask-ilyan-to-compare-histories target=the-crown-fragment
+
+Ask the chronicler to compare the Crown account with the village copies.
+
+:::
+
 :::
 
 :::scene id=the-watchtower title="The Watch Above the Village"
@@ -90,6 +102,92 @@ Ask Orin what happened to the old kingdom.
 
 :::
 
+:::choice id=study-the-signal-ledger target=the-signal-ledger
+
+Ask Orin to open the ledger of the last signal keepers.
+
+:::
+
+:::
+
+:::scene id=the-ledger-room title="The Ledger Room"
+
+Edda takes you to a narrow room behind the hall. Its shelves hold duplicate account books, road notices, and scraps that were never entered into the official ledger. She has marked a page where a name was crossed out so carefully that the paper is almost torn.
+
+:::dialogue speaker=steward mood=guarded
+
+I can copy the page exactly as it is, or I can make the missing entry impossible to mistake for a complete record. What I will not do is guess at the name and make the guess look old.
+
+:::
+
+One option preserves the surviving page without interpretation. The other makes the absence itself visible to whoever reads the copy later. Neither choice can restore what was removed.
+
+:::choice id=copy-the-page-as-found target=the-first-light effect=set_flag:copied_ledger_page:true
+
+Copy the page as it survives, including the crossed-out line.
+
+:::
+
+:::choice id=mark-the-ledger-gap target=the-first-light effect=set_flag:marked_ledger_gap:true
+
+Mark the missing entry clearly and leave the name unresolved.
+
+:::
+
+:::
+
+:::scene id=the-crown-fragment title="The Chronicler's Table"
+
+Ilyan Rook has spread two damaged copies across a table near the old archive wall. The Crown Chronicle blames distant border lords for withholding warnings. A fragment copied by a market clerk says the capital had already stopped paying the road stations that were expected to carry those warnings.
+
+The pages do not settle the argument. One was written after the court left Asterhold; the other has no date at all.
+
+:::dialogue speaker=chronicler mood=curious
+
+A source can be useful without being right about everything. Keep the claim, keep who made it, and keep the reason we doubt it. Then the next person can disagree with the evidence instead of arguing with our memory.
+
+:::
+
+Ilyan is willing to make a careful copy of either account. The choice will decide which question he follows first, not which version the Guild must believe.
+
+:::choice id=copy-the-crown-account target=the-first-light effect=set_flag:read_crown_account:true
+
+Copy the Crown Chronicle and preserve its accusation with its source.
+
+:::
+
+:::choice id=seek-the-market-copy target=the-first-light effect=set_flag:sought_market_account:true
+
+Ask Ilyan to trace the older market copy before accepting the Crown's explanation.
+
+:::
+
+:::
+
+:::scene id=the-signal-ledger title="The Last Signal Ledger"
+
+Orin opens the cabinet with his mother's brass key. The ledger is not a list of victories or names. It is a record of road conditions, signal changes, and the times each tower acknowledged a message. Two entries contradict each other. A third has been rubbed nearly flat.
+
+:::dialogue speaker=orin mood=troubled
+
+I used to think the answer was hidden in the missing line. Now I think the missing line is only one part of it. If we make the rest look certain, we will lose the chance to understand what failed.
+
+:::
+
+The surviving entries can be copied with their disagreement intact, or marked as unreliable until another station's record can be found. The choice is not whether the past deserves to be remembered. It is how honestly the Guild should describe what it has.
+
+:::choice id=preserve-conflicting-signal-times target=the-first-light effect=set_flag:preserved_signal_times:true
+
+Preserve both signal times and make the contradiction visible.
+
+:::
+
+:::choice id=mark-signal-times-unverified target=the-first-light effect=set_flag:marked_signal_uncertain:true
+
+Mark the times as unverified until another station can confirm them.
+
+:::
+
 :::
 
 :::scene id=the-first-light title="A Village Waking Up"
@@ -111,6 +209,42 @@ Orin leaves a small brass key beside your cup. It opens the watchtower's old rec
 :::when flag=asked_about_history value=true
 
 Mira and Orin agree on one thing: the old kingdom did not fall in a single battle. Its records were scattered over years of conflict, and the valley slowly forgot the part it once played. They disagree about when the warning network stopped serving the people who depended on it.
+
+:::
+
+:::when flag=copied_ledger_page value=true
+
+Edda keeps an exact copy of the damaged page. The crossed-out line remains visible, but the surviving copy does not explain who removed it.
+
+:::
+
+:::when flag=marked_ledger_gap value=true
+
+The Guild's copy now labels the missing entry as missing. It is less satisfying than a recovered name, but nobody can mistake an empty space for proof.
+
+:::
+
+:::when flag=read_crown_account value=true
+
+Ilyan's copy preserves the Crown Chronicle's claim that border lords withheld the warnings. He adds that the account was written after the court had already retreated.
+
+:::
+
+:::when flag=sought_market_account value=true
+
+Ilyan begins tracing the market copy through Bellharbor's old books. Its earlier date may matter, but the fragment still does not explain who stopped the messages.
+
+:::
+
+:::when flag=preserved_signal_times value=true
+
+Orin keeps both contradictory signal times in the record. The disagreement is now something another keeper can investigate, not a detail that must be silently corrected.
+
+:::
+
+:::when flag=marked_signal_uncertain value=true
+
+The signal times are marked unverified rather than discarded. Orin leaves space for a second station's record if one can be found.
 
 :::
 
