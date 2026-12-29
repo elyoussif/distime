@@ -1316,7 +1316,7 @@ RETURN fn::distime::none();"#
             r#"DEFINE API OVERWRITE "/amo" FOR post PERMISSIONS NONE THEN {{
 {handler}
 }};
-RETURN fn::distime::declare::event({{ id: "ame", ignore_bots: false, channels: [] }});"#
+RETURN fn::distime::declare::event({{ id: "amo", ignore_bots: false, channels: [] }});"#
         )
     }
 
