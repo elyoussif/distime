@@ -292,7 +292,7 @@ The neighboring settlements are communities with their own interests, not quest 
 
 Take the investigation beyond the immediate valley and turn the Watch into a regional practice of careful observation. The Audit Chronicle, AutoMod Observatory, and first Invitation Watch slice now provide three distinct observer sources. Chapter 13 introduces the Incident Ledger as a provenance-preserving case index, while the Watchtower remains the final operational surface.
 
-The neighboring settlements should influence the mystery, the evidence available, and the Guild's relationships. Invitation patterns may suggest exposure but never prove a leak on their own. Incident timelines must preserve provenance and uncertainty rather than assign guilt. The Watchtower should make observation coverage, operational health, known gaps, and outstanding work visible to the people responsible for the Guild.
+The neighboring settlements should influence the mystery, the evidence available, and the Guild's relationships. Invitation patterns may suggest exposure but never prove a leak on their own. Chapter 13 makes the Incident Ledger's first promise concrete: preserve source references, observed/link times, relationship labels, confidence, and unresolved questions without copying observer payloads. The later operator workflow must let humans curate those links and keep an investigation open without implying guilt. The Watchtower should make observation coverage, operational health, known gaps, and outstanding work visible to the people responsible for the Guild.
 
 ### Act IV — A Guild That Remembers
 
