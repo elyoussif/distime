@@ -191,6 +191,12 @@ The opening chapter offers optional investigations before the first shared Watch
 
 These choices do not determine which historical account is true. They determine which evidence the Guild has at hand and which question a character is likely to pursue next. Later scenes should echo those discoveries rather than turning them into a hidden score.
 
+## Lantern Watch — first vertical slice
+
+The first observer surface is the Audit Chronicle. Its intake is the existing durable Gateway inbox, not a second project-owned queue. The project feature turns each Discord audit-log entry into a durable, source-backed row keyed by the Discord entry ID. A replay must leave one row and preserve the original payload and received time.
+
+The Chronicle keeps the raw event, source event name, guild, actor, target, action type, optional reason, and received timestamp. Human interpretation belongs beside the evidence and must never replace it. A Discord audit event says an action was recorded; it does not establish motive or prove every surrounding fact. The bot needs Discord's VIEW_AUDIT_LOG permission, and missing permission or unavailable Gateway data must be reported as a coverage limitation rather than invented evidence.
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.

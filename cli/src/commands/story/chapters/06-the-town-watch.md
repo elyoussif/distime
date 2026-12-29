@@ -20,13 +20,17 @@ And who watches the Watch? A record that cannot be questioned is just an order w
 
 Sera does not dismiss the question. She wants the Guild to preserve useful context, show where a record came from, and make its limits visible. Joren agrees to help review the plan, but only if uncertainty and access boundaries are part of the design rather than an afterthought.
 
-Create an observer for guild_audit_log_entry_create. Its event payload is available as $request.body.event. Distime derives the required Gateway intent from the declared event; Discord still controls whether the bot has the permission and configuration needed to receive it.
+Create an observer for guild_audit_log_entry_create. The raw Audit Log Entry arrives as $request.body.event; its Discord entry ID is the stable identity, while guild, actor, target, action type, reason, and changes explain what was recorded. Discord sends this Gateway event only when the bot has VIEW_AUDIT_LOG, and Distime derives the GUILD_MODERATION intent from the declared event.
 
-A message-create observer can use ignore_bots: true when bot messages should be excluded. The audit chronicle has a different purpose: preserve the audit evidence as it arrives, then interpret it with context. It complements Discord's own audit history; it does not replace that history or guarantee that Discord will deliver every event.
+The Audit Chronicle is not the transactional API audit middleware. It preserves Discord's audit evidence, the source event, and the received time so a later investigation can distinguish the original event from the Guild's interpretation. The record must be idempotent by Discord entry ID: a replay must not create a second row or rewrite the original evidence.
 
-:::objective id=open-the-audit-chronicle title="Open the Guild's audit listening post" kind=gateway_event config.event="guild_audit_log_entry_create"
+:::objective id=open-the-audit-chronicle title="Open the Guild's audit listening post" kind=observer_event config.event="guild_audit_log_entry_create" config.migration="V2__audit_chronicle.surql" config.table="guild_audit_entry" config.id_field="discord_id" config.guild_field="guild_id" config.actor_field="actor_id" config.target_field="target_id" config.action_field="action_type" config.reason_field="reason" config.source_field="source_event" config.payload_field="payload" config.received_field="received_at" config.unique_index="guild_audit_entry_discord_id"
 
-Create events/guild_audit_log_entry_create.surql. Use a globally unique three-scalar ID such as aud, define API OVERWRITE "/aud" FOR post PERMISSIONS NONE in the same feature file, and return fn::distime::declare::event({ id: "aud", ignore_bots: false, channels: [] }). Read the incoming payload from $request.body.event. Distime derives the GUILD_MODERATION Gateway intent; the bot also needs VIEW_AUDIT_LOG in Discord. Run distime story verify after the event route resolves.
+Create migrations/V2__audit_chronicle.surql with a SCHEMAFULL guild_audit_entry table. Store discord_id and guild_id as distime_snowflake; actor_id as option<distime_user_id>; target_id as option<distime_snowflake>; action_type as int; reason as option<string>; source_event as string; payload as object FLEXIBLE; and received_at as datetime with a time::now() default. Add a UNIQUE index named guild_audit_entry_discord_id on discord_id.
+
+Create events/guild_audit_log_entry_create.surql with ID aud and API POST /aud PERMISSIONS NONE. Declare the event with ignore_bots false and no channel filter. Read $request.body.event and preserve the raw payload and source event. Use the Discord entry ID as a stable record identity and make repeated delivery idempotent; do not overwrite the first evidence with a later interpretation. Run distime story verify: it invokes a synthetic audit event twice and checks that one provenance-backed row remains, the unique ID constraint works, and the schema is strict.
+
+The verifier does not contact Discord or prove that VIEW_AUDIT_LOG is granted. Confirm that permission and the Gateway connection in the real application. Discord remains the authority for the audit log; the Chronicle is an observer, not a moderator.
 
 :::
 

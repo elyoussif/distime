@@ -217,6 +217,284 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
     Ok(())
 }
 
+
+
+async fn invoke_observer_event(
+    db: &database::Connection,
+    route: &manifest::resolve::EventRoute,
+    event_name: &str,
+    payload: serde_json::Value,
+) -> Result<()> {
+    let tx = db
+        .clone()
+        .begin()
+        .await
+        .map_err(|error| Error::internal(format!("could not begin observer verification: {error}")))?;
+    let context = runtime::context::event(
+        serde_json::json!({
+            "kind": "event",
+            "event": event_name,
+            "payload": payload.clone()
+        }),
+        &route.system,
+        &route.api,
+        &payload,
+    );
+    let request = serde_json::json!({
+        "ctx": context,
+        "event": payload
+    });
+
+    let reply = match database::apis::invoke(&tx, &route.api, request).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                format!("observer API '{}' failed during event verification: {error}", route.api),
+                "check the event handler and its persisted audit-entry schema",
+            ));
+        }
+    };
+    let outcome = match kernel::outcome::decode(reply) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                format!("observer API '{}' returned an invalid Distime response: {error}", route.api),
+                "return a valid Distime response envelope from the event handler",
+            ));
+        }
+    };
+    if outcome.verdict != kernel::outcome::Verdict::Commit {
+        tx.cancel()
+            .await
+            .map_err(|error| Error::internal(format!("could not cancel observer verification: {error}")))?;
+        return Err(Error::project(
+            format!("observer API '{}' rolled back a valid audit entry", route.api),
+            "persist the observed entry and return a committing Distime response",
+        ));
+    }
+    tx.commit()
+        .await
+        .map_err(|error| Error::internal(format!("could not commit observer verification: {error}")))?;
+    Ok(())
+}
+
+/// Exercise a real project Gateway API twice with the same Discord audit-entry
+/// identity. The observer must preserve provenance and make replay harmless.
+async fn verify_observer_event_contract(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let event_name = required_config_string(objective, "event")?;
+    let migration = required_config_string(objective, "migration")?;
+    let table_name = required_config_string(objective, "table")?;
+    let id_field = required_config_string(objective, "id_field")?;
+    let guild_field = required_config_string(objective, "guild_field")?;
+    let actor_field = required_config_string(objective, "actor_field")?;
+    let target_field = required_config_string(objective, "target_field")?;
+    let action_field = required_config_string(objective, "action_field")?;
+    let reason_field = required_config_string(objective, "reason_field")?;
+    let source_field = required_config_string(objective, "source_field")?;
+    let payload_field = required_config_string(objective, "payload_field")?;
+    let received_field = required_config_string(objective, "received_field")?;
+    let unique_index = required_config_string(objective, "unique_index")?;
+
+    let relative = Path::new(migration);
+    let safe_relative_path = !relative.as_os_str().is_empty()
+        && relative.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        && relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+    if !safe_relative_path {
+        return Err(Error::project(
+            format!("objective '{}' has an invalid observer migration path '{migration}'", objective.id),
+            "set config.migration to a relative .surql file inside migrations/",
+        ));
+    }
+    if !root.join("migrations").join(relative).is_file() {
+        return Err(Error::project(
+            format!("the observer migration 'migrations/{migration}' does not exist"),
+            format!("create migrations/{migration} before verifying the Audit Chronicle"),
+        ));
+    }
+
+    for (label, identifier) in [
+        ("table", table_name),
+        ("Discord entry ID field", id_field),
+        ("guild ID field", guild_field),
+        ("actor ID field", actor_field),
+        ("target ID field", target_field),
+        ("action type field", action_field),
+        ("reason field", reason_field),
+        ("source event field", source_field),
+        ("raw payload field", payload_field),
+        ("received timestamp field", received_field),
+        ("unique index", unique_index),
+    ] {
+        if !valid_sql_identifier(identifier) {
+            return Err(Error::project(
+                format!("objective '{}' has an invalid {label} identifier '{identifier}'", objective.id),
+                "use plain SurrealQL identifiers containing ASCII letters, digits, and underscores",
+            ));
+        }
+    }
+
+    let Some(route) = application
+        .api_routes
+        .events
+        .iter()
+        .find(|route| route.name == event_name)
+    else {
+        return Err(Error::project(
+            format!("the Gateway event route '{event_name}' is not registered"),
+            format!("create events/{event_name}.surql with a matching API handler and typed event declaration"),
+        ));
+    };
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start isolated observer verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install observer verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("project migrations failed during observer verification: {error}"),
+                "fix the migration error and rerun distime story verify",
+            )
+        })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources)
+        .await
+        .map_err(|error| {
+            Error::api_source(
+                format!("project feature installation failed during observer verification: {error}"),
+                "fix the event feature source and rerun distime story verify",
+            )
+        })?;
+
+    let schema = database::schema::introspect(&db)
+        .await
+        .map_err(|error| Error::migration(format!("could not inspect the observer schema: {error}"), "check the audit-entry migration"))?;
+    let Some(table) = schema.table(table_name) else {
+        return Err(Error::project(
+            format!("the migration did not create the required observer table '{table_name}'"),
+            format!("define the '{table_name}' table in migrations/{migration}"),
+        ));
+    };
+    for field_name in [
+        id_field,
+        guild_field,
+        actor_field,
+        target_field,
+        action_field,
+        reason_field,
+        source_field,
+        payload_field,
+        received_field,
+    ] {
+        if !table.fields.iter().any(|field| field.name == field_name) {
+            return Err(Error::project(
+                format!("observer table '{table_name}' is missing field '{field_name}'"),
+                "define the Discord entry ID, guild, actor, target, action, reason, source, raw payload, and received timestamp fields",
+            ));
+        }
+    }
+    if !table.indexes.iter().any(|name| name == unique_index) {
+        return Err(Error::project(
+            format!("observer table '{table_name}' is missing unique index '{unique_index}'"),
+            format!("define {unique_index} as a UNIQUE index on {id_field}"),
+        ));
+    }
+
+    let entry_id = "10000000000000001";
+    let guild_id = "10000000000000002";
+    let actor_id = "10000000000000003";
+    let target_id = "10000000000000004";
+    let payload = serde_json::json!({
+        "id": entry_id,
+        "guild_id": guild_id,
+        "action_type": 1,
+        "user_id": actor_id,
+        "target_id": target_id,
+        "reason": "Lantern Guild observer verification",
+        "changes": [],
+        "options": null
+    });
+
+    invoke_observer_event(&db, route, event_name, payload.clone()).await?;
+    invoke_observer_event(&db, route, event_name, payload.clone()).await?;
+
+    let query = format!("SELECT * FROM {table_name} WHERE {id_field} = $entry_id LIMIT 2");
+    let mut response = db
+        .query(&query)
+        .bind(("entry_id", entry_id.to_owned()))
+        .await
+        .map_err(|error| Error::internal(format!("could not query the persisted audit entry: {error}")))?
+        .check()
+        .map_err(|error| Error::internal(format!("could not read the persisted audit entry: {error}")))?;
+    let rows: Vec<serde_json::Value> = response
+        .take(0)
+        .map_err(|error| Error::internal(format!("could not decode the persisted audit entry: {error}")))?;
+    if rows.len() != 1 {
+        return Err(Error::project(
+            format!("the observer persisted {} rows for one Discord audit entry", rows.len()),
+            "key the durable audit entry by Discord's event ID and make replay idempotent (for example, INSERT IGNORE with a stable record ID)",
+        ));
+    }
+
+    let stored = &rows[0];
+    let provenance_ok = stored.get(guild_field).and_then(serde_json::Value::as_str) == Some(guild_id)
+        && stored.get(actor_field).and_then(serde_json::Value::as_str) == Some(actor_id)
+        && stored.get(target_field).and_then(serde_json::Value::as_str) == Some(target_id)
+        && stored.get(action_field).and_then(serde_json::Value::as_i64) == Some(1)
+        && stored.get(reason_field).and_then(serde_json::Value::as_str) == Some("Lantern Guild observer verification")
+        && stored.get(source_field).and_then(serde_json::Value::as_str) == Some(event_name)
+        && stored.get(payload_field).and_then(|value| value.get("id")).and_then(serde_json::Value::as_str) == Some(entry_id)
+        && stored.get(received_field).is_some_and(|value| !value.is_null());
+    if !provenance_ok {
+        return Err(Error::project(
+            "the persisted audit entry is missing source context or raw event evidence",
+            "preserve the guild, actor, target, action type, reason, source event, raw payload, and received timestamp",
+        ));
+    }
+
+    let duplicate_probe = format!(
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'duplicate probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &duplicate_probe, entry_id).await {
+        return Err(Error::project(
+            format!("unique index '{unique_index}' allows duplicate Discord audit entry IDs"),
+            format!("make {unique_index} a UNIQUE index on {id_field}"),
+        ));
+    }
+
+    let invalid_id_probe = format!(
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid ID probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_id_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("observer field '{id_field}' accepts a non-Snowflake value"),
+            "define Discord IDs with TYPE distime_snowflake (or a semantic alias)",
+        ));
+    }
+
+    let strict_probe = format!(
+        "CREATE {table_name} SET {id_field} = '10000000000000005', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'strict schema probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now(), unexpected_story_field = true"
+    );
+    if !insert_is_rejected(&db, &strict_probe, "unused").await {
+        return Err(Error::project(
+            format!("observer table '{table_name}' accepts undeclared fields"),
+            "define the audit-entry table as SCHEMAFULL",
+        ));
+    }
+
+    Ok(())
+}
+
 /// Verify an objective against the project's real declaration and API pipeline.
 ///
 /// This deliberately checks the resolved event route, not the behavior of the
@@ -275,6 +553,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
                 Ok(())
             }
         }
+        "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "command" => {
             let id = required_config_string(objective, "id")?;
             if application
@@ -432,6 +711,108 @@ RETURN fn::distime::declare::event({
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
+    fn observer_event_objective() -> Objective {
+        Objective {
+            id: "persist-audit-entry".into(),
+            title: "Persist a Discord audit entry".into(),
+            instructions: "Preserve an audit-entry event idempotently.".into(),
+            check: ObjectiveCheck {
+                kind: "observer_event".into(),
+                config: serde_json::json!({
+                    "event": "guild_audit_log_entry_create",
+                    "migration": "V1__audit_chronicle.surql",
+                    "table": "guild_audit_entry",
+                    "id_field": "discord_id",
+                    "guild_field": "guild_id",
+                    "actor_field": "actor_id",
+                    "target_field": "target_id",
+                    "action_field": "action_type",
+                    "reason_field": "reason",
+                    "source_field": "source_event",
+                    "payload_field": "payload",
+                    "received_field": "received_at",
+                    "unique_index": "guild_audit_entry_discord_id"
+                }),
+            },
+            source: SourceLocation::new("<objective verifier>", 1),
+        }
+    }
+
+    fn audit_migration() -> &'static str {
+        "DEFINE TABLE OVERWRITE guild_audit_entry SCHEMAFULL;\\n\
+         DEFINE FIELD OVERWRITE discord_id ON guild_audit_entry TYPE distime_snowflake;\\n\
+         DEFINE FIELD OVERWRITE guild_id ON guild_audit_entry TYPE distime_snowflake;\\n\
+         DEFINE FIELD OVERWRITE actor_id ON guild_audit_entry TYPE option<distime_user_id>;\\n\
+         DEFINE FIELD OVERWRITE target_id ON guild_audit_entry TYPE option<distime_snowflake>;\\n\
+         DEFINE FIELD OVERWRITE action_type ON guild_audit_entry TYPE int;\\n\
+         DEFINE FIELD OVERWRITE reason ON guild_audit_entry TYPE option<string>;\\n\
+         DEFINE FIELD OVERWRITE source_event ON guild_audit_entry TYPE string;\\n\
+         DEFINE FIELD OVERWRITE payload ON guild_audit_entry TYPE object FLEXIBLE;\\n\
+         DEFINE FIELD OVERWRITE received_at ON guild_audit_entry TYPE datetime DEFAULT time::now();\\n\
+         DEFINE INDEX OVERWRITE guild_audit_entry_discord_id ON guild_audit_entry FIELDS discord_id UNIQUE;"
+    }
+
+    fn audit_event_source(persist: bool) -> String {
+        let handler = if persist {
+            "LET $entry = $request.body.event;\\n\
+             INSERT IGNORE INTO guild_audit_entry {\\n\
+                 id: type::record('guild_audit_entry', $entry.id),\\n\
+                 discord_id: $entry.id,\\n\
+                 guild_id: $entry.guild_id,\\n\
+                 actor_id: $entry.user_id,\\n\
+                 target_id: $entry.target_id,\\n\
+                 action_type: $entry.action_type,\\n\
+                 reason: $entry.reason,\\n\
+                 source_event: 'guild_audit_log_entry_create',\\n\
+                 payload: $entry,\\n\
+                 received_at: time::now()\\n\
+             };\\n\
+             RETURN fn::distime::none();"
+        } else {
+            "RETURN fn::distime::none();"
+        };
+        format!(
+            "DEFINE API OVERWRITE \\"/aud\\" FOR post PERMISSIONS NONE THEN {{ {handler} }};\\n\\
+             RETURN fn::distime::declare::event({{ id: \\"aud\\", ignore_bots: false, channels: [] }});"
+        )
+    }
+
+    #[tokio::test]
+    async fn observer_event_objective_executes_the_handler_and_checks_idempotent_provenance() {
+        let root = temporary_root();
+        let migrations = root.join("migrations");
+        let events = root.join("events");
+        fs::create_dir_all(&migrations).expect("migration directory should be created");
+        fs::create_dir_all(&events).expect("event directory should be created");
+        fs::write(migrations.join("V1__audit_chronicle.surql"), audit_migration())
+            .expect("audit migration should be written");
+        fs::write(
+            events.join("guild_audit_log_entry_create.surql"),
+            audit_event_source(true),
+        )
+        .expect("audit observer feature should be written");
+
+        let objective = observer_event_objective();
+        check(&root, &objective)
+            .await
+            .expect("an idempotent observer should persist source-backed evidence");
+
+        fs::write(
+            events.join("guild_audit_log_entry_create.surql"),
+            audit_event_source(false),
+        )
+        .expect("empty observer handler should be written");
+        let error = check(&root, &objective)
+            .await
+            .expect_err("a handler that discards the event must not satisfy the objective");
+        assert!(
+            error.to_string().contains("persisted 0 rows"),
+            "unexpected empty observer error: {error}"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
     fn project_objective(id: &str, kind: &str, config: serde_json::Value) -> Objective {
         Objective {
             id: id.into(),

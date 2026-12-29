@@ -73,6 +73,13 @@ The Markdown body becomes the player-facing choice label. Choice IDs are globall
 
 Only registered effects are accepted. Do not add arbitrary expressions, file access, code evaluation, or general scripting to the authoring syntax.
 
+### Objective check kinds
+
+- `migration_file` can check that a migration exists, or apply it in an isolated database and verify a configured schema contract.
+- `gateway_event` checks that an event declaration and API handler resolve.
+- `observer_event` goes further: it installs the event handler, invokes a representative event twice, and verifies idempotent persistence and source provenance in the configured table.
+- Command, view, and job checks confirm their resolved declarations and routes; they do not claim that live Discord delivery or external services have succeeded.
+
 ### :::objective
 
 Required: id, title, and kind. Additional config.* attributes are collected as string values in the opaque project-check configuration.
