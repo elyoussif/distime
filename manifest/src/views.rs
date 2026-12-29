@@ -12,7 +12,7 @@ use crate::types::{
 
 // ── The transformation ──────────────────────────────────────────────
 
-/// Validates and transforms the view object returned by `declare::view`.
+/// Validates and transforms the view object returned by `build::view`.
 /// This is the single entry point called from build_routes.
 pub fn transform_view(
     view_name: &str,
@@ -99,7 +99,7 @@ pub fn transform_view(
                         "modal view '{view_name}' has invalid middleware: {message}"
                     ))
                     .label("invalid middleware")
-                    .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                    .help("wrap the configuration with fn::distime::build::middleware({ ... })")
                     .build()
             })?;
         if middleware.defer == Some(crate::types::Defer::Update) {
@@ -332,7 +332,7 @@ fn walk_and_transform(
                             .at_path(&crate::sub(path, "middleware"))
                             .message(format!("component middleware is invalid: {message}"))
                             .label("invalid middleware")
-                            .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                            .help("wrap the configuration with fn::distime::build::middleware({ ... })")
                             .build()
                     })?;
                 reject_retired_execution_fields(obj, file, src, path)?;
