@@ -3,7 +3,7 @@
 
 use crate::types::RouteMiddleware;
 use database::{Connection, apis::ApiRef};
-use diagnostics::{Error, Result};
+use diagnostics::Error;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, path::Path};
 
