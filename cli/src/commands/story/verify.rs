@@ -113,7 +113,7 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
         format!("define '{evidence_table}' as a SCHEMAFULL source-reference table in migrations/{migration}"),
     ))?;
 
-    for field in ["case_id", "title", "status", "created_at", "updated_at"] {
+    for field in ["case_id", "guild_id", "title", "status", "created_at", "updated_at"] {
         if !cases.fields.iter().any(|candidate| candidate.name == field) {
             return Err(Error::project(
                 format!("Incident Ledger case table '{case_table}' is missing field '{field}'"),
@@ -175,7 +175,7 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     }
 
     let valid_case = format!(
-        "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Bellharbor timeline', status = 'open'"
+        "CREATE {case_table} SET case_id = 'incident-verifier-case', guild_id = '10000000000000001', title = 'Bellharbor timeline', status = 'open'"
     );
     db.query(&valid_case).await
         .map_err(|error| Error::internal(format!("could not seed Incident Ledger case: {error}")))?
@@ -206,7 +206,7 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     }
 
     let duplicate_case = format!(
-        "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Duplicate case', status = 'open', created_at = time::now(), updated_at = time::now()"
+        "CREATE {case_table} SET case_id = 'incident-verifier-case', guild_id = '10000000000000001', title = 'Duplicate case', status = 'open', created_at = time::now(), updated_at = time::now()"
     );
     if !insert_is_rejected(&db, &duplicate_case, "unused").await? {
         return Err(Error::project(
@@ -216,7 +216,7 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     }
 
     let invalid_status = format!(
-        "CREATE {case_table} SET case_id = 'incident-verifier-invalid-status', title = 'Invalid status', status = 'guilty', created_at = time::now(), updated_at = time::now()"
+        "CREATE {case_table} SET case_id = 'incident-verifier-invalid-status', guild_id = '10000000000000001', title = 'Invalid status', status = 'guilty', created_at = time::now(), updated_at = time::now()"
     );
     if !insert_is_rejected(&db, &invalid_status, "unused").await? {
         return Err(Error::project(
@@ -2718,6 +2718,7 @@ RETURN fn::distime::declare::command({{
     fn incident_ledger_migration() -> &'static str {
         r#"DEFINE TABLE OVERWRITE watch_incident SCHEMAFULL;
 DEFINE FIELD OVERWRITE case_id ON watch_incident TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON watch_incident TYPE distime_snowflake;
 DEFINE FIELD OVERWRITE title ON watch_incident TYPE string;
 DEFINE FIELD OVERWRITE status ON watch_incident TYPE string ASSERT $value = 'open' OR $value = 'review' OR $value = 'closed';
 DEFINE FIELD OVERWRITE created_at ON watch_incident TYPE datetime DEFAULT time::now();
