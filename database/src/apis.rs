@@ -1039,8 +1039,8 @@ mod invoke_tests {
             json!({"message": "hello"}),
             json!({"system": "test"}),
         )
-            .await
-            .expect("defined API should be invoked");
+        .await
+        .expect("defined API should be invoked");
 
         assert_eq!(reply.status, 201);
         assert_eq!(reply.request_id().as_deref(), Some("req-123"));
