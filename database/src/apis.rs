@@ -139,7 +139,10 @@ pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
     let Some(relative) = path.strip_prefix('/') else {
         return Err("API path must start with '/'".into());
     };
-    if relative.is_empty() || path.starts_with("//") || path.contains(['?', '#', '%']) {
+    if relative.is_empty()
+        || path.starts_with("//")
+        || path.chars().any(|character| matches!(character, '?' | '#' | '%'))
+    {
         return Err("API path must be a non-empty database-local path without query, fragment, or encoded segments".into());
     }
 
@@ -160,7 +163,11 @@ pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
             let Some(open) = parameter.find('<') else {
                 return Err(format!("route parameter '{raw}' must include an explicit type such as :what<string>"));
             };
-            if !parameter.ends_with('>') || parameter[open + 1..parameter.len() - 1].contains(['<', '>']) {
+            if !parameter.ends_with('>')
+                || parameter[open + 1..parameter.len() - 1]
+                    .chars()
+                    .any(|character| matches!(character, '<' | '>'))
+            {
                 return Err(format!("route parameter '{raw}' has malformed type syntax"));
             }
             let name = &parameter[..open];
@@ -416,9 +423,9 @@ fn feature_api_path_allowed(folder: &str, _name: &str, path: &str) -> bool {
     let Ok(template) = parse_api_path(path) else {
         return false;
     };
-    // Gateway payloads already provide their event data. Dynamic path values
-    // belong to commands, views, and jobs, not event declarations.
-    folder != "events" || template.params.is_empty()
+    // Gateway payloads already provide their event data. Event routes stay at
+    // the declaration ID; dynamic paths belong to commands, views, and jobs.
+    folder != "events" || (template.params.is_empty() && path == format!("/{}", template.id))
 }
 
 fn feature_declaration(
@@ -692,6 +699,25 @@ mod api_path_template_tests {
         )
         .expect("matching route values should materialize");
         assert_eq!(path, "/cmd/hello%2Fworld/4/true");
+    }
+
+    #[test]
+    fn event_features_reject_any_path_suffix_but_jobs_can_use_typed_inputs() {
+        assert!(!super::feature_api_path_allowed(
+            "events",
+            "message_create",
+            "/evt/:message_id<string>"
+        ));
+        assert!(!super::feature_api_path_allowed(
+            "events",
+            "message_create",
+            "/evt/archive"
+        ));
+        assert!(super::feature_api_path_allowed(
+            "jobs",
+            "refresh_prices",
+            "/job/:market<string>"
+        ));
     }
 
     #[test]
@@ -1072,7 +1098,7 @@ mod feature_source_tests {
             FeatureSource {
                 path: PathBuf::from("jobs/refresh_prices.surql"),
                 source: r#"
-                    DEFINE API OVERWRITE "/job"
+                    DEFINE API OVERWRITE "/job/:market<string>"
                         FOR post
                         PERMISSIONS NONE
                         THEN {
@@ -1118,7 +1144,7 @@ mod feature_source_tests {
             .await
             .expect("API inventory should be readable");
         assert!(apis.contains_key("/evt"));
-        assert!(apis.contains_key("/job"));
+        assert!(apis.contains_key("/job/:market<string>"));
     }
 
     #[tokio::test]
