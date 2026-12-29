@@ -789,9 +789,7 @@ pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, 
         out.push((
             at,
             start + name.len(),
-            format!(
-                "$request.context.{name} is not available in {kind} API routes"
-            ),
+            format!("$request.context.{name} is not available in {kind} API routes"),
         ));
     }
     out
@@ -804,7 +802,6 @@ mod current_context_tests {
         context_fields, hover_with_scope, request_body_fields,
     };
     use tower_lsp_server::ls_types::Uri;
-
 
     #[test]
     fn feature_source_folders_select_the_runtime_context_family() {
@@ -823,7 +820,6 @@ mod current_context_tests {
             .unwrap();
         assert_eq!(api_kind_for_uri(&migration), None);
     }
-
 
     #[test]
     fn command_context_matches_the_runtime_request_contract() {
@@ -852,7 +848,6 @@ mod current_context_tests {
         assert!(!names.contains(&"params"));
     }
 
-
     #[test]
     fn route_contexts_do_not_leak_fields_between_families() {
         let event: Vec<_> = context_fields("event")
@@ -869,7 +864,6 @@ mod current_context_tests {
         assert!(!job.contains(&"params"));
     }
 
-
     #[test]
     fn context_diagnostics_reject_wrong_family_and_unknown_fields() {
         let source =
@@ -879,7 +873,6 @@ mod current_context_tests {
         assert!(issues[0].2.contains("values"));
         assert!(issues[1].2.contains("unknown"));
     }
-
 
     #[test]
     fn request_body_shapes_match_runtime_dispatch() {
@@ -933,7 +926,6 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         assert!(hover.contains("/job/:market<string>/:page<int>"));
     }
 
-
     #[test]
     fn request_root_completion_exposes_the_three_native_request_surfaces() {
         let items = completions_with_scope(
@@ -946,7 +938,6 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["body", "context", "params"]);
     }
-
 
     #[test]
     fn api_scope_ignores_braces_inside_comments_and_string_literals() {
