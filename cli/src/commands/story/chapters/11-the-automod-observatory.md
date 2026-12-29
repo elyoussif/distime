@@ -30,6 +30,12 @@ The bot needs MANAGE_GUILD to receive this Discord event. Distime requests AUTO_
 
 :::
 
+:::choice id=build-automod-observatory-view target=automod-observatory-view
+
+Give the Guild a clear board for the executions it has preserved.
+
+:::
+
 :::
 
 :::scene id=automod-observatory-view title="The Observatory Board"
