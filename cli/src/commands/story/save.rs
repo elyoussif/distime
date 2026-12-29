@@ -254,7 +254,7 @@ mod tests {
         let story = store.load_story().expect("bundled story should load");
 
         assert_eq!(story.version, 2);
-        assert_eq!(story.chapters.len(), 9);
+        assert_eq!(story.chapters.len(), 11);
         assert!(!root.join(".distime/story/campaigns").exists());
         assert!(root.join(".distime/story/runs").is_dir());
 
