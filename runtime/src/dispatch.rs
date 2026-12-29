@@ -319,6 +319,7 @@ fn project_gateway_payload<'a>(
     event_name: &str,
     payload: &'a Value,
     client: Option<&discord::http::DiscordClient>,
+    home_guild: &str,
 ) -> Cow<'a, Value> {
     if !matches!(event_name, "invite_create" | "invite_delete") {
         return Cow::Borrowed(payload);
@@ -329,14 +330,19 @@ fn project_gateway_payload<'a>(
         // Ignore any source-supplied fingerprint, then remove the raw code
         // before this payload can reach inbox persistence or project code.
         fields.remove("code_fingerprint");
+        let guild_id = fields
+            .get("guild_id")
+            .and_then(Value::as_str)
+            .unwrap_or(home_guild)
+            .to_owned();
+        fields.insert("guild_id".to_owned(), Value::String(guild_id.clone()));
         let code = fields
             .remove("code")
             .and_then(|value| value.as_str().map(str::to_owned));
         if let (Some(code), Some(client)) = (code, client) {
-            let guild_id = fields.get("guild_id").and_then(Value::as_str);
             fields.insert(
                 "code_fingerprint".to_owned(),
-                Value::String(client.fingerprint_invite_code(guild_id, &code)),
+                Value::String(client.fingerprint_invite_code(Some(&guild_id), &code)),
             );
         }
     }
@@ -354,8 +360,12 @@ async fn dispatch_event_with_session(
     seq: Option<i64>,
     session_id: Option<&str>,
 ) -> bool {
-    let projected_payload =
-        project_gateway_payload(event_name, payload, client.map(Arc::as_ref));
+    let projected_payload = project_gateway_payload(
+        event_name,
+        payload,
+        client.map(Arc::as_ref),
+        home_guild,
+    );
     let payload = projected_payload.as_ref();
     dedupe.observe_session(session_id);
 
@@ -928,7 +938,7 @@ mod tests {
             "code": "raw-invite-code"
         });
         let projected_create =
-            project_gateway_payload("invite_create", &create, Some(&client));
+            project_gateway_payload("invite_create", &create, Some(&client), "10000000000000001");
         assert!(projected_create.get("code").is_none());
         let fingerprint = projected_create["code_fingerprint"]
             .as_str()
@@ -940,18 +950,19 @@ mod tests {
             "code": "raw-invite-code"
         });
         let projected_delete =
-            project_gateway_payload("invite_delete", &delete, Some(&client));
+            project_gateway_payload("invite_delete", &delete, Some(&client), "10000000000000001");
         assert!(projected_delete.get("code").is_none());
         assert_eq!(
             projected_delete["code_fingerprint"].as_str(),
             Some(fingerprint)
         );
 
-        let without_secret = project_gateway_payload("invite_create", &create, None);
+        let without_secret = project_gateway_payload("invite_create", &create, None, "10000000000000001");
         assert!(without_secret.get("code").is_none());
         assert!(without_secret.get("code_fingerprint").is_none());
+        assert_eq!(without_secret["guild_id"], "10000000000000001");
 
-        let ordinary = project_gateway_payload("message_create", &create, Some(&client));
+        let ordinary = project_gateway_payload("message_create", &create, Some(&client), "10000000000000001");
         assert_eq!(ordinary.as_ref(), &create);
     }
 
