@@ -511,15 +511,17 @@ const JOB_CTX: &[CtxField] = &[
 /// The feature source folder selects its request context. A view file may
 /// define both component and modal APIs, so its completions include both shapes.
 pub fn api_kind_for_uri(uri: &Uri) -> Option<&'static str> {
-    let path = uri.to_string();
-    [
-        ("/commands/", "command"),
-        ("/views/", "view"),
-        ("/events/", "event"),
-        ("/jobs/", "job"),
-    ]
-    .into_iter()
-    .find_map(|(folder, kind)| path.contains(folder).then_some(kind))
+    // Only the immediate parent identifies a feature source. Searching the
+    // whole URI lets a workspace directory named "commands" shadow a nested
+    // views/events/jobs folder and produces the wrong request completions.
+    let parent = uri.to_string().rsplit('/').nth(1)?;
+    match parent {
+        "commands" => Some("command"),
+        "views" => Some("view"),
+        "events" => Some("event"),
+        "jobs" => Some("job"),
+        _ => None,
+    }
 }
 
 pub fn context_fields(kind: &str) -> Vec<CtxField> {
@@ -1001,6 +1003,16 @@ mod current_context_tests {
             .parse::<Uri>()
             .unwrap();
         assert_eq!(api_kind_for_uri(&migration), None);
+
+        let nested_view = "file:///home/user/commands/my-bot/views/shop.surql"
+            .parse::<Uri>()
+            .unwrap();
+        assert_eq!(api_kind_for_uri(&nested_view), Some("view"));
+
+        let nested_command = "file:///home/user/views/my-bot/commands/admin.surql"
+            .parse::<Uri>()
+            .unwrap();
+        assert_eq!(api_kind_for_uri(&nested_command), Some("command"));
     }
 
     #[test]
