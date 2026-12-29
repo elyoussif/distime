@@ -146,7 +146,10 @@ impl StoryScenePage {
             }
         }
 
-        while lines.last().is_some_and(|line: &Line<'static>| line.spans.is_empty()) {
+        while lines
+            .last()
+            .is_some_and(|line: &Line<'static>| line.spans.is_empty())
+        {
             lines.pop();
         }
 
@@ -382,7 +385,9 @@ impl Page for StoryScenePage {
             .wrap(Wrap { trim: true });
         let line_count = story.line_count(story_inner.width);
         let max_scroll = line_count.saturating_sub(story_inner.height as usize);
-        self.body_scroll = self.body_scroll.min(max_scroll.min(u16::MAX as usize) as u16);
+        self.body_scroll = self
+            .body_scroll
+            .min(max_scroll.min(u16::MAX as usize) as u16);
         frame.render_widget(story.scroll((self.body_scroll, 0)), chunks[1]);
 
         self.render_action_panel(frame, chunks[2]);
@@ -554,10 +559,9 @@ fn markdown_to_lines(markdown: &str, palette: Palette) -> Vec<Line<'static>> {
                 pop_style(&mut style_stack);
                 push_blank(&mut lines);
             }
-            Event::Text(value) => current.push(Span::styled(
-                value.to_string(),
-                current_style(&style_stack),
-            )),
+            Event::Text(value) => {
+                current.push(Span::styled(value.to_string(), current_style(&style_stack)))
+            }
             Event::Code(value) => current.push(Span::styled(
                 value.to_string(),
                 current_style(&style_stack)
@@ -583,7 +587,10 @@ fn markdown_to_lines(markdown: &str, palette: Palette) -> Vec<Line<'static>> {
     }
 
     flush_line(&mut lines, &mut current);
-    while lines.last().is_some_and(|line: &Line<'static>| line.spans.is_empty()) {
+    while lines
+        .last()
+        .is_some_and(|line: &Line<'static>| line.spans.is_empty())
+    {
         lines.pop();
     }
     lines
