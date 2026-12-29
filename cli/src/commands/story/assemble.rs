@@ -145,6 +145,16 @@ pub async fn run(
                 "finish and verify every core Watch objective before assembling the first-party application",
             ));
         }
+        let objective = story.objective(objective_id).ok_or_else(|| {
+            Error::internal(format!(
+                "required Lantern Watch objective '{objective_id}' is missing from the bundled story"
+            ))
+        })?;
+        match super::verify::evaluate(root, objective).await {
+            super::verify::ObjectiveOutcome::Verified => {}
+            super::verify::ObjectiveOutcome::NeedsWork(error)
+            | super::verify::ObjectiveOutcome::Blocked(error) => return Err(error),
+        }
     }
 
     // Refuse links and special files. Assembly reads only ordinary feature files
