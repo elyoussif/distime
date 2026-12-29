@@ -5,6 +5,15 @@ use manifest::project;
 
 use crate::components::ui;
 
+fn route_param_type(kind: database::apis::ApiPathParamType) -> &'static str {
+    match kind {
+        database::apis::ApiPathParamType::String => "string",
+        database::apis::ApiPathParamType::Int => "int",
+        database::apis::ApiPathParamType::Float => "float",
+        database::apis::ApiPathParamType::Bool => "bool",
+    }
+}
+
 fn route_groups(unit: &project::SystemUnit) -> serde_json::Value {
     serde_json::json!({
         "commands": unit
@@ -58,7 +67,20 @@ fn route_groups(unit: &project::SystemUnit) -> serde_json::Value {
                     "name": route.name,
                     "api": route.api,
                     "recurring": route.cron.is_some(),
-                    "params": route.params.keys().collect::<Vec<_>>(),
+                    "params": database::apis::parse_api_path(&route.api)
+                        .map(|template| {
+                            template
+                                .params
+                                .into_iter()
+                                .map(|parameter| {
+                                    serde_json::json!({
+                                        "name": parameter.name,
+                                        "type": route_param_type(parameter.kind),
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default(),
                 })
             })
             .collect::<Vec<_>>(),
