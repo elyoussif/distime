@@ -4,8 +4,8 @@ DEFINE FUNCTION OVERWRITE fn::distime::render($view: string, $rows: any) -> obje
     RETURN { status: 200, body: { "$distime": "render", view: $view, rows: $rows, tx: "commit" } };
 } COMMENT "Render a view with rows. The runtime owns the Discord payload.";
 
-DEFINE FUNCTION OVERWRITE fn::distime::modal($view: string, $params: object) -> object {
-    RETURN { status: 200, body: { "$distime": "render", view: $view, rows: [], params: $params, tx: "commit" } };
+DEFINE FUNCTION OVERWRITE fn::distime::modal($view: string, $values: object) -> object {
+    RETURN { status: 200, body: { "$distime": "render", view: $view, rows: [], params: $values, tx: "commit" } };
 };
 
 DEFINE FUNCTION OVERWRITE fn::distime::reply($payload: any) -> object {
