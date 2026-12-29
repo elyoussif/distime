@@ -49,7 +49,7 @@ DEFINE API OVERWRITE "/buy/:sku<string>/:quantity<int>"
 |---|---|
 | Command/subcommand | Discord leaf options map by name and compatible type to typed route segments. The compiler checks names, type compatibility, and requiredness. |
 | View component | Route values are read from the rendered row, persisted as concrete values in component state, and reconstructed on interaction. State stores values, not another schema. |
-| Modal | Typed route segments provide route values; form submission data stays in the native request body. |
+| Modal | The values passed when opening a modal are matched to its typed API route and restored as `$request.params`. Submitted text-input fields are parsed into `$request.context.fields`; the raw interaction is at `$request.body.interaction`. |
 | Job | One-shot scheduling supplies concrete values matching the job route. Recurring cron jobs have no invocation payload, so they cannot require dynamic route values. |
 | Gateway event | Event fields remain in the event body, not route segments. Event APIs may use a static path (including static suffixes) but cannot declare typed dynamic segments. |
 
@@ -60,8 +60,8 @@ The `params` argument accepted by `fn::distime::schedule(...)` is a **concrete v
 Handlers and SurrealDB API middleware receive SurrealDB's native request contract:
 
 - `$request.params`: values materialized from the typed route.
-- `$request.body`: the request payload. Gateway observers receive the event at `$request.body.event`.
-- `$request.context`: runtime metadata such as `system`, `route`, `request_id`, `user_id`, `guild_id`, `channel_id`, roles, permission snapshots, and a durable `delivery_id` where applicable.
+- `$request.body`: the native payload wrapper. Gateway observers receive the event at `$request.body.event`; Discord interaction handlers receive the original interaction at `$request.body.interaction`.
+- `$request.context`: runtime metadata such as `system`, `route`, `request_id`, `user_id`, `guild_id`, `channel_id`, roles, permission snapshots, durable `delivery_id`, and feature-specific values such as `fields` for modal submissions or `input` for autocomplete.
 
 Do not merge these into `body.ctx/params/options`, or wrap them in `input.options`, `input.fields`, or `input.event`. A durable event's `delivery_id` is Distime's inbox receipt identity, not a Discord event ID.
 
