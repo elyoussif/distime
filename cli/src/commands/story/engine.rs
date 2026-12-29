@@ -803,6 +803,46 @@ mod tests {
     }
 
     #[test]
+    fn audit_chronicle_requires_a_view_then_a_bounded_command() {
+        let story = bundled();
+
+        let observer = story.scene("the-town-watch").unwrap();
+        assert_eq!(
+            observer.objective.as_deref(),
+            Some("open-the-audit-chronicle")
+        );
+        assert!(
+            observer
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-chronicle-view")
+        );
+
+        let view = story.scene("the-chronicle-view").unwrap();
+        assert_eq!(
+            view.objective.as_deref(),
+            Some("build-audit-chronicle-view")
+        );
+        assert!(
+            view.choices
+                .iter()
+                .any(|choice| choice.target == "the-chronicle-command")
+        );
+
+        let command = story.scene("the-chronicle-command").unwrap();
+        assert_eq!(
+            command.objective.as_deref(),
+            Some("add-audit-chronicle-command")
+        );
+        assert!(
+            command
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-adventurers-desk")
+        );
+    }
+
+    #[test]
     fn dialogue_is_a_typed_beat_with_a_known_character() {
         let story = bundled();
         let hall = story.scene("the-guild-hall").unwrap();
