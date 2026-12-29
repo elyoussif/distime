@@ -1863,6 +1863,172 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
+    fn invitation_objective() -> Objective {
+        Objective {
+            id: "persist-invitation-signals".into(),
+            title: "Preserve invitation evidence without tracking members".into(),
+            instructions: "Store invite lifecycle and aggregate join signals.".into(),
+            hints: Vec::new(),
+            check: ObjectiveCheck {
+                kind: "observer_invites".into(),
+                config: serde_json::json!({
+                    "create_event": "invite_create",
+                    "delete_event": "invite_delete",
+                    "join_event": "guild_member_add",
+                    "migration": "V4__invitation_watch.surql",
+                    "invite_table": "invite_observation",
+                    "join_table": "join_observation",
+                    "delivery_field": "delivery_id",
+                    "guild_field": "guild_id",
+                    "channel_field": "channel_id",
+                    "fingerprint_field": "code_fingerprint",
+                    "source_field": "source_event",
+                    "created_field": "created_at",
+                    "expires_field": "expires_at",
+                    "max_age_field": "max_age",
+                    "max_uses_field": "max_uses",
+                    "temporary_field": "temporary",
+                    "received_field": "received_at",
+                    "joined_field": "joined_at",
+                    "invite_unique_index": "invite_observation_delivery",
+                    "join_unique_index": "join_observation_delivery"
+                }),
+            },
+            source: SourceLocation::new("<objective verifier>", 1),
+        }
+    }
+
+    fn invitation_migration() -> &'static str {
+        r#"DEFINE TABLE OVERWRITE invite_observation SCHEMAFULL;
+DEFINE FIELD OVERWRITE delivery_id ON invite_observation TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON invite_observation TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE channel_id ON invite_observation TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE code_fingerprint ON invite_observation TYPE option<string>;
+DEFINE FIELD OVERWRITE source_event ON invite_observation TYPE string;
+DEFINE FIELD OVERWRITE created_at ON invite_observation TYPE option<datetime>;
+DEFINE FIELD OVERWRITE expires_at ON invite_observation TYPE option<datetime>;
+DEFINE FIELD OVERWRITE max_age ON invite_observation TYPE option<int>;
+DEFINE FIELD OVERWRITE max_uses ON invite_observation TYPE option<int>;
+DEFINE FIELD OVERWRITE temporary ON invite_observation TYPE option<bool>;
+DEFINE FIELD OVERWRITE received_at ON invite_observation TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE invite_observation_delivery ON invite_observation FIELDS delivery_id UNIQUE;
+
+DEFINE TABLE OVERWRITE join_observation SCHEMAFULL;
+DEFINE FIELD OVERWRITE delivery_id ON join_observation TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON join_observation TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE source_event ON join_observation TYPE string;
+DEFINE FIELD OVERWRITE joined_at ON join_observation TYPE option<datetime>;
+DEFINE FIELD OVERWRITE received_at ON join_observation TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE join_observation_delivery ON join_observation FIELDS delivery_id UNIQUE;"#
+    }
+
+    fn invitation_event_source(event_name: &str, api_path: &str, id: &str, persist: bool) -> String {
+        let handler = if !persist {
+            "RETURN fn::distime::none();"
+        } else {
+            match event_name {
+                "invite_create" => {
+                    r#"LET $invite = $request.body.event;
+LET $delivery = $request.context.delivery_id;
+INSERT IGNORE INTO invite_observation {
+    id: type::record('invite_observation', $delivery),
+    delivery_id: $delivery,
+    guild_id: $invite.guild_id,
+    channel_id: $invite.channel_id,
+    code_fingerprint: $invite.code_fingerprint,
+    source_event: 'invite_create',
+    created_at: type::datetime($invite.created_at),
+    expires_at: type::datetime($invite.expires_at),
+    max_age: $invite.max_age,
+    max_uses: $invite.max_uses,
+    temporary: $invite.temporary,
+    received_at: time::now()
+};
+RETURN fn::distime::none();"#
+                }
+                "invite_delete" => {
+                    r#"LET $invite = $request.body.event;
+LET $delivery = $request.context.delivery_id;
+INSERT IGNORE INTO invite_observation {
+    id: type::record('invite_observation', $delivery),
+    delivery_id: $delivery,
+    guild_id: $invite.guild_id,
+    channel_id: $invite.channel_id,
+    code_fingerprint: $invite.code_fingerprint,
+    source_event: 'invite_delete',
+    received_at: time::now()
+};
+RETURN fn::distime::none();"#
+                }
+                "guild_member_add" => {
+                    r#"LET $member = $request.body.event;
+LET $delivery = $request.context.delivery_id;
+INSERT IGNORE INTO join_observation {
+    id: type::record('join_observation', $delivery),
+    delivery_id: $delivery,
+    guild_id: $member.guild_id,
+    source_event: 'guild_member_add',
+    joined_at: type::datetime($member.joined_at),
+    received_at: time::now()
+};
+RETURN fn::distime::none();"#
+                }
+                _ => panic!("unexpected Invitation Watch fixture event"),
+            }
+        };
+        format!(
+            r#"DEFINE API OVERWRITE "{api_path}" FOR post PERMISSIONS NONE THEN {{
+{handler}
+}};
+RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: [] }});"#
+        )
+    }
+
+    #[tokio::test]
+    async fn invitation_watch_verifies_lifecycle_join_privacy_and_replay_boundaries() {
+        let root = temporary_root();
+        let migrations = root.join("migrations");
+        let events = root.join("events");
+        fs::create_dir_all(&migrations).expect("migration directory should be created");
+        fs::create_dir_all(&events).expect("event directory should be created");
+        fs::write(
+            migrations.join("V4__invitation_watch.surql"),
+            invitation_migration(),
+        )
+        .expect("Invitation Watch migration should be written");
+        for (event, api, id) in [
+            ("invite_create", "/inc", "inc"),
+            ("invite_delete", "/ind", "ind"),
+            ("guild_member_add", "/joi", "joi"),
+        ] {
+            fs::write(
+                events.join(format!("{event}.surql")),
+                invitation_event_source(event, api, id, true),
+            )
+            .expect("Invitation Watch feature should be written");
+        }
+
+        let objective = invitation_objective();
+        check(&root, &objective)
+            .await
+            .expect("the three minimal observer streams should satisfy the objective");
+
+        fs::write(
+            events.join("guild_member_add.surql"),
+            invitation_event_source("guild_member_add", "/joi", "joi", false),
+        )
+        .expect("empty join observer should be written");
+        let error = check(&root, &objective)
+            .await
+            .expect_err("a join handler that discards observations must not satisfy the objective");
+        assert!(
+            error.to_string().contains("persisted 0 rows"),
+            "unexpected empty join observer error: {error}"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
     fn project_objective(id: &str, kind: &str, config: serde_json::Value) -> Objective {
         Objective {
             id: id.into(),
