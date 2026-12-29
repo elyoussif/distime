@@ -147,16 +147,21 @@ Semantics:
 
 Current route cooldown storage is in-memory and runtime-local. It is not a cross-process durable policy. Use database-native middleware when shared/durable enforcement is required. Cooldown keys preserve the system, route, scope, and identity as separate dimensions. A missing required identity fails admission rather than falling into a shared placeholder bucket. Each admitted attempt keeps the duration that was active when it started. A throttled background sweep prunes expired cooldown entries and component state from cooldown-enabled command and stateful-interaction traffic; admissions do not scan the map on every interaction.
 
-### Authorization and moderation
+### Discord-native control plane and observer-first design
 
-Distime deliberately does **not** provide its own permissions, roles, ownership policy, or moderation framework.
+Distime deliberately does **not** provide its own permissions, roles, ownership policy, or moderation framework. This is an intentional product constraint, not a missing feature waiting for a later phase.
 
-Reason:
-- Discord already provides native permission and moderation capabilities.
-- A framework-owned authorization layer would duplicate platform policy and create a second source of truth.
-- Application-specific authorization should remain explicit in the application and use Discord-native controls where appropriate.
+Discord is no longer a blank platform that every bot must rebuild around. It already owns the server's permission and role model, native moderation controls, AutoMod, audit history, integrations, and related administrative surfaces. Recreating partial versions of those systems inside Distime would duplicate platform policy, drift from Discord's behavior, create competing sources of truth, and encourage applications to ship weaker substitutes for capabilities Discord already maintains.
 
-Do not add a built-in permissions/moderation subsystem as a convenience feature. Revisit only if a concrete platform limitation cannot be handled cleanly by Discord or application code.
+Distime should take a different path: **observe the signals Discord already exposes, preserve useful evidence, correlate it over time, explain patterns and uncertainty, and help people make informed decisions.** The platform remains the control plane. Distime supplies application behavior and durable operational context around it.
+
+This does not mean Discord access requirements can be ignored:
+- A bot still needs the Discord-native permissions required to read particular resources or audit information.
+- Gateway events depend on the relevant Discord intents; some data also depends on privileged intents being enabled and, where applicable, approved.
+- Distime should make those prerequisites clear, validate what it can validate, and report exactly which observation capabilities are unavailable or degraded.
+- These are Discord-defined access requirements, not a reason to create a Distime permissions DSL, role hierarchy, authorization database, or shadow policy engine.
+
+Do not add a built-in permissions/moderation subsystem as a convenience feature. Do not recreate AutoMod, ban/kick/timeout workflows, or role-based policy as Distime-owned equivalents. A concrete Discord limitation should lead to an explicit application-level decision or a documented observer limitation—not an automatic framework-owned replacement.
 
 ### Diagnostics and explanation
 
@@ -220,13 +225,86 @@ The long-term observer application is composed of several connected surfaces:
 - **Incident Ledger:** correlate observations into a durable incident history without assuming guilt.
 - **Watchtower:** expose operational state, ingestion gaps, retries, failures, and summaries to the people responsible for the Guild.
 
-The Watch observes, records, correlates, explains, and notifies. It does not autonomously punish, ban, or moderate. Discord remains the authority for native permissions and moderation controls. Do not add a Distime-owned permission/role/ownership framework to make the story work.
+The Watch observes, records, correlates, explains, and notifies. It does not autonomously punish, ban, kick, timeout, moderate, revoke invitations, delete content, or rewrite Discord configuration. Discord remains the authority for native permissions and moderation controls. For example, Invitation Watch may identify an invitation that looks exposed or unusually active and recommend review; it must not silently revoke that invitation. Any later human-invoked operation must be explicit, transparent, and governed by Discord's own access controls—not an autonomous moderation policy hidden inside the Watch.
 
-**Reliability is never a player choice.** Every route and ending keeps the same runtime guarantees: accepted events must not disappear silently; duplicates must not create duplicate observations; failures must be retried or made visible; dead letters must be inspectable and recoverable; Gateway session loss must expose an ingestion gap; and database/Discord outages must not be reported as healthy operation. Choices can change story state, evidence priorities, views, jobs, or which optional Watch modules the player builds. They cannot disable deduplication, recovery, durability, or truthful health reporting.
+#### Observer-first philosophy and initial signals
+
+The purpose of Lantern Watch is not to compete with Discord's moderation surfaces. It is to make the platform's existing signals more useful when viewed together and over time. The initial observer surfaces should demonstrate this:
+
+- **Audit Chronicle:** consume available audit-log entries and related administrative signals, preserve source context, and make changes easier to investigate over time. It complements Discord's audit log; it does not claim to replace or become the canonical record.
+- **AutoMod Observatory:** observe AutoMod configuration changes and execution events. Show which native rules are firing, identify repeated false-positive patterns, and surface possible gaps or bypass patterns as hypotheses for human review. Never replace AutoMod or silently change its rules.
+- **Invitation Watch:** observe invitation creation/deletion and correlate available invite-use information with member-join activity. Surface unusual invite churn, join bursts, and potentially leaked or widely circulated invitations. Distinguish observed facts from a suspected leak; recommend review rather than automatically purging or revoking invitations.
+- **Incident Ledger:** correlate evidence from multiple observers into a durable timeline. Preserve provenance, timestamps, confidence, and unresolved questions. An incident record is an investigative aid, not a verdict that a person is guilty.
+- **Watchtower:** provide the operational picture: event coverage, last successful observations, ingestion backlog, retries, deduplication, recoverable failures, job health, and known data gaps.
+
+These are the first coherent surfaces, not an exhaustive list of every signal Distime may eventually support. Other useful Discord-provided signals—such as relevant channel, role, integration, webhook, membership, or scheduled-event changes—may be incorporated when they serve a concrete investigative or operational use case. Do not collect everything merely because it is available.
+
+An observer must preserve the distinction between:
+- **Observed fact:** data directly supplied by Discord or retrieved through an available Discord API.
+- **Correlation:** multiple observations that appear related under an explicit rule.
+- **Hypothesis:** a possible explanation, such as a raid pattern, false-positive cluster, or leaked invitation.
+- **Human decision:** what a server owner or moderator chooses to do next.
+
+The Watch must never silently turn a correlation or hypothesis into an accusation or automated punishment.
+
+#### Observer reliability contract
+
+The Watch is the demanding reference application for Distime's reliability. Its internal correctness must be held to a very high bar, while external limits must be represented honestly. It cannot guarantee receipt of an event Discord never delivered, access to data the application is not permitted to see, or uninterrupted availability of Discord or the database.
+
+For signals that the application is entitled to receive, the intended guarantees are:
+
+1. **Durable intake:** persist an accepted observation before treating downstream processing as complete. A process crash must not turn acknowledged internal work into an invisible loss.
+2. **Idempotent processing:** duplicate deliveries and retries must not create duplicate evidence, duplicate incidents, or duplicate external effects.
+3. **Explicit delivery semantics:** prefer durable at-least-once processing with idempotent effects over an unprovable exactly-once claim.
+4. **Recoverable failure:** transient failures use bounded retry behavior; exhausted work remains inspectable and recoverable rather than disappearing.
+5. **Session continuity and honest gaps:** resume a Gateway session when Discord permits it. If a session cannot be resumed, record the possible observation gap and reconcile only through Discord APIs or snapshots that actually support it. Never claim complete history when coverage is unknown.
+6. **Truthful capability and health reporting:** missing intents, missing Discord permissions, unavailable endpoints, rate limits, Gateway disconnects, database failures, and processing backlogs must be distinguishable. A system with missing coverage is degraded, not healthy.
+7. **Evidence provenance:** retain the source, source timestamp when available, receive/process timestamps, relevant identifiers, and the reasoning behind correlations. Preserve uncertainty instead of manufacturing certainty from incomplete data.
+8. **Data minimization:** collect and retain only the information needed for the observer's stated purpose. Do not expand into indiscriminate message surveillance or store sensitive payloads merely because an event makes them available.
+
+The reliability contract applies to every story route and every assembled Watch variation. A route may omit an optional observer surface, change a view, or emphasize a different report. It may not weaken durable intake, deduplication, idempotency, recovery, provenance, or truthful health reporting.
+
+#### The Watch as Distime's capstone and reference application
+
+Lantern Watch should exercise Distime's actual application model rather than simulate it in story-specific code:
+- **Events** receive and normalize Discord-provided observations.
+- **Migrations and database functions** preserve the evidence model, indexes, correlations, and durable processing state.
+- **Commands** let an operator inspect observations, investigate an incident, and review system health.
+- **Views** present timelines, AutoMod trends, invitation activity, and the overall Watchtower.
+- **Jobs** perform appropriate reconciliation, scheduled summaries, retention work, and operational checks.
+- **API routes, transactions, and durable effects** connect these features with explicit contracts and recoverable side effects.
+
+The story's capstone must be a respectable application that someone could keep running in a real Discord guild after finishing the story. Do not add a Distime feature to the Watch solely to claim coverage; each capability must serve an actual observer need. Conversely, do not keep the Watch artificially small if a real use case exercises an important Distime capability.
+
+#### Story choices, Watch variations, and replay
+
+Story decisions should have visible, understandable consequences in both the narrative and the resulting Watch. Maintain an explicit route-to-application matrix that maps important choices and outcomes to optional observer modules, commands, views, report groupings, or supplementary jobs.
+
+Variations should be curated and deterministic:
+- Choices may change which optional surfaces are assembled, what evidence is emphasized, and how the Guild receives summaries.
+- Every variation must remain useful, coherent, documented, and equally reliable.
+- Core ingestion, deduplication, recovery, and health reporting are never optional story rewards.
+- Do not hide route-dependent behavior in arbitrary runtime conditionals. The assembled project should make its selected modules and configuration inspectable.
+
+Replaying the story should let players explore alternate routes and discover the other curated Watch components. The long-term reward can be a complete Lantern Watch assembled from the components and knowledge discovered across playthroughs. Replay and collection must not overwrite an existing working application or its data without an explicit player action.
+
+#### Objectives, independent tasks, and earned failure
+
+Not every objective should be a step-by-step tutorial. Some objectives should state the Guild's need, provide the available tools and constraints, and ask the player to devise and verify a solution independently. This is where the story checks whether the player can apply what they have learned.
+
+- State the objective's expected outcome and acceptance conditions clearly, even when the implementation path is open-ended.
+- Allow optional hints or escalating guidance without making every task a recipe.
+- A missed requirement may cause a failed round, close a route, damage a relationship, or contribute to a bad ending when that consequence was established and the player had a fair opportunity to understand the requirement.
+- Distinguish a player's implementation failure from an external or infrastructure failure. Discord outages, missing external data, database unavailability, or a Distime defect must result in a blocked/indeterminate/retryable objective—not a narrative punishment.
+- Preserve checkpoints and recoverable project state. Bad endings may be emotionally or narratively consequential, but must not corrupt the player's project or make the story save irrecoverable.
 
 #### Current implementation versus the target experience
 
-The current implementation is an early prototype of the story graph, not the final authoring or presentation architecture. It already demonstrates stable scene/choice identities, conditional routes, typed effects, project-backed objective descriptors, versioned saves, resume/replay, deterministic state-space simulation, and campaign validation. The present JSON format and project-local editable campaign copy are transitional and should be retired.
+The current implementation is an early prototype of the story graph, not the final authoring or presentation architecture. It already demonstrates stable scene/choice identities, conditional routes, typed effects, project-backed objective descriptors, versioned saves, resume/replay, deterministic state-space simulation, and story validation. The present JSON format and project-local editable story copy are transitional and should be retired.
+
+The Observer system is the reason this dedicated story experience is being developed. The Lantern Guild is not a tutorial wrapped around a sample bot: it is intended to be a substantial, entertaining branching story whose ultimate achievement is a real Lantern Watch application. The story should be worth installing Distime for on its own; after completing it, players should understand enough of Distime to build their own applications and stories inside their own servers.
+
+The Guild's history should have genuine scale beyond the present village: its rise from a small settlement into a kingdom, its wars and alliances, the reasons for its collapse, the surviving records and competing accounts, and the difficult work of rebuilding. Characters should have independent motivations and relationships, and the player's decisions should shape routes, relationships, world state, and the Watch they ultimately assemble. Reveal lore through people, places, discoveries, documents, and consequences rather than front-loading it as exposition.
 
 #### One story, authored in chapters
 
@@ -367,9 +445,9 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Why:** Users should be able to build a bot against a stable core while Distime continues evolving. The compiler and runtime must agree on what a feature means.
 
-### Phase D — Build the first-party Lantern Guild campaign
+### Phase D — Build the first-party Lantern Guild story and Lantern Watch
 
-**Goal:** Turn the existing branching story foundation into a memorable, project-backed adventure whose result is a real observer application.
+**Goal:** Build a genuinely entertaining, substantial branching adventure whose narrative consequences lead to a useful, reliable observer application. Treat the story system and Lantern Watch as major Distime products, not as a disposable tutorial or example bot.
 
 - [x] Prototype the original nine-chapter progression as a connected, simulated graph with meaningful opening branches and project-backed objective descriptors.
 - [x] Keep the old `distime guide` reader and its Markdown quiz parser retired.
@@ -384,11 +462,23 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Replace campaign-specific tests with chapter parser tests, stable-ID/continuity tests, graph simulation tests, save compatibility tests, and full story-content validation.
 - [ ] Run a fresh-project end-to-end smoke test from `distime new` through story play, project objective verification, save/resume/replay, lint, and simulator checks. Include an interactive TTY smoke test for the TUI.
 - [ ] Add stronger objective adapters for behavior static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
-- [ ] Add discoveries, codex, journal, and character/faction/world state only when real scenes need those primitives.
-- [ ] Grow the Lantern Watch through vertical slices: Audit Chronicle, AutoMod Observatory, Invitation Watch, Incident Ledger, and Watchtower.
+- [ ] Write and maintain a story bible covering the former kingdom's rise, wars, collapse, surviving history, present-day village, rebuilding effort, factions, and unresolved mysteries.
+- [ ] Expand the cast with distinct motivations, flaws, relationships, conflicts, and character arcs; keep dialogue identities and presentation metadata in the content model.
+- [ ] Build meaningful routes and difficult choices whose consequences persist across scenes, chapters, relationships, world state, and endings.
+- [ ] Add discoveries, codex, journal, and character/faction/world state when the authored story needs those primitives; reveal lore through play rather than exposition dumps.
+- [ ] Design independent objectives with explicit outcomes and acceptance checks, optional hints, and fair opportunities to learn; support earned failed rounds and bad endings without punishing external or Distime failures.
+- [ ] Maintain a route-to-Watch matrix showing how significant story choices change optional observer modules, commands, views, report groupings, and supplementary jobs.
+- [ ] Make replay a first-class experience: preserve playthroughs, expose alternate routes, unlock curated Watch components, and provide a safe way to assemble the fuller Lantern Watch without overwriting an existing project.
+- [ ] Grow the Lantern Watch through real vertical slices: Audit Chronicle, AutoMod Observatory, Invitation Watch, Incident Ledger, and Watchtower.
+- [ ] Implement Audit Chronicle using the audit-log information Discord makes available; preserve source context and distinguish incomplete access from an empty history.
+- [ ] Implement AutoMod Observatory using native AutoMod configuration/execution signals; surface repeated false positives and possible gaps as evidence for review, never as a replacement moderation policy.
+- [ ] Implement Invitation Watch using available invite lifecycle/use information and member-join observations; flag suspicious patterns and potentially exposed invitations for human review, never autonomous purging.
+- [ ] Implement Incident Ledger as a provenance-preserving correlation and investigation timeline, not an automated guilt or punishment engine.
+- [ ] Implement Watchtower views and jobs for coverage, ingestion health, backlog, retries, dead letters, recovery, and known external data gaps.
+- [ ] Exercise the real Distime feature surface in the capstone: Gateway events, migrations, database functions, API routes, commands, views, jobs, and durable effects, with each feature justified by an observer use case.
 - [ ] Let story choices influence optional application modules or presentation without making foundational reliability guarantees optional.
-- [ ] Treat every playable path and ending as a story acceptance test; verify the resulting project with Distime's real compiler and simulator.
-- [ ] Keep the story engine, content/parser, project adapter, UI, and simulation as logical module boundaries; split crates only when dependencies justify it.
+- [ ] Treat every playable path, ending, and assembled Watch variation as an acceptance target; compile, simulate, verify, and inspect the resulting project with Distime's real tooling.
+- [ ] Keep the story engine, content/parser, project adapter, UI, simulation, and Watch assembly as logical module boundaries; split crates only when dependencies justify it.
 
 **Why:** The story is both Distime's audience bridge and its first-party reference application. It should teach by giving the player a reason to build useful systems, then prove that those systems work.
 
@@ -400,9 +490,14 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Audit Gateway reconnect and runtime reload behavior, including what state survives and what is intentionally reset.
 - [ ] Verify graceful shutdown ordering: stop new work, drain or cancel in-flight work according to a documented policy, stop workers, and release resources.
 - [ ] Verify runtime health/status metrics reflect actual Gateway, scheduler, queue, and database readiness.
-- [ ] Exercise database disconnect/reconnect and transient Discord API failures.
+- [ ] Define and test observer intake, durable persistence, idempotent processing, bounded retry, dead-letter inspection, and recovery behavior.
+- [ ] Test Gateway resume and reconnect behavior; record an explicit observation gap when replay is unavailable and reconcile only through supported Discord APIs.
+- [ ] Expose per-signal coverage and capability status so missing intents, Discord permissions, privileged-intent access, rate limits, and unavailable endpoints are not mistaken for an absence of activity.
+- [ ] Exercise database disconnect/reconnect and transient Discord API failures without silently losing internally accepted work or falsely reporting healthy coverage.
+- [ ] Preserve source provenance and distinguish source timestamps, receive times, processing times, correlations, and hypotheses.
+- [ ] Keep observer retention and data collection purpose-limited; avoid collecting or retaining sensitive payloads without a concrete need.
 - [ ] Keep database maintenance safe: explicit migration application, verified ledgers, backup/restore isolation, and process locking.
-- [ ] Document which guarantees are process-local and which are database-backed.
+- [ ] Document which guarantees are process-local, database-backed, Discord-dependent, or impossible to promise when the external platform does not deliver data.
 
 **Why:** Correctness during normal operation is not enough. A toolkit needs explicit behavior during restarts, network failures, and maintenance.
 
@@ -414,6 +509,10 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Ensure each test uses isolated application/database state and deterministic mock Discord responses.
 - [ ] Cover commands, events, jobs, views, components, modals, and shared functions with representative fixtures.
 - [ ] Test failure paths as carefully as success paths: invalid payloads, handler errors, transaction rollback, expired state, cooldown rejection, and Discord response errors.
+- [ ] Exercise observer pipelines with duplicate, delayed, out-of-order, replayed, malformed, and unsupported events; verify evidence and external effects remain idempotent.
+- [ ] Inject Gateway disconnects, failed resumes, database outages, rate limits, transient API failures, missing intents, and insufficient Discord-native access; verify honest gaps and degraded health.
+- [ ] Test that correlations preserve provenance and uncertainty, and that suspected raids, AutoMod bypasses, false positives, or leaked invitations are never presented as proven facts without evidence.
+- [ ] Run end-to-end acceptance tests for each story-derived Watch variation and for the fuller Watch assembled through replay.
 - [ ] Keep test receipts and diagnostics useful enough to explain what failed.
 - [ ] Avoid a second simplified implementation of routing or declaration parsing inside the test harness.
 
@@ -455,6 +554,9 @@ These are candidates, not commitments. Promote an item into the roadmap only whe
 ## 7. Explicit non-goals for now
 
 - A Distime-owned permissions, roles, ownership, or moderation framework.
+- A moderation-bot replacement for Discord's native AutoMod, audit history, permissions, or moderation controls.
+- Autonomous punitive or destructive observer actions, including automatic bans, kicks, timeouts, invite revocation, or Discord configuration changes.
+- Claims of complete event history when Discord access, Gateway delivery, session resumption, or external APIs cannot provide it.
 - A generic plugin framework for every runtime behavior.
 - A second declarative syntax when a typed SurrealQL object/helper can express the contract.
 - JSON-in-COMMENT or comment-parsed configuration.
@@ -491,7 +593,10 @@ For each development milestone:
 | One author-facing middleware model | Let SurrealDB's native request/middleware pipeline handle database work while Distime lowers acknowledgement and component-state behavior into their required runtime phases | A simpler native capability removes the need for a Distime lowering step |
 | Cooldowns are admission-based; click limits are transaction-based | Make retries and rollback behavior predictable | New interaction semantics require a different explicit guarantee |
 | Discord response failure does not undo committed work | Delivery failure is not transaction rollback | Only if the transaction/delivery architecture changes |
-| No Distime-owned permission/moderation system | Discord already owns native controls; avoid duplicate policy | A concrete capability cannot be represented by Discord/application code |
+| No Distime-owned permission/moderation system | Discord's native control plane is stronger and authoritative; a partial duplicate would drift and create a competing policy source | A concrete capability cannot be represented by Discord-native controls or explicit application code |
+| Observer-first Lantern Watch | Turn Discord-provided signals into durable, correlated, explainable evidence instead of rebuilding moderation; keep humans responsible for decisions | A concrete observer use case requires an explicit, human-directed operation |
+| Honest observer coverage | Gateway delivery, intents, native access, and external APIs impose limits; expose gaps instead of claiming complete history | Discord provides a stronger, documented delivery/reconciliation contract |
+| Story-driven Watch variations | Player choices should produce meaningful, curated application differences; replay can reveal the fuller first-party Watch without creating a general sharing platform | Variations become confusing, unreliable, or cannot be represented as explicit project composition |
 | Single-guild product scope for now | Keep configuration, identity, and runtime model focused | Multi-guild becomes an explicit product requirement |
 | distime explain is an authoritative reference | Strict systems need excellent diagnostics and explanations | Not expected; improve the library rather than removing it |
 | Route templates define handler parameter names and types | Avoid repeating one input contract in the API route and a separate Distime schema | A concrete Discord/runtime limitation requires a small additional mapping |
