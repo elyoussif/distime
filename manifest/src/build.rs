@@ -462,7 +462,10 @@ mod feature_api_ownership_tests {
         let error = validate_feature_api_ownership(&source, Path::new("."), &expected)
             .expect_err("view sources cannot define component APIs absent from their tree");
         assert!(error.to_string().contains("/bad"));
-        assert!(error.to_string().contains("does not belong"));
+        assert!(
+            error.to_string().contains("is not declared by this command or view"),
+            "unexpected ownership diagnostic: {error}"
+        );
     }
 
     fn assert_source_diagnostic_at(error: diagnostics::Error, expected_offset: usize) {
