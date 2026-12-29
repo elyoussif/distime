@@ -2,15 +2,43 @@
 
 :::scene id=the-treasury title="The Guild's Treasury"
 
-By the end of the week, the balance query has been copied into three handlers. One copy has been changed to include a bonus; the others have not. Two members are receiving different answers to the same question.
+Tamsin has pinned three versions of the Guild's balance calculation to the treasury wall. They began as copies of the same rule. One now includes a seasonal credit, another rounds a correction differently, and the third still uses last month's field name. Members who ask the same question are receiving different answers.
 
-Move the shared calculation into fn::guild::balance in migrations/R__functions.surql. The feature handler should ask the function for the answer instead of knowing how the ledger is shaped.
+Edda has not slept much. She has spent the morning comparing entries and marking which totals can still be explained. Mira offers to take the next shift, but Edda refuses to hand over a ledger she cannot yet defend.
+
+:::dialogue speaker=quartermaster mood=frustrated
+
+I can keep fixing the copies. I cannot promise I will remember which copy I fixed when the next request arrives. We are building a Guild, not a test of how long one person can stay awake.
+
+:::
+
+:::dialogue speaker=steward mood=focused
+
+The rule for a balance should have one meaning. A seasonal credit may be a separate decision, but it must not quietly change what the word balance means.
+
+:::
+
+Move the shared calculation into fn::guild::balance in migrations/R__functions.surql. The feature handler should ask the function for the answer instead of knowing how the ledger is shaped. Keep genuinely different policy decisions explicit at the feature that owns them; centralising a calculation does not mean hiding every business choice in one giant function.
 
 Mira also notices a purchase that was charged twice after a slow connection. Stable business identities and unique constraints make retries safer; a transaction cannot undo a Discord network request that happens after commit.
 
+:::when flag=centralized_balance value=true
+
+Edda remembers that you wanted one authoritative calculation. She asks you to preserve the reason for the change as well as the new function, so the next steward knows which copies were retired and why.
+
+:::
+
 :::objective id=extract-shared-balance-function title="Give the treasury one authoritative balance calculation" kind=migration_file config.path="R__functions.surql"
 
-Create migrations/R__functions.surql and move the guild balance query into fn::guild::balance with a typed user ID and integer result. Keep reusable database behavior in migrations rather than copying the same query into multiple handlers. Run distime story verify after the repeatable migration applies.
+Create migrations/R__functions.surql and move the Guild balance query into fn::guild::balance with a typed user ID and integer result. Keep reusable database behaviour in migrations rather than copying the same query into multiple handlers. Keep separate policy decisions explicit where they belong. Run distime story verify after the repeatable migration applies.
+
+:::
+
+When the new function resolves, Tamsin removes the three old copies from the work board. She does not throw the pages away. Edda files them with a note explaining why the calculation changed, so a future correction will not resurrect an old rule by accident.
+
+:::dialogue speaker=mira mood=relieved
+
+That is what I wanted the ledger to do. Not make every answer identical because people are identical, but make the same question mean the same thing wherever it is asked.
 
 :::
 
