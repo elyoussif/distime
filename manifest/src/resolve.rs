@@ -95,7 +95,7 @@ fn validate_invocation_contract_source(
             source,
             span,
             format!("API '{path}' COMMENT cannot contain machine-readable policy metadata"),
-            "API COMMENT is human documentation only; move defer, cooldown, state limits, TTL, and params into fn::distime::declare::middleware({ ... }) on the owning command, subcommand, component, or modal",
+            "API COMMENT is human documentation only; move route behavior into fn::distime::build::middleware({ ... }) on the owning command, subcommand, component, or modal. Handler inputs belong in typed API path segments.",
         ));
         return false;
     }
