@@ -408,8 +408,8 @@ mod command_route_input_tests {
 #[cfg(test)]
 mod event_option_tests {
     use super::{declaration_source_error, parse_event_options, validate_event_route};
-    use database::apis::parse_api_path;
     use database::apis::FeatureDeclaration;
+    use database::apis::parse_api_path;
     use diagnostics::Error;
     use serde_json::{Value, json};
     use std::path::Path;
@@ -439,16 +439,15 @@ mod event_option_tests {
 
     #[test]
     fn event_routes_are_static_because_payload_fields_live_in_the_body() {
-        let static_path = parse_api_path("/evt")
-            .expect("static event route should parse");
+        let static_path = parse_api_path("/evt").expect("static event route should parse");
         assert!(validate_event_route(&static_path).is_ok());
 
-        let static_suffix = parse_api_path("/evt/observe")
-            .expect("static event suffix should parse");
+        let static_suffix =
+            parse_api_path("/evt/observe").expect("static event suffix should parse");
         assert!(validate_event_route(&static_suffix).is_ok());
 
-        let dynamic_path = parse_api_path("/evt/:channel<string>")
-            .expect("typed event route should parse");
+        let dynamic_path =
+            parse_api_path("/evt/:channel<string>").expect("typed event route should parse");
         let error = validate_event_route(&dynamic_path)
             .expect_err("Gateway event routes cannot require route values");
         assert!(error.contains("cannot require typed path values"));
