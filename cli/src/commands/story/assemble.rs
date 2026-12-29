@@ -6,7 +6,7 @@ use std::{
 use diagnostics::{Error, Result};
 
 use super::{
-    engine::Story,
+    engine::{Story, StoryState},
     save::StoryStore,
 };
 
@@ -99,7 +99,7 @@ payloads.
 pub async fn run(
     root: &Path,
     store: &StoryStore,
-    _story: &Story,
+    story: &Story,
     destination: &Path,
 ) -> Result<()> {
     let name = validate_destination(destination)?;
@@ -120,7 +120,7 @@ pub async fn run(
         }
     }
 
-    let state = store.load_active(_story).map_err(|error| {
+    let state = store.load_active(story).map_err(|error| {
         Error::project(
             format!("could not load the completed Lantern Guild run: {error}"),
             "resume the story and verify the active save before assembling Lantern Watch",
@@ -137,6 +137,7 @@ pub async fn run(
             "finish the Watchtower chapter and reach its ending before assembling the application",
         ));
     }
+    validate_completed_path(story, &state)?;
     for objective_id in REQUIRED_OBJECTIVES {
         if !state.completed_objectives.contains(*objective_id) {
             return Err(Error::project(
@@ -199,6 +200,53 @@ pub async fn run(
     crate::components::ui::note(
         "The new project has its own configuration and database. No token, .env file, database, or unrelated source project files were copied.",
     );
+    Ok(())
+}
+
+fn validate_completed_path(story: &Story, saved: &StoryState) -> Result<()> {
+    let mut replay = story.new_state(&saved.player_name);
+
+    // Reconstruct the saved run using the actual graph. Objective completions
+    // are copied only when the replay reaches their owning scene.
+    for _ in 0..=saved.decisions.len() {
+        if replay.completed {
+            break;
+        }
+        if let Some(objective) = story.current_objective(&replay) {
+            if !saved.completed_objectives.contains(&objective.id) {
+                return Err(Error::project(
+                    format!("the saved path reaches objective '{}' without a verified completion", objective.id),
+                    "verify every required objective on the route before assembling Lantern Watch",
+                ));
+            }
+            replay.completed_objectives.insert(objective.id.clone());
+        }
+        let choice = saved.decisions.get(&replay.current_scene).ok_or_else(|| {
+            Error::project(
+                format!("the saved playthrough has no decision recorded for scene '{}'", replay.current_scene),
+                "resume the story and complete the remaining choices before assembly",
+            )
+        })?;
+        story.choose(&mut replay, choice).map_err(|error| {
+            Error::project(
+                format!("the saved playthrough cannot be replayed through the current story graph: {error}"),
+                "replay the story to a valid ending before assembling Lantern Watch",
+            )
+        })?;
+    }
+
+    if !replay.completed
+        || replay.current_scene != saved.current_scene
+        || replay.visited_scenes != saved.visited_scenes
+        || replay.decisions != saved.decisions
+        || replay.flags != saved.flags
+        || replay.completed_objectives != saved.completed_objectives
+    {
+        return Err(Error::project(
+            "the completed story save does not match a valid path through the bundled story graph",
+            "replay the story from its beginning and reach the Watchtower ending without editing the save",
+        ));
+    }
     Ok(())
 }
 
@@ -333,6 +381,46 @@ mod tests {
             "distime-story-assemble-{label}-{}-{nonce}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn completed_path_reconstructs_and_rejects_a_forged_story_flag() {
+        let (story, report) = Story::bundled_with_simulation()
+            .expect("bundled story and deterministic simulation should load");
+        let ending = report.endings.iter()
+            .find(|ending| ending.scene_id == "the-watchtower-ready")
+            .expect("simulation should find the completed Watchtower ending");
+        let steps = report.witness_steps(&ending.witness)
+            .expect("the Watchtower ending should have a valid witness");
+        let mut state = story.new_state("Ada");
+        for step in steps {
+            if let Some(objective) = story.current_objective(&state) {
+                state.completed_objectives.insert(objective.id.clone());
+            }
+            story.choose(&mut state, &step.choice_id)
+                .expect("the simulation witness should be a valid route");
+        }
+        assert!(state.completed, "the witness should reach the Watchtower ending");
+        for objective in REQUIRED_OBJECTIVES {
+            assert!(
+                state.completed_objectives.contains(*objective),
+                "the Watchtower route should verify required objective '{objective}'"
+            );
+        }
+        validate_completed_path(&story, &state)
+            .expect("the saved route should reconstruct from the bundled graph");
+
+        let mut forged = state.clone();
+        let forged_flag = if forged.flags.contains_key("watchtower_focused_inbox") {
+            "watchtower_focused_outbox"
+        } else {
+            "watchtower_focused_inbox"
+        };
+        forged.flags.insert(forged_flag.into(), true);
+        assert!(
+            validate_completed_path(&story, &forged).is_err(),
+            "a save with a route flag not produced by its choices must not assemble"
+        );
     }
 
     #[test]
