@@ -136,7 +136,7 @@ A useful report should fit in one glance. It should show the source and the time
 
 :::objective id=add-invitation-watch-view title="Give the Watch a clear evidence display" kind=view config.name=invitation_watch
 
-Create views/invitation_watch.surql and return fn::distime::declare::view with ID iv1 and type container. Show a heading, the 24-hour aggregate join count, and repeated rows containing only source_event, channel_id, and received_at. The empty state must say that no invite lifecycle observations have been recorded yet. Never render code_fingerprint, code, or a redeemable URL.
+Create views/invitation_watch.surql and return fn::distime::declare::view with ID iv1 and type container. Show a heading and the 24-hour aggregate join count, then repeated rows containing only source_event, channel_id, and received_at. Label the aggregate summary row clearly so it cannot be mistaken for an invite lifecycle event. Never render code_fingerprint, code, or a redeemable URL.
 
 :::
 
@@ -148,13 +148,13 @@ The view name is invitation_watch. Its repeated row should display only source_e
 
 :::hint level=2
 
-Use the view's empty text for the no-lifecycle-record case. The aggregate count can be included in the same query rows as joins_24h so the normal renderer can interpolate it without a second output surface.
+The summary row keeps the view renderable when no invite lifecycle rows exist. The normal renderer can interpolate joins_24h from the first row without a second output surface.
 
 :::
 
 :::objective id=add-invitation-watch-command title="Let an authorised operator inspect invitation signals" kind=command config.id=ivw
 
-Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Query the latest ten invite_observation rows, selecting only source_event, channel_id, and received_at. Separately count join_observation receipts received in the last 24 hours, add that count as joins_24h to each selected row, and return fn::distime::render("invitation_watch", $rows). Defer ephemerally. Use Discord's native command availability controls for authorised operators; ephemeral delivery is not authorisation.
+Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Count join_observation receipts received in the last 24 hours. Select the latest ten invite_observation rows, projecting only source_event, channel_id, received_at, and the aggregate as joins_24h. Also create a one-row summary array with source_event set to "24-hour join summary", blank channel_id/received_at, and the aggregate count. Combine the selected rows and summary row with array::concat, then return fn::distime::render("invitation_watch", $rows). Defer ephemerally. Use Discord's native command availability controls for authorised operators; ephemeral delivery is not authorisation.
 
 :::
 
