@@ -23,6 +23,204 @@ fn required_config_string<'a>(objective: &'a Objective, field: &str) -> Result<&
             )
         })
 }
+
+
+fn valid_sql_identifier(value: &str) -> bool {
+    let mut characters = value.chars();
+    characters
+        .next()
+        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+        && characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
+}
+
+async fn insert_is_rejected(db: &database::Connection, sql: &str, id: &str) -> bool {
+    match db
+        .query(sql)
+        .bind(("id", id.to_owned()))
+        .await
+    {
+        Ok(response) => response.check().is_err(),
+        Err(_) => true,
+    }
+}
+
+/// Verify a migration objective against the schema that SurrealDB actually
+/// builds, including constraints that cannot be proven from a file's presence.
+async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result<()> {
+    let table_name = required_config_string(objective, "table")?;
+    let user_id_field = required_config_string(objective, "user_id_field")?;
+    let balance_field = required_config_string(objective, "balance_field")?;
+    let timestamp_field = required_config_string(objective, "timestamp_field")?;
+    let unique_index = required_config_string(objective, "unique_index")?;
+
+    for (label, identifier) in [
+        ("table", table_name),
+        ("user ID field", user_id_field),
+        ("balance field", balance_field),
+        ("timestamp field", timestamp_field),
+        ("unique index", unique_index),
+    ] {
+        if !valid_sql_identifier(identifier) {
+            return Err(Error::project(
+                format!(
+                    "objective '{}' has an invalid {label} identifier '{identifier}'",
+                    objective.id
+                ),
+                "use a plain SurrealQL identifier containing ASCII letters, digits, and underscores",
+            ));
+        }
+    }
+
+    let db = database::connect_memory()
+        .await
+        .map_err(|error| Error::internal(format!("could not start isolated schema verifier: {error}")))?;
+    database::stdlib::bootstrap(&db)
+        .await
+        .map_err(|error| Error::internal(format!("could not install verifier standard library: {error}")))?;
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("project migrations failed during schema verification: {error}"),
+                "fix the migration error and rerun distime story verify",
+            )
+        })?;
+
+    let schema = database::schema::introspect(&db)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("could not inspect the migrated schema: {error}"),
+                "check the database schema definitions",
+            )
+        })?;
+    let Some(table) = schema.table(table_name) else {
+        return Err(Error::project(
+            format!("the migration did not create the required table '{table_name}'"),
+            "define the Guild member table in the required migration, then rerun distime story verify",
+        ));
+    };
+
+    for field_name in [user_id_field, balance_field, timestamp_field] {
+        if !table.fields.iter().any(|field| field.name == field_name) {
+            return Err(Error::project(
+                format!("table '{table_name}' is missing required field '{field_name}'"),
+                "define the Discord ID, balance, and join timestamp fields with their required types",
+            ));
+        }
+    }
+    if !table.indexes.iter().any(|name| name == unique_index) {
+        return Err(Error::project(
+            format!("table '{table_name}' is missing unique index '{unique_index}'"),
+            format!("define a UNIQUE index named {unique_index} on {user_id_field}"),
+        ));
+    }
+
+    let valid_id = "10000000000000001";
+    let insert_sql = format!("CREATE {table_name} SET {user_id_field} = $id");
+    db.query(&insert_sql)
+        .bind(("id", valid_id.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::project(
+                format!("could not insert a valid Guild member: {error}"),
+                "check the user ID field and its defaulted fields",
+            )
+        })?
+        .check()
+        .map_err(|error| {
+            Error::project(
+                format!("the schema rejected a valid Guild member: {error}"),
+                "the user ID should use distime_user_id and the other required fields should have valid defaults",
+            )
+        })?;
+
+    let select_sql = format!(
+        "SELECT {balance_field}, {timestamp_field} FROM {table_name} WHERE {user_id_field} = $id"
+    );
+    let mut selected = db
+        .query(&select_sql)
+        .bind(("id", valid_id.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::internal(format!("could not read the inserted Guild member: {error}"))
+        })?;
+    let rows: Vec<serde_json::Value> = selected.take(0).map_err(|error| {
+        Error::internal(format!("could not decode the inserted Guild member: {error}"))
+    })?;
+    let Some(member) = rows.first() else {
+        return Err(Error::project(
+            "the Guild member defaults did not produce a readable row",
+            "check the migration's field definitions and database defaults",
+        ));
+    };
+    if member
+        .get(balance_field)
+        .and_then(serde_json::Value::as_i64)
+        != Some(0)
+    {
+        return Err(Error::project(
+            format!("field '{balance_field}' must default to integer 0"),
+            "define the balance field as TYPE int DEFAULT 0",
+        ));
+    }
+    if member
+        .get(timestamp_field)
+        .is_none_or(serde_json::Value::is_null)
+    {
+        return Err(Error::project(
+            format!("field '{timestamp_field}' must receive a timestamp by default"),
+            "define the join timestamp as TYPE datetime DEFAULT time::now()",
+        ));
+    }
+
+    if !insert_is_rejected(&db, &insert_sql, valid_id).await {
+        return Err(Error::project(
+            format!("unique index '{unique_index}' allows duplicate member IDs"),
+            format!("make {unique_index} a UNIQUE index on {user_id_field}"),
+        ));
+    }
+
+    if !insert_is_rejected(&db, &insert_sql, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("field '{user_id_field}' accepts an invalid Discord ID"),
+            "use TYPE distime_user_id rather than a plain string",
+        ));
+    }
+
+    let wrong_balance_sql = format!(
+        "CREATE {table_name} SET {user_id_field} = $id, {balance_field} = 'not-an-integer'"
+    );
+    if !insert_is_rejected(&db, &wrong_balance_sql, "10000000000000002").await {
+        return Err(Error::project(
+            format!("field '{balance_field}' accepts a non-integer value"),
+            "define the Guild balance as TYPE int",
+        ));
+    }
+
+    let wrong_timestamp_sql = format!(
+        "CREATE {table_name} SET {user_id_field} = $id, {timestamp_field} = 'not-a-timestamp'"
+    );
+    if !insert_is_rejected(&db, &wrong_timestamp_sql, "10000000000000003").await {
+        return Err(Error::project(
+            format!("field '{timestamp_field}' accepts a non-timestamp value"),
+            "define the join timestamp as TYPE datetime",
+        ));
+    }
+
+    let unknown_field_sql = format!(
+        "CREATE {table_name} SET {user_id_field} = $id, unexpected_story_field = true"
+    );
+    if !insert_is_rejected(&db, &unknown_field_sql, "10000000000000004").await {
+        return Err(Error::project(
+            format!("table '{table_name}' accepts an undeclared field"),
+            "define the Guild member table as SCHEMAFULL",
+        ));
+    }
+
+    Ok(())
+}
+
 /// Verify an objective against the project's real declaration and API pipeline.
 ///
 /// This deliberately checks the resolved event route, not the behavior of the
@@ -69,13 +267,16 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
                     "set config.path to a relative .surql file inside migrations/; do not use absolute paths or parent-directory components",
                 ));
             }
-            if root.join("migrations").join(relative).is_file() {
-                Ok(())
-            } else {
-                Err(Error::project(
+            if !root.join("migrations").join(relative).is_file() {
+                return Err(Error::project(
                     format!("the required migration 'migrations/{migration}' does not exist"),
                     format!("create migrations/{migration}, then run 'distime story verify' again"),
-                ))
+                ));
+            }
+            if objective.check.config.get("table").is_some() {
+                verify_migration_contract(root, objective).await
+            } else {
+                Ok(())
             }
         }
         "command" => {
@@ -309,7 +510,14 @@ RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"
             project_objective(
                 "migration",
                 "migration_file",
-                serde_json::json!({"path":"V1__guild_ledger.surql"}),
+                serde_json::json!({
+                    "path": "V1__guild_ledger.surql",
+                    "table": "guild_member",
+                    "user_id_field": "user_id",
+                    "balance_field": "gold",
+                    "timestamp_field": "joined_at",
+                    "unique_index": "guild_member_user"
+                }),
             ),
             project_objective("command", "command", serde_json::json!({"id":"bal"})),
             project_objective("view", "view", serde_json::json!({"name":"marketplace"})),
@@ -325,6 +533,45 @@ RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"
                 panic!("objective '{}' should resolve: {error}", objective.id)
             });
         }
+
+        let migration_objective = project_objective(
+            "migration-contract",
+            "migration_file",
+            serde_json::json!({
+                "path": "V1__guild_ledger.surql",
+                "table": "guild_member",
+                "user_id_field": "user_id",
+                "balance_field": "gold",
+                "timestamp_field": "joined_at",
+                "unique_index": "guild_member_user"
+            }),
+        );
+
+        fs::write(
+            root.join("migrations/V1__guild_ledger.surql"),
+            "DEFINE TABLE OVERWRITE guild_member SCHEMAFULL;\nDEFINE FIELD OVERWRITE user_id ON guild_member TYPE string;\nDEFINE FIELD OVERWRITE gold ON guild_member TYPE int DEFAULT 0;\nDEFINE FIELD OVERWRITE joined_at ON guild_member TYPE datetime DEFAULT time::now();\nDEFINE INDEX OVERWRITE guild_member_user ON guild_member FIELDS user_id UNIQUE;",
+        )
+        .expect("weak user ID migration should be written");
+        let error = check(&root, &migration_objective)
+            .await
+            .expect_err("a plain string must not satisfy the Discord ID contract");
+        assert!(
+            error.to_string().contains("invalid Discord ID"),
+            "unexpected weak user ID error: {error}"
+        );
+
+        fs::write(
+            root.join("migrations/V1__guild_ledger.surql"),
+            "DEFINE TABLE OVERWRITE guild_member SCHEMALESS;\nDEFINE FIELD OVERWRITE user_id ON guild_member TYPE distime_user_id;\nDEFINE FIELD OVERWRITE gold ON guild_member TYPE int DEFAULT 0;\nDEFINE FIELD OVERWRITE joined_at ON guild_member TYPE datetime DEFAULT time::now();\nDEFINE INDEX OVERWRITE guild_member_user ON guild_member FIELDS user_id UNIQUE;",
+        )
+        .expect("schemaless migration should be written");
+        let error = check(&root, &migration_objective)
+            .await
+            .expect_err("a schemaless table must not satisfy the Guild ledger contract");
+        assert!(
+            error.to_string().contains("undeclared field") || error.to_string().contains("SCHEMAFULL"),
+            "unexpected schema mode error: {error}"
+        );
 
         let missing = project_objective(
             "missing",
