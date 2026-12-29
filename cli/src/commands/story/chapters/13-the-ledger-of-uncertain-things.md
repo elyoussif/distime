@@ -48,7 +48,7 @@ A second copy can drift while the first remains unchanged. Keep the address of t
 
 :::
 
-:::choice id=carry-the-source-labels target=design-the-incident-ledger effect=began_with_provenance
+:::choice id=carry-the-source-labels target=design-the-incident-ledger effect=set_flag:began_with_provenance:true
 
 Keep every source label and timestamp visible in the new case file.
 
@@ -70,7 +70,7 @@ A good question leaves room for the answer to surprise us. A conclusion written 
 
 :::
 
-:::choice id=keep-the-question-open target=design-the-incident-ledger effect=began_with_hypothesis
+:::choice id=keep-the-question-open target=design-the-incident-ledger effect=set_flag:began_with_hypothesis:true
 
 Keep the question visible and mark every unproven connection as a hypothesis.
 
