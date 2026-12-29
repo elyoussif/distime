@@ -448,6 +448,14 @@ async fn invoke_incident_api(
     Ok(outcome)
 }
 
+fn incident_ledger_reply_is_ephemeral(outcome: &kernel::outcome::Outcome) -> bool {
+    matches!(
+        &outcome.response,
+        kernel::outcome::Response::Reply(payload)
+            if payload.get("ephemeral").and_then(Value::as_bool) == Some(true)
+    )
+}
+
 async fn verify_incident_ledger_view(
     application: &project::SystemUnit,
     objective: &Objective,
@@ -653,13 +661,28 @@ async fn verify_incident_ledger_command(
     })?;
 
     let open_api = &route_apis["incident/open"];
+    let no_guild_open = invoke_incident_api(
+        &db,
+        open_api,
+        serde_json::json!({ "title": "Must not open outside a server" }),
+        None,
+    ).await?;
+    if no_guild_open.verdict != kernel::outcome::Verdict::Rollback
+        || !matches!(no_guild_open.response, kernel::outcome::Response::Deny { .. })
+    {
+        return Err(Error::project(
+            "the Incident Ledger permits case creation without a Discord guild context",
+            "reject missing/null $request.context.guild_id before creating a case",
+        ));
+    }
+
     let opened = invoke_incident_api(
         &db,
         open_api,
         serde_json::json!({ "title": "Bellharbor evening review" }),
         Some(GUILD),
     ).await?;
-    if !matches!(opened.response, kernel::outcome::Response::Reply(_))
+    if !incident_ledger_reply_is_ephemeral(&opened)
         || opened.verdict != kernel::outcome::Verdict::Commit
     {
         return Err(Error::project(
@@ -702,7 +725,7 @@ async fn verify_incident_ledger_command(
             Some(GUILD),
         ).await?;
         if linked.verdict != kernel::outcome::Verdict::Commit
-            || !matches!(linked.response, kernel::outcome::Response::Reply(_))
+            || !incident_ledger_reply_is_ephemeral(&linked)
         {
             return Err(Error::project(
                 format!("Incident Ledger could not attach the existing {kind} observer record"),
@@ -725,7 +748,7 @@ async fn verify_incident_ledger_command(
         Some(GUILD),
     ).await?;
     if duplicate.verdict != kernel::outcome::Verdict::Commit
-        || !matches!(duplicate.response, kernel::outcome::Response::Reply(_))
+        || !incident_ledger_reply_is_ephemeral(&duplicate)
     {
         return Err(Error::project(
             "a duplicate Incident Ledger source link is not handled safely",
@@ -879,6 +902,21 @@ async fn verify_incident_ledger_command(
         }
     }
 
+    let invalid_status = invoke_incident_api(
+        &db,
+        &route_apis["incident/status"],
+        serde_json::json!({ "case_id": case_id.clone(), "status": "guilty" }),
+        Some(GUILD),
+    ).await?;
+    if invalid_status.verdict != kernel::outcome::Verdict::Rollback
+        || !matches!(invalid_status.response, kernel::outcome::Response::Deny { .. })
+    {
+        return Err(Error::project(
+            "the Incident Ledger accepts a case status outside open/review/closed",
+            "validate the status in the handler as well as the database schema",
+        ));
+    }
+
     let status = invoke_incident_api(
         &db,
         &route_apis["incident/status"],
@@ -886,7 +924,7 @@ async fn verify_incident_ledger_command(
         Some(GUILD),
     ).await?;
     if status.verdict != kernel::outcome::Verdict::Commit
-        || !matches!(status.response, kernel::outcome::Response::Reply(_))
+        || !incident_ledger_reply_is_ephemeral(&status)
     {
         return Err(Error::project(
             "the Incident Ledger cannot move a case into review",
@@ -3446,7 +3484,7 @@ RETURN fn::distime::declare::command({
 
     fn incident_ledger_feature_command_source() -> &'static str {
         r##"DEFINE API OVERWRITE "/ino/:title<string>" FOR post PERMISSIONS NONE THEN {
-    IF $request.context.guild_id = NONE THEN
+    IF !$request.context.guild_id THEN
         RETURN fn::distime::deny(403, "Incident cases can only be opened inside a Discord server.");
     END;
     LET $case_id = <string>rand::uuid::v4();
@@ -3462,7 +3500,7 @@ RETURN fn::distime::declare::command({
 };
 
 DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_id<string>/:relationship<string>/:confidence<string>/:note<string>" FOR post PERMISSIONS NONE THEN {
-    IF $request.context.guild_id = NONE THEN
+    IF !$request.context.guild_id THEN
         RETURN fn::distime::deny(403, "Incident cases can only be changed inside a Discord server.");
     END;
 
@@ -3470,7 +3508,7 @@ DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_
         WHERE case_id = $request.params.case_id
           AND guild_id = $request.context.guild_id
         LIMIT 1)[0];
-    IF $case = NONE THEN
+    IF $case IS NONE THEN
         RETURN fn::distime::deny(404, "That case does not exist in this server.");
     END;
 
@@ -3497,7 +3535,7 @@ DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_
         AND $request.params.source_kind = "invite";
     LET $sources = array::concat($audit, $automod, $invites);
     LET $source = $sources[0];
-    IF $source = NONE THEN
+    IF $source IS NONE THEN
         RETURN fn::distime::deny(404, "That source record is not available in this server.");
     END;
     IF $source.guild_id != $request.context.guild_id THEN
@@ -3509,7 +3547,7 @@ DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_
           AND source_kind = $request.params.source_kind
           AND source_record_id = $request.params.source_record_id
         LIMIT 1)[0];
-    IF $existing != NONE THEN
+    IF $existing IS NOT NONE THEN
         RETURN fn::distime::reply({
             content: "That source is already attached to this case.",
             ephemeral: true
@@ -3539,14 +3577,14 @@ DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_
 };
 
 DEFINE API OVERWRITE "/inr/:case_id<string>" FOR post PERMISSIONS NONE THEN {
-    IF $request.context.guild_id = NONE THEN
+    IF !$request.context.guild_id THEN
         RETURN fn::distime::deny(403, "Incident cases can only be reviewed inside a Discord server.");
     END;
     LET $case = (SELECT VALUE * FROM watch_incident
         WHERE case_id = $request.params.case_id
           AND guild_id = $request.context.guild_id
         LIMIT 1)[0];
-    IF $case = NONE THEN
+    IF $case IS NONE THEN
         RETURN fn::distime::deny(404, "That case does not exist in this server.");
     END;
 
@@ -3579,7 +3617,7 @@ DEFINE API OVERWRITE "/inr/:case_id<string>" FOR post PERMISSIONS NONE THEN {
 };
 
 DEFINE API OVERWRITE "/ins/:case_id<string>/:status<string>" FOR post PERMISSIONS NONE THEN {
-    IF $request.context.guild_id = NONE THEN
+    IF !$request.context.guild_id THEN
         RETURN fn::distime::deny(403, "Incident cases can only be changed inside a Discord server.");
     END;
     IF $request.params.status NOT IN ["open", "review", "closed"] THEN
