@@ -175,7 +175,7 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     }
 
     let valid_case = format!(
-        "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Bellharbor timeline', status = 'open', created_at = time::now(), updated_at = time::now()"
+        "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Bellharbor timeline', status = 'open'"
     );
     db.query(&valid_case).await
         .map_err(|error| Error::internal(format!("could not seed Incident Ledger case: {error}")))?
@@ -184,6 +184,26 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
             format!("Incident Ledger rejected a valid open case: {error}"),
             "use a string case_id/title/status and datetime defaults",
         ))?;
+
+    let mut case_response = db.query(format!(
+        "SELECT created_at, updated_at FROM {case_table} WHERE case_id = 'incident-verifier-case'"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not read Incident Ledger case defaults: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect Incident Ledger case defaults: {error}"))
+    })?;
+    let case_rows: Vec<serde_json::Value> = case_response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode Incident Ledger case defaults: {error}"))
+    })?;
+    if case_rows.len() != 1
+        || case_rows[0].get("created_at").is_none_or(serde_json::Value::is_null)
+        || case_rows[0].get("updated_at").is_none_or(serde_json::Value::is_null)
+    {
+        return Err(Error::project(
+            "Incident Ledger case timestamps do not receive defaults",
+            "define created_at and updated_at as datetime fields with DEFAULT time::now()",
+        ));
+    }
 
     let duplicate_case = format!(
         "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Duplicate case', status = 'open', created_at = time::now(), updated_at = time::now()"
@@ -206,7 +226,7 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     }
 
     let valid_evidence = format!(
-        "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'audit', source_record_id = 'audit-entry-1', relationship = 'context', confidence = 'unassessed', note = 'The source is included for chronology.', source_observed_at = time::now(), linked_at = time::now()"
+        "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'audit', source_record_id = 'audit-entry-1', relationship = 'context', confidence = 'unassessed', note = 'The source is included for chronology.', source_observed_at = time::now()"
     );
     db.query(&valid_evidence).await
         .map_err(|error| Error::internal(format!("could not seed Incident Ledger evidence: {error}")))?
@@ -216,6 +236,25 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
             "keep the source kind, record identity, relationship, confidence, note, and timestamps as separate fields",
         ))?;
 
+    let mut evidence_response = db.query(format!(
+        "SELECT linked_at FROM {evidence_table} WHERE case_id = 'incident-verifier-case' AND source_kind = 'audit' AND source_record_id = 'audit-entry-1'"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not read Incident Ledger evidence defaults: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect Incident Ledger evidence defaults: {error}"))
+    })?;
+    let evidence_rows: Vec<serde_json::Value> = evidence_response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode Incident Ledger evidence defaults: {error}"))
+    })?;
+    if evidence_rows.len() != 1
+        || evidence_rows[0].get("linked_at").is_none_or(serde_json::Value::is_null)
+    {
+        return Err(Error::project(
+            "Incident Ledger evidence links do not receive a linked_at timestamp",
+            "define linked_at as datetime with DEFAULT time::now()",
+        ));
+    }
+
     let duplicate_evidence = format!(
         "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'audit', source_record_id = 'audit-entry-1', relationship = 'corroborates', confidence = 'medium', note = 'A second link to the same source.', source_observed_at = time::now(), linked_at = time::now()"
     );
@@ -223,6 +262,16 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
         return Err(Error::project(
             format!("Incident Ledger evidence table '{evidence_table}' allows the same source to be linked twice to one case"),
             format!("make {evidence_index} a UNIQUE index across case_id, source_kind, and source_record_id"),
+        ));
+    }
+
+    let invalid_timestamp = format!(
+        "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'invite', source_record_id = 'bad-timestamp', relationship = 'hypothesis', confidence = 'low', note = 'invalid timestamp', source_observed_at = 'not-a-timestamp'"
+    );
+    if !insert_is_rejected(&db, &invalid_timestamp, "unused").await? {
+        return Err(Error::project(
+            "Incident Ledger accepts a non-datetime source observation time",
+            "store source_observed_at as a datetime copied from the observer's received_at timestamp",
         ));
     }
 
