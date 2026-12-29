@@ -862,6 +862,60 @@ async fn verify_incident_ledger_command(
         }
     }
 
+    db.query(format!(
+        "UPDATE {table_name} SET sampled_at = time::now() - 20m WHERE guild_id = '{GUILD}'"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not age Watchtower sample for stale-state test: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not update Watchtower sample freshness: {error}"))
+    })?;
+    let stale_context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        command_api,
+        &second_interaction,
+    );
+    let stale_tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Watchtower stale-report test: {error}"))
+    })?;
+    let stale_reply = database::apis::invoke(
+        &stale_tx,
+        command_api,
+        serde_json::json!({ "interaction": second_interaction }),
+        stale_context,
+    ).await.map_err(|error| {
+        Error::project(
+            format!("Watchtower could not read its aged sample: {error}"),
+            "mark snapshots older than fifteen minutes as Stale",
+        )
+    })?;
+    let stale_outcome = kernel::outcome::decode(stale_reply).map_err(|error| {
+        Error::internal(format!("Watchtower stale report returned an invalid response: {error}"))
+    })?;
+    let stale_rows = match stale_outcome.response {
+        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        _ => {
+            let _ = stale_tx.cancel().await;
+            return Err(Error::project(
+                "Watchtower does not render an aged snapshot",
+                "return the last sample with a Stale freshness label when older than fifteen minutes",
+            ));
+        }
+    };
+    stale_tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish Watchtower stale-report test: {error}"))
+    })?;
+    if stale_outcome.verdict != kernel::outcome::Verdict::Commit
+        || stale_rows.as_array().and_then(|rows| rows.first())
+            .and_then(|row| row.get("snapshot_status"))
+            .and_then(Value::as_str) != Some("Stale")
+    {
+        return Err(Error::project(
+            "Watchtower does not label a sample older than fifteen minutes as stale",
+            "compare sampled_at to time::now() - 15m and show the Stale status",
+        ));
+    }
+
     let (rendered, _) = runtime::render::render_message(
         &application.name,
         view,
@@ -1201,7 +1255,11 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-dead')
             state = 'dead', attempts = 12, last_error = 'private-scheduled-error-sentinel';
 CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
         SET system = $system, job = 'daily_report', at = time::now() - 1h, params = {},
-            state = 'done', attempts = 1, completed_at = time::now() - 30m;"#;
+            state = 'done', attempts = 1, completed_at = time::now() - 30m;
+
+CREATE type::record('watchtower_sample', 'watchtower-old-sample')
+        SET sample_id = 'watchtower-old-sample', guild_id = '10000000000000001',
+            sampled_at = time::now() - 10d;"#;
     db.query(seed).bind(("system", application.name.clone())).await.map_err(|error| {
         Error::internal(format!("could not seed durable Watchtower work states: {error}"))
     })?.check().map_err(|error| {
@@ -1299,6 +1357,23 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
     job_tx.commit().await.map_err(|error| {
         Error::internal(format!("could not commit Watchtower sample: {error}"))
     })?;
+
+    let mut retained_response = db.query(format!(
+        "SELECT VALUE sample_id FROM {table_name} WHERE sample_id = 'watchtower-old-sample' LIMIT 1"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not inspect Watchtower sample retention: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not query Watchtower sample retention: {error}"))
+    })?;
+    let retained: Vec<Value> = retained_response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode Watchtower sample retention: {error}"))
+    })?;
+    if !retained.is_empty() {
+        return Err(Error::project(
+            "Watchtower retains samples older than seven days",
+            "prune this table's own historical samples older than seven days inside the snapshot transaction",
+        ));
+    }
 
     let mut sample_response = db.query(format!(
         "SELECT * FROM {table_name} WHERE guild_id = '{GUILD}' ORDER BY sampled_at DESC LIMIT 1"
@@ -1416,6 +1491,13 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
         return Err(Error::project(
             "Watchtower report has the wrong sections or does not identify a recent snapshot",
             "render four operational sections and mark a sample younger than fifteen minutes as Recent",
+        ));
+    }
+    let report_json = serde_json::to_string(rows).unwrap_or_default();
+    if report_json.contains("Pending 99") {
+        return Err(Error::project(
+            "Watchtower returned a snapshot belonging to a different guild",
+            "always select the latest sample with guild_id = $request.context.guild_id",
         ));
     }
     for required in [
@@ -4355,6 +4437,9 @@ DEFINE INDEX OVERWRITE watchtower_sample_recent ON watchtower_sample FIELDS guil
         scheduled_retrying = $scheduled_retrying,
         scheduled_dead = $scheduled_dead,
         scheduled_last_completed_at = $scheduled_last;
+    DELETE watchtower_sample
+        WHERE guild_id = $request.context.guild_id
+          AND sampled_at < time::now() - 7d;
     RETURN fn::distime::none();
 };
 
