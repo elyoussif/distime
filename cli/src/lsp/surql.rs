@@ -63,17 +63,19 @@ fn skip_sql_string(bytes: &[u8], start: usize) -> usize {
 }
 
 fn skip_sql_comment(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start..start + 2) == Some(b"--") || bytes.get(start) == Some(&b'#') {
+    let first = bytes.get(start).copied();
+    let second = bytes.get(start + 1).copied();
+    if (first == Some(b'-') && second == Some(b'-')) || first == Some(b'#') {
         let mut index = start;
         while index < bytes.len() && bytes[index] != b'\n' {
             index += 1;
         }
         return Some(index);
     }
-    if bytes.get(start..start + 2) == Some(b"/*") {
+    if first == Some(b'/') && second == Some(b'*') {
         let mut index = start + 2;
         while index + 1 < bytes.len() {
-            if bytes.get(index..index + 2) == Some(b"*/") {
+            if bytes[index] == b'*' && bytes[index + 1] == b'/' {
                 return Some(index + 2);
             }
             index += 1;
@@ -884,6 +886,26 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         );
         let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["body", "context", "params"]);
+    }
+
+    #[test]
+    fn api_scope_ignores_braces_inside_comments_and_string_literals() {
+        let source = r#"
+DEFINE API OVERWRITE "/job/:page<int>"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        -- this comment contains a brace: }
+        LET $example = "another } brace";
+        RETURN $request.params.page;
+    };
+"#;
+        let cursor = source.find("$request.params.page").unwrap();
+        let scope = api_scope_at(source, cursor)
+            .expect("the handler body should remain open through comments and strings");
+        assert_eq!(scope.path, "/job/:page<int>");
+        assert_eq!(scope.params.len(), 1);
+        assert_eq!(scope.params[0].name, "page");
     }
 
 }
