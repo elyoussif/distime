@@ -35,8 +35,8 @@ Typed route segments are the one source of truth for handler inputs. Do not defi
 Handlers and native API middleware use SurrealDB's request contract:
 
 - `$request.params`: route values materialized from typed segments.
-- `$request.body`: the request payload. Gateway observers receive the event at `$request.body.event`.
-- `$request.context`: runtime identity and lifecycle metadata, including `system`, `route`, `request_id`, `user_id`, `guild_id`, `channel_id`, roles, permission snapshots, and durable `delivery_id` where applicable.
+- `$request.body`: the native payload wrapper. Gateway observers receive the event at `$request.body.event`; interaction handlers receive the original Discord interaction at `$request.body.interaction`.
+- `$request.context`: runtime identity and lifecycle metadata, including `system`, `route`, `request_id`, `user_id`, `guild_id`, `channel_id`, roles, permission snapshots, and durable `delivery_id` where applicable. Modal submissions expose parsed text-input fields as `$request.context.fields`; autocomplete exposes the focused value as `$request.context.input`.
 
 Distime does not merge these into `body.ctx`, `body.params`, `body.options`, or an `input.*` hierarchy.
 
