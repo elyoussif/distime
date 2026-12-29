@@ -219,18 +219,16 @@ fn create_pending(
             ),
         )
     })?;
-    let route_values = database::apis::extract_api_path_values(
-        route.api.as_deref().unwrap_or_default(),
-        row,
-    )
-    .map_err(|error| {
-        Error::render(
-            "render",
-            "interactive component",
-            format!("component '{route_id}' could not capture its route values: {error}"),
-            "make the view row contain the fields named by the component API path",
-        )
-    })?;
+    let route_values =
+        database::apis::extract_api_path_values(route.api.as_deref().unwrap_or_default(), row)
+            .map_err(|error| {
+                Error::render(
+                    "render",
+                    "interactive component",
+                    format!("component '{route_id}' could not capture its route values: {error}"),
+                    "make the view row contain the fields named by the component API path",
+                )
+            })?;
     let limit = route.middleware.limit;
     let ttl_secs = route.middleware.ttl_secs;
     obj.insert("custom_id".into(), json!(format!("{route_id}:{token}")));
