@@ -862,60 +862,6 @@ async fn verify_incident_ledger_command(
         }
     }
 
-    db.query(format!(
-        "UPDATE {table_name} SET sampled_at = time::now() - 20m WHERE guild_id = '{GUILD}'"
-    )).await.map_err(|error| {
-        Error::internal(format!("could not age Watchtower sample for stale-state test: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not update Watchtower sample freshness: {error}"))
-    })?;
-    let stale_context = runtime::context::interaction(
-        serde_json::json!({ "kind": "command" }),
-        &command.system,
-        command_api,
-        &second_interaction,
-    );
-    let stale_tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Watchtower stale-report test: {error}"))
-    })?;
-    let stale_reply = database::apis::invoke(
-        &stale_tx,
-        command_api,
-        serde_json::json!({ "interaction": second_interaction.clone() }),
-        stale_context,
-    ).await.map_err(|error| {
-        Error::project(
-            format!("Watchtower could not read its aged sample: {error}"),
-            "mark snapshots older than fifteen minutes as Stale",
-        )
-    })?;
-    let stale_outcome = kernel::outcome::decode(stale_reply).map_err(|error| {
-        Error::internal(format!("Watchtower stale report returned an invalid response: {error}"))
-    })?;
-    let stale_rows = match stale_outcome.response {
-        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
-        _ => {
-            let _ = stale_tx.cancel().await;
-            return Err(Error::project(
-                "Watchtower does not render an aged snapshot",
-                "return the last sample with a Stale freshness label when older than fifteen minutes",
-            ));
-        }
-    };
-    stale_tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish Watchtower stale-report test: {error}"))
-    })?;
-    if stale_outcome.verdict != kernel::outcome::Verdict::Commit
-        || stale_rows.as_array().and_then(|rows| rows.first())
-            .and_then(|row| row.get("snapshot_status"))
-            .and_then(Value::as_str) != Some("Stale")
-    {
-        return Err(Error::project(
-            "Watchtower does not label a sample older than fifteen minutes as stale",
-            "compare sampled_at to time::now() - 15m and show the Stale status",
-        ));
-    }
-
     let (rendered, _) = runtime::render::render_message(
         &application.name,
         view,
@@ -1518,6 +1464,60 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
                 "render the live sample counts and explain the limits of the observable runtime state",
             ));
         }
+    }
+
+    db.query(format!(
+        "UPDATE {table_name} SET sampled_at = time::now() - 20m WHERE guild_id = '{GUILD}'"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not age Watchtower sample for stale-state test: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not update Watchtower sample freshness: {error}"))
+    })?;
+    let stale_context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        command_api,
+        &second_interaction,
+    );
+    let stale_tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Watchtower stale-report test: {error}"))
+    })?;
+    let stale_reply = database::apis::invoke(
+        &stale_tx,
+        command_api,
+        serde_json::json!({ "interaction": second_interaction.clone() }),
+        stale_context,
+    ).await.map_err(|error| {
+        Error::project(
+            format!("Watchtower could not read its aged sample: {error}"),
+            "mark snapshots older than fifteen minutes as Stale",
+        )
+    })?;
+    let stale_outcome = kernel::outcome::decode(stale_reply).map_err(|error| {
+        Error::internal(format!("Watchtower stale report returned an invalid response: {error}"))
+    })?;
+    let stale_rows = match stale_outcome.response {
+        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        _ => {
+            let _ = stale_tx.cancel().await;
+            return Err(Error::project(
+                "Watchtower does not render an aged snapshot",
+                "return the last sample with a Stale freshness label when older than fifteen minutes",
+            ));
+        }
+    };
+    stale_tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish Watchtower stale-report test: {error}"))
+    })?;
+    if stale_outcome.verdict != kernel::outcome::Verdict::Commit
+        || stale_rows.as_array().and_then(|rows| rows.first())
+            .and_then(|row| row.get("snapshot_status"))
+            .and_then(Value::as_str) != Some("Stale")
+    {
+        return Err(Error::project(
+            "Watchtower does not label a sample older than fifteen minutes as stale",
+            "compare sampled_at to time::now() - 15m and show the Stale status",
+        ));
     }
 
     let (rendered, _) = runtime::render::render_message(
