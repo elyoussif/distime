@@ -47,6 +47,232 @@ async fn insert_is_rejected(db: &database::Connection, sql: &str, id: &str) -> R
 
 /// Verify a migration objective against the schema that SurrealDB actually
 /// builds, including constraints that cannot be proven from a file's presence.
+/// Verify that the Incident Ledger is a strict reference index over existing
+/// observer records. It must not become another raw-event or member archive.
+async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Result<()> {
+    let migration = required_config_string(objective, "migration")?;
+    let case_table = required_config_string(objective, "case_table")?;
+    let evidence_table = required_config_string(objective, "evidence_table")?;
+    let case_index = required_config_string(objective, "case_index")?;
+    let evidence_index = required_config_string(objective, "evidence_index")?;
+
+    let relative = Path::new(migration);
+    if relative.as_os_str().is_empty()
+        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
+        || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::project(
+            format!("objective '{}' has an invalid Incident Ledger migration path '{migration}'", objective.id),
+            "set config.migration to a relative .surql file inside migrations/",
+        ));
+    }
+    if !root.join("migrations").join(relative).is_file() {
+        return Err(Error::project(
+            format!("the Incident Ledger migration 'migrations/{migration}' does not exist"),
+            format!("create migrations/{migration} before verifying the Incident Ledger"),
+        ));
+    }
+
+    for (label, value) in [
+        ("case table", case_table),
+        ("evidence table", evidence_table),
+        ("case index", case_index),
+        ("evidence index", evidence_index),
+    ] {
+        if !valid_sql_identifier(value) {
+            return Err(Error::project(
+                format!("objective '{}' has an invalid {label} identifier '{value}'", objective.id),
+                "use a plain SurrealQL identifier containing ASCII letters, digits, and underscores",
+            ));
+        }
+    }
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start isolated Incident Ledger verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install Incident Ledger verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root).await.map_err(|error| {
+        Error::migration(
+            format!("project migrations failed during Incident Ledger verification: {error}"),
+            "fix the migration error and rerun distime story verify",
+        )
+    })?;
+
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::internal(format!("could not inspect Incident Ledger schema: {error}"))
+    })?;
+    let cases = schema.table(case_table).ok_or_else(|| Error::project(
+        format!("the migration did not create case table '{case_table}'"),
+        format!("define '{case_table}' as a SCHEMAFULL case table in migrations/{migration}"),
+    ))?;
+    let evidence = schema.table(evidence_table).ok_or_else(|| Error::project(
+        format!("the migration did not create evidence table '{evidence_table}'"),
+        format!("define '{evidence_table}' as a SCHEMAFULL source-reference table in migrations/{migration}"),
+    ))?;
+
+    for field in ["case_id", "title", "status", "created_at", "updated_at"] {
+        if !cases.fields.iter().any(|candidate| candidate.name == field) {
+            return Err(Error::project(
+                format!("Incident Ledger case table '{case_table}' is missing field '{field}'"),
+                "store a stable case ID, human-readable title, status, and creation/update timestamps",
+            ));
+        }
+    }
+    for field in [
+        "case_id",
+        "source_kind",
+        "source_record_id",
+        "relationship",
+        "confidence",
+        "note",
+        "source_observed_at",
+        "linked_at",
+    ] {
+        if !evidence.fields.iter().any(|candidate| candidate.name == field) {
+            return Err(Error::project(
+                format!("Incident Ledger evidence table '{evidence_table}' is missing field '{field}'"),
+                "store a source reference, its relationship/confidence, a note, source time, and link time",
+            ));
+        }
+    }
+    if !cases.indexes.iter().any(|name| name == case_index) {
+        return Err(Error::project(
+            format!("Incident Ledger case table '{case_table}' is missing unique index '{case_index}'"),
+            format!("define {case_index} as a UNIQUE index on case_id"),
+        ));
+    }
+    if !evidence.indexes.iter().any(|name| name == evidence_index) {
+        return Err(Error::project(
+            format!("Incident Ledger evidence table '{evidence_table}' is missing unique index '{evidence_index}'"),
+            format!("define {evidence_index} as a UNIQUE index on case_id, source_kind, and source_record_id"),
+        ));
+    }
+
+    const FORBIDDEN_FIELDS: &[&str] = &[
+        "payload",
+        "raw_payload",
+        "raw_event",
+        "member",
+        "user",
+        "user_id",
+        "username",
+        "code",
+        "url",
+        "invite_url",
+        "message_content",
+        "matched_content",
+    ];
+    for (table_name, table) in [(case_table, cases), (evidence_table, evidence)] {
+        if let Some(field) = table.fields.iter().find(|field| FORBIDDEN_FIELDS.contains(&field.name.as_str())) {
+            return Err(Error::project(
+                format!("Incident Ledger table '{table_name}' stores forbidden source or identity field '{}'", field.name),
+                "store source table/record references only; never copy raw payloads, member identity, message content, or redeemable invitation data",
+            ));
+        }
+    }
+
+    let valid_case = format!(
+        "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Bellharbor timeline', status = 'open', created_at = time::now(), updated_at = time::now()"
+    );
+    db.query(&valid_case).await
+        .map_err(|error| Error::internal(format!("could not seed Incident Ledger case: {error}")))?
+        .check()
+        .map_err(|error| Error::project(
+            format!("Incident Ledger rejected a valid open case: {error}"),
+            "use a string case_id/title/status and datetime defaults",
+        ))?;
+
+    let duplicate_case = format!(
+        "CREATE {case_table} SET case_id = 'incident-verifier-case', title = 'Duplicate case', status = 'open', created_at = time::now(), updated_at = time::now()"
+    );
+    if !insert_is_rejected(&db, &duplicate_case, "unused").await? {
+        return Err(Error::project(
+            format!("Incident Ledger case table '{case_table}' allows duplicate case IDs"),
+            format!("make {case_index} a UNIQUE index on case_id"),
+        ));
+    }
+
+    let invalid_status = format!(
+        "CREATE {case_table} SET case_id = 'incident-verifier-invalid-status', title = 'Invalid status', status = 'guilty', created_at = time::now(), updated_at = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_status, "unused").await? {
+        return Err(Error::project(
+            "Incident Ledger accepts a case status outside open/review/closed",
+            "constrain status to open, review, or closed; a case status is not a verdict about a person",
+        ));
+    }
+
+    let valid_evidence = format!(
+        "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'audit', source_record_id = 'audit-entry-1', relationship = 'context', confidence = 'unassessed', note = 'The source is included for chronology.', source_observed_at = time::now(), linked_at = time::now()"
+    );
+    db.query(&valid_evidence).await
+        .map_err(|error| Error::internal(format!("could not seed Incident Ledger evidence: {error}")))?
+        .check()
+        .map_err(|error| Error::project(
+            format!("Incident Ledger rejected a valid source reference: {error}"),
+            "keep the source kind, record identity, relationship, confidence, note, and timestamps as separate fields",
+        ))?;
+
+    let duplicate_evidence = format!(
+        "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'audit', source_record_id = 'audit-entry-1', relationship = 'corroborates', confidence = 'medium', note = 'A second link to the same source.', source_observed_at = time::now(), linked_at = time::now()"
+    );
+    if !insert_is_rejected(&db, &duplicate_evidence, "unused").await? {
+        return Err(Error::project(
+            format!("Incident Ledger evidence table '{evidence_table}' allows the same source to be linked twice to one case"),
+            format!("make {evidence_index} a UNIQUE index across case_id, source_kind, and source_record_id"),
+        ));
+    }
+
+    for (label, query) in [
+        (
+            "source kind",
+            format!(
+                "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'members', source_record_id = 'record-2', relationship = 'context', confidence = 'low', note = 'invalid source kind', source_observed_at = time::now(), linked_at = time::now()"
+            ),
+        ),
+        (
+            "relationship",
+            format!(
+                "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'audit', source_record_id = 'record-3', relationship = 'proves-guilt', confidence = 'high', note = 'invalid relationship', source_observed_at = time::now(), linked_at = time::now()"
+            ),
+        ),
+        (
+            "confidence",
+            format!(
+                "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'invite', source_record_id = 'record-4', relationship = 'hypothesis', confidence = 'certain', note = 'invalid confidence', source_observed_at = time::now(), linked_at = time::now()"
+            ),
+        ),
+    ] {
+        if !insert_is_rejected(&db, &query, "unused").await? {
+            return Err(Error::project(
+                format!("Incident Ledger accepts an invalid {label} label"),
+                "constrain source_kind, relationship, and confidence to the values described in the story objective",
+            ));
+        }
+    }
+
+    for (table_name, query) in [
+        (
+            case_table,
+            format!("CREATE {case_table} SET case_id = 'strict-case-probe', title = 'Strict', status = 'open', created_at = time::now(), updated_at = time::now(), unexpected_story_field = true"),
+        ),
+        (
+            evidence_table,
+            format!("CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'automod', source_record_id = 'strict-probe', relationship = 'hypothesis', confidence = 'low', note = 'Strict', source_observed_at = time::now(), linked_at = time::now(), unexpected_story_field = true"),
+        ),
+    ] {
+        if !insert_is_rejected(&db, &query, "unused").await? {
+            return Err(Error::project(
+                format!("Incident Ledger table '{table_name}' accepts undeclared fields"),
+                "define both Incident Ledger tables as SCHEMAFULL",
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result<()> {
     let table_name = required_config_string(objective, "table")?;
     let user_id_field = required_config_string(objective, "user_id_field")?;
@@ -1667,6 +1893,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
                 Ok(())
             }
         }
+        "incident_ledger_schema" => verify_incident_ledger_schema(root, objective).await,
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
         "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
@@ -2415,6 +2642,78 @@ RETURN fn::distime::declare::command({{
             error.to_string().contains("internal or private fields"),
             "unexpected unsafe-command error: {error}"
         );
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    fn incident_ledger_objective() -> Objective {
+        Objective {
+            id: "create-incident-ledger-schema".into(),
+            title: "Give investigations a place to preserve provenance".into(),
+            instructions: "Create strict case and source-reference tables.".into(),
+            hints: Vec::new(),
+            check: ObjectiveCheck {
+                kind: "incident_ledger_schema".into(),
+                config: serde_json::json!({
+                    "migration": "V5__incident_ledger.surql",
+                    "case_table": "watch_incident",
+                    "evidence_table": "incident_evidence",
+                    "case_index": "watch_incident_case_id",
+                    "evidence_index": "incident_evidence_source_unique"
+                }),
+            },
+            source: SourceLocation::new("<objective verifier>", 1),
+        }
+    }
+
+    fn incident_ledger_migration() -> &'static str {
+        r#"DEFINE TABLE OVERWRITE watch_incident SCHEMAFULL;
+DEFINE FIELD OVERWRITE case_id ON watch_incident TYPE string;
+DEFINE FIELD OVERWRITE title ON watch_incident TYPE string;
+DEFINE FIELD OVERWRITE status ON watch_incident TYPE string ASSERT $value = 'open' OR $value = 'review' OR $value = 'closed';
+DEFINE FIELD OVERWRITE created_at ON watch_incident TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE updated_at ON watch_incident TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE watch_incident_case_id ON watch_incident FIELDS case_id UNIQUE;
+
+DEFINE TABLE OVERWRITE incident_evidence SCHEMAFULL;
+DEFINE FIELD OVERWRITE case_id ON incident_evidence TYPE string;
+DEFINE FIELD OVERWRITE source_kind ON incident_evidence TYPE string ASSERT $value = 'audit' OR $value = 'automod' OR $value = 'invite';
+DEFINE FIELD OVERWRITE source_record_id ON incident_evidence TYPE string;
+DEFINE FIELD OVERWRITE relationship ON incident_evidence TYPE string ASSERT $value = 'context' OR $value = 'corroborates' OR $value = 'contradicts' OR $value = 'hypothesis';
+DEFINE FIELD OVERWRITE confidence ON incident_evidence TYPE string ASSERT $value = 'unassessed' OR $value = 'low' OR $value = 'medium' OR $value = 'high';
+DEFINE FIELD OVERWRITE note ON incident_evidence TYPE string;
+DEFINE FIELD OVERWRITE source_observed_at ON incident_evidence TYPE datetime;
+DEFINE FIELD OVERWRITE linked_at ON incident_evidence TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE incident_evidence_source_unique ON incident_evidence FIELDS case_id, source_kind, source_record_id UNIQUE;"#
+    }
+
+    #[tokio::test]
+    async fn incident_ledger_schema_preserves_references_without_copying_source_data() {
+        let root = temporary_root();
+        let migrations = root.join("migrations");
+        fs::create_dir_all(&migrations).expect("migration directory should be created");
+        let migration_path = migrations.join("V5__incident_ledger.surql");
+        fs::write(&migration_path, incident_ledger_migration())
+            .expect("Incident Ledger migration should be written");
+
+        let objective = incident_ledger_objective();
+        check(&root, &objective)
+            .await
+            .expect("strict Incident Ledger schema should satisfy the objective");
+
+        let missing_unique_index = incident_ledger_migration().replace(
+            "DEFINE INDEX OVERWRITE incident_evidence_source_unique ON incident_evidence FIELDS case_id, source_kind, source_record_id UNIQUE;",
+            "",
+        );
+        fs::write(&migration_path, missing_unique_index)
+            .expect("migration without evidence uniqueness should be written");
+        let error = check(&root, &objective)
+            .await
+            .expect_err("duplicate source links must not be allowed");
+        assert!(
+            error.to_string().contains("missing unique index 'incident_evidence_source_unique'"),
+            "unexpected missing-index error: {error}"
+        );
+
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
