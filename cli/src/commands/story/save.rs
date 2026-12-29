@@ -272,17 +272,17 @@ mod tests {
         let campaign_path = root.join(".distime/story/campaigns/lantern-guild.json");
         assert!(campaign_path.is_file());
         assert_eq!(campaign.id, "lantern-guild");
-        assert_eq!(campaign.version, 1);
+        assert_eq!(campaign.version, 2);
 
         let mut source =
             fs::read_to_string(&campaign_path).expect("campaign source should be readable");
-        source = source.replace("\"version\": 1", "\"version\": 2");
+        source = source.replace("\"version\": 2", "\"version\": 3");
         fs::write(&campaign_path, source).expect("custom campaign version should be written");
 
         let edited = store
             .load_campaign()
             .expect("edited campaign should load without rebuilding Distime");
-        assert_eq!(edited.version, 2);
+        assert_eq!(edited.version, 3);
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }

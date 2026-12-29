@@ -197,6 +197,42 @@ Diagnostic codes are public interfaces. Keep them stable, document them, test th
 
 The campaign's reward is a real Distime application that serves one Discord guild. The player should finish with a useful first version of the **Lantern Watch**, not merely a quiz score. The campaign is also Distime's first-party reference application and an integration acceptance test: each feature should exist because the story gives it a reason, and the finished application should exercise real declarations, migrations, API routes, commands, views, Gateway events, jobs, and durable effects.
 
+#### The story must be worth playing on its own
+
+The Lantern Guild must be compelling even to someone who installs Distime only because they want to play the story. It is not a feature tour with fantasy names, a quiz, or a linear guide disguised as a game. The narrative is a first-class product with its own creative quality bar: memorable characters, mysteries, escalating stakes, discoveries, hard decisions, earned consequences, satisfying routes, and endings that reflect what the player did. A player who is not interested in building Discord applications should still have a reason to care about the Guild and its people.
+
+Technical learning should emerge from situations the player wants to solve. A character should not exist merely to explain a Distime feature, and a chapter should not stop being a story whenever an objective appears. The player should gradually become part of the community, form friendships, disagree with people they care about, make mistakes, help rebuild, and see the world respond. The cast are companions with lives and convictions of their own, not tutorial presenters.
+
+Lantern Watch is the one deliberate first-party shareable system: Distime may distribute this curated official application for everyone to use and study. This does **not** authorize a generic system-sharing feature, arbitrary system exports, a user-submitted system marketplace, or a platform for publishing other people's applications. The exception is the single official Lantern Watch, not a new extensibility model.
+
+#### World bible: the kingdom, its fall, and its rebuilding
+
+The present village sits where a much larger history used to converge. It was once the center or heart of a kingdom: old roads, watchtowers, archives, outlying settlements, trade routes, battlefields, and political institutions should leave visible traces in the current landscape. The kingdom's history should have real scale and depth, including its growth from a small settlement, its rise, wars, alliances, internal conflicts, decline, collapse, and the lives of ordinary people who experienced those events.
+
+The fall must have causes and consequences, not simply a vague ancient catastrophe. Different characters, factions, documents, and surviving places may preserve conflicting accounts. Some sources can be incomplete, biased, or deliberately misleading. The story bible must distinguish established canon, disputed accounts, unanswered mysteries, and facts the player can discover. Do not settle every historical question through a single exposition dump.
+
+The present-day story is about more than restoring buildings. The player and their friends help a small community rebuild its institutions, relationships, roads, records, and future. The old kingdom may inspire the village, but restoring its old political order is not automatically the correct ending. Characters should disagree about what deserves to be recovered, what should remain buried, and what kind of community should be built instead. The player's decisions help determine what the rebuilt kingdom—or successor community—becomes.
+
+Reveal lore through conversations, ruins, letters, records, artifacts, local traditions, journeys, discoveries, and consequences. Historical exposition should answer questions the player has begun to care about and create new questions; avoid front-loading a complete history lecture.
+
+#### Character bible and relationships
+
+Expand the cast beyond the minimum number needed to explain the current technical progression. The initial character-role seeds include:
+- A welcoming community-builder who wants the Guild to become a home for people willing to contribute.
+- A watchkeeper who values preparation, observation, and evidence, but may struggle with trust or over-caution.
+- A chronicler who cares about preserving the kingdom's history and notices contradictions in official accounts.
+- A practical builder who wants plans converted into functioning infrastructure and can become impatient with debate.
+- A scout who connects the village to neighboring settlements and brings opportunities, rumors, and trouble.
+- A skeptic who remembers the harm caused when people in power could observe others without accountability.
+
+These are prompts for a richer cast, not final locked character names or a requirement to force one character into each role. Continue developing established characters such as Mira and Orin where appropriate. Every major character needs an independent motivation, worldview, strengths, flaws, relationships, personal stakes, a recognizable dialogue voice, and an arc that can change in response to events. Characters should sometimes disagree with the player and with each other for understandable reasons. Friendship, trust, disappointment, loyalty, and reconciliation should be earned through actions rather than awarded as shallow affinity points.
+
+#### Routes, choices, and endings
+
+Choices should be difficult because they involve competing values, incomplete information, loyalty, risk, and consequences—not because the game hides the correct answer or presents arbitrary good/bad buttons. Decisions may change character relationships, the player's reputation, faction standing, discoveries, available scenes, later dialogue, the shape of rebuilding, and the resulting Lantern Watch. Some branches may reconverge while preserving state; others should meaningfully diverge or close routes.
+
+Failure and bad endings are valid parts of the game. They must be earned: the player should have had a fair opportunity to understand the stakes, relevant instructions, and acceptance conditions. A mistake may end a mission, damage trust, close a route, or contribute to a bad ending. Do not punish experimentation or a player for a Distime defect, Discord outage, unavailable external data, or another failure outside their control. A bad ending is a narrative result, not a broken save or damaged project; checkpoints, replay, and recoverable progress remain available.
+
 #### The original nine-chapter progression
 
 The legacy chapters are source material, not disposable CLI implementation. Their useful technical and narrative work is being re-authored into the branching campaign graph:
@@ -278,7 +314,20 @@ The story's capstone must be a respectable application that someone could keep r
 
 #### Story choices, Watch variations, and replay
 
-Story decisions should have visible, understandable consequences in both the narrative and the resulting Watch. Maintain an explicit route-to-application matrix that maps important choices and outcomes to optional observer modules, commands, views, report groupings, or supplementary jobs.
+Story decisions should have visible, understandable consequences in both the narrative and the resulting Watch. Maintain an explicit route-to-application matrix that maps important choices and outcomes to optional observer modules, commands, views, report groupings, configuration, or supplementary jobs. Do not make every choice a mechanical unlock: some choices should primarily change relationships, lore, available scenes, or endings. The application variation should follow naturally from what happened in the story.
+
+Every completed playthrough should produce a respectable, coherent, useful baseline Lantern Watch. Important observation coverage, durable ingestion, deduplication, idempotency, recoverability, evidence provenance, and truthful health reporting are part of that baseline and cannot be withheld. Choices may change the Watch's emphasis, selected optional capabilities, commands, views, summaries, and supplementary jobs. Replaying should let players discover and safely assemble the other curated enhancements into the fuller first-party Watch. Do not make a first ending feel like the player received a deliberately broken or useless application.
+
+The initial route-to-Watch matrix below is a design map for the current prototype, not a final canon lock. Refine it as the story bible and full routes are authored:
+
+| Existing choice/state | Narrative meaning to develop | Candidate Watch consequence | Boundary |
+| --- | --- | --- | --- |
+| `trusted_mira` / `asked_about_history` versus `helped_orin` | The player forms an early bond through records/history or through maintaining the watchtower; both should reveal distinct character and kingdom-history material. | Audit Chronicle can emphasize historical context and curated timelines; Watchtower can emphasize observation coverage and operational status. | Preserve both relationships and useful baseline reporting; this is an emphasis/optional presentation variation, not a reliability split. |
+| `joined_watch` versus `visited_market` | The player chooses whether to begin with the Watch's evidence work or understand the community's visitors and invitation patterns. | Incident Ledger/Audit Chronicle may receive an investigation-oriented view; Invitation Watch may receive richer growth and invite-pattern reports. | Both routes must retain a useful observer baseline; replay can add the alternate report/command set. |
+| `kept_chronicle` versus `raised_alarm` | Evidence-first restraint is contrasted with acting before the facts are known; the latter is an explicitly earned false-alarm failure route. | The evidence-first route can unlock richer incident timelines and provenance views. The false-alarm route is a narrative consequence, not a reward for weakening the application. | Never present suspicion as fact or turn a bad ending into an automated-punishment feature. |
+| `tracked_invites` versus `ignored_rumor` | The player chooses to preserve concrete invitation observations or refuses to turn an unverified rumor into a record. | Invitation Watch can gain more detailed invite lifecycle reports and a supplementary review workflow; the restrained route may emphasize data minimization and uncertainty. | Do not automatically purge/revoke invitations or imply that a rumor proves a leak. |
+| `private_balances` versus `public_balances` | The Guild decides how member-facing financial information should be presented. | Shape a member-facing command/view and the degree of aggregation or personal detail shown in reports. | This is application presentation/data-minimization design, not a Distime permission, role, or authorization framework. |
+| `opened_carefully` versus `rushed_festival` | The Guild chooses whether to open after reviewing evidence and readiness or rushes ahead despite known gaps. | The careful route can produce a complete release/readiness summary; rushing may lead to an explicit failed round or bad ending. | Story consequences must never disable runtime reliability guarantees or falsely label an incomplete system healthy. |
 
 Variations should be curated and deterministic:
 - Choices may change which optional surfaces are assembled, what evidence is emphasized, and how the Guild receives summaries.
@@ -467,7 +516,8 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Build meaningful routes and difficult choices whose consequences persist across scenes, chapters, relationships, world state, and endings.
 - [ ] Add discoveries, codex, journal, and character/faction/world state when the authored story needs those primitives; reveal lore through play rather than exposition dumps.
 - [ ] Design independent objectives with explicit outcomes and acceptance checks, optional hints, and fair opportunities to learn; support earned failed rounds and bad endings without punishing external or Distime failures.
-- [ ] Maintain a route-to-Watch matrix showing how significant story choices change optional observer modules, commands, views, report groupings, and supplementary jobs.
+- [x] Record the story-first quality bar, kingdom-history and character-bible direction, and an initial route-to-Watch matrix for the existing prototype choices in `PLAN.md`.
+- [ ] Turn the initial route-to-Watch matrix into authored, tested route designs with explicit component unlocks, replay behavior, and safe application assembly.
 - [ ] Make replay a first-class experience: preserve playthroughs, expose alternate routes, unlock curated Watch components, and provide a safe way to assemble the fuller Lantern Watch without overwriting an existing project.
 - [ ] Grow the Lantern Watch through real vertical slices: Audit Chronicle, AutoMod Observatory, Invitation Watch, Incident Ledger, and Watchtower.
 - [ ] Implement Audit Chronicle using the audit-log information Discord makes available; preserve source context and distinguish incomplete access from an empty history.
@@ -597,6 +647,8 @@ For each development milestone:
 | Observer-first Lantern Watch | Turn Discord-provided signals into durable, correlated, explainable evidence instead of rebuilding moderation; keep humans responsible for decisions | A concrete observer use case requires an explicit, human-directed operation |
 | Honest observer coverage | Gateway delivery, intents, native access, and external APIs impose limits; expose gaps instead of claiming complete history | Discord provides a stronger, documented delivery/reconciliation contract |
 | Story-driven Watch variations | Player choices should produce meaningful, curated application differences; replay can reveal the fuller first-party Watch without creating a general sharing platform | Variations become confusing, unreliable, or cannot be represented as explicit project composition |
+| One useful Watch baseline per playthrough | A player should keep a respectable observer application after a single ending; replay adds curated enhancements and alternate views rather than withholding essential functionality | The baseline becomes too large to build or explain without compromising the story's pacing |
+| Lantern Watch is the sole curated shareable system | Share one first-party application as a deliberate product reward without introducing generic sharing/export or marketplace infrastructure | Distime explicitly adopts a general system-sharing product direction |
 | Single-guild product scope for now | Keep configuration, identity, and runtime model focused | Multi-guild becomes an explicit product requirement |
 | distime explain is an authoritative reference | Strict systems need excellent diagnostics and explanations | Not expected; improve the library rather than removing it |
 | Route templates define handler parameter names and types | Avoid repeating one input contract in the API route and a separate Distime schema | A concrete Discord/runtime limitation requires a small additional mapping |

@@ -344,13 +344,13 @@ mod tests {
         let first = report
             .choices
             .iter()
-            .find(|choice| choice.choice_id == "follow-the-lantern")
+            .find(|choice| choice.choice_id == "walk-to-the-hall")
             .expect("opening choice should be reported");
         assert_eq!(first.available_states, 1);
         let first_steps = report
             .witness_steps(first.witness.as_ref().unwrap())
             .expect("choice witness should reconstruct");
-        assert_eq!(first_steps[0].choice_id, "follow-the-lantern");
+        assert_eq!(first_steps[0].choice_id, "walk-to-the-hall");
 
         assert_eq!(campaign.simulate().unwrap(), report);
     }

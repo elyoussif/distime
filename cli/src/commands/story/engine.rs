@@ -730,7 +730,7 @@ mod tests {
         let campaign = bundled();
         let mut hall = campaign.new_state("Ada");
         campaign
-            .choose(&mut hall, "follow-the-lantern")
+            .choose(&mut hall, "walk-to-the-hall")
             .expect("hall route should be available");
         assert_eq!(hall.current_scene, "the-guild-hall");
         campaign
@@ -741,7 +741,7 @@ mod tests {
 
         let mut tower = campaign.new_state("Ada");
         campaign
-            .choose(&mut tower, "climb-the-watchtower")
+            .choose(&mut tower, "climb-to-watchtower")
             .expect("tower route should be available");
         assert_eq!(tower.current_scene, "the-watchtower");
         campaign
@@ -765,7 +765,7 @@ mod tests {
     fn project_objective_must_be_completed_before_scene_choices_unlock() {
         let campaign = bundled();
         let mut state = campaign.new_state("Ada");
-        campaign.choose(&mut state, "follow-the-lantern").unwrap();
+        campaign.choose(&mut state, "walk-to-the-hall").unwrap();
         campaign.choose(&mut state, "offer-mira-help").unwrap();
         campaign.choose(&mut state, "join-the-watch").unwrap();
 
@@ -789,7 +789,7 @@ mod tests {
     fn completed_runs_cannot_accept_additional_choices() {
         let campaign = bundled();
         let mut state = campaign.new_state("Ada");
-        campaign.choose(&mut state, "follow-the-lantern").unwrap();
+        campaign.choose(&mut state, "walk-to-the-hall").unwrap();
         campaign.choose(&mut state, "offer-mira-help").unwrap();
         campaign.choose(&mut state, "join-the-watch").unwrap();
         state
@@ -798,7 +798,7 @@ mod tests {
         campaign.choose(&mut state, "keep-the-chronicle").unwrap();
         assert!(state.completed);
         assert_eq!(state.current_scene, "the-first-record");
-        assert!(campaign.choose(&mut state, "follow-the-lantern").is_err());
+        assert!(campaign.choose(&mut state, "begin-guild-ledger").is_err());
     }
 
     #[test]
