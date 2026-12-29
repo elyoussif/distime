@@ -1231,6 +1231,329 @@ async fn verify_invitation_observer_contract(
     Ok(())
 }
 
+/// Render the view through the same component renderer used by live commands.
+/// Synthetic rows deliberately contain private sentinels so accidental
+/// interpolation of internal data is caught before the objective is awarded.
+async fn verify_invitation_watch_view(
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let name = required_config_string(objective, "name")?;
+    let view = application.routes.views.values().find(|view| view.name == name).ok_or_else(|| {
+        Error::project(
+            format!("the Invitation Watch view '{name}' is not registered"),
+            format!("create views/{name}.surql with a typed view declaration"),
+        )
+    })?;
+    if view.is_modal {
+        return Err(Error::project(
+            "the Invitation Watch evidence display must be a message view, not a modal",
+            "declare a container view that can render the bounded observation list",
+        ));
+    }
+
+    let rows = vec![
+        serde_json::json!({
+            "source_event": "24-hour join summary",
+            "channel_id": "",
+            "received_at": "",
+            "joins_24h": 7,
+            "code_fingerprint": "sentinel-private-fingerprint",
+            "code": "sentinel-redeemable-code",
+            "url": "https://discord.gg/sentinel",
+            "user_id": "10000000000000091",
+            "username": "sentinel-private-username"
+        }),
+        serde_json::json!({
+            "source_event": "invite_create",
+            "channel_id": "10000000000000092",
+            "received_at": "2026-12-30T00:00:00Z",
+            "joins_24h": 7,
+            "code_fingerprint": "sentinel-private-fingerprint",
+            "code": "sentinel-redeemable-code",
+            "url": "https://discord.gg/sentinel",
+            "user_id": "10000000000000091",
+            "username": "sentinel-private-username"
+        }),
+    ];
+    let (rendered, _) = runtime::render::render_message(
+        &application.name, view, &rows, &application.api_routes,
+    ).await.map_err(|error| Error::project(
+        format!("the Invitation Watch view could not render its evidence rows: {error}"),
+        "render source_event, channel_id, received_at, and the joins_24h summary from the supplied rows",
+    ))?;
+    let rendered = serde_json::to_string(&rendered)
+        .map_err(|error| Error::internal(format!("could not inspect rendered Invitation Watch view: {error}")))?;
+
+    for required in [
+        "24-hour join summary",
+        "invite_create",
+        "10000000000000092",
+        "2026-12-30T00:00:00Z",
+        "7",
+    ] {
+        if !rendered.contains(required) {
+            return Err(Error::project(
+                format!("the Invitation Watch view does not display required evidence value '{required}'"),
+                "render the summary row and the lifecycle source, channel, and received timestamp",
+            ));
+        }
+    }
+    for private in [
+        "sentinel-private-fingerprint",
+        "sentinel-redeemable-code",
+        "https://discord.gg/sentinel",
+        "10000000000000091",
+        "sentinel-private-username",
+    ] {
+        if rendered.contains(private) {
+            return Err(Error::project(
+                "the Invitation Watch view exposes a private invite or member value",
+                "never render code_fingerprint, code, invite URLs, member IDs, or usernames",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Execute the command against an isolated project DB. This checks the actual
+/// API response rather than trusting a route declaration or source-code shape.
+async fn verify_invitation_watch_command(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let id = required_config_string(objective, "id")?;
+    let view_name = required_config_string(objective, "view")?;
+    let invite_table = required_config_string(objective, "invite_table")?;
+    let join_table = required_config_string(objective, "join_table")?;
+    for (label, value) in [("invite table", invite_table), ("join table", join_table)] {
+        if !valid_sql_identifier(value) {
+            return Err(Error::project(
+                format!("Invitation Watch has an invalid {label} identifier '{value}'"),
+                "use a plain SurrealQL table identifier",
+            ));
+        }
+    }
+
+    let command = application.api_routes.commands.values().find(|route| route.id == id).ok_or_else(|| {
+        Error::project(
+            format!("the Invitation Watch command with ID '{id}' is not registered"),
+            "declare commands/invitation_watch.surql with ID 'ivw'",
+        )
+    })?;
+    if !matches!(command.middleware.defer, Some(manifest::types::Defer::Ephemeral)) {
+        return Err(Error::project(
+            "the Invitation Watch command does not defer ephemerally",
+            "use fn::distime::build::middleware({ defer: 'ephemeral' }); ephemeral delivery is not an authorization policy",
+        ));
+    }
+    let api = command.api.as_deref().ok_or_else(|| {
+        Error::project(
+            "the Invitation Watch command has no executable API handler",
+            "define API OVERWRITE '/ivw' FOR post PERMISSIONS NONE in commands/invitation_watch.surql",
+        )
+    })?;
+    let view = application.routes.views.values().find(|view| view.name == view_name).ok_or_else(|| {
+        Error::project(
+            format!("the Invitation Watch command targets missing view '{view_name}'"),
+            format!("create views/{view_name}.surql before verifying the command"),
+        )
+    })?;
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start the Invitation Watch command verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install the Invitation Watch verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root).await.map_err(|error| {
+        Error::migration(
+            format!("project migrations failed during Invitation Watch command verification: {error}"),
+            "fix the migration error and rerun distime story verify",
+        )
+    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
+        Error::api_source(
+            format!("project feature installation failed during Invitation Watch command verification: {error}"),
+            "fix the command and view feature sources, then rerun distime story verify",
+        )
+    })?;
+
+    const GUILD_ID: &str = "10000000000000001";
+    // Twelve observations make the ten-row bound and newest-first ordering observable.
+    for index in 1..=12_u64 {
+        let age_seconds = 13 - index;
+        let channel_id = (10000000000000020_u64 + index).to_string();
+        let delivery_id = format!("invitation-watch-command-invite-{index}");
+        let query = format!(
+            "CREATE type::record('{invite_table}', $id) SET \
+             delivery_id = $id, guild_id = $guild, channel_id = $channel, \
+             code_fingerprint = $fingerprint, source_event = $source, \
+             received_at = time::now() - {age_seconds}s"
+        );
+        db.query(&query)
+            .bind(("id", delivery_id))
+            .bind(("guild", GUILD_ID.to_owned()))
+            .bind(("channel", channel_id))
+            .bind(("fingerprint", format!("never-render-{index}")))
+            .bind(("source", if index % 2 == 0 { "invite_create" } else { "invite_delete" }))
+            .await
+            .map_err(|error| Error::project(
+                format!("could not seed Invitation Watch lifecycle evidence: {error}"),
+                "check the invite table fields and their Discord Snowflake types",
+            ))?
+            .check()
+            .map_err(|error| Error::project(
+                format!("could not seed Invitation Watch lifecycle evidence: {error}"),
+                "check the invite table fields and their Discord Snowflake types",
+            ))?;
+    }
+    // Three joins fall inside the window; two deliberately fall outside it.
+    for (index, age_seconds) in [10_i64, 20, 30, 90_000, 93_600].into_iter().enumerate() {
+        let delivery_id = format!("invitation-watch-command-join-{index}");
+        let query = format!(
+            "CREATE type::record('{join_table}', $id) SET \
+             delivery_id = $id, guild_id = $guild, source_event = 'guild_member_add', \
+             received_at = time::now() - {age_seconds}s"
+        );
+        db.query(&query)
+            .bind(("id", delivery_id))
+            .bind(("guild", GUILD_ID.to_owned()))
+            .await
+            .map_err(|error| Error::project(
+                format!("could not seed aggregate join observations: {error}"),
+                "check the join observation table fields and types",
+            ))?
+            .check()
+            .map_err(|error| Error::project(
+                format!("could not seed aggregate join observations: {error}"),
+                "check the join observation table fields and types",
+            ))?;
+    }
+
+    let interaction = serde_json::json!({
+        "type": 2,
+        "data": { "name": "invitation_watch", "options": [] },
+        "guild_id": GUILD_ID,
+        "channel_id": "10000000000000002",
+        "member": { "user": { "id": "10000000000000093" }, "roles": [], "permissions": "0" }
+    });
+    let context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        api,
+        &interaction,
+    );
+    let tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin Invitation Watch command verification: {error}"))
+    })?;
+    let reply = database::apis::invoke(
+        &tx, api, serde_json::json!({ "interaction": interaction }), context,
+    ).await.map_err(|error| Error::project(
+        format!("the Invitation Watch command handler failed: {error}"),
+        "query the bounded invite list and 24-hour join count, then render invitation_watch",
+    ))?;
+    let outcome = kernel::outcome::decode(reply).map_err(|error| Error::project(
+        format!("the Invitation Watch command returned an invalid Distime response: {error}"),
+        "return fn::distime::render('invitation_watch', $rows) from the command API",
+    ))?;
+    if outcome.verdict != kernel::outcome::Verdict::Commit {
+        let _ = tx.cancel().await;
+        return Err(Error::project(
+            "the Invitation Watch command did not commit its read-only report",
+            "return the rendered report with a commit verdict",
+        ));
+    }
+    let rows = match outcome.response {
+        kernel::outcome::Response::Render { view: returned_view, rows, .. } if returned_view == view_name => rows,
+        kernel::outcome::Response::Render { view: returned_view, .. } => {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                format!("the Invitation Watch command renders '{returned_view}' instead of '{view_name}'"),
+                format!("return fn::distime::render('{view_name}', $rows)"),
+            ));
+        }
+        _ => {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                "the Invitation Watch command does not return a view render response",
+                format!("return fn::distime::render('{view_name}', $rows)"),
+            ));
+        }
+    };
+    tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish Invitation Watch command verification: {error}"))
+    })?;
+
+    let rows = rows.as_array().ok_or_else(|| Error::project(
+        "the Invitation Watch command returned a non-array row set",
+        "return the summary row and lifecycle rows as one array",
+    ))?;
+    if rows.len() != 11 {
+        return Err(Error::project(
+            format!("the Invitation Watch command returned {} rows; expected one summary plus ten lifecycle observations", rows.len()),
+            "keep the lifecycle list bounded to ten rows and always prepend one aggregate summary row",
+        ));
+    }
+    if rows[0].get("source_event").and_then(Value::as_str) != Some("24-hour join summary")
+        || rows[0].get("joins_24h").and_then(Value::as_i64) != Some(3)
+    {
+        return Err(Error::project(
+            "the Invitation Watch summary row does not report the correct 24-hour join count",
+            "count join_observation.received_at within the last 24 hours and prepend the '24-hour join summary' row",
+        ));
+    }
+    let allowed_fields = ["source_event", "channel_id", "received_at", "joins_24h"];
+    for (index, row) in rows.iter().enumerate() {
+        let Some(object) = row.as_object() else {
+            return Err(Error::project(
+                format!("Invitation Watch result row {} is not an object", index + 1),
+                "project only source_event, channel_id, received_at, and joins_24h",
+            ));
+        };
+        if object.keys().any(|field| !allowed_fields.contains(&field.as_str())) {
+            return Err(Error::project(
+                "the Invitation Watch command returns internal or private fields",
+                "project only source_event, channel_id, received_at, and joins_24h; never expose fingerprints, receipt IDs, guild IDs, or member identity",
+            ));
+        }
+    }
+    if rows[1].get("channel_id").and_then(Value::as_str) != Some("10000000000000032")
+        || rows[10].get("channel_id").and_then(Value::as_str) != Some("10000000000000023")
+    {
+        return Err(Error::project(
+            "the Invitation Watch lifecycle list is not the latest ten observations in newest-first order",
+            "order invite_observation by received_at DESC and limit the result to ten",
+        ));
+    }
+    if rows[1..].iter().any(|row| row.get("joins_24h").and_then(Value::as_i64) != Some(3)) {
+        return Err(Error::project(
+            "the Invitation Watch lifecycle rows do not carry the 24-hour aggregate",
+            "include joins_24h in the safe projection used by the view",
+        ));
+    }
+
+    let (rendered, _) = runtime::render::render_message(
+        &application.name, view, rows, &application.api_routes,
+    ).await.map_err(|error| Error::project(
+        format!("the Invitation Watch command rows could not render: {error}"),
+        "make the invitation_watch view render the command's summary and lifecycle rows",
+    ))?;
+    let rendered = serde_json::to_string(&rendered)
+        .map_err(|error| Error::internal(format!("could not inspect rendered Invitation Watch command: {error}")))?;
+    if rendered.contains("never-render-")
+        || rendered.contains("10000000000000093")
+        || rendered.contains("code_fingerprint")
+    {
+        return Err(Error::project(
+            "the rendered Invitation Watch command exposes private invite or member data",
+            "keep fingerprints, redeemable codes, receipt metadata, and member identity out of the command projection and view",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub enum ObjectiveOutcome {
     /// The project's implementation does not yet satisfy the acceptance checks.
@@ -1326,6 +1649,10 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
         "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
+        "invitation_watch_command" => {
+            verify_invitation_watch_command(root, application, objective).await
+        }
+        "invitation_watch_view" => verify_invitation_watch_view(application, objective).await,
         "command" => {
             let id = required_config_string(objective, "id")?;
             if application
@@ -1904,136 +2231,48 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
-    fn invitation_objective() -> Objective {
-        Objective {
-            id: "persist-invitation-signals".into(),
-            title: "Preserve invitation evidence without tracking members".into(),
-            instructions: "Store invite lifecycle and aggregate join signals.".into(),
-            hints: Vec::new(),
-            check: ObjectiveCheck {
-                kind: "observer_invites".into(),
-                config: serde_json::json!({
-                    "create_event": "invite_create",
-                    "delete_event": "invite_delete",
-                    "join_event": "guild_member_add",
-                    "migration": "V4__invitation_watch.surql",
-                    "invite_table": "invite_observation",
-                    "join_table": "join_observation",
-                    "delivery_field": "delivery_id",
-                    "guild_field": "guild_id",
-                    "channel_field": "channel_id",
-                    "fingerprint_field": "code_fingerprint",
-                    "source_field": "source_event",
-                    "created_field": "created_at",
-                    "expires_field": "expires_at",
-                    "max_age_field": "max_age",
-                    "max_uses_field": "max_uses",
-                    "temporary_field": "temporary",
-                    "received_field": "received_at",
-                    "joined_field": "joined_at",
-                    "invite_unique_index": "invite_observation_delivery",
-                    "join_unique_index": "join_observation_delivery"
-                }),
-            },
-            source: SourceLocation::new("<objective verifier>", 1),
-        }
+    fn invitation_watch_view_source() -> &'static str {
+        r#"RETURN fn::distime::declare::view({
+    id: "iv1",
+    type: "container",
+    components: [
+        { type: "text_display", content: "Invitation Watch — {joins_24h} joins in 24 hours" },
+        { type: "text_display", content: "{source_event} · {channel_id} · {received_at}", each: true }
+    ]
+});"#
     }
 
-    fn invitation_migration() -> &'static str {
-        r#"DEFINE TABLE OVERWRITE invite_observation SCHEMAFULL;
-DEFINE FIELD OVERWRITE delivery_id ON invite_observation TYPE string;
-DEFINE FIELD OVERWRITE guild_id ON invite_observation TYPE distime_snowflake;
-DEFINE FIELD OVERWRITE channel_id ON invite_observation TYPE distime_snowflake;
-DEFINE FIELD OVERWRITE code_fingerprint ON invite_observation TYPE option<string>;
-DEFINE FIELD OVERWRITE source_event ON invite_observation TYPE string;
-DEFINE FIELD OVERWRITE created_at ON invite_observation TYPE option<datetime>;
-DEFINE FIELD OVERWRITE expires_at ON invite_observation TYPE option<datetime>;
-DEFINE FIELD OVERWRITE max_age ON invite_observation TYPE option<int>;
-DEFINE FIELD OVERWRITE max_uses ON invite_observation TYPE option<int>;
-DEFINE FIELD OVERWRITE temporary ON invite_observation TYPE option<bool>;
-DEFINE FIELD OVERWRITE received_at ON invite_observation TYPE datetime DEFAULT time::now();
-DEFINE INDEX OVERWRITE invite_observation_delivery ON invite_observation FIELDS delivery_id UNIQUE;
-
-DEFINE TABLE OVERWRITE join_observation SCHEMAFULL;
-DEFINE FIELD OVERWRITE delivery_id ON join_observation TYPE string;
-DEFINE FIELD OVERWRITE guild_id ON join_observation TYPE distime_snowflake;
-DEFINE FIELD OVERWRITE source_event ON join_observation TYPE string;
-DEFINE FIELD OVERWRITE joined_at ON join_observation TYPE option<datetime>;
-DEFINE FIELD OVERWRITE received_at ON join_observation TYPE datetime DEFAULT time::now();
-DEFINE INDEX OVERWRITE join_observation_delivery ON join_observation FIELDS delivery_id UNIQUE;"#
-    }
-
-    fn invitation_event_source(event_name: &str, api_path: &str, id: &str, persist: bool) -> String {
-        let handler = if !persist {
-            "RETURN fn::distime::none();"
+    fn invitation_watch_command_source(defer: &str, expose_fingerprint: bool) -> String {
+        let projection = if expose_fingerprint {
+            "{ source_event, channel_id, received_at, joins_24h: $join_count, code_fingerprint }"
         } else {
-            match event_name {
-                "invite_create" => {
-                    r#"LET $invite = $request.body.event;
-LET $delivery = $request.context.delivery_id;
-INSERT IGNORE INTO invite_observation {
-    id: type::record('invite_observation', $delivery),
-    delivery_id: $delivery,
-    guild_id: $invite.guild_id,
-    channel_id: $invite.channel_id,
-    code_fingerprint: $invite.code_fingerprint,
-    source_event: 'invite_create',
-    created_at: type::datetime($invite.created_at),
-    expires_at: type::datetime($invite.expires_at),
-    max_age: $invite.max_age,
-    max_uses: $invite.max_uses,
-    temporary: $invite.temporary,
-    received_at: time::now()
-};
-RETURN fn::distime::none();"#
-                }
-                "invite_delete" => {
-                    r#"LET $invite = $request.body.event;
-LET $delivery = $request.context.delivery_id;
-INSERT IGNORE INTO invite_observation {
-    id: type::record('invite_observation', $delivery),
-    delivery_id: $delivery,
-    guild_id: $invite.guild_id,
-    channel_id: $invite.channel_id,
-    code_fingerprint: $invite.code_fingerprint,
-    source_event: 'invite_delete',
-    received_at: time::now()
-};
-RETURN fn::distime::none();"#
-                }
-                "guild_member_add" => {
-                    r#"LET $member = $request.body.event;
-LET $delivery = $request.context.delivery_id;
-INSERT IGNORE INTO join_observation {
-    id: type::record('join_observation', $delivery),
-    delivery_id: $delivery,
-    guild_id: $member.guild_id,
-    source_event: 'guild_member_add',
-    joined_at: type::datetime($member.joined_at),
-    received_at: time::now()
-};
-RETURN fn::distime::none();"#
-                }
-                _ => panic!("unexpected Invitation Watch fixture event"),
-            }
+            "{ source_event, channel_id, received_at, joins_24h: $join_count }"
         };
         format!(
-            r#"DEFINE API OVERWRITE "{api_path}" FOR post PERMISSIONS NONE THEN {{
-{handler}
+            r#"DEFINE API OVERWRITE "/ivw" FOR post PERMISSIONS NONE THEN {{
+    LET $counts = SELECT count() AS count FROM join_observation WHERE received_at >= time::now() - 24h GROUP ALL;
+    LET $join_count = $counts[0].count ?? 0;
+    LET $events = SELECT VALUE {projection} FROM invite_observation ORDER BY received_at DESC LIMIT 10;
+    LET $summary = [{{ source_event: "24-hour join summary", channel_id: "", received_at: "", joins_24h: $join_count }}];
+    LET $rows = array::concat($summary, $events);
+    RETURN fn::distime::render("invitation_watch", $rows);
 }};
-RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: [] }});"#
+RETURN fn::distime::declare::command({{
+    id: "ivw",
+    description: "Inspect invitation signals",
+    options: [],
+    middleware: fn::distime::build::middleware({{ defer: "{defer}" }})
+}});"#
         )
     }
 
-    #[tokio::test]
-    async fn invitation_watch_verifies_lifecycle_join_privacy_and_replay_boundaries() {
-        let root = temporary_root();
-        let migrations = root.join("migrations");
-        let events = root.join("events");
-        fs::create_dir_all(&migrations).expect("migration directory should be created");
-        fs::create_dir_all(&events).expect("event directory should be created");
+    fn write_invitation_watch_project(root: &Path, defer: &str, expose_fingerprint: bool) {
+        for directory in ["migrations", "events", "views", "commands"] {
+            fs::create_dir_all(root.join(directory))
+                .expect("Invitation Watch feature directory should be created");
+        }
         fs::write(
-            migrations.join("V4__invitation_watch.surql"),
+            root.join("migrations/V4__invitation_watch.surql"),
             invitation_migration(),
         )
         .expect("Invitation Watch migration should be written");
@@ -2043,30 +2282,97 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
             ("guild_member_add", "/joi", "joi"),
         ] {
             fs::write(
-                events.join(format!("{event}.surql")),
+                root.join(format!("events/{event}.surql")),
                 invitation_event_source(event, api, id, true),
             )
-            .expect("Invitation Watch feature should be written");
+            .expect("Invitation Watch event should be written");
         }
+        fs::write(
+            root.join("views/invitation_watch.surql"),
+            invitation_watch_view_source(),
+        )
+        .expect("Invitation Watch view should be written");
+        fs::write(
+            root.join("commands/invitation_watch.surql"),
+            invitation_watch_command_source(defer, expose_fingerprint),
+        )
+        .expect("Invitation Watch command should be written");
+    }
 
-        let objective = invitation_objective();
+    #[tokio::test]
+    async fn invitation_watch_view_renders_only_safe_fields_and_a_distinct_summary() {
+        let root = temporary_root();
+        fs::create_dir_all(root.join("views")).expect("views directory should be created");
+        fs::write(
+            root.join("views/invitation_watch.surql"),
+            invitation_watch_view_source(),
+        )
+        .expect("Invitation Watch view should be written");
+        let objective = project_objective(
+            "invitation-watch-view",
+            "invitation_watch_view",
+            serde_json::json!({ "name": "invitation_watch" }),
+        );
         check(&root, &objective)
             .await
-            .expect("the three minimal observer streams should satisfy the objective");
+            .expect("the view should render its evidence without private values");
 
         fs::write(
-            events.join("guild_member_add.surql"),
-            invitation_event_source("guild_member_add", "/joi", "joi", false),
+            root.join("views/invitation_watch.surql"),
+            r#"RETURN fn::distime::declare::view({
+    id: "iv1",
+    type: "container",
+    components: [
+        { type: "text_display", content: "{code_fingerprint}", each: true }
+    ]
+});"#,
         )
-        .expect("empty join observer should be written");
+        .expect("unsafe Invitation Watch view should be written");
         let error = check(&root, &objective)
             .await
-            .expect_err("a join handler that discards observations must not satisfy the objective");
+            .expect_err("the view must not interpolate a private fingerprint");
         assert!(
-            error.to_string().contains("persisted 0 rows"),
-            "unexpected empty join observer error: {error}"
+            error.to_string().contains("private invite or member value"),
+            "unexpected unsafe-view error: {error}"
+        );
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[tokio::test]
+    async fn invitation_watch_command_executes_aggregate_bounded_projection_and_ephemeral_contract() {
+        let root = temporary_root();
+        write_invitation_watch_project(&root, "ephemeral", false);
+        let objective = project_objective(
+            "invitation-watch-command",
+            "invitation_watch_command",
+            serde_json::json!({
+                "id": "ivw",
+                "view": "invitation_watch",
+                "invite_table": "invite_observation",
+                "join_table": "join_observation"
+            }),
+        );
+        check(&root, &objective)
+            .await
+            .expect("a correct private, bounded Invitation Watch command should verify");
+
+        write_invitation_watch_project(&root, "public", false);
+        let error = check(&root, &objective)
+            .await
+            .expect_err("a public Invitation Watch command must not verify");
+        assert!(
+            error.to_string().contains("does not defer ephemerally"),
+            "unexpected public-command error: {error}"
         );
 
+        write_invitation_watch_project(&root, "ephemeral", true);
+        let error = check(&root, &objective)
+            .await
+            .expect_err("a command that projects fingerprints must not verify");
+        assert!(
+            error.to_string().contains("internal or private fields"),
+            "unexpected unsafe-command error: {error}"
+        );
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
