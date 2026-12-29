@@ -54,9 +54,9 @@ Distime is a prototype. Reliability and a coherent core come before claiming pro
 
 The preferred extension mechanism is SurrealQL's own function and object model. Feature declarations remain ordinary values with a small tagged boundary that the manifest compiler validates.
 
-Current implementation uses **fn::distime::declare** helpers. The target authoring API moves feature and object construction into **fn::distime::build** while preserving the existing tagged feature-declaration contract. This is an authoring migration, not a second compiler or declaration parser.
+The public authoring API is **fn::distime::build**. Feature-level builders such as `build::command`, `build::view`, `build::event`, and `build::job` return the tagged declaration value consumed by the feature-source installer. `build::middleware` returns the one typed route-middleware configuration. The older `fn::distime::declare` constructors remain compatibility aliases to the same tagged values during the migration; they do not create another compiler or declaration parser.
 
-A feature-level builder such as `build::command`, `build::view`, `build::event`, or `build::job` returns the tagged declaration value consumed by the feature-source installer. Nested object builders return ordinary composable SurrealQL objects. The manifest/compiler remains authoritative for validation and Discord payload shaping.
+Nested builders return ordinary Discord component objects. `build::text` creates a text display, `build::buttons` wraps button objects in an action row, `build::select` wraps a select menu in its required row, and `build::raw` returns an object unchanged. `transform::each` adds the root component repetition marker to an existing object. The manifest/compiler remains authoritative for validation and Discord payload shaping. See `CORE_SYNTAX.md` for the accepted authoring contract.
 
 Prefer this over:
 - JSON embedded in COMMENT text;
@@ -497,9 +497,9 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [x] Retire the old `distime guide` reader/parser and make `distime story` the single narrative CLI. Re-author the useful nine-chapter material inside the graph campaign instead of keeping a second linear guide surface.
 - [x] Make typed API route templates the source of truth for command, view, and job handler parameters, with values available through SurrealDB's native `$request.params`.
 - [x] Persist actual component route values in interaction state; remove the duplicate middleware parameter-schema mechanism.
-- [ ] Replace separate middleware authoring concepts with one coherent configuration that Distime lowers into runtime preflight, SurrealDB middleware, and component-state lifecycle work.
-- [ ] Introduce the `build::*` object/declaration builders and `transform::*` object transformers, keeping raw object authoring and compiler validation intact.
-- [ ] Align request-aware core response helpers with the native SurrealDB request object.
+- [x] Use one typed route-middleware configuration for acknowledgement, cooldown admission, and component/modal state lifecycle; keep SurrealDB's native API middleware as its own database extension point.
+- [x] Introduce the `build::*` feature/component builders and `transform::*` object transformers, keeping raw object authoring and compiler validation intact.
+- [x] Keep pure response constructors request-independent; handlers and any helper that needs request metadata use native `$request.params`, `$request.body`, and `$request.context`.
 - [ ] Review the standard library for small, broadly useful utilities; improve existing pagination before adding competing helpers.
 
 **Why:** Users should be able to build a bot against a stable core while Distime continues evolving. The compiler and runtime must agree on what a feature means.
