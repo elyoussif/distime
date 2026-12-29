@@ -153,6 +153,10 @@ const CHAPTER_SOURCES: &[(&str, &str)] = &[
         "09-preparing-for-the-festival.md",
         include_str!("chapters/09-preparing-for-the-festival.md"),
     ),
+    (
+        "10-the-roads-remember.md",
+        include_str!("chapters/10-the-roads-remember.md"),
+    ),
 ];
 
 pub(super) fn load_bundled_story() -> Result<Story, String> {
@@ -808,8 +812,8 @@ mod tests {
     #[test]
     fn bundled_chapters_compile_into_one_story_with_typed_dialogue() {
         let story = load_bundled_story().expect("bundled Lantern Guild story should compile");
-        assert_eq!(story.chapters.len(), 9);
-        assert_eq!(story.scenes.len(), 24);
+        assert_eq!(story.chapters.len(), 10);
+        assert_eq!(story.scenes.len(), 30);
         assert!(story.characters.len() >= 8);
         assert!(
             story

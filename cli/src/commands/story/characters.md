@@ -65,3 +65,15 @@ A scout who travels between Hearthvale, Morrowfen, Bellharbor, and Kestrel March
 A community member who questions the Guild's plans for collecting records and watching events. Joren's family left a settlement where an old registry was used to mark people as unreliable after they disputed a toll. He knows a record can outlive its purpose and that the people who interpret it may not be the people who created it. He is not against memory or safety; he wants clear limits, visible provenance, correction paths, and an answer to who can see a record and for how long. He respects Sera when she admits a limitation and challenges Ilyan when preservation is treated as automatically virtuous. His voice is pointed and specific: "Who can read it? Who can correct it? When does it stop being needed?"
 
 :::
+
+:::character id=anwen name="Anwen Pell"
+
+Keeper of Morrowfen's raised granary. Anwen inherited two books from her mother: the Crown's formal shipment tally and a private record of village withdrawals. She wants the people of Morrowfen to be heard without having their names copied into another capital's archive. She is courteous but guarded, and her trust depends on whether the Guild respects the boundaries people set around their own testimony. Her voice is plain and precise: "The book counted the sacks. My mother counted the neighbours."
+
+:::
+
+:::character id=maelin name="Maelin Thorne"
+
+A keeper of Kestrel March's oral histories and songs. Maelin knows several versions of the song about the last signal lamps and refuses to let one be treated as a perfect record. She wants the valley to remember why the song changed between communities. Her flaw is that she can protect a tradition so carefully that outsiders never learn what it has to teach. She respects Neri's patience and challenges Ilyan when he tries to turn testimony into a footnote. Her voice is solemn and deliberate: "The song kept the disagreement when the court's book did not."
+
+:::

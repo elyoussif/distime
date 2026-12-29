@@ -167,6 +167,14 @@ Joren questions the Guild's plans for collecting records and watching events. Hi
 
 He is not against memory or safety. He wants clear limits, visible provenance, correction paths, and an answer to who can see a record and for how long. He respects Sera when she admits a limitation and challenges Ilyan when preservation is treated as automatically virtuous. His voice is pointed and specific: "Who can read it? Who can correct it? When does it stop being needed?"
 
+### Anwen Pell — Morrowfen granary keeper (anwen)
+
+Anwen inherited the Crown's shipment tally and her mother's private record of village withdrawals. She wants Morrowfen's people to be heard without having their names copied into another capital's archive. She is courteous but guarded, and her trust depends on whether the Guild respects the boundaries people set around their own testimony. Her voice is plain and precise: "The book counted the sacks. My mother counted the neighbours."
+
+### Maelin Thorne — Kestrel March song keeper (maelin)
+
+Maelin keeps the oral histories and songs of Kestrel March. She knows several versions of the song about the last signal lamps and refuses to let one be treated as a perfect record. She wants the valley to remember why the song changed between communities. Her flaw is that she can protect a tradition so carefully that outsiders never learn what it has to teach. She respects Neri's patience and challenges Ilyan when he tries to turn testimony into a footnote. Her voice is solemn and deliberate: "The song kept the disagreement when the court's book did not."
+
 ## Relationship threads
 
 These relationships should develop through shared events and decisions. They are not affinity scores and should not become romance routes.
@@ -178,6 +186,7 @@ These relationships should develop through shared events and decisions. They are
 - **Tamsin and Bram:** practical partners who disagree about whether to repair quickly or plan for maintenance.
 - **Tavi and Neri:** trusted friends who exchange market records and road observations, while refusing to treat hearsay as proof.
 - **Edda and Mira:** Edda wants the Guild to keep promises accurately; Mira wants it to keep them generously. They should learn that both are necessary.
+- **Neri and Maelin:** Neri is welcome in Kestrel because they listen before carrying a story elsewhere. Maelin challenges Neri to keep local testimony attached to the people who chose to share it.
 
 ## First-arc discoveries
 
@@ -215,6 +224,16 @@ The command defers ephemerally to avoid broadcasting audit details in a shared c
 8. A bad ending must follow a clearly explained decision with foreseeable consequences. A failed route remains safe to replay; it must not damage the project or destroy a save.
 9. Do not withhold durable intake, deduplication, idempotency, recovery, provenance, or truthful Watch health as a reward. Routes may alter optional Watch surfaces or their emphasis, never their reliability.
 10. Keep Discord as the control plane. The Watch observes, records, correlates, explains, and notifies; it does not autonomously punish or moderate.
+
+## The Roads Remember arc
+
+The first post-festival journey reconnects Hearthvale with Morrowfen, Bellharbor, and Kestrel March. It deliberately preserves different kinds of evidence:
+
+- Morrowfen's shipment totals can be compared across settlements, while family testimony stays anonymous wherever requested.
+- Bellharbor's toll records reveal trade conditions; redacted cargo summaries can be compared without copying private merchant accounts.
+- Kestrel's lamp song is oral testimony whose versions disagree. It must not be promoted into an official timestamped log.
+
+The player can choose which road to visit first, which records to preserve, whether to publish a provisional chronology, and whether Kestrel's song should be shared beyond its community. Routes reconverge at the watchtower, but those choices remain visible in later dialogue. The story does not crown one source as the whole truth.
 
 ## Long-form story shape
 

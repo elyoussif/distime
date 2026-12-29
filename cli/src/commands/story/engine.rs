@@ -765,8 +765,8 @@ mod tests {
     fn bundled_story_has_a_valid_reachable_graph_and_multiple_chapters() {
         let story = bundled();
         story.validate().expect("story graph should be valid");
-        assert_eq!(story.chapters.len(), 9);
-        assert_eq!(story.scenes.len(), 24);
+        assert_eq!(story.chapters.len(), 10);
+        assert_eq!(story.scenes.len(), 30);
         assert!(story.characters.len() >= 8);
     }
 
@@ -839,6 +839,53 @@ mod tests {
                 .choices
                 .iter()
                 .any(|choice| choice.target == "the-adventurers-desk")
+        );
+    }
+
+    #[test]
+    fn second_arc_routes_preserve_evidence_and_reconverge() {
+        let story = bundled();
+        let start = story.scene("after-the-festival").unwrap();
+        assert!(
+            start
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-granary-book")
+        );
+        assert!(
+            start
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-ferry-ledger")
+        );
+
+        let records = story.scene("the-road-ledger").unwrap();
+        assert!(
+            records
+                .beats
+                .iter()
+                .any(|beat| beat.condition().is_some_and(|condition| condition.flag == "preserved_morrowfen_totals"))
+        );
+        assert!(
+            records
+                .beats
+                .iter()
+                .any(|beat| beat.condition().is_some_and(|condition| condition.flag == "preserved_bellharbor_tolls"))
+        );
+
+        let song = story.scene("the-lamp-song").unwrap();
+        assert!(
+            song.choices
+                .iter()
+                .all(|choice| choice.target == "the-watchtower-assembly")
+        );
+        assert!(
+            story
+                .scene("the-watchtower-assembly")
+                .unwrap()
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-automod-observatory")
         );
     }
 

@@ -32,6 +32,12 @@ Open immediately and accept the gaps in the Watch's readiness.
 
 :::
 
+:::choice id=stay-after-the-festival target=after-the-festival effect=set_flag:opened_carefully:true
+
+Open with the checks complete, then stay to reconnect the roads beyond Hearthvale.
+
+:::
+
 :::
 
 :::scene id=the-kingdom-remembers title="The Watch That Remembers" ending=true
