@@ -1045,6 +1045,21 @@ mod tests {
         state.revealed_hints.insert("missing-objective".into(), 1);
         let error = story.validate_state(&state).unwrap_err();
         assert!(error.contains("unknown hinted objective"));
+
+        state.revealed_hints.clear();
+        story.choose(&mut state, "walk-to-the-hall").unwrap();
+        story.choose(&mut state, "offer-mira-help").unwrap();
+        story.choose(&mut state, "join-the-watch").unwrap();
+        story.choose(&mut state, "keep-a-chronicle").unwrap();
+        story.choose(&mut state, "begin-guild-ledger").unwrap();
+
+        state.revealed_hints.insert("create-guild-ledger".into(), 0);
+        let error = story.validate_state(&state).unwrap_err();
+        assert!(error.contains("invalid hint progress"));
+
+        state.revealed_hints.insert("create-guild-ledger".into(), 3);
+        let error = story.validate_state(&state).unwrap_err();
+        assert!(error.contains("invalid hint progress"));
     }
 
     #[test]

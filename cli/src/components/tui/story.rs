@@ -258,7 +258,10 @@ impl StoryScenePage {
                                 objective.remaining_hints
                             )
                         } else {
-                            format!("Hints: {} revealed · no more authored hints", objective.revealed_hints.len())
+                            format!(
+                                "Hints: {} revealed · no more authored hints",
+                                objective.revealed_hints.len()
+                            )
                         },
                         Style::default().fg(self.palette.value),
                     )),
