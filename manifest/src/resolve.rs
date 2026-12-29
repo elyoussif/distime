@@ -250,16 +250,26 @@ pub async fn resolve_feature_sources(
     };
 
     let mut locations: HashMap<String, (usize, (usize, usize))> = HashMap::new();
+    let mut api_paths_by_id: HashMap<String, String> = HashMap::new();
     for (index, source) in sources.iter().enumerate() {
         for definition in &source.api_definitions {
             locations.insert(definition.path.clone(), (index, definition.span));
+            match database::apis::parse_api_path(&definition.path) {
+                Ok(template) => {
+                    api_paths_by_id.insert(template.id, definition.path.clone());
+                }
+                Err(message) => errors.push(Error::api_resolution(
+                    format!("invalid API route '{}': {message}", definition.path),
+                    "start the API path with its three-scalar Distime ID and use supported typed route segments",
+                )),
+            }
         }
     }
     let mut used_apis = std::collections::HashSet::new();
 
     for (route, metadata) in &declarations.commands {
-        let expected = convention(crate::project::APPLICATION_NAME, "commands", &metadata.id);
-        let Some(api) = apis.get(&expected) else {
+        let expected = api_paths_by_id.get(&metadata.id).cloned();
+        let Some(expected) = expected else {
             if metadata.render.is_some() {
                 let inserted = insert_declared(
                     &mut table,
@@ -286,10 +296,18 @@ pub async fn resolve_feature_sources(
                 declarations.locations.commands.get(route),
                 sources,
                 project_root,
-                format!("no API handler is defined at '{expected}'"),
+                format!("no API handler is defined for command ID '{}'", metadata.id),
                 format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same commands feature source."
+                    "Define API OVERWRITE \"/{}\" or a typed route template beginning with that ID in the same commands feature source.",
+                    metadata.id
                 ),
+            ));
+            continue;
+        };
+        let Some(api) = apis.get(&expected) else {
+            errors.push(Error::api_resolution(
+                format!("API inventory does not contain the declared route '{expected}'"),
+                "check that the DEFINE API path was installed with the same typed template",
             ));
             continue;
         };
@@ -304,6 +322,21 @@ pub async fn resolve_feature_sources(
             continue;
         };
         let source = &sources[source_index];
+        if declarations
+            .locations
+            .commands
+            .get(route)
+            .is_some_and(|location| location.path != source.path)
+        {
+            errors.push(api_resolution_for_feature(
+                declarations.locations.commands.get(route),
+                sources,
+                project_root,
+                format!("API '{expected}' is not in the command's owning feature source"),
+                "keep the API definition beside the command declaration that owns its Distime ID",
+            ));
+            continue;
+        }
         let file = project_root.join(&source.path);
         if !validate_invocation_contract_source(
             &expected,
@@ -337,9 +370,18 @@ pub async fn resolve_feature_sources(
     }
 
     for (id, metadata) in &declarations.components {
-        let expected = convention(crate::project::APPLICATION_NAME, "components", id);
+        let Some(expected) = api_paths_by_id.get(id) else {
+            errors.push(api_resolution_for_feature(
+                declarations.locations.components.get(id),
+                sources,
+                project_root,
+                format!("no API handler is defined for component ID '{id}'"),
+                format!("define API OVERWRITE \"/{id}\" or a typed route template beginning with that ID in the owning view source"),
+            ));
+            continue;
+        };
         resolve_interaction_route(
-            &expected,
+            expected,
             "components",
             id,
             &metadata.middleware,
@@ -354,9 +396,18 @@ pub async fn resolve_feature_sources(
         );
     }
     for (id, metadata) in &declarations.modals {
-        let expected = convention(crate::project::APPLICATION_NAME, "modals", id);
+        let Some(expected) = api_paths_by_id.get(id) else {
+            errors.push(api_resolution_for_feature(
+                declarations.locations.modals.get(id),
+                sources,
+                project_root,
+                format!("no API handler is defined for modal ID '{id}'"),
+                format!("define API OVERWRITE \"/{id}\" or a typed route template beginning with that ID in the owning view source"),
+            ));
+            continue;
+        };
         resolve_interaction_route(
-            &expected,
+            expected,
             "modals",
             id,
             &metadata.middleware,
@@ -431,7 +482,16 @@ pub async fn resolve_feature_sources(
             "job" => "jobs",
             _ => continue,
         };
-        let expected = convention(crate::project::APPLICATION_NAME, kind, &declaration.id);
+        let Some(expected) = api_paths_by_id.get(&declaration.id).cloned() else {
+            errors.push(Error::source(
+                &project_root.join(&source.path),
+                &source.source,
+                declaration.span,
+                format!("no API handler is defined for {kind} ID '{}'", declaration.id),
+                format!("define API OVERWRITE \"/{}\"" + " or a typed route template beginning with that ID in this feature source", declaration.id),
+            ));
+            continue;
+        };
         let source_location = crate::types::FeatureLocation {
             path: source.path.clone(),
             span: declaration.span,
@@ -446,10 +506,8 @@ pub async fn resolve_feature_sources(
                 Some(&source_location),
                 sources,
                 project_root,
-                format!("no API handler is defined at '{expected}'"),
-                format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same {kind} feature source."
-                ),
+                format!("API inventory does not contain declared route '{expected}'"),
+                "check that the feature's DEFINE API route was installed",
             ));
             continue;
         };
@@ -583,8 +641,8 @@ fn resolve_interaction_route(
             source_location,
             sources,
             project_root,
-            format!("no API handler is defined at '{expected}'"),
-            format!("define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in its owning view source"),
+            format!("API inventory does not contain declared route '{expected}'"),
+            "check that the owning view feature installed its API route template",
         ));
         return;
     };

@@ -513,6 +513,7 @@ pub async fn apply_feature_sources(
 
     let mut prepared = Vec::with_capacity(ordered.len());
     let mut api_paths: HashMap<String, PathBuf> = HashMap::new();
+    let mut api_ids: HashMap<String, (String, PathBuf)> = HashMap::new();
 
     for feature in ordered {
         let (folder, file_name) = feature_identity(&feature.path)?;
@@ -545,6 +546,20 @@ pub async fn apply_feature_sources(
                     "API '{}' is declared in both '{}' and '{}'",
                     definition.path,
                     previous.display(),
+                    feature.path.display()
+                ));
+            }
+            let template = parse_api_path(&definition.path)?;
+            if let Some((previous_path, previous_file)) = api_ids.insert(
+                template.id.clone(),
+                (definition.path.clone(), feature.path.clone()),
+            ) {
+                return Err(format!(
+                    "Distime API ID '{}' is used by both '{}' in '{}' and '{}' in '{}'",
+                    template.id,
+                    previous_path,
+                    previous_file.display(),
+                    definition.path,
                     feature.path.display()
                 ));
             }
