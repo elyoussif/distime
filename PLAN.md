@@ -102,6 +102,37 @@ The compiler/runtime should verify that the declared Discord options and the rou
 
 The native request object is the handler contract. Use its native path parameters and body rather than wrapping every execution lane in another `input.options`, `input.fields`, or `input.event` hierarchy. Distime may enrich request context where needed, but should not create redundant wrappers around information SurrealDB already provides.
 
+### Accepted authoring decision — the route is the input schema
+
+The **API route is the source of truth for handler inputs**. Do not add a second Distime parameter schema that restates names, types, or bounds already expressed by typed route segments. The compiler checks that the feature declaration and route agree; the handler reads the resulting values from SurrealDB's native request.
+
+For example:
+
+\`\`\`surql
+DEFINE API "/cmd/:what<string>/:when<string>"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        LET $what = $request.params.what;
+        LET $when = $request.params.when;
+
+        ...
+    };
+\`\`\`
+
+Apply that one mechanism consistently:
+
+- **Commands:** Discord options map into matching typed route segments. The route defines the handler parameter names and types. Reject mismatches during project resolution; do not expose a parallel \`input.options\` object or parameter-definition block.
+- **Views and components:** persist the actual values needed to reconstruct a concrete route in \`component_state\`. Persist values, not a duplicate schema. Clicks resolve the stored route and use the same \`$request.params\` contract.
+- **Jobs:** typed job arguments use the same route-parameter mechanism rather than another job-specific input schema.
+- **Events:** use the event payload already supplied by the event request body. Do not invent route parameters or another \`input.event\` wrapper. Runtime receipt metadata such as \`ctx.delivery_id\` is an explicit enrichment for lifecycle/idempotency needs, not a second event-input model.
+
+Use SurrealDB's native request object as the handler contract: \`$request.params\`, \`$request.body\`, and \`$request.context\`. Do not wrap these values in parallel \`input.options\`, \`input.fields\`, or \`input.event\` hierarchies. Add request-aware helpers such as \`fn::distime::reply($request, {...})\` only when they genuinely need request context; pure builders and data helpers should remain request-independent.
+
+There is one author-facing middleware concept, aligned with SurrealDB's native API middleware pipeline and request object. Distime may lower that concept into internal runtime phases for Discord acknowledgement, database middleware, or component-state expiry, but those phases are not separate authoring systems. Retire the old middleware \`params\` configuration as a parameter-definition mechanism; route segments own that job.
+
+Builders construct objects; transformers modify existing objects. Keep \`build::*\` and \`transform::*\` coherent with ordinary SurrealQL objects, preserve raw SurrealQL as an escape hatch, and keep compiler validation authoritative. Do not retain an older abstraction merely because it already exists: when a simpler native mechanism replaces its purpose, remove the duplicate path instead of maintaining two sources of truth.
+
 ### Middleware
 
 Middleware should be one coherent author-facing concept, built around SurrealDB's native API middleware pipeline and request object. Do not make authors learn separate, competing configuration systems for Distime middleware and database middleware.

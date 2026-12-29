@@ -48,13 +48,13 @@ The Crown's book counted every sack that left. My mother's book counted the neig
 
 Anwen offers two kinds of evidence. A copy of the totals will help compare the shipments against Bellharbor's trade records, but it will not preserve the voices of the families who waited. A set of named testimonies would carry those memories, but some families do not want their names carried back to Asterhold.
 
-:::choice id=copy-morrowfen-totals target=the-road-ledger effect=preserved_morrowfen_totals:true
+:::choice id=copy-morrowfen-totals target=the-road-ledger effect=set_flag:preserved_morrowfen_totals:true
 
 Copy the storehouse totals and keep the source book's dates beside them.
 
 :::
 
-:::choice id=record-morrowfen-testimony target=the-road-ledger effect=preserved_morrowfen_testimony:true
+:::choice id=record-morrowfen-testimony target=the-road-ledger effect=set_flag:preserved_morrowfen_testimony:true
 
 Record the families' testimony only with their consent, leaving names out where they ask.
 
@@ -76,13 +76,13 @@ A toll book tells you what a crossing cost. A cargo book tells you what passed t
 
 Tavi can copy the public toll schedule or ask the clerk to prepare a redacted comparison of the cargo totals. The private merchant names stay in Bellharbor unless their owners agree to share them.
 
-:::choice id=preserve-ferry-tolls target=the-road-ledger effect=preserved_bellharbor_tolls:true
+:::choice id=preserve-ferry-tolls target=the-road-ledger effect=set_flag:preserved_bellharbor_tolls:true
 
 Preserve the public toll changes and the dates of each crossing closure.
 
 :::
 
-:::choice id=preserve-cargo-ledger target=the-road-ledger effect=preserved_bellharbor_cargo:true
+:::choice id=preserve-cargo-ledger target=the-road-ledger effect=set_flag:preserved_bellharbor_cargo:true
 
 Ask for a redacted cargo comparison without copying private merchant names.
 
@@ -126,7 +126,7 @@ We have more than one account now, and that is not the same as having one answer
 
 Joren asks whether the Guild should publish a provisional timeline now or wait for Kestrel March's songs about the last signal keepers. Publishing will let the neighbours challenge the chronology in daylight, but a rushed summary may travel farther than its caveats. Waiting may preserve nuance, but it also leaves the Crown's version as the only account many people have heard.
 
-:::choice id=publish-open-chronology target=the-watchtower-assembly effect=published_provisional_timeline:true
+:::choice id=publish-open-chronology target=the-watchtower-assembly effect=set_flag:published_provisional_timeline:true
 
 Publish a provisional timeline with every source and uncertainty clearly labelled.
 
@@ -154,13 +154,13 @@ My grandmother sang that the lamps went dark so the road could stay open. My nei
 
 Orin asks which version is true. Maelin answers that the song is testimony to what the people needed to remember, not a timestamped report. She will let the Guild preserve the verse with its place and teller attached, but she will not let it be renamed an official signal record.
 
-:::choice id=preserve-kestrel-song target=the-watchtower-assembly effect=heard_kestrel_song:true
+:::choice id=preserve-kestrel-song target=the-watchtower-assembly effect=set_flag:heard_kestrel_song:true
 
 Preserve both verses as oral testimony, with Kestrel's source and uncertainty attached.
 
 :::
 
-:::choice id=leave-song-with-kestrel target=the-watchtower-assembly effect=kept_kestrel_song_local:true
+:::choice id=leave-song-with-kestrel target=the-watchtower-assembly effect=set_flag:kept_kestrel_song_local:true
 
 Leave the song with Kestrel and record only that a local account exists.
 

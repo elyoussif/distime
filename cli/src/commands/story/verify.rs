@@ -1282,19 +1282,19 @@ DEFINE INDEX OVERWRITE automod_execution_delivery ON automod_execution FIELDS de
 
     fn automod_event_source(persist: bool) -> String {
         let handler = if persist {
-            r#"LET $event = $request.body.event;
+            r#"LET $execution = $request.body.event;
 LET $delivery = $request.body.ctx.delivery_id;
 INSERT IGNORE INTO automod_execution {
     id: type::record('automod_execution', $delivery),
     delivery_id: $delivery,
-    guild_id: $event.guild_id,
-    user_id: $event.user_id,
-    rule_id: $event.rule_id,
-    rule_trigger_type: $event.rule_trigger_type,
-    action_type: $event.action.type,
-    channel_id: $event.channel_id,
-    message_id: $event.message_id,
-    alert_system_message_id: $event.alert_system_message_id,
+    guild_id: $execution.guild_id,
+    user_id: $execution.user_id,
+    rule_id: $execution.rule_id,
+    rule_trigger_type: $execution.rule_trigger_type,
+    action_type: $execution.action.type,
+    channel_id: $execution.channel_id,
+    message_id: $execution.message_id,
+    alert_system_message_id: $execution.alert_system_message_id,
     source_event: 'auto_moderation_action_execution',
     received_at: time::now()
 };
