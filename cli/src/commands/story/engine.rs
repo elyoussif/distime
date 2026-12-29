@@ -745,7 +745,7 @@ mod tests {
             .expect("tower route should be available");
         assert_eq!(tower.current_scene, "the-watchtower");
         campaign
-            .choose(&mut tower, "help-orin-repair-the-lantern")
+            .choose(&mut tower, "repair-watchtower-lantern")
             .expect("Orin's choice should be available");
         assert_eq!(tower.current_scene, "the-first-light");
         assert!(tower.flags["helped_orin"]);
@@ -768,21 +768,23 @@ mod tests {
         campaign.choose(&mut state, "walk-to-the-hall").unwrap();
         campaign.choose(&mut state, "offer-mira-help").unwrap();
         campaign.choose(&mut state, "join-the-watch").unwrap();
+        campaign.choose(&mut state, "keep-a-chronicle").unwrap();
+        campaign.choose(&mut state, "begin-guild-ledger").unwrap();
 
         let objective = campaign
             .current_objective(&state)
-            .expect("watchhouse should assign a project objective");
-        assert_eq!(objective.id, "open-audit-listening-post");
+            .expect("the Guild Ledger scene should assign a project objective");
+        assert_eq!(objective.id, "create-guild-ledger");
         assert!(
-            campaign.choose(&mut state, "keep-the-chronicle").is_err(),
+            campaign.choose(&mut state, "protect-member-balances").is_err(),
             "the story must not advance before the project check is recorded"
         );
 
         state.completed_objectives.insert(objective.id.clone());
         campaign
-            .choose(&mut state, "keep-the-chronicle")
+            .choose(&mut state, "protect-member-balances")
             .expect("the verified objective should unlock story choices");
-        assert_eq!(state.current_scene, "the-first-record");
+        assert_eq!(state.current_scene, "the-first-requests");
     }
 
     #[test]
@@ -791,14 +793,15 @@ mod tests {
         let mut state = campaign.new_state("Ada");
         campaign.choose(&mut state, "walk-to-the-hall").unwrap();
         campaign.choose(&mut state, "offer-mira-help").unwrap();
-        campaign.choose(&mut state, "join-the-watch").unwrap();
-        state
-            .completed_objectives
-            .insert("open-audit-listening-post".into());
-        campaign.choose(&mut state, "keep-the-chronicle").unwrap();
+        campaign.choose(&mut state, "visit-the-market").unwrap();
+        campaign.choose(&mut state, "leave-rumors-unwritten").unwrap();
+
         assert!(state.completed);
-        assert_eq!(state.current_scene, "the-first-record");
-        assert!(campaign.choose(&mut state, "begin-guild-ledger").is_err());
+        assert_eq!(state.current_scene, "the-quiet-ending");
+        assert!(campaign
+            .choose(&mut state, "begin-guild-ledger")
+            .unwrap_err()
+            .contains("already reached an ending"));
     }
 
     #[test]
