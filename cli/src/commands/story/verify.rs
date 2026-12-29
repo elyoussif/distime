@@ -2,6 +2,7 @@ use std::path::{Component, Path};
 
 use diagnostics::{Error, Result};
 use manifest::project;
+use serde_json::Value;
 
 use super::engine::Objective;
 
