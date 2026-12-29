@@ -121,7 +121,12 @@ fn begin(name: Option<String>, store: &StoryStore, story: &Story) -> Result<()> 
 }
 
 fn replay(name: Option<String>, store: &StoryStore, story: &Story) -> Result<()> {
-    let previous = load_active(store, story)?;
+    let previous = store.load_previous_run().map_err(|error| {
+        Error::project(
+            format!("could not read the previous story run for replay: {error}"),
+            "inspect .distime/story/active.json and its matching runs/<run-id>.json save before replaying",
+        )
+    })?;
     let player_name = match name {
         Some(name) => validate_player_name(&name)?,
         None => match previous.as_ref() {

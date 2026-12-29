@@ -18,6 +18,12 @@ struct ActivePointer {
     run_id: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviousRun {
+    pub run_id: String,
+    pub player_name: String,
+}
+
 pub struct StoryStore {
     root: PathBuf,
 }
@@ -39,6 +45,49 @@ impl StoryStore {
     }
 
     pub fn load_active(&self, story: &Story) -> Result<Option<StoryState>, String> {
+        let Some((run_id, save_bytes)) = self.read_active_save()? else {
+            return Ok(None);
+        };
+        let state: StoryState = serde_json::from_slice(&save_bytes)
+            .map_err(|error| format!("the active story save is invalid: {error}"))?;
+
+        if state.schema_version != 1 || state.run_id != run_id {
+            return Err("the active story save uses an unsupported schema or run ID".into());
+        }
+        story
+            .validate_state(&state)
+            .map_err(|error| format!("the active story save is inconsistent: {error}"))?;
+
+        Ok(Some(state))
+    }
+
+    /// Read only the identity needed to start a fresh run while preserving an
+    /// active save from an older story content revision.
+    ///
+    /// This deliberately does not validate the old state against the current
+    /// story graph; normal resume/status/verify paths remain strict.
+    pub fn load_previous_run(&self) -> Result<Option<PreviousRun>, String> {
+        let Some((run_id, save_bytes)) = self.read_active_save()? else {
+            return Ok(None);
+        };
+        let state: StoryState = serde_json::from_slice(&save_bytes)
+            .map_err(|error| format!("the previous story save is invalid: {error}"))?;
+        if state.schema_version != 1 || state.run_id != run_id {
+            return Err("the previous story save uses an unsupported schema or run ID".into());
+        }
+
+        let name_length = state.player_name.chars().count();
+        if !(1..=32).contains(&name_length) || state.player_name.chars().any(char::is_control) {
+            return Err("the previous story save has an invalid player name".into());
+        }
+
+        Ok(Some(PreviousRun {
+            run_id,
+            player_name: state.player_name,
+        }))
+    }
+
+    fn read_active_save(&self) -> Result<Option<(String, Vec<u8>)>, String> {
         let distime_dir = self.root.join(".distime");
         if !real_directory_exists(&distime_dir)? {
             return Ok(None);
@@ -69,17 +118,8 @@ impl StoryStore {
                 pointer.run_id
             ));
         };
-        let state: StoryState = serde_json::from_slice(&save_bytes)
-            .map_err(|error| format!("the active story save is invalid: {error}"))?;
 
-        if state.schema_version != 1 || state.run_id != pointer.run_id {
-            return Err("the active story save uses an unsupported schema or run ID".into());
-        }
-        story
-            .validate_state(&state)
-            .map_err(|error| format!("the active story save is inconsistent: {error}"))?;
-
-        Ok(Some(state))
+        Ok(Some((pointer.run_id, save_bytes)))
     }
 
     pub fn save(&self, state: &StoryState, story: &Story) -> Result<(), String> {
@@ -253,7 +293,7 @@ mod tests {
         let store = StoryStore::new(root.clone());
         let story = store.load_story().expect("bundled story should load");
 
-        assert_eq!(story.version, 2);
+        assert_eq!(story.version, 3);
         assert_eq!(story.chapters.len(), 11);
         assert!(!root.join(".distime/story/campaigns").exists());
         assert!(root.join(".distime/story/runs").is_dir());
@@ -304,6 +344,56 @@ mod tests {
             root.join(".distime/story/runs")
                 .join(format!("{}.json", first.run_id))
                 .is_file()
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn replay_can_preserve_an_active_save_from_an_older_story_revision() {
+        let root = temporary_root("old-revision-replay");
+        fs::create_dir(&root).expect("temporary project root should be created");
+        let store = StoryStore::new(root.clone());
+        let story = store.load_story().expect("current bundled story should load");
+        let mut previous = story.new_state("Ada");
+        previous.story_version = story.version.saturating_sub(1);
+
+        let runs = root.join(".distime/story/runs");
+        let old_save = runs.join(format!("{}.json", previous.run_id));
+        fs::write(
+            &old_save,
+            serde_json::to_vec_pretty(&previous).expect("old save should serialize"),
+        )
+        .expect("old save should be written");
+        fs::write(
+            root.join(".distime/story/active.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schema_version": 1,
+                "run_id": previous.run_id
+            }))
+            .expect("active pointer should serialize"),
+        )
+        .expect("active pointer should be written");
+
+        assert!(
+            store.load_active(&story).is_err(),
+            "the normal active-run path must reject an incompatible story revision"
+        );
+        let replay_source = store
+            .load_previous_run()
+            .expect("the previous run identity should remain readable")
+            .expect("the active save should be available for replay");
+        assert_eq!(replay_source.run_id, previous.run_id);
+        assert_eq!(replay_source.player_name, "Ada");
+
+        let fresh = story.new_state(&replay_source.player_name);
+        store
+            .save(&fresh, &story)
+            .expect("replay should create a fresh current-revision run");
+        assert_eq!(store.load_active(&story).unwrap(), Some(fresh));
+        assert!(
+            old_save.is_file(),
+            "the previous run must remain preserved after replay"
         );
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
