@@ -1,4 +1,5 @@
-use super::simulation::SimulationReport;
+use super::{content, simulation::SimulationReport};
+pub(super) use super::content::{Character, Choice, Chapter, Condition, Effect, Objective, ObjectiveCheck, Scene, Story, StoryBeat};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -7,122 +8,15 @@ use std::{
 };
 
 const SAVE_SCHEMA_VERSION: u32 = 1;
-const CAMPAIGN_FORMAT_VERSION: u32 = 2;
-const MAX_REACHABLE_CAMPAIGN_STATES: usize = 100_000;
-const BUNDLED_CAMPAIGN: &str = include_str!("campaigns/lantern-guild.json");
+pub(super) const STORY_CONTENT_VERSION: u32 = 2;
+const MAX_REACHABLE_STORY_STATES: usize = 100_000;
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Condition {
-    pub flag: String,
-    pub value: bool,
-}
-
-impl Condition {
-    pub fn matches(&self, state: &StoryState) -> bool {
-        state.flags.get(&self.flag).copied().unwrap_or(false) == self.value
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Effect {
-    SetFlag { flag: String, value: bool },
-}
-
-impl Effect {
-    fn apply(&self, state: &mut StoryState) {
-        match self {
-            Self::SetFlag { flag, value } => {
-                state.flags.insert(flag.clone(), *value);
-            }
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Paragraph {
-    pub text: String,
-    pub when: Option<Condition>,
-}
-
-impl Paragraph {
-    pub fn visible(&self, state: &StoryState) -> bool {
-        self.when
-            .as_ref()
-            .is_none_or(|condition| condition.matches(state))
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Choice {
-    pub id: String,
-    pub label: String,
-    pub target: String,
-    pub when: Option<Condition>,
-    pub effect: Option<Effect>,
-}
-
-impl Choice {
-    pub fn available(&self, state: &StoryState) -> bool {
-        self.when
-            .as_ref()
-            .is_none_or(|condition| condition.matches(state))
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Objective {
-    pub id: String,
-    pub title: String,
-    pub instructions: String,
-    pub check: ObjectiveCheck,
-}
-
-/// An engine-neutral validation request. The engine validates its shape and
-/// stable kind identifier, while project integrations interpret the opaque
-/// configuration and decide whether the objective has actually been met.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ObjectiveCheck {
-    pub kind: String,
-    #[serde(default)]
-    pub config: serde_json::Value,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Scene {
-    pub id: String,
-    pub title: String,
-    pub paragraphs: Vec<Paragraph>,
-    pub choices: Vec<Choice>,
-    pub ending: bool,
-    pub objective: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Campaign {
-    pub format_version: u32,
-    pub id: String,
-    pub version: u32,
-    pub start_scene: String,
-    #[serde(default)]
-    pub objectives: Vec<Objective>,
-    pub scenes: Vec<Scene>,
-}
-
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct StoryState {
     pub schema_version: u32,
-    pub campaign_id: String,
-    pub campaign_version: u32,
+    #[serde(alias = "campaign_version")]
+    pub story_version: u32,
     pub run_id: String,
     pub player_name: String,
     pub current_scene: String,
@@ -137,73 +31,120 @@ pub struct StoryState {
     pub completed_at_unix_ms: Option<u64>,
 }
 
-impl Campaign {
-    pub fn parse(source: &str) -> Result<Self, String> {
-        let (campaign, report) = Self::parse_with_simulation(source)?;
-        campaign.validate_simulation_report(&report)?;
-        Ok(campaign)
+impl Condition {
+    pub fn matches(&self, state: &StoryState) -> bool {
+        state.flags.get(&self.flag).copied().unwrap_or(false) == self.value
     }
+}
 
-    /// Parse a campaign and return its structural simulation report even when
-    /// reachable-state analysis discovers dead ends or unreachable content.
-    pub fn parse_with_simulation(source: &str) -> Result<(Self, SimulationReport), String> {
-        let mut document: serde_json::Value = serde_json::from_str(source)
-            .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
-        let format_version = document
-            .get("format_version")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| "campaign format_version must be an integer".to_owned())?;
-
-        match format_version {
-            1 => migrate_campaign_v1(&mut document)?,
-            current if current == u64::from(CAMPAIGN_FORMAT_VERSION) => {}
-            other => {
-                return Err(format!(
-                    "unsupported campaign format version {other}; this runtime supports {CAMPAIGN_FORMAT_VERSION}"
-                ));
+impl Effect {
+    fn apply(&self, state: &mut StoryState) {
+        match self {
+            Self::SetFlag { flag, value } => {
+                state.flags.insert(flag.clone(), *value);
             }
         }
+    }
+}
 
-        let campaign: Self = serde_json::from_value(document)
-            .map_err(|error| format!("campaign JSON is invalid: {error}"))?;
-        campaign.validate_structure()?;
-        let report = super::simulation::explore(&campaign, MAX_REACHABLE_CAMPAIGN_STATES)?;
-        Ok((campaign, report))
+impl StoryBeat {
+    pub fn visible(&self, state: &StoryState) -> bool {
+        self.condition()
+            .is_none_or(|condition| condition.matches(state))
     }
 
+    pub fn condition(&self) -> Option<&Condition> {
+        match self {
+            Self::Narration { when, .. } | Self::Dialogue { when, .. } => when.as_ref(),
+        }
+    }
+
+    pub fn markdown(&self) -> &str {
+        match self {
+            Self::Narration { markdown, .. } | Self::Dialogue { markdown, .. } => markdown,
+        }
+    }
+}
+
+impl Choice {
+    pub fn available(&self, state: &StoryState) -> bool {
+        self.when.as_ref().is_none_or(|condition| condition.matches(state))
+    }
+}
+
+impl Story {
     pub fn scene(&self, id: &str) -> Option<&Scene> {
         self.scenes.iter().find(|scene| scene.id == id)
     }
 
-    fn validate_structure(&self) -> Result<(), String> {
+    pub fn chapter(&self, id: &str) -> Option<&Chapter> {
+        self.chapters.iter().find(|chapter| chapter.id == id)
+    }
+
+    pub fn character(&self, id: &str) -> Option<&Character> {
+        self.characters.iter().find(|character| character.id == id)
+    }
+
+    pub fn bundled_with_simulation() -> Result<(Self, SimulationReport), String> {
+        let story = content::load_bundled_story()?;
+        story.validate_structure()?;
+        let report = super::simulation::explore(&story, MAX_REACHABLE_STORY_STATES)?;
+        Ok((story, report))
+    }
+
+    pub(super) fn validate_structure(&self) -> Result<(), String> {
+        let mut chapter_ids = HashSet::new();
+        let mut character_ids = HashSet::new();
         let mut scene_ids = HashSet::new();
+        let mut chapter_scene_ids = HashSet::new();
         let mut choice_ids = HashSet::new();
         let mut produced_flags = HashSet::new();
 
-        if self.format_version != CAMPAIGN_FORMAT_VERSION {
+        if self.version != STORY_CONTENT_VERSION {
             return Err(format!(
-                "unsupported campaign format version {}; this runtime supports {}",
-                self.format_version, CAMPAIGN_FORMAT_VERSION
+                "unsupported Lantern Guild content revision {}; this runtime supports {}",
+                self.version, STORY_CONTENT_VERSION
             ));
         }
-        if !valid_slug(&self.id) || self.version == 0 {
-            return Err(
-                "campaign identity must be a stable slug and version must be positive".into(),
-            );
+        if self.chapters.is_empty() || self.scenes.is_empty() {
+            return Err("story must contain at least one chapter and one scene".into());
         }
-        if self.scenes.is_empty() {
-            return Err("campaign must contain at least one scene".into());
+
+        for chapter in &self.chapters {
+            if !valid_slug(&chapter.id) || !chapter_ids.insert(chapter.id.as_str()) {
+                return Err(format!("empty, invalid, or duplicate chapter ID '{}'", chapter.id));
+            }
+            if chapter.title.trim().is_empty() || chapter.scene_ids.is_empty() {
+                return Err(format!("chapter '{}' needs a title and at least one scene", chapter.id));
+            }
+            for scene_id in &chapter.scene_ids {
+                if !chapter_scene_ids.insert(scene_id.as_str()) {
+                    return Err(format!("scene '{}' appears in more than one chapter", scene_id));
+                }
+            }
+        }
+
+        for character in &self.characters {
+            if !valid_slug(&character.id) || !character_ids.insert(character.id.as_str()) {
+                return Err(format!("empty, invalid, or duplicate character ID '{}'", character.id));
+            }
+            if character.name.trim().is_empty() {
+                return Err(format!("character '{}' needs a display name", character.id));
+            }
         }
 
         for scene in &self.scenes {
             if !valid_slug(&scene.id) || !scene_ids.insert(scene.id.as_str()) {
-                return Err(format!(
-                    "empty, invalid, or duplicate scene ID '{}'",
-                    scene.id
-                ));
+                return Err(format!("empty, invalid, or duplicate scene ID '{}'", scene.id));
             }
-            if scene.title.trim().is_empty() || scene.paragraphs.is_empty() {
-                return Err(format!("scene '{}' needs a title and narrative", scene.id));
+            if !chapter_ids.contains(scene.chapter_id.as_str()) {
+                return Err(format!("scene '{}' references unknown chapter '{}'", scene.id, scene.chapter_id));
+            }
+            if !chapter_scene_ids.contains(scene.id.as_str()) {
+                return Err(format!("scene '{}' is not listed by its chapter", scene.id));
+            }
+            if scene.title.trim().is_empty() || scene.beats.is_empty() {
+                return Err(format!("scene '{}' needs a title and narrative beats", scene.id));
             }
             if scene.ending != scene.choices.is_empty() {
                 return Err(format!(
@@ -211,25 +152,32 @@ impl Campaign {
                     scene.id
                 ));
             }
-            for paragraph in &scene.paragraphs {
-                if paragraph.text.trim().is_empty() {
-                    return Err(format!("scene '{}' contains an empty paragraph", scene.id));
+
+            for beat in &scene.beats {
+                if beat.markdown().trim().is_empty() {
+                    return Err(format!("scene '{}' contains an empty story beat", scene.id));
                 }
-                if let Some(condition) = &paragraph.when
+                if let StoryBeat::Dialogue { speaker, .. } = beat
+                    && !character_ids.contains(speaker.as_str())
+                {
+                    return Err(format!(
+                        "scene '{}' references unknown dialogue character '{}'",
+                        scene.id, speaker
+                    ));
+                }
+                if let Some(condition) = beat.condition()
                     && !valid_flag(&condition.flag)
                 {
                     return Err(format!(
-                        "scene '{}' uses an invalid paragraph flag '{}'",
+                        "scene '{}' uses an invalid story flag '{}'",
                         scene.id, condition.flag
                     ));
                 }
             }
+
             for choice in &scene.choices {
                 if !valid_slug(&choice.id) || !choice_ids.insert(choice.id.as_str()) {
-                    return Err(format!(
-                        "empty, invalid, or duplicate choice ID '{}'",
-                        choice.id
-                    ));
+                    return Err(format!("empty, invalid, or duplicate choice ID '{}'", choice.id));
                 }
                 if choice.label.trim().is_empty() {
                     return Err(format!("choice '{}' needs a label", choice.id));
@@ -244,29 +192,26 @@ impl Campaign {
                 }
                 if let Some(Effect::SetFlag { flag, .. }) = &choice.effect {
                     if !valid_flag(flag) {
-                        return Err(format!(
-                            "choice '{}' sets an invalid flag '{}'",
-                            choice.id, flag
-                        ));
+                        return Err(format!("choice '{}' sets an invalid flag '{}'", choice.id, flag));
                     }
                     produced_flags.insert(flag.as_str());
                 }
             }
         }
 
+        if chapter_scene_ids.len() != scene_ids.len()
+            || chapter_scene_ids.iter().any(|id| !scene_ids.contains(id))
+        {
+            return Err("chapter scene lists do not match the story's scene definitions".into());
+        }
+
         let mut objective_ids = HashSet::new();
         for objective in &self.objectives {
             if !valid_slug(&objective.id) || !objective_ids.insert(objective.id.as_str()) {
-                return Err(format!(
-                    "empty, invalid, or duplicate objective ID '{}'",
-                    objective.id
-                ));
+                return Err(format!("empty, invalid, or duplicate objective ID '{}'", objective.id));
             }
             if objective.title.trim().is_empty() || objective.instructions.trim().is_empty() {
-                return Err(format!(
-                    "objective '{}' needs a title and instructions",
-                    objective.id
-                ));
+                return Err(format!("objective '{}' needs a title and instructions", objective.id));
             }
             if !valid_identifier(&objective.check.kind) {
                 return Err(format!(
@@ -275,10 +220,7 @@ impl Campaign {
                 ));
             }
             if !objective.check.config.is_object() {
-                return Err(format!(
-                    "objective '{}' check config must be an object",
-                    objective.id
-                ));
+                return Err(format!("objective '{}' check config must be an object", objective.id));
             }
         }
 
@@ -286,30 +228,18 @@ impl Campaign {
         for scene in &self.scenes {
             if let Some(objective_id) = scene.objective.as_deref() {
                 if !objective_ids.contains(objective_id) {
-                    return Err(format!(
-                        "scene '{}' references missing objective '{}'",
-                        scene.id, objective_id
-                    ));
+                    return Err(format!("scene '{}' references missing objective '{}'", scene.id, objective_id));
                 }
                 if scene.ending {
-                    return Err(format!(
-                        "ending scene '{}' cannot require an objective",
-                        scene.id
-                    ));
+                    return Err(format!("ending scene '{}' cannot require an objective", scene.id));
                 }
                 if !used_objectives.insert(objective_id) {
-                    return Err(format!(
-                        "objective '{}' is assigned to more than one scene",
-                        objective_id
-                    ));
+                    return Err(format!("objective '{}' is assigned to more than one scene", objective_id));
                 }
             }
         }
         if used_objectives.len() != objective_ids.len() {
-            let unused: Vec<_> = objective_ids
-                .difference(&used_objectives)
-                .copied()
-                .collect();
+            let unused: Vec<_> = objective_ids.difference(&used_objectives).copied().collect();
             return Err(format!("unassigned objective(s): {}", unused.join(", ")));
         }
 
@@ -318,8 +248,8 @@ impl Campaign {
         }
 
         for scene in &self.scenes {
-            for paragraph in &scene.paragraphs {
-                if let Some(condition) = &paragraph.when
+            for beat in &scene.beats {
+                if let Some(condition) = beat.condition()
                     && !produced_flags.contains(condition.flag.as_str())
                 {
                     return Err(format!(
@@ -330,10 +260,7 @@ impl Campaign {
             }
             for choice in &scene.choices {
                 if !scene_ids.contains(choice.target.as_str()) {
-                    return Err(format!(
-                        "choice '{}' points to missing scene '{}'",
-                        choice.id, choice.target
-                    ));
+                    return Err(format!("choice '{}' points to missing scene '{}'", choice.id, choice.target));
                 }
                 if let Some(condition) = &choice.when
                     && !produced_flags.contains(condition.flag.as_str())
@@ -347,14 +274,13 @@ impl Campaign {
         }
 
         if !self.scenes.iter().any(|scene| scene.ending) {
-            return Err("campaign must contain at least one ending".into());
+            return Err("story must contain at least one ending".into());
         }
-
         Ok(())
     }
 
     pub fn simulate(&self) -> Result<SimulationReport, String> {
-        self.simulate_with_limit(MAX_REACHABLE_CAMPAIGN_STATES)
+        self.simulate_with_limit(MAX_REACHABLE_STORY_STATES)
     }
 
     pub(crate) fn simulate_with_limit(
@@ -391,7 +317,7 @@ impl Campaign {
             return Err(format!("unreachable scene(s): {}", unreachable.join(", ")));
         }
         if report.endings.is_empty() {
-            return Err("no ending is reachable under the campaign's flag conditions".into());
+            return Err("no ending is reachable under the story's flag conditions".into());
         }
         Ok(())
     }
@@ -407,8 +333,7 @@ impl Campaign {
 
         StoryState {
             schema_version: SAVE_SCHEMA_VERSION,
-            campaign_id: self.id.clone(),
-            campaign_version: self.version,
+            story_version: self.version,
             run_id,
             player_name: player_name.to_owned(),
             current_scene: self.start_scene.clone(),
@@ -426,7 +351,7 @@ impl Campaign {
     /// Validate a persisted state before it is resumed, changed, or saved.
     ///
     /// Saves are untrusted input. Validate their references and invariants
-    /// against the active campaign instead of trusting their serialized fields.
+    /// against the active story instead of trusting their serialized fields.
     pub fn validate_state(&self, state: &StoryState) -> Result<(), String> {
         if state.schema_version != SAVE_SCHEMA_VERSION {
             return Err(format!(
@@ -434,8 +359,8 @@ impl Campaign {
                 state.schema_version, SAVE_SCHEMA_VERSION
             ));
         }
-        if state.campaign_id != self.id || state.campaign_version != self.version {
-            return Err("the save belongs to a different campaign or campaign version".into());
+        if state.story_version != self.version {
+            return Err("the save belongs to a different story content revision".into());
         }
         if !valid_run_id(&state.run_id) {
             return Err("the save has an invalid run ID".into());
@@ -562,7 +487,7 @@ impl Campaign {
         state: &mut StoryState,
     ) -> Result<(), String> {
         if !self.is_compatible_with(state) {
-            return Err("this save is not compatible with the active campaign".into());
+            return Err("this save is not compatible with the active story".into());
         }
         let objective_id = self
             .scene(&state.current_scene)
@@ -579,7 +504,7 @@ impl Campaign {
 
     pub fn choose(&self, state: &mut StoryState, choice_id: &str) -> Result<(), String> {
         if !self.is_compatible_with(state) {
-            return Err("this save belongs to a different campaign version".into());
+            return Err("this save belongs to a different story version".into());
         }
         if state.completed {
             return Err("this story run has already reached an ending".into());
@@ -622,47 +547,6 @@ impl Campaign {
     }
 }
 
-/// Upgrade the version-1 objective-check envelope without interpreting its
-/// provider-specific fields. Version 1 stored the check payload beside `kind`;
-/// version 2 groups that same opaque payload under `config`.
-fn migrate_campaign_v1(document: &mut serde_json::Value) -> Result<(), String> {
-    if let Some(objectives) = document
-        .get_mut("objectives")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for objective in objectives {
-            let Some(check_value) = objective.get_mut("check") else {
-                continue;
-            };
-            let Some(check) = check_value.as_object_mut() else {
-                continue;
-            };
-            if check.contains_key("config") {
-                continue;
-            }
-
-            let mut legacy_fields = std::mem::take(check);
-            let kind = legacy_fields
-                .remove("kind")
-                .ok_or_else(|| "version-1 objective check is missing its kind".to_owned())?;
-            let config = serde_json::Value::Object(legacy_fields);
-            let mut migrated = serde_json::Map::new();
-            migrated.insert("kind".into(), kind);
-            migrated.insert("config".into(), config);
-            *check_value = serde_json::Value::Object(migrated);
-        }
-    }
-
-    let root = document
-        .as_object_mut()
-        .ok_or_else(|| "campaign document must be a JSON object".to_owned())?;
-    root.insert(
-        "format_version".into(),
-        serde_json::Value::from(CAMPAIGN_FORMAT_VERSION),
-    );
-    Ok(())
-}
-
 fn valid_run_id(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -698,10 +582,6 @@ fn valid_flag(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-pub fn bundled_campaign_source() -> &'static str {
-    BUNDLED_CAMPAIGN
-}
-
 fn unix_time_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -712,240 +592,117 @@ fn unix_time_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Campaign, bundled_campaign_source};
+    use super::{Story, StoryBeat};
 
-    fn bundled() -> Campaign {
-        Campaign::parse(bundled_campaign_source()).expect("bundled campaign should be valid")
+    fn bundled() -> Story {
+        Story::bundled_with_simulation()
+            .expect("bundled Lantern Guild story should be valid")
+            .0
     }
 
     #[test]
-    fn bundled_campaign_has_a_valid_reachable_graph() {
-        bundled()
-            .validate()
-            .expect("campaign graph should be valid");
+    fn bundled_story_has_a_valid_reachable_graph_and_multiple_chapters() {
+        let story = bundled();
+        story.validate().expect("story graph should be valid");
+        assert_eq!(story.chapters.len(), 9);
+        assert_eq!(story.scenes.len(), 19);
+        assert!(story.characters.len() >= 8);
     }
 
     #[test]
-    fn different_opening_choices_reconverge_with_distinct_history() {
-        let campaign = bundled();
-        let mut hall = campaign.new_state("Ada");
-        campaign
-            .choose(&mut hall, "walk-to-the-hall")
-            .expect("hall route should be available");
-        assert_eq!(hall.current_scene, "the-guild-hall");
-        campaign
-            .choose(&mut hall, "offer-mira-help")
-            .expect("Mira's choice should be available");
+    fn opening_routes_reconverge_with_distinct_character_history() {
+        let story = bundled();
+        let mut hall = story.new_state("Ada");
+        story.choose(&mut hall, "walk-to-the-hall").unwrap();
+        story.choose(&mut hall, "offer-mira-help").unwrap();
         assert_eq!(hall.current_scene, "the-first-light");
         assert!(hall.flags["trusted_mira"]);
 
-        let mut tower = campaign.new_state("Ada");
-        campaign
-            .choose(&mut tower, "climb-to-watchtower")
-            .expect("tower route should be available");
-        assert_eq!(tower.current_scene, "the-watchtower");
-        campaign
-            .choose(&mut tower, "repair-watchtower-lantern")
-            .expect("Orin's choice should be available");
+        let mut tower = story.new_state("Ada");
+        story.choose(&mut tower, "climb-to-watchtower").unwrap();
+        story.choose(&mut tower, "repair-watchtower-lantern").unwrap();
         assert_eq!(tower.current_scene, "the-first-light");
         assert!(tower.flags["helped_orin"]);
 
-        let first_light = campaign
-            .scene("the-first-light")
-            .expect("shared scene should exist");
-        assert!(first_light.paragraphs.iter().any(|paragraph| {
-            paragraph.visible(&hall) && paragraph.text.contains("Mira brings")
+        let first_light = story.scene("the-first-light").unwrap();
+        assert!(first_light.beats.iter().any(|beat| {
+            beat.visible(&hall) && beat.markdown().contains("Mira brings")
         }));
-        assert!(first_light.paragraphs.iter().any(|paragraph| {
-            paragraph.visible(&tower) && paragraph.text.contains("Orin leaves")
+        assert!(first_light.beats.iter().any(|beat| {
+            beat.visible(&tower) && beat.markdown().contains("Orin leaves")
+        }));
+    }
+
+    #[test]
+    fn dialogue_is_a_typed_beat_with_a_known_character() {
+        let story = bundled();
+        let hall = story.scene("the-guild-hall").unwrap();
+        assert!(hall.beats.iter().any(|beat| {
+            matches!(
+                beat,
+                StoryBeat::Dialogue { speaker, mood: Some(mood), .. }
+                    if speaker == "mira" && mood == "earnest"
+            )
         }));
     }
 
     #[test]
     fn project_objective_must_be_completed_before_scene_choices_unlock() {
-        let campaign = bundled();
-        let mut state = campaign.new_state("Ada");
-        campaign.choose(&mut state, "walk-to-the-hall").unwrap();
-        campaign.choose(&mut state, "offer-mira-help").unwrap();
-        campaign.choose(&mut state, "join-the-watch").unwrap();
-        campaign.choose(&mut state, "keep-a-chronicle").unwrap();
-        campaign.choose(&mut state, "begin-guild-ledger").unwrap();
+        let story = bundled();
+        let mut state = story.new_state("Ada");
+        story.choose(&mut state, "walk-to-the-hall").unwrap();
+        story.choose(&mut state, "offer-mira-help").unwrap();
+        story.choose(&mut state, "join-the-watch").unwrap();
+        story.choose(&mut state, "keep-a-chronicle").unwrap();
+        story.choose(&mut state, "begin-guild-ledger").unwrap();
 
-        let objective = campaign
-            .current_objective(&state)
-            .expect("the Guild Ledger scene should assign a project objective");
+        let objective = story.current_objective(&state).unwrap();
         assert_eq!(objective.id, "create-guild-ledger");
-        assert!(
-            campaign.choose(&mut state, "protect-member-balances").is_err(),
-            "the story must not advance before the project check is recorded"
-        );
+        assert!(story.choose(&mut state, "protect-member-balances").is_err());
 
         state.completed_objectives.insert(objective.id.clone());
-        campaign
-            .choose(&mut state, "protect-member-balances")
-            .expect("the verified objective should unlock story choices");
+        story.choose(&mut state, "protect-member-balances").unwrap();
         assert_eq!(state.current_scene, "the-first-requests");
     }
 
     #[test]
     fn completed_runs_cannot_accept_additional_choices() {
-        let campaign = bundled();
-        let mut state = campaign.new_state("Ada");
-        campaign.choose(&mut state, "walk-to-the-hall").unwrap();
-        campaign.choose(&mut state, "offer-mira-help").unwrap();
-        campaign.choose(&mut state, "visit-the-market").unwrap();
-        campaign.choose(&mut state, "leave-rumors-unwritten").unwrap();
+        let story = bundled();
+        let mut state = story.new_state("Ada");
+        story.choose(&mut state, "walk-to-the-hall").unwrap();
+        story.choose(&mut state, "offer-mira-help").unwrap();
+        story.choose(&mut state, "visit-the-market").unwrap();
+        story.choose(&mut state, "leave-rumors-unwritten").unwrap();
 
         assert!(state.completed);
         assert_eq!(state.current_scene, "the-quiet-ending");
-        assert!(campaign
-            .choose(&mut state, "begin-guild-ledger")
-            .unwrap_err()
-            .contains("already reached an ending"));
-    }
-
-    #[test]
-    fn campaign_parser_rejects_unknown_fields_and_dangling_scene_targets() {
-        let unknown = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[],"surprise":true}"#;
-        assert!(Campaign::parse(unknown).is_err());
-
-        let dangling = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":false,"paragraphs":[{"text":"Hello"}],"choices":[{"id":"go","label":"Go","target":"missing"}]}]}"#;
         assert!(
-            Campaign::parse(dangling)
+            story.choose(&mut state, "begin-guild-ledger")
                 .unwrap_err()
-                .contains("points to missing scene")
+                .contains("already reached an ending")
         );
-    }
-
-    #[test]
-    fn campaign_parser_rejects_unknown_condition_flags() {
-        let source = r#"{"format_version":2,"id":"test","version":1,"start_scene":"start","scenes":[{"id":"start","title":"Start","ending":true,"paragraphs":[{"text":"Hello","when":{"flag":"not_set","value":true}}],"choices":[]}]}"#;
-        assert!(
-            Campaign::parse(source)
-                .unwrap_err()
-                .contains("references a flag that no choice sets")
-        );
-    }
-    #[test]
-    fn conditional_reachability_rejects_a_flag_locked_dead_end() {
-        let source = r#"{
-            "format_version": 2,
-            "id": "conditional-path",
-            "version": 1,
-            "start_scene": "start",
-            "scenes": [
-                {
-                    "id": "start",
-                    "title": "Start",
-                    "ending": false,
-                    "paragraphs": [{"text": "Choose a path."}],
-                    "choices": [
-                        {"id": "take-locked-path", "label": "Take the locked path", "target": "locked"},
-                        {
-                            "id": "set-the-flag",
-                            "label": "Set the flag",
-                            "target": "safe",
-                            "effect": {"kind": "set_flag", "flag": "ready", "value": true}
-                        }
-                    ]
-                },
-                {
-                    "id": "locked",
-                    "title": "Locked",
-                    "ending": false,
-                    "paragraphs": [{"text": "The door is closed."}],
-                    "choices": [
-                        {
-                            "id": "open-door",
-                            "label": "Open the door",
-                            "target": "ending",
-                            "when": {"flag": "ready", "value": true}
-                        }
-                    ]
-                },
-                {
-                    "id": "safe",
-                    "title": "Safe",
-                    "ending": false,
-                    "paragraphs": [{"text": "The safe road."}],
-                    "choices": [{"id": "finish", "label": "Finish", "target": "ending"}]
-                },
-                {
-                    "id": "ending",
-                    "title": "Ending",
-                    "ending": true,
-                    "paragraphs": [{"text": "The end."}],
-                    "choices": []
-                }
-            ]
-        }"#;
-
-        let error = Campaign::parse(source)
-            .expect_err("the locked branch must be rejected")
-            .to_string();
-        assert!(
-            error.contains("reachable state with no available choices"),
-            "unexpected validation error: {error}"
-        );
-    }
-
-    #[test]
-    fn objective_check_kinds_accept_snake_case_and_reject_invalid_identifiers() {
-        let mut source: serde_json::Value =
-            serde_json::from_str(bundled_campaign_source()).expect("bundled JSON should parse");
-        source["objectives"][0]["check"]["kind"] = serde_json::json!("external_project_check");
-        Campaign::parse(&source.to_string())
-            .expect("integration check kinds may use snake_case identifiers");
-
-        source["objectives"][0]["check"]["kind"] = serde_json::json!("Invalid Kind");
-        let error = Campaign::parse(&source.to_string())
-            .expect_err("check kinds must still be stable identifiers");
-        assert!(error.contains("invalid check kind"));
-    }
-
-    #[test]
-    fn objective_check_kind_and_config_are_opaque_to_the_engine() {
-        let mut source: serde_json::Value =
-            serde_json::from_str(bundled_campaign_source()).expect("bundled JSON should parse");
-        source["objectives"][0]["check"] = serde_json::json!({
-            "kind": "external_project_check",
-            "config": {"task": "verify-the-adapter"}
-        });
-
-        Campaign::parse(&source.to_string())
-            .expect("the engine should accept a valid, unknown project check kind");
     }
 
     #[test]
     fn persisted_state_rejects_unknown_history_references() {
-        let campaign = bundled();
-        let mut state = campaign.new_state("Ada");
+        let story = bundled();
+        let mut state = story.new_state("Ada");
         state.visited_scenes.insert("missing-scene".into());
-
-        let error = campaign
-            .validate_state(&state)
-            .expect_err("unknown saved scene references must be rejected");
+        let error = story.validate_state(&state).unwrap_err();
         assert!(error.contains("unknown visited scene"));
-        assert!(!campaign.is_compatible_with(&state));
+        assert!(!story.is_compatible_with(&state));
     }
 
     #[test]
-    fn version_one_objective_checks_migrate_without_engine_specific_knowledge() {
-        let mut source: serde_json::Value =
-            serde_json::from_str(bundled_campaign_source()).expect("bundled campaign should parse");
-        source["format_version"] = serde_json::json!(1);
-        source["objectives"][0]["check"] = serde_json::json!({
-            "kind": "gateway_event",
-            "event": "guild_audit_log_entry_create"
-        });
-
-        let campaign = Campaign::parse(&source.to_string())
-            .expect("version-one objective descriptors should migrate");
-        assert_eq!(campaign.format_version, 2);
-        assert_eq!(campaign.objectives[0].check.kind, "gateway_event");
-        assert_eq!(
-            campaign.objectives[0].check.config["event"],
-            "guild_audit_log_entry_create"
-        );
+    fn legacy_campaign_save_fields_remain_readable_as_story_state() {
+        let story = bundled();
+        let state = story.new_state("Ada");
+        let mut value = serde_json::to_value(state).unwrap();
+        value["campaign_id"] = serde_json::json!("lantern-guild");
+        value["campaign_version"] = value["story_version"].clone();
+        value.as_object_mut().unwrap().remove("story_version");
+        let restored: super::StoryState =
+            serde_json::from_value(value).expect("prototype saves should deserialize");
+        assert_eq!(restored.story_version, story.version);
     }
 }
