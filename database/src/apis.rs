@@ -744,6 +744,38 @@ mod api_path_template_tests {
     }
 
     #[test]
+    fn extracts_only_the_fields_named_by_a_route_template() {
+        let values = super::extract_api_path_values(
+            "/buy/:what<string>/:count<int>",
+            &json!({
+                "what": "lantern",
+                "count": 3,
+                "unrelated": "do not persist"
+            }),
+        )
+        .expect("route values should be extracted");
+        assert_eq!(values, json!({"what": "lantern", "count": 3}));
+    }
+
+    #[test]
+    fn rejects_a_rendered_row_with_missing_or_wrong_typed_route_values() {
+        assert!(
+            super::extract_api_path_values(
+                "/buy/:what<string>",
+                &json!({"different": "lantern"})
+            )
+            .is_err()
+        );
+        assert!(
+            super::extract_api_path_values(
+                "/buy/:count<int>",
+                &json!({"count": "three"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn event_features_reject_any_path_suffix_but_jobs_can_use_typed_inputs() {
         assert!(!super::feature_api_path_allowed(
             "events",

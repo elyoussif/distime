@@ -25,9 +25,9 @@ pub async fn route(system: &System, payload: &Value) -> Result<()> {
 
     match interaction_type {
         2 => route_command(system, &core, payload, data).await,
-        3 => route_component(system, &core, payload, data).await,
+        3 => route_component(system, &core, payload).await,
         4 => route_autocomplete(system, &core, payload, data).await,
-        5 => route_modal(system, &core, payload, data).await,
+        5 => route_modal(system, &core, payload).await,
         _ => Ok(()),
     }
 }
@@ -64,18 +64,35 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     }
 
     let (options, _) = convert_options_json(&resolved_options);
-    let context = json!({
+    let option_values = Value::Object(options.clone());
+    let mut context = json!({
         "kind": "command",
         "user_id": payload.pointer("/member/user/id")
             .or_else(|| payload.pointer("/user/id")),
         "guild_id": payload.get("guild_id"),
         "channel_id": payload.get("channel_id"),
-        "options": Value::Object(options),
         "resolved": resolved_of(payload),
     });
 
     let outcome = match route.api.as_deref() {
-        Some(api) => invoke_api(system, Lane::Interaction, api, &context, payload).await?,
+        Some(template) => {
+            let parsed = database::apis::parse_api_path(template).map_err(|error| {
+                Error::internal(format!("resolved command API path '{template}' is invalid: {error}"))
+            })?;
+            let concrete = if parsed.params.is_empty() {
+                context["options"] = option_values;
+                template.to_owned()
+            } else {
+                database::apis::materialize_api_path(template, &option_values).map_err(|error| {
+                    Error::outbound(
+                        system.name.clone(),
+                        "command route parameters",
+                        format!("command '{path}' could not materialize its API route: {error}"),
+                    )
+                })?
+            };
+            invoke_api(system, Lane::Interaction, &concrete, &context, payload).await?
+        },
         // A render-only command is a first-class declaration: no DB request
         // is invented merely to supply empty view rows.
         None => Outcome {
@@ -88,24 +105,12 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     respond_api(system, core, route.render.as_deref(), outcome, payload).await
 }
 
-async fn route_component(
-    system: &System,
-    core: &Core,
-    payload: &Value,
-    data: &Value,
-) -> Result<()> {
-    route_stateful_interaction(
-        system,
-        core,
-        payload,
-        data,
-        StatefulInteractionKind::Component,
-    )
-    .await
+async fn route_component(system: &System, core: &Core, payload: &Value) -> Result<()> {
+    route_stateful_interaction(system, core, payload, StatefulInteractionKind::Component).await
 }
 
-async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
-    route_stateful_interaction(system, core, payload, data, StatefulInteractionKind::Modal).await
+async fn route_modal(system: &System, core: &Core, payload: &Value) -> Result<()> {
+    route_stateful_interaction(system, core, payload, StatefulInteractionKind::Modal).await
 }
 
 #[derive(Clone, Copy)]
@@ -154,20 +159,6 @@ impl StatefulInteractionKind {
         }
     }
 
-    fn input_field(self) -> &'static str {
-        match self {
-            Self::Component => "values",
-            Self::Modal => "fields",
-        }
-    }
-
-    fn input_value(self, data: &Value) -> Value {
-        match self {
-            Self::Component => data.get("values").cloned().unwrap_or_else(|| json!([])),
-            Self::Modal => modal_fields(data),
-        }
-    }
-
     fn route_label(self) -> &'static str {
         match self {
             Self::Component => "component",
@@ -183,7 +174,6 @@ async fn route_stateful_interaction(
     system: &System,
     core: &Core,
     payload: &Value,
-    data: &Value,
     kind: StatefulInteractionKind,
 ) -> Result<()> {
     let custom_id = data["custom_id"].as_str().unwrap_or_default();
@@ -237,11 +227,12 @@ async fn route_stateful_interaction(
                 kind.route_label()
             ))
         })?;
-        let api = database::apis::materialize_api_path(template, &stored)
-            .map_err(|error| Error::project(
+        let api = database::apis::materialize_api_path(template, &stored).map_err(|error| {
+            Error::project(
                 format!("stored route values for '{id}' are invalid: {error}"),
                 "the component state may be stale; re-render the view to create fresh state",
-            ))?;
+            )
+        })?;
         let context = json!({
             "kind": kind.context_kind(),
             "user_id": payload.pointer("/member/user/id")
