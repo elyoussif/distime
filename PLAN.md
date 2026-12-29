@@ -250,7 +250,7 @@ Illustrative shape (the exact grammar should be kept small and validated, not tr
 The rain has finally stopped over the old road.
 
 :::dialogue speaker=mira mood=uncertain
-\"We weren't expecting anyone today. But perhaps that's exactly what we needed.\"
+"We weren't expecting anyone today. But perhaps that's exactly what we needed."
 :::
 
 :::choice id=walk-to-hall target=guild-hall effect=met_mira
