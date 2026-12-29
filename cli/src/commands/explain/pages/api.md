@@ -80,7 +80,7 @@ RETURN fn::distime::build::event({
 });
 ~~~
 
-The event declaration uses `distime_event_declaration`. The manifest validates the Gateway event name from the file name and derives the required intents. Durable deliveries expose Distime's receipt identity as `$request.context.delivery_id`; it is not a Discord event ID.
+The event declaration uses `distime_event_declaration`. The manifest validates the Gateway event name from the file name and derives the required intents. Event API paths may contain a static suffix but cannot have typed dynamic segments: event payload fields are supplied in `$request.body.event`, not URL parameters. Durable deliveries expose Distime's receipt identity as `$request.context.delivery_id`; it is not a Discord event ID.
 
 ## Jobs
 
