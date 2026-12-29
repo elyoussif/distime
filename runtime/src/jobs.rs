@@ -218,11 +218,11 @@ async fn run_job(
     // committed when a convenience response is sent, so a Discord HTTP error
     // must never cause the API handler to run a second time. Durable actions
     // belong in fn::distime::discord::* and are retried by the outbox worker.
-    let request = json!({ "ctx": context });
+    let body = json!({});
     let outcome = if let Some(instance) = instance {
-        invoke::run_job(&system.services, &api, request, instance).await?
+        invoke::run_job(&system.services, &api, body, context, instance).await?
     } else {
-        invoke::run(&system.services, Lane::Job, &api, request).await?
+        invoke::run(&system.services, Lane::Job, &api, body, context).await?
     };
     if let Err(error) = dispatch_api_outcome(system, outcome).await {
         tracing::error!(
