@@ -68,13 +68,11 @@ DEFINE TYPE OVERWRITE distime_cron AS string
 
 DEFINE TYPE OVERWRITE distime_job_declaration AS {
     id: distime_identifier,
-    cron: option<distime_cron>,
-    params: object
+    cron: option<distime_cron>
 };
 
 DEFINE TYPE OVERWRITE distime_job_meta AS {
-    cron: option<distime_cron>,
-    params: object
+    cron: option<distime_cron>
 };
 
 DEFINE TYPE OVERWRITE distime_cooldown_definition AS {
@@ -86,8 +84,7 @@ DEFINE TYPE OVERWRITE distime_middleware AS {
     defer: option<distime_defer>,
     cooldown: option<distime_cooldown_definition>,
     limit: option<int>,
-    ttl: option<int>,
-    params: option<object>
+    ttl: option<int>
 };
 
 

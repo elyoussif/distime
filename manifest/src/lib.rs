@@ -3,7 +3,6 @@ use std::path::Path;
 pub mod build;
 pub mod commands;
 pub mod intents;
-pub mod params;
 pub mod parsers;
 pub mod project;
 pub mod resolve;

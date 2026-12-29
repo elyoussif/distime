@@ -1,7 +1,7 @@
 //! The API resolver: declarations + database inventory → one route table.
 //! This is the symbol table every other subsystem reads.
 
-use crate::types::{ParamSchema, RouteMiddleware};
+use crate::types::RouteMiddleware;
 use database::{Connection, apis::ApiRef};
 use diagnostics::{Error, Result};
 use serde_json::{Map, Value};
@@ -34,7 +34,6 @@ pub struct JobRoute {
     pub name: String,
     pub api: String,
     pub cron: Option<cron::Schedule>,
-    pub params: HashMap<String, ParamSchema>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -804,7 +803,30 @@ pub async fn resolve_feature_sources(
                 &source.source,
                 declaration.span,
             ) {
-                Ok((cron, params)) => {
+                Ok(cron) => {
+                    let template = match database::apis::parse_api_path(&expected) {
+                        Ok(template) => template,
+                        Err(message) => {
+                            errors.push(declaration_source_error(
+                                &file,
+                                &source.source,
+                                declaration,
+                                format!("job API route '{expected}' is invalid: {message}"),
+                                "use the job's three-scalar ID followed by typed route segments",
+                            ));
+                            continue;
+                        }
+                    };
+                    if cron.is_some() && !template.params.is_empty() {
+                        errors.push(declaration_source_error(
+                            &file,
+                            &source.source,
+                            declaration,
+                            format!("recurring job '{feature_name}' cannot require route values"),
+                            "recurring jobs have no invocation payload; use a static API route or make the job one-shot and supply values when scheduling it",
+                        ));
+                        continue;
+                    }
                     if table.jobs.contains_key(feature_name) {
                         errors.push(Error::project(
                             format!("duplicate job declaration '{feature_name}'"),
@@ -819,7 +841,6 @@ pub async fn resolve_feature_sources(
                             name: feature_name.to_owned(),
                             api: expected.clone(),
                             cron,
-                            params,
                         },
                     );
                 }

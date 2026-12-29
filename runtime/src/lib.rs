@@ -193,8 +193,15 @@ pub async fn register_pending(
             continue;
         };
 
-        let raw_params = row.get("params").cloned().unwrap_or_else(|| json!({}));
-        let params = manifest::params::bind_declared_params(&owner, &route.params, &raw_params)?;
+        let route_values = row.get("params").cloned().unwrap_or_else(|| json!({}));
+        database::apis::materialize_api_path(&route.api, &route_values).map_err(|error| {
+            Error::job(
+                owner.clone(),
+                job.to_owned(),
+                format!("stored job values do not match the API route: {error}"),
+                "repair or reschedule the one-shot with values named by its typed API path",
+            )
+        })?;
         let available_at = row
             .get("available_at")
             .and_then(serde_json::Value::as_str)
@@ -212,7 +219,7 @@ pub async fn register_pending(
                 job: job.to_owned(),
                 spec: Box::new(Spec::Once {
                     at: tokio::time::Instant::now() + delay,
-                    params,
+                    params: route_values,
                     id: Some(id),
                 }),
             })

@@ -1181,10 +1181,7 @@ mod feature_source_tests {
 
                     RETURN fn::distime::declare::job({
                         id: "job",
-                        cron: "*/5 * * * *",
-                        params: {
-                            market: { type: "string", default: "general" }
-                        }
+                        cron: "*/5 * * * *"
                     });
                 "#
                 .to_owned(),
@@ -1212,7 +1209,7 @@ mod feature_source_tests {
             .expect("job declaration should be retained");
         assert_eq!(job.id, "job");
         assert_eq!(job.spec["cron"], "*/5 * * * *");
-        assert_eq!(job.spec["params"]["market"]["type"], "string");
+        assert!(job.spec.get("params").is_none());
 
         let apis = inventory(&db)
             .await
