@@ -1067,7 +1067,7 @@ async fn verify_invitation_observer_contract(
             format!("define {join_index} as a UNIQUE index on {delivery}"),
         ));
     }
-    for field in ["code", "url", "payload", "inviter_id"] {
+    for field in ["code", "url", "payload", "inviter_id", "inviter"] {
         if invite.fields.iter().any(|candidate| candidate.name == field) {
             return Err(Error::project(
                 format!("invite table '{invite_table}' stores forbidden field '{field}'"),
@@ -1075,7 +1075,7 @@ async fn verify_invitation_observer_contract(
             ));
         }
     }
-    for field in ["user_id", "member", "username", "payload"] {
+    for field in ["user_id", "member", "user", "username", "payload"] {
         if joins.fields.iter().any(|candidate| candidate.name == field) {
             return Err(Error::project(
                 format!("aggregate join table '{join_table}' stores member data field '{field}'"),
@@ -1150,6 +1150,8 @@ async fn verify_invitation_observer_contract(
         }
         if receipt == create_id
             && (row.get(max_uses).and_then(serde_json::Value::as_i64) != Some(25)
+                || row.get(max_age).and_then(serde_json::Value::as_i64) != Some(3600)
+                || row.get(temporary).and_then(serde_json::Value::as_bool) != Some(false)
                 || !row.get(created).is_some_and(|value| !value.is_null())
                 || !row.get(expires).is_some_and(|value| !value.is_null()))
         {
@@ -1186,6 +1188,25 @@ async fn verify_invitation_observer_contract(
         return Err(Error::project(
             "member-join observation is missing its receipt, guild, source, or timestamp",
             "store aggregate join timing only; do not persist the member object or user ID",
+        ));
+    }
+
+    let duplicate_invite = format!(
+        "CREATE {invite_table} SET {delivery} = $id, {guild} = '10000000000000009', {channel} = '10000000000000010', {fingerprint} = '{code_fingerprint}', {source} = '{create_event}', {received} = time::now()"
+    );
+    if !insert_is_rejected(&db, &duplicate_invite, create_id).await? {
+        return Err(Error::project(
+            format!("invite table '{invite_table}' allows duplicate delivery receipts"),
+            format!("make {invite_index} a UNIQUE index on {delivery}"),
+        ));
+    }
+    let duplicate_join = format!(
+        "CREATE {join_table} SET {delivery} = $id, {guild} = '10000000000000009', {source} = '{join_event}', {received} = time::now()"
+    );
+    if !insert_is_rejected(&db, &duplicate_join, join_id).await? {
+        return Err(Error::project(
+            format!("join table '{join_table}' allows duplicate delivery receipts"),
+            format!("make {join_index} a UNIQUE index on {delivery}"),
         ));
     }
 
