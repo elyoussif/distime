@@ -1192,13 +1192,8 @@ mod click_claim_database_tests {
         let payload = component_payload();
         let core = Core::new(system.services.client.clone(), &payload)
             .expect("component interaction should construct");
-        route_stateful_interaction(
-            system,
-            &core,
-            &payload,
-            StatefulInteractionKind::Component,
-        )
-        .await
+        route_stateful_interaction(system, &core, &payload, StatefulInteractionKind::Component)
+            .await
     }
 
     fn unavailable_client() -> Arc<discord::http::DiscordClient> {
