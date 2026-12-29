@@ -175,8 +175,10 @@ fn sql_keyword_at(bytes: &[u8], index: usize, keyword: &str) -> bool {
     if end > bytes.len() || !bytes[index..end].eq_ignore_ascii_case(keyword.as_bytes()) {
         return false;
     }
-    let before = index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
-    let after = end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+    let before = index == 0
+        || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+    let after = end == bytes.len()
+        || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
     before && after
 }
 
@@ -553,9 +555,21 @@ pub fn completions_with_scope(
 ) -> Vec<CompletionItem> {
     if api_kind.is_some() && matches!(chain, "$request" | "$request.") {
         return vec![
-            item("body", CompletionItemKind::FIELD, "API payload in $request.body".to_owned()),
-            item("context", CompletionItemKind::FIELD, "runtime metadata in $request.context".to_owned()),
-            item("params", CompletionItemKind::FIELD, "typed route values in $request.params".to_owned()),
+            item(
+                "body",
+                CompletionItemKind::FIELD,
+                "API payload in $request.body".to_owned(),
+            ),
+            item(
+                "context",
+                CompletionItemKind::FIELD,
+                "runtime metadata in $request.context".to_owned(),
+            ),
+            item(
+                "params",
+                CompletionItemKind::FIELD,
+                "typed route values in $request.params".to_owned(),
+            ),
         ];
     }
     if let Some(scope) = api_scope
@@ -596,15 +610,21 @@ pub fn completions_with_scope(
         return schema
             .and_then(|schema| schema.table(&name))
             .map(|table| {
-                table.fields.iter().map(|field| item(
-                    &field.name,
-                    CompletionItemKind::FIELD,
-                    format!(
-                        "{}{}",
-                        field.kind.as_deref().unwrap_or("any"),
-                        if field.readonly { " · readonly" } else { "" }
-                    ),
-                )).collect()
+                table
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        item(
+                            &field.name,
+                            CompletionItemKind::FIELD,
+                            format!(
+                                "{}{}",
+                                field.kind.as_deref().unwrap_or("any"),
+                                if field.readonly { " · readonly" } else { "" }
+                            ),
+                        )
+                    })
+                    .collect()
             })
             .unwrap_or_default();
     }
@@ -628,8 +648,6 @@ pub fn completions_with_scope(
     out.extend(keywords());
     out
 }
-
-
 
 pub fn hover(
     chain: &str,
@@ -656,10 +674,19 @@ pub fn hover_with_scope(
         && let Some(name) = property_remainder(chain, "$request.params")
     {
         if name.is_empty() {
-            let details = scope.params.iter().map(|parameter|
-                format!("- {} — {}", parameter.name, route_param_type(parameter.kind))
-            ).collect::<Vec<_>>().join("\n");
-            let details = if details.is_empty() { "This route declares no parameters.".to_owned() } else { details };
+            let details = scope
+                .params
+                .iter()
+                .map(|parameter| {
+                    format!("- {} — {}", parameter.name, route_param_type(parameter.kind))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let details = if details.is_empty() {
+                "This route declares no parameters.".to_owned()
+            } else {
+                details
+            };
             return Some(format!(
                 "$request.params — typed values captured from {}\n\n{}",
                 scope.path, details
@@ -686,9 +713,11 @@ pub fn hover_with_scope(
         }
         if let Some(name) = property_remainder(chain, "$request.body") {
             if name.is_empty() {
-                let fields = request_body_fields(kind).iter()
+                let fields = request_body_fields(kind)
+                    .iter()
                     .map(|(name, note)| format!("- {name} — {note}"))
-                    .collect::<Vec<_>>().join("\n");
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 let details = if fields.is_empty() {
                     "This API family has no request-body fields; use $request.params for typed route inputs.".to_owned()
                 } else { fields };
@@ -726,8 +755,6 @@ pub fn hover_with_scope(
     Some(out)
 }
 
-
-
 pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, String)> {
     let known: BTreeSet<&str> = context_fields(kind)
         .into_iter()
@@ -747,17 +774,20 @@ pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, 
         out.push((
             at,
             start + name.len(),
-            format!("$request.context.{name} is not available in {kind} API routes"),
+            format!(
+                "$request.context.{name} is not available in {kind} API routes"
+            ),
         ));
     }
     out
 }
 
-
-
 #[cfg(test)]
 mod current_context_tests {
-    use super::{api_kind_for_uri, api_scope_at, completions_with_scope, context_diagnostics, context_fields, hover_with_scope, request_body_fields};
+    use super::{
+        api_kind_for_uri, api_scope_at, completions_with_scope, context_diagnostics,
+        context_fields, hover_with_scope, request_body_fields,
+    };
     use tower_lsp_server::ls_types::Uri;
 
     #[test]
@@ -807,10 +837,16 @@ mod current_context_tests {
 
     #[test]
     fn route_contexts_do_not_leak_fields_between_families() {
-        let event: Vec<_> = context_fields("event").iter().map(|field| field.name).collect();
+        let event: Vec<_> = context_fields("event")
+            .iter()
+            .map(|field| field.name)
+            .collect();
         assert!(event.contains(&"event") && event.contains(&"payload"));
         assert!(!event.contains(&"options"));
-        let job: Vec<_> = context_fields("job").iter().map(|field| field.name).collect();
+        let job: Vec<_> = context_fields("job")
+            .iter()
+            .map(|field| field.name)
+            .collect();
         assert!(job.contains(&"job") && job.contains(&"fired_at"));
         assert!(!job.contains(&"params"));
     }
@@ -870,7 +906,8 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
             None,
             Some("job"),
             Some(&scope),
-        ).expect("typed route parameter should have hover documentation");
+        )
+        .expect("typed route parameter should have hover documentation");
         assert!(hover.contains("int"));
         assert!(hover.contains("/job/:market<string>/:page<int>"));
     }
