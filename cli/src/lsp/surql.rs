@@ -94,7 +94,7 @@ fn matching_brace(text: &str, open: usize) -> Option<usize> {
             index = next;
             continue;
         }
-        if matches!(bytes[index], b'\\'' | b'"') {
+        if matches!(bytes[index], b'\'' | b'"') {
             index = skip_sql_string(bytes, index);
             continue;
         }
@@ -190,7 +190,7 @@ fn find_sql_keyword(text: &str, start: usize, keyword: &str) -> Option<usize> {
             index = next;
             continue;
         }
-        if matches!(bytes[index], b'\\'' | b'"') {
+        if matches!(bytes[index], b'\'' | b'"') {
             index = skip_sql_string(bytes, index);
             continue;
         }
@@ -791,7 +791,7 @@ fn request_property_references(
             index = next.min(end);
             continue;
         }
-        if matches!(bytes[index], b'\\'' | b'"') {
+        if matches!(bytes[index], b'\'' | b'"') {
             index = skip_sql_string(bytes, index).min(end);
             continue;
         }
