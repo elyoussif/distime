@@ -1440,7 +1440,7 @@ RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *" });"#,
         ];
         for objective in &objectives {
             check(&root, objective).await.unwrap_or_else(|error| {
-                panic!("objective '{}' should resolve: {error}", objective.id)
+                panic!("objective '{}' should resolve: {error:#?}", objective.id)
             });
         }
 
