@@ -992,7 +992,7 @@ The end.
 "#;
         let error = parse_validated_story(source)
             .expect_err("choice IDs must be globally unique");
-        assert!(error.starts_with("parser-test.md:7:"));
+        assert!(error.starts_with("parser-test.md:8:"));
         assert!(error.contains("duplicate choice ID 'finish'"));
     }
 
