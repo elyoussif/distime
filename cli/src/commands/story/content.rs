@@ -532,7 +532,12 @@ fn parse_scene(
                         .last_mut()
                         .filter(|objective| scene.objective.as_deref() == Some(objective.id.as_str()))
                         .ok_or_else(|| at(path, index + 1, "a hint requires an objective block earlier in the same scene"))?;
-                    let expected_level = objective.hints.last().map_or(1, |hint| hint.level + 1);
+                    let expected_level = match objective.hints.last() {
+                        Some(hint) => hint.level.checked_add(1).ok_or_else(|| {
+                            at(path, index + 1, "hint level exceeds the maximum supported level")
+                        })?,
+                        None => 1,
+                    };
                     if level != expected_level {
                         return Err(at(
                             path,

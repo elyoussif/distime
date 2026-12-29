@@ -251,20 +251,16 @@ impl StoryScenePage {
                     )),
                     Line::from(objective.instructions.clone()),
                     Line::from(Span::styled(
-                        format!(
-                            "Hints: {} revealed · {} remaining",
-                            objective.revealed_hints.len(),
-                            objective.remaining_hints
-                        ),
-                        Style::default().fg(self.palette.value),
-                    )),
-                    Line::from(Span::styled(
                         if objective.remaining_hints > 0 {
-                            "Run distime story hint for the next step."
+                            format!(
+                                "Hints: {} revealed · {} remaining (distime story hint for the next step)",
+                                objective.revealed_hints.len(),
+                                objective.remaining_hints
+                            )
                         } else {
-                            "No more authored hints remain."
+                            format!("Hints: {} revealed · no more authored hints", objective.revealed_hints.len())
                         },
-                        Style::default().fg(self.palette.muted),
+                        Style::default().fg(self.palette.value),
                     )),
                     Line::from(Span::styled(
                         "Run distime story verify when the objective is ready.",
@@ -763,6 +759,8 @@ mod tests {
         let objective = StoryObjective {
             title: "Create the Guild Ledger".into(),
             instructions: "Add the ledger feature to the project.".into(),
+            revealed_hints: Vec::new(),
+            remaining_hints: 2,
         };
 
         for (width, height) in [(100, 32), (40, 14)] {
@@ -885,6 +883,8 @@ mod tests {
             Some(StoryObjective {
                 title: "Create the ledger".into(),
                 instructions: "Add the project feature.".into(),
+                revealed_hints: Vec::new(),
+                remaining_hints: 2,
             }),
             false,
         );
@@ -926,6 +926,8 @@ mod tests {
             Some(StoryObjective {
                 title: "Create the ledger".into(),
                 instructions: "Add the project feature.".into(),
+                revealed_hints: Vec::new(),
+                remaining_hints: 2,
             }),
             false,
         );
