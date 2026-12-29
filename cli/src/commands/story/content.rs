@@ -2,6 +2,89 @@ use std::collections::BTreeMap;
 
 use pulldown_cmark::{Event, Options, Parser};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Condition {
+    pub flag: String,
+    pub value: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Effect {
+    SetFlag { flag: String, value: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum StoryBeat {
+    Narration {
+        markdown: String,
+        when: Option<Condition>,
+    },
+    Dialogue {
+        speaker: String,
+        mood: Option<String>,
+        markdown: String,
+        when: Option<Condition>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Choice {
+    pub id: String,
+    pub label: String,
+    pub target: String,
+    pub when: Option<Condition>,
+    pub effect: Option<Effect>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Objective {
+    pub id: String,
+    pub title: String,
+    pub instructions: String,
+    pub check: ObjectiveCheck,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ObjectiveCheck {
+    pub kind: String,
+    pub config: serde_json::Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Chapter {
+    pub id: String,
+    pub title: String,
+    pub scene_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Character {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Scene {
+    pub id: String,
+    pub title: String,
+    pub chapter_id: String,
+    pub beats: Vec<StoryBeat>,
+    pub choices: Vec<Choice>,
+    pub ending: bool,
+    pub objective: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Story {
+    pub version: u32,
+    pub start_scene: String,
+    pub chapters: Vec<Chapter>,
+    pub characters: Vec<Character>,
+    pub objectives: Vec<Objective>,
+    pub scenes: Vec<Scene>,
+}
+
 use super::engine::{
     Character, Choice, Condition, Effect, Objective, ObjectiveCheck, Scene, Story, StoryBeat,
     STORY_CONTENT_VERSION,
