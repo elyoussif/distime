@@ -382,16 +382,15 @@ pub async fn handle_event(
         }
     }
 
-    let context = crate::context::event(
-        json!({
-            "kind": "event",
-            "event": event_name,
-            "payload": payload,
-        }),
-        &system.name,
-        &route.api,
-        payload,
-    );
+    let mut event_context = json!({
+        "kind": "event",
+        "event": event_name,
+        "payload": payload,
+    });
+    if let Some(id) = delivery_id {
+        event_context["delivery_id"] = json!(id);
+    }
+    let context = crate::context::event(event_context, &system.name, &route.api, payload);
     let request = json!({ "ctx": context, "event": payload });
     let outcome = match delivery_id {
         Some(id) => invoke::run_event(&system.services, &route.api, request, id).await?,
@@ -402,6 +401,32 @@ pub async fn handle_event(
 
 #[cfg(test)]
 mod durable_event_tests {
+    #[test]
+    fn durable_event_context_exposes_delivery_id_without_faking_request_id() {
+        use serde_json::json;
+
+        let payload = json!({
+            "guild_id": "10000000000000001",
+            "user_id": "10000000000000002",
+            "rule_id": "10000000000000003",
+        });
+        let mut metadata = json!({
+            "kind": "event",
+            "event": "auto_moderation_action_execution",
+            "payload": payload,
+        });
+        metadata["delivery_id"] = json!("session-a-sequence-42-system-watch");
+        let context = crate::context::event(
+            metadata,
+            "watch",
+            "/watch/events/auto_moderation_action_execution",
+            &payload,
+        );
+
+        assert_eq!(context["delivery_id"], "session-a-sequence-42-system-watch");
+        assert_eq!(context["request_id"], serde_json::Value::Null);
+    }
+
     #[tokio::test]
     async fn a_full_event_lane_releases_the_lease_without_spending_an_attempt() {
         use super::queue_delivery;

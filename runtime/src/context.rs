@@ -74,8 +74,10 @@ pub fn interaction(context: Value, system: &str, route: &str, payload: &Value) -
     )
 }
 
-/// Add the common context for a Gateway event. Event payloads do not have a
-/// single globally unique dispatch ID, so request_id is null by design.
+/// Add the common context for a Gateway event. Discord event payloads do not
+/// provide a single globally unique request ID, so request_id remains null.
+/// Durable inbox-managed events may carry Distime's receipt identity separately
+/// in the context metadata as delivery_id.
 pub fn event(context: Value, system: &str, route: &str, payload: &Value) -> Value {
     let roles = payload
         .pointer("/member/roles")
