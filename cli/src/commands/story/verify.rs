@@ -241,7 +241,7 @@ async fn invoke_observer_event(
     let context = runtime::context::event(metadata, &route.system, &route.api, &payload);
     let body = serde_json::json!({ "event": payload });
 
-    let reply = match database::apis::invoke(&tx, &route.api, body, context).await? {
+    let reply = match database::apis::invoke(&tx, &route.api, body, context).await {
         Ok(reply) => reply,
         Err(error) => {
             let _ = tx.cancel().await;
@@ -1085,7 +1085,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ObjectiveOutcome, check, classify};
+    use super::{Error, ObjectiveOutcome, check, classify};
     use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
     use std::{
         fs,
