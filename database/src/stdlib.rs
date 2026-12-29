@@ -494,19 +494,18 @@ mod bootstrap_tests {
         .check()
         .expect("audit test API definitions should succeed");
 
-        let request = serde_json::json!({
-            "ctx": {
-                "route": "/test/audit_commit",
-                "request_id": null,
-                "user_id": null
-            }
+        let body = serde_json::json!({});
+        let context = serde_json::json!({
+            "route": "/test/audit_commit",
+            "request_id": null,
+            "user_id": null
         });
         let transaction = db
             .clone()
             .begin()
             .await
             .expect("audit commit transaction should begin");
-        let reply = crate::apis::invoke(&transaction, "/test/audit_commit", request)
+        let reply = crate::apis::invoke(&transaction, "/test/audit_commit", body, context)
             .await
             .expect("audit middleware should accept absent optional IDs");
         assert_eq!(reply.status, 200);
@@ -515,19 +514,18 @@ mod bootstrap_tests {
             .await
             .expect("audit row should commit with the handler transaction");
 
-        let request = serde_json::json!({
-            "ctx": {
-                "route": "/test/audit_rollback",
-                "request_id": null,
-                "user_id": null
-            }
+        let body = serde_json::json!({});
+        let context = serde_json::json!({
+            "route": "/test/audit_rollback",
+            "request_id": null,
+            "user_id": null
         });
         let transaction = db
             .clone()
             .begin()
             .await
             .expect("audit rollback transaction should begin");
-        let reply = crate::apis::invoke(&transaction, "/test/audit_rollback", request)
+        let reply = crate::apis::invoke(&transaction, "/test/audit_rollback", body, context)
             .await
             .expect("rollback audit middleware should execute");
         assert_eq!(reply.status, 409);
