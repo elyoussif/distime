@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(context["roles"], json!(["12345678901234570"]));
         assert_eq!(context["permissions"], "8");
         assert_eq!(context["app_permissions"], "2048");
-        assert_eq!(context["params"]["owner"], "123");
+        assert!(context.get("params").is_none());
         assert_eq!(context["values"], json!(["yes"]));
     }
 
