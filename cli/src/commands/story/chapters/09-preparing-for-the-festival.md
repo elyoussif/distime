@@ -40,7 +40,7 @@ Open with the checks complete, then stay to reconnect the roads beyond Hearthval
 
 :::
 
-:::scene id=the-kingdom-remembers title="The Watch That Remembers" ending=true
+:::scene id=the-kingdom-remembers title="The Watch That Remembers"
 
 The festival opens beneath a line of steady lanterns. Morrowfen's carts reach the square before the rain. Bellharbor's traders find the new board and leave their toll questions for the Guild to answer in daylight. The Watch does not solve every mystery, but it can show where its information came from and where its view is incomplete.
 
@@ -79,6 +79,14 @@ The treasury now has one authoritative balance calculation. Tamsin says that the
 The Lantern Watch observes, records, correlates, explains, and notifies. It does not autonomously punish, ban, kick, timeout, or moderate. Discord's native controls remain authoritative. Every route keeps the same durable intake, deduplication, idempotency, recovery, provenance, and truthful health reporting; the story changes what the Guild chooses to emphasise, not whether its records can be trusted.
 
 Mira looks toward the old road. "We have not rebuilt the whole kingdom," she says. "Maybe we shouldn't try to. We have built something that can remember what happened—and help us decide what to learn from it."
+
+The festival has not solved the valley's history. It has given the Guild enough trust, tools, and honest records to ask the neighbours what they remember. Before the last lantern is lowered, a Bellharbor trader leaves a toll book on the Guild steps. The first page is marked with the same week as the final contradictory tower entries.
+
+:::choice id=continue-to-the-roads target=after-the-festival
+
+Carry the Watch beyond Hearthvale and compare the neighbours' records before the trail goes cold.
+
+:::
 
 :::
 

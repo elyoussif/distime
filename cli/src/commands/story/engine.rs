@@ -873,6 +873,61 @@ mod tests {
     }
 
     #[test]
+    fn successful_festival_routes_continue_but_rushing_remains_an_earned_ending() {
+        let (story, report) = Story::bundled_with_simulation()
+            .expect("the story and its simulation should be valid");
+        let witness = report
+            .scenes
+            .iter()
+            .find(|scene| scene.scene_id == "preparing-for-the-festival")
+            .and_then(|scene| scene.witness.as_ref())
+            .expect("festival preparation should have a reachable witness")
+            .clone();
+        let mut festival = story.new_state("Ada");
+        for step in report
+            .witness_steps(&witness)
+            .expect("the festival witness should reconstruct")
+        {
+            if story.current_objective(&festival).is_some() {
+                story
+                    .mark_current_objective_complete(&mut festival)
+                    .expect("the route's project checkpoint should be verified");
+            }
+            assert_eq!(festival.current_scene, step.from_scene);
+            story
+                .choose(&mut festival, &step.choice_id)
+                .expect("each witness choice should remain available");
+        }
+        assert_eq!(festival.current_scene, "preparing-for-the-festival");
+
+        let mut careful = festival.clone();
+        story
+            .choose(&mut careful, "open-the-gates")
+            .expect("the careful festival opening should be available");
+        assert_eq!(careful.current_scene, "the-kingdom-remembers");
+        assert!(!careful.completed);
+        story
+            .choose(&mut careful, "continue-to-the-roads")
+            .expect("the act transition should continue the campaign");
+        assert_eq!(careful.current_scene, "after-the-festival");
+        assert!(!careful.completed);
+
+        let mut staying = festival.clone();
+        story
+            .choose(&mut staying, "stay-after-the-festival")
+            .expect("the stay-and-reconnect route should be available");
+        assert_eq!(staying.current_scene, "after-the-festival");
+        assert!(!staying.completed);
+
+        let mut rushed = festival;
+        story
+            .choose(&mut rushed, "rush-the-festival")
+            .expect("the rushed opening should remain an available choice");
+        assert_eq!(rushed.current_scene, "the-festival-with-blind-spots");
+        assert!(rushed.completed);
+    }
+
+    #[test]
     fn audit_chronicle_requires_a_view_then_a_bounded_command() {
         let story = bundled();
 
