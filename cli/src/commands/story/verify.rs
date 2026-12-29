@@ -2740,7 +2740,20 @@ DEFINE INDEX OVERWRITE incident_evidence_source_unique ON incident_evidence FIEL
     async fn incident_ledger_schema_preserves_references_without_copying_source_data() {
         let root = temporary_root();
         let migrations = root.join("migrations");
+        let commands = root.join("commands");
         fs::create_dir_all(&migrations).expect("migration directory should be created");
+        fs::create_dir_all(&commands).expect("command directory should be created");
+        fs::write(
+            commands.join("probe.surql"),
+            r#"DEFINE API OVERWRITE "/prb" FOR post PERMISSIONS NONE THEN {
+    RETURN fn::distime::none();
+};
+RETURN fn::distime::declare::command({
+    id: "prb",
+    description: "Verify the project",
+    options: []
+});"#,
+        ).expect("project probe command should be written");
         let migration_path = migrations.join("V5__incident_ledger.surql");
         fs::write(&migration_path, incident_ledger_migration())
             .expect("Incident Ledger migration should be written");
