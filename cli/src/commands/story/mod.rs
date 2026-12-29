@@ -1,3 +1,4 @@
+mod assemble;
 mod content;
 mod engine;
 mod save;
@@ -49,6 +50,11 @@ pub enum Action {
     Hint,
     /// Verify the current scene's project objective
     Verify,
+    /// Assemble the official Lantern Watch into a new, inspectable project directory
+    Assemble {
+        /// New child directory to create; an existing directory is never overwritten
+        directory: PathBuf,
+    },
 }
 
 pub async fn run(action: Option<Action>) -> Result<()> {
@@ -99,6 +105,9 @@ pub async fn run(action: Option<Action>) -> Result<()> {
         }
         Some(Action::Hint) => reveal_current_hint(&store, &story),
         Some(Action::Verify) => verify_current_objective(&store, &story).await,
+        Some(Action::Assemble { directory }) => {
+            assemble::run(&root, &store, &story, &directory).await
+        }
     }
 }
 
