@@ -195,15 +195,14 @@ async fn run_job(
         return Ok(());
     };
 
-    let api = database::apis::materialize_api_path(&route.api, &raw_params)
-        .map_err(|error| {
-            diagnostics::Error::job(
-                system.name.clone(),
-                job_name.to_owned(),
-                format!("scheduled values do not match the job API route: {error}"),
-                "supply the concrete values named by the job's typed API path when scheduling it",
-            )
-        })?;
+    let api = database::apis::materialize_api_path(&route.api, &raw_params).map_err(|error| {
+        diagnostics::Error::job(
+            system.name.clone(),
+            job_name.to_owned(),
+            format!("scheduled values do not match the job API route: {error}"),
+            "supply the concrete values named by the job's typed API path when scheduling it",
+        )
+    })?;
     let context = crate::context::job(
         json!({
             "kind": "job",
