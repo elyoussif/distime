@@ -575,14 +575,21 @@ pub fn completions_with_scope(
     if let Some(scope) = api_scope
         && let Some(prefix) = property_remainder(chain, "$request.params")
     {
-        return scope.params
+        return scope
+            .params
             .iter()
             .filter(|parameter| prefix.is_empty() || parameter.name.starts_with(prefix))
-            .map(|parameter| item(
-                &parameter.name,
-                CompletionItemKind::FIELD,
-                format!("{} · typed parameter from {}", route_param_type(parameter.kind), scope.path),
-            ))
+            .map(|parameter| {
+                item(
+                    &parameter.name,
+                    CompletionItemKind::FIELD,
+                    format!(
+                        "{} · typed parameter from {}",
+                        route_param_type(parameter.kind),
+                        scope.path
+                    ),
+                )
+            })
             .collect();
     }
     if let Some(kind) = api_kind {
@@ -590,18 +597,22 @@ pub fn completions_with_scope(
             return context_fields(kind)
                 .into_iter()
                 .filter(|field| prefix.is_empty() || field.name.starts_with(prefix))
-                .map(|field| item(
-                    field.name,
-                    CompletionItemKind::FIELD,
-                    format!("{} · {}", field.kind, field.note),
-                ))
+                .map(|field| {
+                    item(
+                        field.name,
+                        CompletionItemKind::FIELD,
+                        format!("{} · {}", field.kind, field.note),
+                    )
+                })
                 .collect();
         }
         if let Some(prefix) = property_remainder(chain, "$request.body") {
             return request_body_fields(kind)
                 .iter()
                 .filter(|(name, _)| prefix.is_empty() || name.starts_with(prefix))
-                .map(|(name, detail)| item(name, CompletionItemKind::FIELD, (*detail).to_owned()))
+                .map(|(name, detail)| {
+                    item(name, CompletionItemKind::FIELD, (*detail).to_owned())
+                })
                 .collect();
         }
     }
@@ -667,7 +678,8 @@ pub fn hover_with_scope(
 ) -> Option<String> {
     if api_kind.is_some() && chain == "$request" {
         return Some(
-            "$request — native SurrealDB API request object.\n\n- body: caller-supplied payload\n- context: Distime runtime metadata\n- params: values captured from typed API route segments".to_owned()
+            "$request — native SurrealDB API request object.\n\n- body: caller-supplied payload\n- context: Distime runtime metadata\n- params: values captured from typed API route segments"
+                .to_owned(),
         );
     }
     if let Some(scope) = api_scope
@@ -719,8 +731,11 @@ pub fn hover_with_scope(
                     .collect::<Vec<_>>()
                     .join("\n");
                 let details = if fields.is_empty() {
-                    "This API family has no request-body fields; use $request.params for typed route inputs.".to_owned()
-                } else { fields };
+                    "This API family has no request-body fields; use $request.params for typed route inputs."
+                        .to_owned()
+                } else {
+                    fields
+                };
                 return Some(format!("$request.body — Distime {kind} request body\n\n{details}"));
             }
         }
@@ -790,6 +805,7 @@ mod current_context_tests {
     };
     use tower_lsp_server::ls_types::Uri;
 
+
     #[test]
     fn feature_source_folders_select_the_runtime_context_family() {
         let cases = [
@@ -807,6 +823,7 @@ mod current_context_tests {
             .unwrap();
         assert_eq!(api_kind_for_uri(&migration), None);
     }
+
 
     #[test]
     fn command_context_matches_the_runtime_request_contract() {
@@ -835,6 +852,7 @@ mod current_context_tests {
         assert!(!names.contains(&"params"));
     }
 
+
     #[test]
     fn route_contexts_do_not_leak_fields_between_families() {
         let event: Vec<_> = context_fields("event")
@@ -851,6 +869,7 @@ mod current_context_tests {
         assert!(!job.contains(&"params"));
     }
 
+
     #[test]
     fn context_diagnostics_reject_wrong_family_and_unknown_fields() {
         let source =
@@ -860,6 +879,7 @@ mod current_context_tests {
         assert!(issues[0].2.contains("values"));
         assert!(issues[1].2.contains("unknown"));
     }
+
 
     #[test]
     fn request_body_shapes_match_runtime_dispatch() {
@@ -874,6 +894,7 @@ mod current_context_tests {
             .collect();
         assert!(job.is_empty());
     }
+
     #[test]
     fn typed_api_route_parameters_are_available_in_the_handler_scope() {
         let source = r#"
@@ -912,6 +933,7 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         assert!(hover.contains("/job/:market<string>/:page<int>"));
     }
 
+
     #[test]
     fn request_root_completion_exposes_the_three_native_request_surfaces() {
         let items = completions_with_scope(
@@ -924,6 +946,7 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["body", "context", "params"]);
     }
+
 
     #[test]
     fn api_scope_ignores_braces_inside_comments_and_string_literals() {
