@@ -829,14 +829,12 @@ mod tests {
         let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(!page.handle_event(enter()));
         let text = page.visible_story_text();
-        let rendered = text
-            .lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .map(|span| span.content.as_ref())
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(rendered.contains("Begin with the schema declaration."));
+        assert!(
+            text.lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.content.contains("Begin with the schema declaration."))
+        );
     }
 
     #[test]
