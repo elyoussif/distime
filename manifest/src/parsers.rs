@@ -3,7 +3,7 @@ use std::str::FromStr;
 use diagnostics::{Error, Result};
 use serde_json::Value;
 
-/// Parse the tagged value produced by fn::distime::declare::middleware.
+/// Parse the tagged value produced by fn::distime::build::middleware.
 ///
 /// The tag distinguishes the helper's value shape; Rust still validates every
 /// field so forged or malformed wrappers cannot bypass compile-time checks.
@@ -15,7 +15,7 @@ pub fn parse_route_middleware(
     };
     let Some(wrapper) = value.as_object() else {
         return Err(
-            "middleware must be created with fn::distime::declare::middleware({ ... })".into(),
+            "middleware must be created with fn::distime::build::middleware({ ... })".into(),
         );
     };
     if wrapper.len() != 2
@@ -23,7 +23,7 @@ pub fn parse_route_middleware(
         || !wrapper.contains_key("spec")
     {
         return Err(
-            "middleware must be created with fn::distime::declare::middleware({ ... })".into(),
+            "middleware must be created with fn::distime::build::middleware({ ... })".into(),
         );
     }
     let Some(spec) = wrapper.get("spec").and_then(Value::as_object) else {
@@ -111,7 +111,7 @@ pub fn parse_job_meta(
             src,
             span,
             format!("job '{name}' declaration spec must be an object"),
-            r#"return declare::job({ id: "...", cron: NONE or a five-field expression })"#,
+            r#"return build::job({ id: "...", cron: NONE or a five-field expression })"#,
         ));
     };
 
@@ -121,7 +121,7 @@ pub fn parse_job_meta(
             src,
             span,
             format!("job '{name}' still declares a duplicate params schema"),
-            "remove params from declare::job and define typed API path segments; supply concrete values when scheduling one-shot jobs",
+            "remove params from build::job and define typed API path segments; supply concrete values when scheduling one-shot jobs",
         ));
     }
     for key in object.keys() {
@@ -258,7 +258,7 @@ mod api_job_meta_tests {
             "schedule_date",
             &meta,
             std::path::Path::new("jobs/schedule_date.surql"),
-            "RETURN fn::distime::declare::job({ id: 'job', cron: '*/5 * * * *' });",
+            "RETURN fn::distime::build::job({ id: 'job', cron: '*/5 * * * *' });",
             (0, 1),
         )
         .expect("valid recurring job metadata should parse");
@@ -272,7 +272,7 @@ mod api_job_meta_tests {
             "schedule_date",
             &meta,
             std::path::Path::new("jobs/schedule_date.surql"),
-            "RETURN fn::distime::declare::job({ id: 'job' });",
+            "RETURN fn::distime::build::job({ id: 'job' });",
             (0, 1),
         )
         .expect("one-shot job metadata should parse");
@@ -286,7 +286,7 @@ mod api_job_meta_tests {
             "schedule_date",
             &meta,
             std::path::Path::new("jobs/schedule_date.surql"),
-            "RETURN fn::distime::declare::job({ id: 'job', params: { market: {} } });",
+            "RETURN fn::distime::build::job({ id: 'job', params: { market: {} } });",
             (7, 27),
         )
         .expect_err("job parameters must come from typed API routes");
@@ -296,7 +296,7 @@ mod api_job_meta_tests {
     #[test]
     fn invalid_job_metadata_uses_the_supplied_declaration_span() {
         let meta = metadata(r#"{ "cron": "not-a-cron" }"#);
-        let source = "RETURN fn::distime::declare::job({ id: 'job' });";
+        let source = "RETURN fn::distime::build::job({ id: 'job' });";
         let error = parse_job_meta(
             "schedule_date",
             &meta,
