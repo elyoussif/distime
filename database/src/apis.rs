@@ -95,9 +95,7 @@ pub async fn invoke(
             headers
                 .iter()
                 .filter_map(|(name, value)| {
-                    value
-                        .as_str()
-                        .map(|value| (name.clone(), value.to_owned()))
+                    value.as_str().map(|value| (name.clone(), value.to_owned()))
                 })
                 .collect()
         })
@@ -131,7 +129,6 @@ pub fn validate_identifier(id: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
 
 /// The type of one parameter captured from a typed DEFINE API path segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +172,9 @@ pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
     };
     if relative.is_empty()
         || path.starts_with("//")
-        || path.chars().any(|character| matches!(character, '?' | '#' | '%'))
+        || path
+            .chars()
+            .any(|character| matches!(character, '?' | '#' | '%'))
     {
         return Err("API path must be a non-empty database-local path without query, fragment, or encoded segments".into());
     }
@@ -195,7 +194,9 @@ pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
     for raw in raw_segments.iter().skip(1) {
         if let Some(parameter) = raw.strip_prefix(':') {
             let Some(open) = parameter.find('<') else {
-                return Err(format!("route parameter '{raw}' must include an explicit type such as :what<string>"));
+                return Err(format!(
+                    "route parameter '{raw}' must include an explicit type such as :what<string>"
+                ));
             };
             if !parameter.ends_with('>')
                 || parameter[open + 1..parameter.len() - 1]
@@ -210,19 +211,29 @@ pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
             let valid_name = chars
                 .next()
                 .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
-                && chars.all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_');
+                && chars.all(|character| {
+                    character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+                });
             if !valid_name {
-                return Err(format!("route parameter name '{name}' must use lowercase ASCII letters, digits, and underscores"));
+                return Err(format!(
+                    "route parameter name '{name}' must use lowercase ASCII letters, digits, and underscores"
+                ));
             }
             if !names.insert(name.to_owned()) {
-                return Err(format!("route parameter '{name}' is declared more than once"));
+                return Err(format!(
+                    "route parameter '{name}' is declared more than once"
+                ));
             }
             let kind = match type_name {
                 "string" => ApiPathParamType::String,
                 "int" => ApiPathParamType::Int,
                 "float" => ApiPathParamType::Float,
                 "bool" => ApiPathParamType::Bool,
-                _ => return Err(format!("route parameter '{name}' uses unsupported type '{type_name}'")),
+                _ => {
+                    return Err(format!(
+                        "route parameter '{name}' uses unsupported type '{type_name}'"
+                    ));
+                }
             };
             let param = ApiPathParam {
                 name: name.to_owned(),
@@ -238,7 +249,9 @@ pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
                         || matches!(byte, b'_' | b'-')
                 });
             if !valid_static {
-                return Err(format!("static API path segment '{raw}' must use lowercase ASCII letters, digits, '_' or '-'"));
+                return Err(format!(
+                    "static API path segment '{raw}' must use lowercase ASCII letters, digits, '_' or '-'"
+                ));
             }
             segments.push(ApiPathSegment::Static((*raw).to_owned()));
         }
@@ -282,12 +295,16 @@ pub fn materialize_api_path(path: &str, values: &Value) -> Result<String, String
                     ApiPathParamType::Int => value
                         .as_i64()
                         .map(|number| number.to_string())
-                        .ok_or_else(|| format!("route value '{}' must be an integer", param.name))?,
+                        .ok_or_else(|| {
+                            format!("route value '{}' must be an integer", param.name)
+                        })?,
                     ApiPathParamType::Float => value
                         .as_f64()
                         .filter(|number| number.is_finite())
                         .map(|number| number.to_string())
-                        .ok_or_else(|| format!("route value '{}' must be a finite number", param.name))?,
+                        .ok_or_else(|| {
+                            format!("route value '{}' must be a finite number", param.name)
+                        })?,
                     ApiPathParamType::Bool => value
                         .as_bool()
                         .map(|boolean| boolean.to_string())
@@ -314,12 +331,9 @@ pub fn extract_api_path_values(path: &str, row: &Value) -> Result<Value, String>
 
     let mut values = serde_json::Map::new();
     for parameter in &template.params {
-        let value = object.get(&parameter.name).ok_or_else(|| {
-            format!(
-                "rendered row is missing route value '{}'",
-                parameter.name
-            )
-        })?;
+        let value = object
+            .get(&parameter.name)
+            .ok_or_else(|| format!("rendered row is missing route value '{}'", parameter.name))?;
         values.insert(parameter.name.clone(), value.clone());
     }
 
@@ -794,18 +808,11 @@ mod api_path_template_tests {
     #[test]
     fn rejects_a_rendered_row_with_missing_or_wrong_typed_route_values() {
         assert!(
-            super::extract_api_path_values(
-                "/buy/:what<string>",
-                &json!({"different": "lantern"})
-            )
-            .is_err()
+            super::extract_api_path_values("/buy/:what<string>", &json!({"different": "lantern"}))
+                .is_err()
         );
         assert!(
-            super::extract_api_path_values(
-                "/buy/:count<int>",
-                &json!({"count": "three"})
-            )
-            .is_err()
+            super::extract_api_path_values("/buy/:count<int>", &json!({"count": "three"})).is_err()
         );
     }
 
@@ -844,12 +851,8 @@ mod api_path_template_tests {
 
     #[test]
     fn materialization_requires_exactly_the_declared_values_and_types() {
-        assert!(
-            materialize_api_path("/cmd/:page<int>", &json!({"page": "2"})).is_err()
-        );
-        assert!(
-            materialize_api_path("/cmd/:page<int>", &json!({"page": 2, "unused": 3})).is_err()
-        );
+        assert!(materialize_api_path("/cmd/:page<int>", &json!({"page": "2"})).is_err());
+        assert!(materialize_api_path("/cmd/:page<int>", &json!({"page": 2, "unused": 3})).is_err());
         assert!(materialize_api_path("/cmd/:page<int>", &json!({})).is_err());
     }
 }
@@ -1098,7 +1101,11 @@ mod invoke_tests {
             .expect("test namespace and database should be selected");
         let transaction = db.begin().await.expect("transaction should begin");
 
-        assert!(invoke(&transaction, "test/echo", json!({}), json!({})).await.is_err());
+        assert!(
+            invoke(&transaction, "test/echo", json!({}), json!({}))
+                .await
+                .is_err()
+        );
         assert!(
             invoke(&transaction, "//other/path", json!({}), json!({}))
                 .await
@@ -1397,7 +1404,10 @@ mod feature_source_tests {
             .take(0)
             .expect("native API response should be returned");
 
-        assert_eq!(result["body"]["body"], serde_json::json!({"message":"hello"}));
+        assert_eq!(
+            result["body"]["body"],
+            serde_json::json!({"message":"hello"})
+        );
         assert_eq!(
             result["body"]["context"],
             serde_json::json!({"system":"lantern","kind":"command"})
