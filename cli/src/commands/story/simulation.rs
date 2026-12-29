@@ -1,4 +1,4 @@
-use super::engine::Campaign;
+use super::engine::Story;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque, hash_map::Entry};
 
@@ -123,13 +123,13 @@ struct ChoiceStats {
 /// choice witness gets one node in a shared path arena, keeping report memory
 /// linear in explored states plus authored choices. Objective gates are
 /// modeled as eventually verified; project-specific checks are not interpreted.
-pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<SimulationReport, String> {
+pub(super) fn explore(story: &Story, state_limit: usize) -> Result<SimulationReport, String> {
     if state_limit == 0 {
-        return Err("campaign simulation state limit must be positive".into());
+        return Err("story simulation state limit must be positive".into());
     }
 
     let start = StateKey {
-        scene_id: campaign.start_scene.clone(),
+        scene_id: story.start_scene.clone(),
         active_flags: Vec::new(),
     };
     let mut state_paths = HashMap::from([(start.clone(), 0usize)]);
@@ -150,9 +150,9 @@ pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<Simulat
         let state_path_id = *state_paths
             .get(&key)
             .expect("every queued state has a path-node entry");
-        let scene = campaign
+        let scene = story
             .scene(&key.scene_id)
-            .expect("campaign structure validation checks all scene targets");
+            .expect("story structure validation checks all scene targets");
         let state_witness = PathWitness {
             node_id: state_path_id,
             transitions: witness_nodes[state_path_id].transitions,
@@ -225,7 +225,7 @@ pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<Simulat
                     entry.insert(node_id);
                     if state_paths.len() > state_limit {
                         return Err(format!(
-                            "campaign state-space exceeds the simulation limit of {state_limit} reachable states"
+                            "story state-space exceeds the simulation limit of {state_limit} reachable states"
                         ));
                     }
                     pending.push_back(next_key);
@@ -256,7 +256,7 @@ pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<Simulat
         }
     }
 
-    let scenes = campaign
+    let scenes = story
         .scenes
         .iter()
         .map(|scene| SceneCoverage {
@@ -269,7 +269,7 @@ pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<Simulat
         })
         .collect();
 
-    let choices = campaign
+    let choices = story
         .scenes
         .iter()
         .flat_map(|scene| {
@@ -286,7 +286,7 @@ pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<Simulat
         })
         .collect();
 
-    let endings = campaign
+    let endings = story
         .scenes
         .iter()
         .filter_map(|scene| {
@@ -322,13 +322,24 @@ pub(super) fn explore(campaign: &Campaign, state_limit: usize) -> Result<Simulat
 
 #[cfg(test)]
 mod tests {
-    use super::Campaign;
+    use super::Story;
+
+    fn parse_test_story(source: &str) -> Story {
+        let story = super::super::content::parse_chapter_sources(
+            &[("simulation-test.md", source)],
+            Vec::new(),
+        )
+        .expect("test Markdown should parse");
+        story
+            .validate_structure()
+            .expect("test story should be structurally valid");
+        story
+    }
 
     #[test]
     fn simulation_reports_choice_coverage_and_deterministic_witnesses() {
-        let (campaign, report) =
-            Campaign::parse_with_simulation(super::super::engine::bundled_campaign_source())
-                .expect("bundled campaign structure should be simulatable");
+        let (story, report) = Story::bundled_with_simulation()
+            .expect("bundled story structure should be simulatable");
         assert!(report.dead_ends.is_empty());
         assert!(!report.endings.is_empty());
         assert!(report.explored_states > 0);
@@ -351,58 +362,39 @@ mod tests {
             .witness_steps(first.witness.as_ref().unwrap())
             .expect("choice witness should reconstruct");
         assert_eq!(first_steps[0].choice_id, "walk-to-the-hall");
-
-        assert_eq!(campaign.simulate().unwrap(), report);
+        assert_eq!(story.simulate().unwrap(), report);
     }
 
     #[test]
     fn simulation_preserves_a_witness_for_a_conditional_dead_end() {
-        let source = r#"{
-            "format_version": 2,
-            "id": "conditional-path",
-            "version": 1,
-            "start_scene": "start",
-            "scenes": [
-                {
-                    "id": "start",
-                    "title": "Start",
-                    "ending": false,
-                    "paragraphs": [{"text": "Choose a path."}],
-                    "choices": [
-                        {"id": "take-locked-path", "label": "Take the locked path", "target": "locked"},
-                        {
-                            "id": "set-the-flag",
-                            "label": "Set the flag",
-                            "target": "locked",
-                            "effect": {"kind": "set_flag", "flag": "ready", "value": true}
-                        }
-                    ]
-                },
-                {
-                    "id": "locked",
-                    "title": "Locked",
-                    "ending": false,
-                    "paragraphs": [{"text": "The door is closed."}],
-                    "choices": [
-                        {
-                            "id": "open-door",
-                            "label": "Open the door",
-                            "target": "ending",
-                            "when": {"flag": "ready", "value": true}
-                        }
-                    ]
-                },
-                {
-                    "id": "ending",
-                    "title": "Ending",
-                    "ending": true,
-                    "paragraphs": [{"text": "The end."}],
-                    "choices": []
-                }
-            ]
-        }"#;
-        let (_, report) = Campaign::parse_with_simulation(source)
-            .expect("structurally valid campaign should produce a report");
+        let story = parse_test_story(
+            r#"# Chapter 01 — Conditional Path
+
+:::scene id=start title="Start"
+Choose a path.
+:::choice id=take-locked-path target=locked
+Take the locked path.
+:::
+:::choice id=set-the-flag target=locked effect=set_flag:ready:true
+Set the flag.
+:::
+:::
+
+:::scene id=locked title="Locked"
+The door is closed.
+:::choice id=open-door target=ending when=ready:true
+Open the door.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#,
+        );
+        let report = story
+            .simulate()
+            .expect("structurally valid story should produce a report");
         assert_eq!(report.dead_ends.len(), 1);
         let dead_end = &report.dead_ends[0];
         assert_eq!(dead_end.scene_id, "locked");
@@ -421,12 +413,7 @@ mod tests {
         assert_eq!(open_door.available_states, 1);
         assert_eq!(open_door.locked_states, 1);
         let witness = report
-            .witness_steps(
-                open_door
-                    .witness
-                    .as_ref()
-                    .expect("choice should have a witness"),
-            )
+            .witness_steps(open_door.witness.as_ref().unwrap())
             .expect("choice witness should reconstruct");
         assert_eq!(witness[0].choice_id, "set-the-flag");
         assert_eq!(witness[1].choice_id, "open-door");
@@ -434,41 +421,35 @@ mod tests {
 
     #[test]
     fn converging_paths_discover_one_state_and_keep_the_first_shortest_witness() {
-        let source = r#"{
-            "format_version": 2,
-            "id": "converging-paths",
-            "version": 1,
-            "start_scene": "start",
-            "scenes": [
-                {
-                    "id": "start",
-                    "title": "Start",
-                    "ending": false,
-                    "paragraphs": [{"text": "Two roads, one destination."}],
-                    "choices": [
-                        {"id": "take-first", "label": "Take first", "target": "middle"},
-                        {"id": "take-second", "label": "Take second", "target": "middle"}
-                    ]
-                },
-                {
-                    "id": "middle",
-                    "title": "Middle",
-                    "ending": false,
-                    "paragraphs": [{"text": "The roads meet."}],
-                    "choices": [{"id": "finish", "label": "Finish", "target": "ending"}]
-                },
-                {
-                    "id": "ending",
-                    "title": "Ending",
-                    "ending": true,
-                    "paragraphs": [{"text": "The end."}],
-                    "choices": []
-                }
-            ]
-        }"#;
+        let story = parse_test_story(
+            r#"# Chapter 01 — Converging Paths
 
-        let (_, report) = Campaign::parse_with_simulation(source)
-            .expect("converging campaign should be structurally simulatable");
+:::scene id=start title="Start"
+Two roads, one destination.
+:::choice id=take-first target=middle
+Take first.
+:::
+:::choice id=take-second target=middle
+Take second.
+:::
+:::
+
+:::scene id=middle title="Middle"
+The roads meet.
+:::choice id=finish target=ending
+Finish.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#,
+        );
+
+        let report = story
+            .simulate()
+            .expect("converging story should be structurally simulatable");
         assert_eq!(report.explored_states, 3);
         assert_eq!(report.explored_transitions, 3);
 
@@ -505,9 +486,10 @@ mod tests {
 
     #[test]
     fn simulation_stops_at_its_configured_state_limit() {
-        let campaign = Campaign::parse(super::super::engine::bundled_campaign_source())
-            .expect("bundled campaign should be valid");
-        let error = campaign
+        let story = Story::bundled_with_simulation()
+            .expect("bundled story should be valid")
+            .0;
+        let error = story
             .simulate_with_limit(1)
             .expect_err("simulation must enforce its state bound");
         assert!(error.contains("simulation limit of 1"));
@@ -515,10 +497,11 @@ mod tests {
 
     #[test]
     fn simulation_rejects_a_zero_state_limit() {
-        let campaign = Campaign::parse(super::super::engine::bundled_campaign_source())
-            .expect("bundled campaign should be valid");
+        let story = Story::bundled_with_simulation()
+            .expect("bundled story should be valid")
+            .0;
         assert!(
-            campaign.simulate_with_limit(0).is_err(),
+            story.simulate_with_limit(0).is_err(),
             "zero cannot represent a usable state budget"
         );
     }
