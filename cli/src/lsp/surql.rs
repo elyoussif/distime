@@ -202,7 +202,29 @@ pub fn functions(text: &str) -> Vec<FnScope> {
         let args = text[open + 1..close]
             .split(',')
             .filter_map(|parameter| {
-                let rest = parameter.trim().strip_prefix('
+                let rest = parameter.trim().strip_prefix(char::from(36))?;
+                let (name, kind) = rest.split_once(':').unwrap_or((rest, "any"));
+                Some((name.trim().to_owned(), kind.trim().to_owned()))
+            })
+            .collect();
+        let Some(body_start) = find_sql_sequence(text, close + 1, "{") else {
+            cursor = close + 1;
+            continue;
+        };
+        let body_end = matching_brace(text, body_start).unwrap_or(text.len());
+
+        out.push(FnScope {
+            public: name.starts_with("pub::"),
+            name,
+            args,
+            body_start,
+            body_end,
+        });
+
+        cursor = body_end.saturating_add(1);
+    }
+    out
+}
 
 pub fn function_at(text: &str, offset: usize) -> Option<FnScope> {
     functions(text)
