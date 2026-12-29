@@ -215,7 +215,8 @@ fn skip_sql_trivia(bytes: &[u8], mut index: usize) -> usize {
     }
 }
 
-pub fn api_scope_at(text: &str, offset: usize) -> Option<ApiScope> {
+fn api_scopes(text: &str) -> Vec<ApiScope> {
+    let mut scopes = Vec::new();
     for definition in database::surql_scan::api_definitions(text) {
         let after_path = definition.span.0 + definition.span.1;
         let Some(then) = find_sql_keyword(text, after_path, "THEN") else {
@@ -229,18 +230,23 @@ pub fn api_scope_at(text: &str, offset: usize) -> Option<ApiScope> {
         let Some(body_end) = matching_brace(text, body_start) else {
             continue;
         };
-        if !(body_start..=body_end).contains(&offset) {
+        let Ok(template) = database::apis::parse_api_path(&definition.path) else {
             continue;
-        }
-        let template = database::apis::parse_api_path(&definition.path).ok()?;
-        return Some(ApiScope {
+        };
+        scopes.push(ApiScope {
             path: definition.path,
             params: template.params,
             body_start,
             body_end,
         });
     }
-    None
+    scopes
+}
+
+pub fn api_scope_at(text: &str, offset: usize) -> Option<ApiScope> {
+    api_scopes(text)
+        .into_iter()
+        .find(|scope| (scope.body_start..=scope.body_end).contains(&offset))
 }
 
 fn property_remainder<'a>(chain: &'a str, prefix: &str) -> Option<&'a str> {
@@ -770,25 +776,88 @@ pub fn hover_with_scope(
     Some(out)
 }
 
+fn request_property_references(
+    src: &str,
+    start: usize,
+    end: usize,
+    prefix: &str,
+) -> Vec<(usize, usize, String)> {
+    let bytes = src.as_bytes();
+    let end = end.min(bytes.len());
+    let mut index = start.min(end);
+    let mut references = Vec::new();
+    while index < end {
+        if let Some(next) = skip_sql_comment(bytes, index) {
+            index = next.min(end);
+            continue;
+        }
+        if matches!(bytes[index], b'\\'' | b'"') {
+            index = skip_sql_string(bytes, index).min(end);
+            continue;
+        }
+        if bytes[index..end].starts_with(prefix.as_bytes()) {
+            let reference_start = index;
+            let name_start = index + prefix.len();
+            let mut name_end = name_start;
+            while name_end < end
+                && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_')
+            {
+                name_end += 1;
+            }
+            if name_end > name_start {
+                let name = src[name_start..name_end].to_owned();
+                references.push((reference_start, name_end, name));
+                index = name_end;
+            } else {
+                index += prefix.len();
+            }
+            continue;
+        }
+        index += 1;
+    }
+    references
+}
+
+pub fn route_param_diagnostics(src: &str) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    for scope in api_scopes(src) {
+        for (start, end, name) in request_property_references(
+            src,
+            scope.body_start,
+            scope.body_end,
+            "$request.params.",
+        ) {
+            if scope.params.iter().any(|parameter| parameter.name == name) {
+                continue;
+            }
+            out.push((
+                start,
+                end,
+                format!(
+                    "$request.params.{name} is not declared by API route {}",
+                    scope.path
+                ),
+            ));
+        }
+    }
+    out
+}
+
 pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, String)> {
     let known: BTreeSet<&str> = context_fields(kind)
         .into_iter()
         .map(|field| field.name)
         .collect();
-    let prefix = "$request.context.";
     let mut out = Vec::new();
-    for (at, _) in src.match_indices(prefix) {
-        let start = at + prefix.len();
-        let name: String = src[start..]
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        if name.is_empty() || known.contains(name.as_str()) {
+    for (start, end, name) in
+        request_property_references(src, 0, src.len(), "$request.context.")
+    {
+        if known.contains(name.as_str()) {
             continue;
         }
         out.push((
-            at,
-            start + name.len(),
+            start,
+            end,
             format!("$request.context.{name} is not available in {kind} API routes"),
         ));
     }
@@ -799,7 +868,7 @@ pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, 
 mod current_context_tests {
     use super::{
         api_kind_for_uri, api_scope_at, completions_with_scope, context_diagnostics,
-        context_fields, hover_with_scope, request_body_fields,
+        context_fields, hover_with_scope, request_body_fields, route_param_diagnostics,
     };
     use tower_lsp_server::ls_types::Uri;
 
@@ -877,6 +946,35 @@ mod current_context_tests {
         assert!(issues[0].2.contains("options"));
         assert!(issues[1].2.contains("values"));
         assert!(issues[2].2.contains("unknown"));
+    }
+
+    #[test]
+    fn route_parameter_diagnostics_use_the_enclosing_api_path() {
+        let source = r#"
+DEFINE API OVERWRITE "/job/:page<int>"
+    FOR post
+    PERMISSIONS NONE
+    THEN {
+        -- $request.params.comment_only is not code
+        LET $literal = "$request.params.string_only";
+        RETURN $request.params.page + $request.params.unknown;
+    };
+"#;
+        let issues = route_param_diagnostics(source);
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].2.contains("unknown"));
+    }
+
+    #[test]
+    fn context_diagnostics_ignore_comments_and_string_literals() {
+        let source = r#"
+-- $request.context.comment_only is not code
+LET $literal = "$request.context.string_only";
+RETURN $request.context.unknown;
+"#;
+        let issues = context_diagnostics(source, "command");
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].2.contains("unknown"));
     }
 
     #[test]
