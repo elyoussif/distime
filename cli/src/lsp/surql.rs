@@ -549,6 +549,13 @@ pub fn completions_with_scope(
     api_kind: Option<&'static str>,
     api_scope: Option<&ApiScope>,
 ) -> Vec<CompletionItem> {
+    if api_kind.is_some() && matches!(chain, "$request" | "$request.") {
+        return vec![
+            item("body", CompletionItemKind::FIELD, "API payload in $request.body".to_owned()),
+            item("context", CompletionItemKind::FIELD, "runtime metadata in $request.context".to_owned()),
+            item("params", CompletionItemKind::FIELD, "typed route values in $request.params".to_owned()),
+        ];
+    }
     if let Some(scope) = api_scope
         && let Some(prefix) = property_remainder(chain, "$request.params")
     {
@@ -638,6 +645,11 @@ pub fn hover_with_scope(
     api_kind: Option<&'static str>,
     api_scope: Option<&ApiScope>,
 ) -> Option<String> {
+    if api_kind.is_some() && chain == "$request" {
+        return Some(
+            "$request — native SurrealDB API request object.\n\n- body: caller-supplied payload\n- context: Distime runtime metadata\n- params: values captured from typed API route segments".to_owned()
+        );
+    }
     if let Some(scope) = api_scope
         && let Some(name) = property_remainder(chain, "$request.params")
     {
@@ -859,6 +871,19 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         ).expect("typed route parameter should have hover documentation");
         assert!(hover.contains("int"));
         assert!(hover.contains("/job/:market<string>/:page<int>"));
+    }
+
+    #[test]
+    fn request_root_completion_exposes_the_three_native_request_surfaces() {
+        let items = completions_with_scope(
+            "$request.",
+            "",
+            None,
+            Some("command"),
+            None,
+        );
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["body", "context", "params"]);
     }
 
 }
