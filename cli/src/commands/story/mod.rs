@@ -250,7 +250,21 @@ async fn verify_current_objective(store: &StoryStore, story: &Story) -> Result<(
         return Ok(());
     }
 
-    verify::check(std::path::Path::new("."), objective).await?;
+    match verify::evaluate(std::path::Path::new("."), objective).await {
+        verify::ObjectiveOutcome::Verified => {}
+        verify::ObjectiveOutcome::NeedsWork(error) => {
+            components::ui::note(
+                "This objective needs work: the project does not yet meet its acceptance conditions. Your story progress is safe; fix the reported issue and verify again.",
+            );
+            return Err(error);
+        }
+        verify::ObjectiveOutcome::Blocked(error) => {
+            components::ui::note(
+                "Objective verification is blocked by Distime or an external dependency. This is not a player failure, and the story will not judge or advance this objective. Resolve the issue and retry.",
+            );
+            return Err(error);
+        }
+    }
     story
         .mark_current_objective_complete(&mut state)
         .map_err(|error| {

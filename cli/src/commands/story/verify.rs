@@ -32,11 +32,15 @@ fn valid_sql_identifier(value: &str) -> bool {
         && characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
 }
 
-async fn insert_is_rejected(db: &database::Connection, sql: &str, id: &str) -> bool {
-    match db.query(sql).bind(("id", id.to_owned())).await {
-        Ok(response) => response.check().is_err(),
-        Err(_) => true,
-    }
+async fn insert_is_rejected(db: &database::Connection, sql: &str, id: &str) -> Result<bool> {
+    let response = db
+        .query(sql)
+        .bind(("id", id.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::internal(format!("could not execute objective schema probe: {error}"))
+        })?;
+    Ok(response.check().is_err())
 }
 
 /// Verify a migration objective against the schema that SurrealDB actually
@@ -84,10 +88,9 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
         })?;
 
     let schema = database::schema::introspect(&db).await.map_err(|error| {
-        Error::migration(
-            format!("could not inspect the migrated schema: {error}"),
-            "check the database schema definitions",
-        )
+        Error::internal(format!(
+            "could not inspect the migrated schema during objective verification: {error}"
+        ))
     })?;
     let Some(table) = schema.table(table_name) else {
         return Err(Error::project(
@@ -171,14 +174,14 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
         ));
     }
 
-    if !insert_is_rejected(&db, &insert_sql, valid_id).await {
+    if !insert_is_rejected(&db, &insert_sql, valid_id).await? {
         return Err(Error::project(
             format!("unique index '{unique_index}' allows duplicate member IDs"),
             format!("make {unique_index} a UNIQUE index on {user_id_field}"),
         ));
     }
 
-    if !insert_is_rejected(&db, &insert_sql, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &insert_sql, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("field '{user_id_field}' accepts an invalid Discord ID"),
             "use TYPE distime_user_id rather than a plain string",
@@ -188,7 +191,7 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
     let wrong_balance_sql = format!(
         "CREATE {table_name} SET {user_id_field} = $id, {balance_field} = 'not-an-integer'"
     );
-    if !insert_is_rejected(&db, &wrong_balance_sql, "10000000000000002").await {
+    if !insert_is_rejected(&db, &wrong_balance_sql, "10000000000000002").await? {
         return Err(Error::project(
             format!("field '{balance_field}' accepts a non-integer value"),
             "define the Guild balance as TYPE int",
@@ -198,7 +201,7 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
     let wrong_timestamp_sql = format!(
         "CREATE {table_name} SET {user_id_field} = $id, {timestamp_field} = 'not-a-timestamp'"
     );
-    if !insert_is_rejected(&db, &wrong_timestamp_sql, "10000000000000003").await {
+    if !insert_is_rejected(&db, &wrong_timestamp_sql, "10000000000000003").await? {
         return Err(Error::project(
             format!("field '{timestamp_field}' accepts a non-timestamp value"),
             "define the join timestamp as TYPE datetime",
@@ -207,7 +210,7 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
 
     let unknown_field_sql =
         format!("CREATE {table_name} SET {user_id_field} = $id, unexpected_story_field = true");
-    if !insert_is_rejected(&db, &unknown_field_sql, "10000000000000004").await {
+    if !insert_is_rejected(&db, &unknown_field_sql, "10000000000000004").await? {
         return Err(Error::project(
             format!("table '{table_name}' accepts an undeclared field"),
             "define the Guild member table as SCHEMAFULL",
@@ -238,7 +241,7 @@ async fn invoke_observer_event(
     let context = runtime::context::event(metadata, &route.system, &route.api, &payload);
     let body = serde_json::json!({ "event": payload });
 
-    let reply = match database::apis::invoke(&tx, &route.api, body, context).await {
+    let reply = match database::apis::invoke(&tx, &route.api, body, context).await? {
         Ok(reply) => reply,
         Err(error) => {
             let _ = tx.cancel().await;
@@ -396,10 +399,9 @@ async fn verify_observer_event_contract(
         })?;
 
     let schema = database::schema::introspect(&db).await.map_err(|error| {
-        Error::migration(
-            format!("could not inspect the observer schema: {error}"),
-            "check the audit-entry migration",
-        )
+        Error::internal(format!(
+            "could not inspect the observer schema during objective verification: {error}"
+        ))
     })?;
     let Some(table) = schema.table(table_name) else {
         return Err(Error::project(
@@ -513,7 +515,7 @@ async fn verify_observer_event_contract(
     let duplicate_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'duplicate probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &duplicate_probe, entry_id).await {
+    if !insert_is_rejected(&db, &duplicate_probe, entry_id).await? {
         return Err(Error::project(
             format!("unique index '{unique_index}' allows duplicate Discord audit entry IDs"),
             format!("make {unique_index} a UNIQUE index on {id_field}"),
@@ -523,7 +525,7 @@ async fn verify_observer_event_contract(
     let invalid_id_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid ID probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_id_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_id_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("observer field '{id_field}' accepts a non-Snowflake value"),
             "define Discord IDs with TYPE distime_snowflake (or a semantic alias)",
@@ -533,7 +535,7 @@ async fn verify_observer_event_contract(
     let invalid_guild_probe = format!(
         "CREATE {table_name} SET {id_field} = '10000000000000006', {guild_field} = $id, {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid guild probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_guild_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_guild_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("observer field '{guild_field}' accepts a non-Snowflake value"),
             "define the guild ID with TYPE distime_snowflake",
@@ -543,7 +545,7 @@ async fn verify_observer_event_contract(
     let invalid_actor_probe = format!(
         "CREATE {table_name} SET {id_field} = '10000000000000007', {guild_field} = '{guild_id}', {actor_field} = $id, {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid actor probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_actor_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_actor_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("observer field '{actor_field}' accepts a non-Snowflake value"),
             "define the actor ID with TYPE option<distime_user_id>",
@@ -553,7 +555,7 @@ async fn verify_observer_event_contract(
     let invalid_target_probe = format!(
         "CREATE {table_name} SET {id_field} = '10000000000000008', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = $id, {action_field} = 1, {reason_field} = 'invalid target probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_target_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_target_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("observer field '{target_field}' accepts a non-Snowflake value"),
             "define the target ID with TYPE option<distime_snowflake>",
@@ -563,7 +565,7 @@ async fn verify_observer_event_contract(
     let invalid_action_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 'not-an-integer', {reason_field} = 'invalid action probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_action_probe, "10000000000000009").await {
+    if !insert_is_rejected(&db, &invalid_action_probe, "10000000000000009").await? {
         return Err(Error::project(
             format!("observer field '{action_field}' accepts a non-integer action type"),
             "define the action type as int",
@@ -573,7 +575,7 @@ async fn verify_observer_event_contract(
     let invalid_received_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid timestamp probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = 'not-a-timestamp'"
     );
-    if !insert_is_rejected(&db, &invalid_received_probe, "10000000000000010").await {
+    if !insert_is_rejected(&db, &invalid_received_probe, "10000000000000010").await? {
         return Err(Error::project(
             format!("observer field '{received_field}' accepts a non-timestamp value"),
             "define the received timestamp as datetime",
@@ -583,7 +585,7 @@ async fn verify_observer_event_contract(
     let invalid_payload_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid payload probe', {source_field} = '{event_name}', {payload_field} = 'not-an-object', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_payload_probe, "10000000000000012").await {
+    if !insert_is_rejected(&db, &invalid_payload_probe, "10000000000000012").await? {
         return Err(Error::project(
             format!("observer field '{payload_field}' accepts a non-object payload"),
             "define the raw Gateway payload as TYPE object FLEXIBLE",
@@ -593,7 +595,7 @@ async fn verify_observer_event_contract(
     let strict_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'strict schema probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now(), unexpected_story_field = true"
     );
-    if !insert_is_rejected(&db, &strict_probe, "10000000000000011").await {
+    if !insert_is_rejected(&db, &strict_probe, "10000000000000011").await? {
         return Err(Error::project(
             format!("observer table '{table_name}' accepts undeclared fields"),
             "define the audit-entry table as SCHEMAFULL",
@@ -720,10 +722,9 @@ async fn verify_automod_observer_contract(
         })?;
 
     let schema = database::schema::introspect(&db).await.map_err(|error| {
-        Error::migration(
-            format!("could not inspect the AutoMod schema: {error}"),
-            "check the AutoMod execution migration",
-        )
+        Error::internal(format!(
+            "could not inspect the AutoMod schema during objective verification: {error}"
+        ))
     })?;
     let Some(table) = schema.table(table_name) else {
         return Err(Error::project(
@@ -858,7 +859,7 @@ async fn verify_automod_observer_contract(
     let duplicate_probe = format!(
         "CREATE {table_name} SET {delivery_field} = $id, {guild_field} = '{guild_id}', {user_field} = '{user_id}', {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &duplicate_probe, delivery_id).await {
+    if !insert_is_rejected(&db, &duplicate_probe, delivery_id).await? {
         return Err(Error::project(
             format!("unique index '{unique_index}' allows duplicate delivery IDs"),
             format!("make {unique_index} a UNIQUE index on {delivery_field}"),
@@ -868,7 +869,7 @@ async fn verify_automod_observer_contract(
     let invalid_guild_probe = format!(
         "CREATE {table_name} SET {delivery_field} = 'invalid-guild-probe', {guild_field} = $id, {user_field} = '{user_id}', {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_guild_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_guild_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("AutoMod field '{guild_field}' accepts an invalid Snowflake"),
             "define the guild ID with TYPE distime_snowflake",
@@ -878,7 +879,7 @@ async fn verify_automod_observer_contract(
     let invalid_user_probe = format!(
         "CREATE {table_name} SET {delivery_field} = 'invalid-user-probe', {guild_field} = '{guild_id}', {user_field} = $id, {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_user_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_user_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("AutoMod field '{user_field}' accepts an invalid Snowflake"),
             "define the user ID with TYPE distime_user_id",
@@ -888,7 +889,7 @@ async fn verify_automod_observer_contract(
     let invalid_rule_probe = format!(
         "CREATE {table_name} SET {delivery_field} = 'invalid-rule-probe', {guild_field} = '{guild_id}', {user_field} = '{user_id}', {rule_field} = $id, {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_rule_probe, "not-a-discord-id").await {
+    if !insert_is_rejected(&db, &invalid_rule_probe, "not-a-discord-id").await? {
         return Err(Error::project(
             format!("AutoMod field '{rule_field}' accepts an invalid Snowflake"),
             "define the rule ID with TYPE distime_snowflake",
@@ -898,7 +899,7 @@ async fn verify_automod_observer_contract(
     let strict_probe = format!(
         "CREATE {table_name} SET {delivery_field} = 'strict-schema-probe', {guild_field} = '{guild_id}', {user_field} = '{user_id}', {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now(), unexpected_story_field = true"
     );
-    if !insert_is_rejected(&db, &strict_probe, "unused").await {
+    if !insert_is_rejected(&db, &strict_probe, "unused").await? {
         return Err(Error::project(
             format!("AutoMod table '{table_name}' accepts undeclared fields"),
             "define the AutoMod execution table as SCHEMAFULL",
@@ -906,6 +907,41 @@ async fn verify_automod_observer_contract(
     }
 
     Ok(())
+}
+
+/// Result of checking a story objective against the real project.
+#[derive(Debug)]
+pub enum ObjectiveOutcome {
+    /// The project's implementation does not yet satisfy the acceptance checks.
+    NeedsWork(Error),
+    /// The verifier or an external dependency prevented a fair check.
+    Blocked(Error),
+    /// Every authored acceptance check passed.
+    Verified,
+}
+
+fn contains_blocking_error(error: &Error) -> bool {
+    match error {
+        Error::Internal(_) | Error::Engine(_) | Error::Discord(_) => true,
+        Error::Batch(errors) => errors.iter().any(contains_blocking_error),
+        _ => false,
+    }
+}
+
+fn classify(result: Result<()>) -> ObjectiveOutcome {
+    match result {
+        Ok(()) => ObjectiveOutcome::Verified,
+        Err(error) if contains_blocking_error(&error) => ObjectiveOutcome::Blocked(error),
+        Err(error) => ObjectiveOutcome::NeedsWork(error),
+    }
+}
+
+/// Evaluate an objective without confusing a project defect with a verifier outage.
+///
+/// The lower-level `check` function remains available to tests and callers that
+/// need the original diagnostic result.
+pub async fn evaluate(root: &Path, objective: &Objective) -> ObjectiveOutcome {
+    classify(check(root, objective).await)
 }
 
 /// Verify an objective against the project's real declaration and API pipeline.
@@ -1049,7 +1085,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::check;
+    use super::{ObjectiveOutcome, check, classify};
     use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
     use std::{
         fs,
@@ -1059,6 +1095,37 @@ mod tests {
     };
 
     static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn objective_outcomes_distinguish_project_work_from_blocked_verification() {
+        assert!(matches!(
+            classify(Ok(())),
+            ObjectiveOutcome::Verified
+        ));
+        assert!(matches!(
+            classify(Err(Error::project("missing field", "define the field"))),
+            ObjectiveOutcome::NeedsWork(_)
+        ));
+        assert!(matches!(
+            classify(Err(Error::internal("isolated database unavailable"))),
+            ObjectiveOutcome::Blocked(_)
+        ));
+        assert!(matches!(
+            classify(Err(Error::outbound(
+                "objective verifier",
+                "Discord lookup",
+                "rate limited"
+            ))),
+            ObjectiveOutcome::Blocked(_)
+        ));
+        assert!(matches!(
+            classify(Err(Error::batch(vec![
+                Error::project("missing declaration", "add the declaration"),
+                Error::internal("verifier process failed"),
+            ]))),
+            ObjectiveOutcome::Blocked(_)
+        ));
+    }
 
     fn temporary_root() -> PathBuf {
         let nonce = SystemTime::now()
@@ -1077,6 +1144,7 @@ mod tests {
             id: "observe-audit-records".into(),
             title: "Open the audit listening post".into(),
             instructions: "Declare the guild audit log event route.".into(),
+            hints: Vec::new(),
             check: ObjectiveCheck {
                 kind: "gateway_event".into(),
                 config: serde_json::json!({
@@ -1130,6 +1198,7 @@ RETURN fn::distime::declare::event({
             id: "persist-audit-entry".into(),
             title: "Persist a Discord audit entry".into(),
             instructions: "Preserve an audit-entry event idempotently.".into(),
+            hints: Vec::new(),
             check: ObjectiveCheck {
                 kind: "observer_event".into(),
                 config: serde_json::json!({
@@ -1237,6 +1306,7 @@ RETURN fn::distime::declare::event({{ id: "aud", ignore_bots: false, channels: [
             id: "persist-automod-execution".into(),
             title: "Observe an AutoMod execution".into(),
             instructions: "Store metadata idempotently.".into(),
+            hints: Vec::new(),
             check: ObjectiveCheck {
                 kind: "observer_automod".into(),
                 config: serde_json::json!({
@@ -1351,6 +1421,7 @@ RETURN fn::distime::declare::event({{ id: "amo", ignore_bots: false, channels: [
             id: id.into(),
             title: format!("Verify {id}"),
             instructions: format!("Complete {id}."),
+            hints: Vec::new(),
             check: ObjectiveCheck {
                 kind: kind.into(),
                 config,
