@@ -841,6 +841,46 @@ mod tests {
     }
 
     #[test]
+    fn incident_ledger_routes_preserve_distinct_investigation_approaches() {
+        let story = bundled();
+        let opening = story.scene("the-bellharbor-case").unwrap();
+        assert_eq!(opening.choices.len(), 2);
+        assert_eq!(opening.choices[0].target, "follow-the-provenance");
+        assert_eq!(opening.choices[1].target, "name-the-question");
+
+        let source_route = story.scene("follow-the-provenance").unwrap();
+        let source_choice = source_route
+            .choices
+            .iter()
+            .find(|choice| choice.id == "carry-the-source-labels")
+            .unwrap();
+        assert_eq!(source_choice.target, "design-the-incident-ledger");
+        assert!(matches!(
+            source_choice.effect,
+            Some(super::Effect::SetFlag { ref flag, value: true }) if flag == "began_with_provenance"
+        ));
+
+        let question_route = story.scene("name-the-question").unwrap();
+        let question_choice = question_route
+            .choices
+            .iter()
+            .find(|choice| choice.id == "keep-the-question-open")
+            .unwrap();
+        assert_eq!(question_choice.target, "design-the-incident-ledger");
+        assert!(matches!(
+            question_choice.effect,
+            Some(super::Effect::SetFlag { ref flag, value: true }) if flag == "began_with_hypothesis"
+        ));
+
+        let finale = story.scene("the-ledger-keeps-its-margins").unwrap();
+        assert!(finale.ending);
+        assert!(
+            finale.beats.iter().any(|beat| beat.markdown().contains("case")),
+            "the Incident Ledger finale should describe the open case-file boundary"
+        );
+    }
+
+    #[test]
     fn opening_routes_reconverge_with_distinct_character_history() {
         let story = bundled();
         let mut hall = story.new_state("Ada");
