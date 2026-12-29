@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use pulldown_cmark::{Event, Options, Parser};
 
@@ -279,6 +279,7 @@ fn parse_chapter(
     let mut scenes = Vec::new();
     let mut objectives = Vec::new();
     let mut scene_ids = Vec::new();
+    let mut seen_scene_ids = HashSet::new();
     let mut index = header_index + 1;
 
     while index < lines.len() {
@@ -296,6 +297,13 @@ fn parse_chapter(
         }
 
         let (scene, scene_objectives, next) = parse_scene(path, &lines, index, &chapter_id)?;
+        if !seen_scene_ids.insert(scene.id.clone()) {
+            return Err(at(
+                path,
+                scene.source.line,
+                &format!("duplicate scene ID '{}'", scene.id),
+            ));
+        }
         scene_ids.push(scene.id.clone());
         scenes.push(scene);
         objectives.extend(scene_objectives);
@@ -892,6 +900,146 @@ The end.
         assert!(error.contains("unknown attribute 'surprise'"));
     }
 
+    fn test_characters() -> Vec<Character> {
+        vec![Character {
+            id: "mira".into(),
+            name: "Mira".into(),
+            description: String::new(),
+            source: super::SourceLocation::new("characters.md", 1),
+        }]
+    }
+
+    fn parse_validated_story(source: &str) -> Result<super::Story, String> {
+        let story = parse_chapter_sources(&[("parser-test.md", source)], test_characters())?;
+        story.validate_structure()?;
+        Ok(story)
+    }
+
+    #[test]
+    fn nested_control_points_are_rejected_at_the_nested_declaration() {
+        let source = r#"# Chapter 01 — Parser Test
+
+:::scene id=start title="Start"
+:::choice id=finish target=ending
+Finish.
+:::dialogue speaker=mira
+This nested dialogue is not part of the choice grammar.
+:::
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_chapter_sources(
+            &[("parser-test.md", source)],
+            test_characters(),
+        )
+        .expect_err("nested control points must be rejected");
+        assert!(error.starts_with("parser-test.md:6:"));
+        assert!(error.contains("nested control points are not supported"));
+    }
+
+    #[test]
+    fn duplicate_scene_ids_report_the_second_scene_declaration() {
+        let source = r#"# Chapter 01 — Parser Test
+
+:::scene id=start title="Start"
+Opening.
+:::choice id=first target=ending
+Continue.
+:::
+:::
+
+:::scene id=start title="Duplicate"
+Another opening.
+:::choice id=second target=ending
+Continue.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_chapter_sources(
+            &[("parser-test.md", source)],
+            test_characters(),
+        )
+        .expect_err("a chapter cannot reuse a scene ID");
+        assert!(error.starts_with("parser-test.md:10:"));
+        assert!(error.contains("duplicate scene ID 'start'"));
+    }
+
+    #[test]
+    fn duplicate_choice_ids_report_the_second_choice_declaration() {
+        let source = r#"# Chapter 01 — Parser Test
+
+:::scene id=start title="Start"
+Choose.
+:::choice id=finish target=ending
+First.
+:::
+:::choice id=finish target=ending
+Second.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_validated_story(source)
+            .expect_err("choice IDs must be globally unique");
+        assert!(error.starts_with("parser-test.md:7:"));
+        assert!(error.contains("duplicate choice ID 'finish'"));
+    }
+
+    #[test]
+    fn missing_choice_targets_report_the_authored_choice_line() {
+        let source = r#"# Chapter 01 — Parser Test
+
+:::scene id=start title="Start"
+Choose.
+:::choice id=go-now target=missing
+Go.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_validated_story(source)
+            .expect_err("every choice target must name a scene");
+        assert!(error.starts_with("parser-test.md:5:"));
+        assert!(error.contains("choice 'go-now' points to missing scene 'missing'"));
+    }
+
+    #[test]
+    fn unknown_dialogue_characters_report_the_dialogue_line() {
+        let source = r#"# Chapter 01 — Parser Test
+
+:::scene id=start title="Start"
+:::dialogue speaker=unknown
+Hello.
+:::
+:::choice id=finish target=ending
+Continue.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_validated_story(source)
+            .expect_err("dialogue must reference a character in the catalogue");
+        assert!(error.starts_with("parser-test.md:4:"));
+        assert!(error.contains("references unknown dialogue character 'unknown'"));
+    }
+
     #[test]
     fn malformed_control_point_headers_are_rejected() {
         let source = r#"# Chapter 01 — Parser Test
@@ -902,12 +1050,7 @@ Text.
 "#;
         let error = parse_chapter_sources(
             &[("broken.md", source)],
-            vec![Character {
-                id: "mira".into(),
-                name: "Mira".into(),
-                description: String::new(),
-                source: super::SourceLocation::new("parser-test.md", 1),
-            }],
+            test_characters(),
         )
         .expect_err("unterminated quoted attributes must be rejected");
         assert!(error.contains("broken.md:3"));
