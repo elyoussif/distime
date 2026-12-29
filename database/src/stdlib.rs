@@ -156,10 +156,7 @@ mod bootstrap_tests {
                 });
                 RETURN fn::distime::declare::job({
                     id: "job",
-                    cron: "*/5 * * * *",
-                    params: {
-                        market: { type: "string", default: "general" }
-                    }
+                    cron: "*/5 * * * *"
                 });
                 "#,
             )
@@ -186,7 +183,7 @@ mod bootstrap_tests {
         assert_eq!(job["id"], "job");
         assert_eq!(job["spec"]["id"], "job");
         assert_eq!(job["spec"]["cron"], "*/5 * * * *");
-        assert_eq!(job["spec"]["params"]["market"]["type"], "string");
+        assert!(job["spec"].get("params").is_none());
 
         let invalid = db
             .query(
@@ -208,8 +205,7 @@ mod bootstrap_tests {
                 r#"
                 RETURN fn::distime::declare::job({
                     id: "job",
-                    cron: "",
-                    params: {}
+                    cron: ""
                 });
                 "#,
             )
@@ -219,6 +215,23 @@ mod bootstrap_tests {
         assert!(
             invalid_cron.is_err(),
             "empty cron expressions must be rejected"
+        );
+
+        let legacy_job_params = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::job({
+                    id: "job",
+                    params: { market: { type: "string" } }
+                });
+                "#,
+            )
+            .await
+            .expect("legacy job params should reach typed validation")
+            .check();
+        assert!(
+            legacy_job_params.is_err(),
+            "job inputs must be declared by typed API route segments"
         );
     }
 
@@ -242,10 +255,7 @@ mod bootstrap_tests {
                     defer: "ephemeral",
                     cooldown: { mode: "user", time: 15 },
                     limit: 2,
-                    ttl: 3600,
-                    params: {
-                        page: { type: "integer", default: 1, min: 1 }
-                    }
+                    ttl: 3600
                 });
                 "#,
             )
@@ -264,7 +274,23 @@ mod bootstrap_tests {
         assert_eq!(middleware["spec"]["cooldown"]["time"], 15);
         assert_eq!(middleware["spec"]["limit"], 2);
         assert_eq!(middleware["spec"]["ttl"], 3600);
-        assert_eq!(middleware["spec"]["params"]["page"]["default"], 1);
+        assert!(middleware["spec"].get("params").is_none());
+
+        let legacy_middleware_params = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::middleware({
+                    params: { page: { type: "integer", default: 1 } }
+                });
+                "#,
+            )
+            .await
+            .expect("legacy middleware params should reach typed validation")
+            .check();
+        assert!(
+            legacy_middleware_params.is_err(),
+            "middleware must not define a duplicate handler input schema"
+        );
 
         let invalid_defer = db
             .query(
