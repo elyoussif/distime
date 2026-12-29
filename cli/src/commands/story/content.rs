@@ -181,9 +181,19 @@ pub(super) fn parse_chapter_sources(
     let mut chapters = Vec::new();
     let mut scenes = Vec::new();
     let mut objectives = Vec::new();
+    let mut seen_scene_ids = HashSet::new();
 
     for (path, source) in sources {
         let (chapter, chapter_scenes, chapter_objectives) = parse_chapter(path, source)?;
+        for scene in &chapter_scenes {
+            if !seen_scene_ids.insert(scene.id.clone()) {
+                return Err(at(
+                    path,
+                    scene.source.line,
+                    &format!("duplicate scene ID '{}'", scene.id),
+                ));
+            }
+        }
         chapters.push(chapter);
         scenes.extend(chapter_scenes);
         objectives.extend(chapter_objectives);
@@ -964,6 +974,29 @@ The end.
             .expect_err("a chapter cannot reuse a scene ID");
         assert!(error.starts_with("parser-test.md:10:"));
         assert!(error.contains("duplicate scene ID 'start'"));
+    }
+
+    #[test]
+    fn duplicate_scene_ids_across_chapters_report_the_second_source_location() {
+        let first = r#"# Chapter 01 — First
+
+:::scene id=shared title="First"
+First scene.
+:::
+"#;
+        let second = r#"# Chapter 02 — Second
+
+:::scene id=shared title="Duplicate"
+Second scene.
+:::
+"#;
+        let error = parse_chapter_sources(
+            &[("chapter-one.md", first), ("chapter-two.md", second)],
+            test_characters(),
+        )
+        .expect_err("scene IDs must be unique across all chapters");
+        assert!(error.starts_with("chapter-two.md:3:"));
+        assert!(error.contains("duplicate scene ID 'shared'"));
     }
 
     #[test]
