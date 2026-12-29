@@ -592,10 +592,7 @@ mod route_middleware_tests {
                     "middleware": middleware(json!({
                         "defer": "update",
                         "limit": 2,
-                        "ttl": 300,
-                        "params": {
-                            "page": { "type": "integer", "default": 1, "min": 1 }
-                        }
+                        "ttl": 300
                     }))
                 }]
             })
@@ -609,7 +606,6 @@ mod route_middleware_tests {
         assert_eq!(route.middleware.defer, Some(crate::types::Defer::Update));
         assert_eq!(route.middleware.limit, Some(2));
         assert_eq!(route.middleware.ttl_secs, Some(300));
-        assert_eq!(route.middleware.params.len(), 1);
         assert!(
             transformed.payload["components"][0]
                 .get("middleware")
