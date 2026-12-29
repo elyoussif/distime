@@ -138,6 +138,13 @@ pub async fn run(
         ));
     }
     validate_completed_path(story, &state)?;
+
+    // Validate every allowlisted path before project inspection or objective
+    // re-verification can read from a symlinked feature directory.
+    for relative in WATCH_FILES {
+        validate_watch_source(root, relative)?;
+    }
+
     for objective_id in REQUIRED_OBJECTIVES {
         if !state.completed_objectives.contains(*objective_id) {
             return Err(Error::project(
@@ -155,13 +162,6 @@ pub async fn run(
             super::verify::ObjectiveOutcome::NeedsWork(error)
             | super::verify::ObjectiveOutcome::Blocked(error) => return Err(error),
         }
-    }
-
-    // Refuse symlinks and special files at every path component. Checking
-    // only the final file would still allow a symlinked events/ or migrations/
-    // directory to redirect the allowlist outside the source project.
-    for relative in WATCH_FILES {
-        validate_watch_source(root, relative)?;
     }
 
     // create_dir is exclusive: a concurrent creator cannot be overwritten.
