@@ -489,6 +489,14 @@ async fn verify_incident_ledger_command(
     let view_name = required_config_string(objective, "view")?;
     let case_table = required_config_string(objective, "case_table")?;
     let evidence_table = required_config_string(objective, "evidence_table")?;
+    for (label, identifier) in [("case table", case_table), ("evidence table", evidence_table)] {
+        if !valid_sql_identifier(identifier) {
+            return Err(Error::project(
+                format!("Incident Ledger has an invalid {label} identifier '{identifier}'"),
+                "use a plain SurrealQL identifier for each Incident Ledger table",
+            ));
+        }
+    }
     let command_payload = application.commands.iter().find(|payload| {
         payload.get("name").and_then(Value::as_str) == Some(command_name)
     }).ok_or_else(|| Error::project(
@@ -654,7 +662,9 @@ async fn verify_incident_ledger_command(
         }),
         Some(GUILD),
     ).await?;
-    if duplicate.verdict != kernel::outcome::Verdict::Commit {
+    if duplicate.verdict != kernel::outcome::Verdict::Commit
+        || !matches!(duplicate.response, kernel::outcome::Response::Reply(_))
+    {
         return Err(Error::project(
             "a duplicate Incident Ledger source link is not handled safely",
             "detect an existing case/source link and leave its first relationship, confidence, and note unchanged",
@@ -695,7 +705,7 @@ async fn verify_incident_ledger_command(
     let foreign_case = invoke_incident_api(
         &db,
         &route_apis["incident/review"],
-        serde_json::json!({ "case_id": case_id }),
+        serde_json::json!({ "case_id": case_id.clone() }),
         Some(OTHER_GUILD),
     ).await?;
     if foreign_case.verdict != kernel::outcome::Verdict::Rollback
@@ -710,7 +720,7 @@ async fn verify_incident_ledger_command(
     let review = invoke_incident_api(
         &db,
         &route_apis["incident/review"],
-        serde_json::json!({ "case_id": case_id }),
+        serde_json::json!({ "case_id": case_id.clone() }),
         Some(GUILD),
     ).await?;
     let rows = match review.response {
@@ -746,16 +756,19 @@ async fn verify_incident_ledger_command(
         ));
     }
     let expected_links = [
-        ("audit", "10000000000000011", "context", "unassessed"),
-        ("automod", "automod-seed", "corroborates", "medium"),
-        ("invite", "invite-seed", "hypothesis", "low"),
+        ("audit", "10000000000000011", "context", "unassessed", "The audit entry fixes the administrative timeline."),
+        ("automod", "automod-seed", "corroborates", "medium", "The AutoMod execution occurred during the same watch."),
+        ("invite", "invite-seed", "hypothesis", "low", "The invite deletion may be relevant, but does not identify who used it."),
     ];
-    for (kind, source_id, relation, confidence) in expected_links {
+    for (kind, source_id, relation, confidence, note) in expected_links {
         if !rows.iter().any(|row| {
             row.get("source_kind").and_then(Value::as_str) == Some(kind)
                 && row.get("source_record_id").and_then(Value::as_str) == Some(source_id)
                 && row.get("relationship").and_then(Value::as_str) == Some(relation)
                 && row.get("confidence").and_then(Value::as_str) == Some(confidence)
+                && row.get("note").and_then(Value::as_str) == Some(note)
+                && row.get("source_observed_at").is_some_and(|value| !value.is_null())
+                && row.get("linked_at").is_some_and(|value| !value.is_null())
         }) {
             return Err(Error::project(
                 format!("the Incident Ledger timeline lost the {kind} source reference or its human assessment"),
@@ -3487,7 +3500,7 @@ DEFINE API OVERWRITE "/inr/:case_id<string>" FOR post PERMISSIONS NONE THEN {
         linked_at: linked_at
     } FROM incident_evidence
       WHERE case_id = $case.case_id
-      ORDER BY linked_at ASC;
+      ORDER BY source_observed_at ASC, linked_at ASC;
     LET $summary = [{
         case_title: $case.title,
         case_status: $case.status,
