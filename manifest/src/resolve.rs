@@ -151,10 +151,6 @@ fn validate_command_inputs(
     route: &str,
     template: &database::apis::ApiPathTemplate,
 ) -> std::result::Result<(), String> {
-    if template.params.is_empty() {
-        return Ok(());
-    }
-
     let options = command_leaf_options(spec, feature_name, route)?;
     if options.len() != template.params.len() {
         return Err(format!(
@@ -347,6 +343,24 @@ mod command_route_input_tests {
     }
 
     #[test]
+    #[test]
+    fn command_options_cannot_bypass_the_typed_route_schema() {
+        let no_params = parse_api_path("/ban").expect("API route should parse");
+        let empty = json!({"options":[]});
+        assert!(validate_command_inputs(&empty, "ban", "ban", &no_params).is_ok());
+
+        let undeclared_input = json!({
+            "options": [{
+                "name": "target",
+                "type": "string",
+                "required": true
+            }]
+        });
+        let error = validate_command_inputs(&undeclared_input, "ban", "ban", &no_params)
+            .expect_err("a Discord option must have a matching typed API route parameter");
+        assert!(error.contains("declares 1 Discord option(s)"));
+    }
+
     fn command_subcommand_routes_use_the_leaf_option_list() {
         let spec = json!({
             "options": [{
