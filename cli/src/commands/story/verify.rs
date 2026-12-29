@@ -967,6 +967,40 @@ async fn verify_incident_ledger_command(
             "preserve exactly one link per case/source pair, including when a command is retried",
         ));
     }
+
+    let mut invite_source = db.query(
+        "SELECT VALUE code_fingerprint FROM invite_observation WHERE delivery_id = 'invite-seed'"
+    ).await.map_err(|error| {
+        Error::internal(format!("could not re-read original Invitation Watch source: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect original Invitation Watch source: {error}"))
+    })?;
+    let invite_fingerprints: Vec<Value> = invite_source.take(0).map_err(|error| {
+        Error::internal(format!("could not decode original Invitation Watch source: {error}"))
+    })?;
+    if invite_fingerprints.first().and_then(Value::as_str) != Some("private-fingerprint-sentinel") {
+        return Err(Error::project(
+            "the Incident Ledger changed the original Invitation Watch source record",
+            "the case workflow must read observer evidence but never rewrite the source table",
+        ));
+    }
+
+    let mut automod_source = db.query(
+        "SELECT VALUE user_id FROM automod_execution WHERE delivery_id = 'automod-seed'"
+    ).await.map_err(|error| {
+        Error::internal(format!("could not re-read original AutoMod source: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect original AutoMod source: {error}"))
+    })?;
+    let automod_users: Vec<Value> = automod_source.take(0).map_err(|error| {
+        Error::internal(format!("could not decode original AutoMod source: {error}"))
+    })?;
+    if automod_users.first().and_then(Value::as_str) != Some("10000000000000012") {
+        return Err(Error::project(
+            "the Incident Ledger changed the original AutoMod observer record",
+            "keep original observer rows authoritative and attach source references only",
+        ));
+    }
     Ok(())
 }
 
