@@ -606,8 +606,6 @@ async fn verify_observer_event_contract(
     Ok(())
 }
 
-
-
 /// Verify an AutoMod observer against Distime's durable event-receipt identity.
 /// Discord's execution payload has no event ID, so the project must use
 /// ctx.delivery_id rather than inventing a Discord request ID.
@@ -634,7 +632,10 @@ async fn verify_automod_observer_contract(
 
     let relative = Path::new(migration);
     let safe_relative_path = !relative.as_os_str().is_empty()
-        && relative.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        && relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            == Some("surql")
         && relative
             .components()
             .all(|component| matches!(component, Component::Normal(_)));
@@ -716,9 +717,7 @@ async fn verify_automod_observer_contract(
         .await
         .map_err(|error| {
             Error::api_source(
-                format!(
-                    "project feature installation failed during AutoMod verification: {error}"
-                ),
+                format!("project feature installation failed during AutoMod verification: {error}"),
                 "fix the AutoMod event feature and rerun distime story verify",
             )
         })?;
@@ -789,29 +788,13 @@ async fn verify_automod_observer_contract(
         "alert_system_message_id": alert_message_id
     });
 
-    invoke_observer_event(
-        &db,
-        route,
-        event_name,
-        payload.clone(),
-        Some(delivery_id),
-    )
-    .await?;
+    invoke_observer_event(&db, route, event_name, payload.clone(), Some(delivery_id)).await?;
     let mut replay_payload = payload.clone();
     replay_payload["rule_id"] = serde_json::Value::String("10000000000000007".into());
     replay_payload["action"]["type"] = serde_json::json!(2);
-    invoke_observer_event(
-        &db,
-        route,
-        event_name,
-        replay_payload,
-        Some(delivery_id),
-    )
-    .await?;
+    invoke_observer_event(&db, route, event_name, replay_payload, Some(delivery_id)).await?;
 
-    let query = format!(
-        "SELECT * FROM {table_name} WHERE {delivery_field} = $delivery_id LIMIT 2"
-    );
+    let query = format!("SELECT * FROM {table_name} WHERE {delivery_field} = $delivery_id LIMIT 2");
     let mut response = db
         .query(&query)
         .bind(("delivery_id", delivery_id.to_owned()))
@@ -850,10 +833,19 @@ async fn verify_automod_observer_contract(
         && stored.get(guild_field).and_then(serde_json::Value::as_str) == Some(guild_id)
         && stored.get(user_field).and_then(serde_json::Value::as_str) == Some(user_id)
         && stored.get(rule_field).and_then(serde_json::Value::as_str) == Some(rule_id)
-        && stored.get(trigger_field).and_then(serde_json::Value::as_i64) == Some(1)
+        && stored
+            .get(trigger_field)
+            .and_then(serde_json::Value::as_i64)
+            == Some(1)
         && stored.get(action_field).and_then(serde_json::Value::as_i64) == Some(1)
-        && stored.get(channel_field).and_then(serde_json::Value::as_str) == Some(channel_id)
-        && stored.get(message_field).and_then(serde_json::Value::as_str) == Some(message_id)
+        && stored
+            .get(channel_field)
+            .and_then(serde_json::Value::as_str)
+            == Some(channel_id)
+        && stored
+            .get(message_field)
+            .and_then(serde_json::Value::as_str)
+            == Some(message_id)
         && stored.get(alert_field).and_then(serde_json::Value::as_str) == Some(alert_message_id)
         && stored.get(source_field).and_then(serde_json::Value::as_str) == Some(event_name)
         && stored
@@ -978,9 +970,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
             }
         }
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
-        "observer_automod" => {
-            verify_automod_observer_contract(root, application, objective).await
-        },
+        "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
         "command" => {
             let id = required_config_string(objective, "id")?;
             if application

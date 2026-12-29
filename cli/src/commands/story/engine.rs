@@ -860,18 +860,14 @@ mod tests {
         );
 
         let records = story.scene("the-road-ledger").unwrap();
-        assert!(
-            records
-                .beats
-                .iter()
-                .any(|beat| beat.condition().is_some_and(|condition| condition.flag == "preserved_morrowfen_totals"))
-        );
-        assert!(
-            records
-                .beats
-                .iter()
-                .any(|beat| beat.condition().is_some_and(|condition| condition.flag == "preserved_bellharbor_tolls"))
-        );
+        assert!(records.beats.iter().any(|beat| {
+            beat.condition()
+                .is_some_and(|condition| condition.flag == "preserved_morrowfen_totals")
+        }));
+        assert!(records.beats.iter().any(|beat| {
+            beat.condition()
+                .is_some_and(|condition| condition.flag == "preserved_bellharbor_tolls")
+        }));
 
         let song = story.scene("the-lamp-song").unwrap();
         assert!(
