@@ -34,6 +34,42 @@ Orin trusts you with the tower's record key. He shows you how the older ledgers 
 
 :::
 
+:::when flag=copied_ledger_page value=true
+
+Edda has brought the exact copy of the damaged ledger. The crossed-out name remains visible, and she refuses to let anyone fill the gap with a guess.
+
+:::
+
+:::when flag=marked_ledger_gap value=true
+
+Edda has marked the missing ledger entry as missing. Joren approves of the distinction: an empty space should not quietly become evidence against whoever used to be written there.
+
+:::
+
+:::when flag=read_crown_account value=true
+
+Ilyan's copy of the Crown Chronicle has reached the Watchhouse. Its accusation against the border lords is preserved, but so is the date showing it was written after the court left Asterhold.
+
+:::
+
+:::when flag=sought_market_account value=true
+
+Ilyan has sent word that the market fragment may predate the Crown Chronicle. It does not settle the truth, but it gives the Guild another account to test.
+
+:::
+
+:::when flag=preserved_signal_times value=true
+
+Orin has preserved both signal times. The contradiction is now part of the record, rather than a mistake hidden by choosing whichever time looks neater.
+
+:::
+
+:::when flag=marked_signal_uncertain value=true
+
+Orin has marked the signal times unverified. He intends to ask the other towers for corroboration before the Guild treats either time as reliable.
+
+:::
+
 There is enough information to preserve an observation. There is not enough to justify sending the whole village running. The choice is whether the Watch can bear the discomfort of waiting for a clearer picture.
 
 :::choice id=keep-a-chronicle target=the-first-record effect=set_flag:kept_chronicle:true
@@ -59,6 +95,18 @@ A rumour has started that one stall is responsible. Tavi has moved the stallhold
 :::dialogue speaker=trader mood=practical
 
 Keep these. If the same pattern returns, you will have something to compare. But don't copy every name just because the paper has room. A useful record is not the same thing as a complete collection.
+
+:::
+
+:::when flag=sought_market_account value=true
+
+Tavi recognises the description of the market copy Ilyan is tracing. The trader remembers a book from Bellharbor that listed the road tolls before the Crown Chronicle was written. Tavi offers to compare the dates, but will not claim that an earlier record is automatically a truer one.
+
+:::
+
+:::when flag=read_crown_account value=true
+
+Tavi has heard the Crown's accusation before. A trader's account of the same season points to redirected grain shipments, though Tavi warns that trade books cannot explain every decision made at court.
 
 :::
 
@@ -91,6 +139,30 @@ The chronicle begins with a careful account of the day's events. Orin adds the c
 :::when flag=tracked_invites value=true
 
 The preserved invitations give the Guild a comparison point. The public note omits private recipients, but keeps enough context to test whether the same printing mark and timing return.
+
+:::
+
+:::when flag=copied_ledger_page value=true
+
+The damaged page is copied beside the new record. Its missing name is not reconstructed, and the Guild can still inspect the original mark.
+
+:::
+
+:::when flag=marked_ledger_gap value=true
+
+The ledger now records that an entry was removed without inventing who it named. Joren asks that the correction remain visible in every later copy.
+
+:::
+
+:::when flag=preserved_signal_times value=true
+
+The chronicle includes both signal times and notes that they conflict. Orin asks the next keeper to preserve the contradiction until another source can be found.
+
+:::
+
+:::when flag=marked_signal_uncertain value=true
+
+The chronicle records the signal times as unverified. The Guild has not lost the evidence; it has made its confidence level clear.
 
 :::
 
@@ -152,9 +224,9 @@ Mira explains the difference between a historical change and a replaceable defin
 
 Give the Guild a SCHEMAFULL member table, a typed Discord user ID, a default gold balance, a join timestamp, and a unique index. The database should refuse to keep two rows for the same member.
 
-:::objective id=create-guild-ledger title="Give the Guild a ledger that cannot contradict itself" kind=migration_file config.path="V1__guild_ledger.surql"
+:::objective id=create-guild-ledger title="Give the Guild a ledger that cannot contradict itself" kind=migration_file config.path="V1__guild_ledger.surql" config.table="guild_member" config.user_id_field="user_id" config.balance_field="gold" config.timestamp_field="joined_at" config.unique_index="guild_member_user"
 
-Create migrations/V1__guild_ledger.surql. Define a SCHEMAFULL guild_member table, a typed Discord user ID field, a gold field with a default, a joined_at timestamp, and a unique index on user_id. Keep this versioned migration immutable after it has been applied. Run distime story verify when the migration resolves.
+Create migrations/V1__guild_ledger.surql. Define a SCHEMAFULL guild_member table, user_id as distime_user_id, gold as int with default 0, joined_at as datetime with default time::now(), and a unique index named guild_member_user on user_id. Keep this versioned migration immutable after it has been applied. Run distime story verify when the migration resolves. The verifier applies the real migrations in an isolated database and checks the schema's behavior: Discord snowflake constraints, field types and defaults, strict fields, and duplicate-member rejection.
 
 :::
 

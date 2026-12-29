@@ -437,6 +437,7 @@ These are established directions and implementation milestones, not work to redo
 - Guild-scoped cooldown isolation with a channel-scoped DM fallback, atomic admission, and periodic expiry cleanup.
 - Deterministic story simulation with bounded state exploration, coverage reports, and shortest witness paths (PR #18).
 - Re-authored the original Lantern Guild chapter progression into the graph campaign and added real project-backed objective checks.
+- Established the first Lantern Guild story bible, gave the initial eleven characters distinct identities, and added optional evidence investigations that preserve their consequences across scenes.
 
 When changing these areas, extend their contracts rather than reintroducing older parallel paths.
 
@@ -512,9 +513,9 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [x] Add a CI smoke test that scaffolds a fresh project, begins and resumes the story through a real POSIX pseudo-terminal, and verifies the persisted run through `distime story status`.
 - [ ] Extend fresh-project end-to-end coverage through project objective verification, replay preservation, lint, and simulator checks.
 - [ ] Add stronger objective adapters for behavior static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
-- [ ] Write and maintain a story bible covering the former kingdom's rise, wars, collapse, surviving history, present-day village, rebuilding effort, factions, and unresolved mysteries.
-- [ ] Expand the cast with distinct motivations, flaws, relationships, conflicts, and character arcs; keep dialogue identities and presentation metadata in the content model.
-- [ ] Build meaningful routes and difficult choices whose consequences persist across scenes, chapters, relationships, world state, and endings.
+- [x] Establish the initial story bible with the kingdom's rise, wars, collapse, surviving history, present-day settlements, character motivations, and unresolved mysteries; keep it updated as the playable story expands.
+- [x] Give the initial eleven-character cast distinct names, motivations, flaws, relationships, and dialogue voices; continue developing their arcs and conflicts through later chapters.
+- [ ] Expand the opening's evidence-led investigation branches into deeper routes and difficult choices whose consequences persist across chapters, relationships, world state, and endings.
 - [ ] Add discoveries, codex, journal, and character/faction/world state when the authored story needs those primitives; reveal lore through play rather than exposition dumps.
 - [ ] Design independent objectives with explicit outcomes and acceptance checks, optional hints, and fair opportunities to learn; support earned failed rounds and bad endings without punishing external or Distime failures.
 - [x] Record the story-first quality bar, kingdom-history and character-bible direction, and an initial route-to-Watch matrix for the existing prototype choices in `PLAN.md`.
