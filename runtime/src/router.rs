@@ -77,7 +77,9 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     let outcome = match route.api.as_deref() {
         Some(template) => {
             let parsed = database::apis::parse_api_path(template).map_err(|error| {
-                Error::internal(format!("resolved command API path '{template}' is invalid: {error}"))
+                Error::internal(format!(
+                    "resolved command API path '{template}' is invalid: {error}"
+                ))
             })?;
             let concrete = if parsed.params.is_empty() {
                 template.to_owned()
@@ -91,7 +93,7 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
                 })?
             };
             invoke_api(system, Lane::Interaction, &concrete, &context, payload).await?
-        },
+        }
         // A render-only command is a first-class declaration: no DB request
         // is invented merely to supply empty view rows.
         None => Outcome {
