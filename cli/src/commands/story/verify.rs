@@ -222,20 +222,20 @@ async fn invoke_observer_event(
     route: &manifest::resolve::EventRoute,
     event_name: &str,
     payload: serde_json::Value,
+    delivery_id: Option<&str>,
 ) -> Result<()> {
     let tx = db.clone().begin().await.map_err(|error| {
         Error::internal(format!("could not begin observer verification: {error}"))
     })?;
-    let context = runtime::context::event(
-        serde_json::json!({
-            "kind": "event",
-            "event": event_name,
-            "payload": payload.clone()
-        }),
-        &route.system,
-        &route.api,
-        &payload,
-    );
+    let mut metadata = serde_json::json!({
+        "kind": "event",
+        "event": event_name,
+        "payload": payload.clone()
+    });
+    if let Some(id) = delivery_id {
+        metadata["delivery_id"] = serde_json::json!(id);
+    }
+    let context = runtime::context::event(metadata, &route.system, &route.api, &payload);
     let request = serde_json::json!({
         "ctx": context,
         "event": payload
@@ -450,10 +450,10 @@ async fn verify_observer_event_contract(
         "options": null
     });
 
-    invoke_observer_event(&db, route, event_name, payload.clone()).await?;
+    invoke_observer_event(&db, route, event_name, payload.clone(), None).await?;
     let mut replay_payload = payload.clone();
     replay_payload["reason"] = serde_json::Value::String("conflicting replay detail".into());
-    invoke_observer_event(&db, route, event_name, replay_payload).await?;
+    invoke_observer_event(&db, route, event_name, replay_payload, None).await?;
 
     let query = format!("SELECT * FROM {table_name} WHERE {id_field} = $entry_id LIMIT 2");
     let mut response = db
@@ -606,6 +606,319 @@ async fn verify_observer_event_contract(
     Ok(())
 }
 
+
+
+/// Verify an AutoMod observer against Distime's durable event-receipt identity.
+/// Discord's execution payload has no event ID, so the project must use
+/// ctx.delivery_id rather than inventing a Discord request ID.
+async fn verify_automod_observer_contract(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let event_name = required_config_string(objective, "event")?;
+    let migration = required_config_string(objective, "migration")?;
+    let table_name = required_config_string(objective, "table")?;
+    let delivery_field = required_config_string(objective, "delivery_field")?;
+    let guild_field = required_config_string(objective, "guild_field")?;
+    let user_field = required_config_string(objective, "user_field")?;
+    let rule_field = required_config_string(objective, "rule_field")?;
+    let trigger_field = required_config_string(objective, "trigger_field")?;
+    let action_field = required_config_string(objective, "action_field")?;
+    let channel_field = required_config_string(objective, "channel_field")?;
+    let message_field = required_config_string(objective, "message_field")?;
+    let alert_field = required_config_string(objective, "alert_message_field")?;
+    let source_field = required_config_string(objective, "source_field")?;
+    let received_field = required_config_string(objective, "received_field")?;
+    let unique_index = required_config_string(objective, "unique_index")?;
+
+    let relative = Path::new(migration);
+    let safe_relative_path = !relative.as_os_str().is_empty()
+        && relative.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        && relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)));
+    if !safe_relative_path {
+        return Err(Error::project(
+            format!(
+                "objective '{}' has an invalid AutoMod migration path '{migration}'",
+                objective.id
+            ),
+            "set config.migration to a relative .surql file inside migrations/",
+        ));
+    }
+    if !root.join("migrations").join(relative).is_file() {
+        return Err(Error::project(
+            format!("the AutoMod migration 'migrations/{migration}' does not exist"),
+            format!("create migrations/{migration} before verifying the Observatory"),
+        ));
+    }
+
+    for (label, identifier) in [
+        ("table", table_name),
+        ("delivery ID field", delivery_field),
+        ("guild ID field", guild_field),
+        ("user ID field", user_field),
+        ("rule ID field", rule_field),
+        ("trigger type field", trigger_field),
+        ("action type field", action_field),
+        ("channel ID field", channel_field),
+        ("message ID field", message_field),
+        ("alert message ID field", alert_field),
+        ("source event field", source_field),
+        ("received timestamp field", received_field),
+        ("unique index", unique_index),
+    ] {
+        if !valid_sql_identifier(identifier) {
+            return Err(Error::project(
+                format!(
+                    "objective '{}' has an invalid {label} identifier '{identifier}'",
+                    objective.id
+                ),
+                "use plain SurrealQL identifiers containing ASCII letters, digits, and underscores",
+            ));
+        }
+    }
+
+    let Some(route) = application
+        .api_routes
+        .events
+        .iter()
+        .find(|route| route.name == event_name)
+    else {
+        return Err(Error::project(
+            format!("the Gateway event route '{event_name}' is not registered"),
+            format!(
+                "create events/{event_name}.surql with a matching API handler and typed event declaration"
+            ),
+        ));
+    };
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!(
+            "could not start isolated AutoMod verifier: {error}"
+        ))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!(
+            "could not install AutoMod verifier standard library: {error}"
+        ))
+    })?;
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("project migrations failed during AutoMod verification: {error}"),
+                "fix the migration error and rerun distime story verify",
+            )
+        })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources)
+        .await
+        .map_err(|error| {
+            Error::api_source(
+                format!(
+                    "project feature installation failed during AutoMod verification: {error}"
+                ),
+                "fix the AutoMod event feature and rerun distime story verify",
+            )
+        })?;
+
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::migration(
+            format!("could not inspect the AutoMod schema: {error}"),
+            "check the AutoMod execution migration",
+        )
+    })?;
+    let Some(table) = schema.table(table_name) else {
+        return Err(Error::project(
+            format!("the migration did not create the AutoMod table '{table_name}'"),
+            format!("define the '{table_name}' table in migrations/{migration}"),
+        ));
+    };
+    for field_name in [
+        delivery_field,
+        guild_field,
+        user_field,
+        rule_field,
+        trigger_field,
+        action_field,
+        channel_field,
+        message_field,
+        alert_field,
+        source_field,
+        received_field,
+    ] {
+        if !table.fields.iter().any(|field| field.name == field_name) {
+            return Err(Error::project(
+                format!("AutoMod table '{table_name}' is missing field '{field_name}'"),
+                "define the durable receipt, guild, user, rule, trigger/action, optional channel/message, source, and received-time fields",
+            ));
+        }
+    }
+    if !table.indexes.iter().any(|name| name == unique_index) {
+        return Err(Error::project(
+            format!("AutoMod table '{table_name}' is missing unique index '{unique_index}'"),
+            format!("define {unique_index} as a UNIQUE index on {delivery_field}"),
+        ));
+    }
+
+    for forbidden in ["content", "matched_keyword", "matched_content", "payload"] {
+        if table.fields.iter().any(|field| field.name == forbidden) {
+            return Err(Error::project(
+                format!("AutoMod table '{table_name}' stores unnecessary field '{forbidden}'"),
+                "minimise the Observatory to execution metadata; do not persist message content, matched content, or the raw event payload",
+            ));
+        }
+    }
+
+    let delivery_id = "durable-receipt-42";
+    let guild_id = "10000000000000001";
+    let user_id = "10000000000000002";
+    let rule_id = "10000000000000003";
+    let channel_id = "10000000000000004";
+    let message_id = "10000000000000005";
+    let alert_message_id = "10000000000000006";
+    let payload = serde_json::json!({
+        "guild_id": guild_id,
+        "action": { "type": 1 },
+        "rule_id": rule_id,
+        "rule_trigger_type": 1,
+        "user_id": user_id,
+        "channel_id": channel_id,
+        "message_id": message_id,
+        "alert_system_message_id": alert_message_id
+    });
+
+    invoke_observer_event(
+        &db,
+        route,
+        event_name,
+        payload.clone(),
+        Some(delivery_id),
+    )
+    .await?;
+    let mut replay_payload = payload.clone();
+    replay_payload["rule_id"] = serde_json::Value::String("10000000000000007".into());
+    replay_payload["action"]["type"] = serde_json::json!(2);
+    invoke_observer_event(
+        &db,
+        route,
+        event_name,
+        replay_payload,
+        Some(delivery_id),
+    )
+    .await?;
+
+    let query = format!(
+        "SELECT * FROM {table_name} WHERE {delivery_field} = $delivery_id LIMIT 2"
+    );
+    let mut response = db
+        .query(&query)
+        .bind(("delivery_id", delivery_id.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not query the persisted AutoMod execution: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not read the persisted AutoMod execution: {error}"
+            ))
+        })?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
+            "could not decode the persisted AutoMod execution: {error}"
+        ))
+    })?;
+    if rows.len() != 1 {
+        return Err(Error::project(
+            format!(
+                "the AutoMod observer persisted {} rows for one durable event receipt",
+                rows.len()
+            ),
+            "use ctx.delivery_id as the stable record identity and make replays idempotent",
+        ));
+    }
+
+    let stored = &rows[0];
+    let provenance_ok = stored
+        .get(delivery_field)
+        .and_then(serde_json::Value::as_str)
+        == Some(delivery_id)
+        && stored.get(guild_field).and_then(serde_json::Value::as_str) == Some(guild_id)
+        && stored.get(user_field).and_then(serde_json::Value::as_str) == Some(user_id)
+        && stored.get(rule_field).and_then(serde_json::Value::as_str) == Some(rule_id)
+        && stored.get(trigger_field).and_then(serde_json::Value::as_i64) == Some(1)
+        && stored.get(action_field).and_then(serde_json::Value::as_i64) == Some(1)
+        && stored.get(channel_field).and_then(serde_json::Value::as_str) == Some(channel_id)
+        && stored.get(message_field).and_then(serde_json::Value::as_str) == Some(message_id)
+        && stored.get(alert_field).and_then(serde_json::Value::as_str) == Some(alert_message_id)
+        && stored.get(source_field).and_then(serde_json::Value::as_str) == Some(event_name)
+        && stored
+            .get(received_field)
+            .is_some_and(|value| !value.is_null());
+    if !provenance_ok {
+        return Err(Error::project(
+            "the AutoMod execution is missing source metadata or did not preserve its first delivery",
+            "store the durable receipt ID, guild/user/rule IDs, trigger/action types, optional message references, source event, and received time without overwriting on replay",
+        ));
+    }
+
+    let duplicate_probe = format!(
+        "CREATE {table_name} SET {delivery_field} = $id, {guild_field} = '{guild_id}', {user_field} = '{user_id}', {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &duplicate_probe, delivery_id).await {
+        return Err(Error::project(
+            format!("unique index '{unique_index}' allows duplicate delivery IDs"),
+            format!("make {unique_index} a UNIQUE index on {delivery_field}"),
+        ));
+    }
+
+    let invalid_guild_probe = format!(
+        "CREATE {table_name} SET {delivery_field} = 'invalid-guild-probe', {guild_field} = $id, {user_field} = '{user_id}', {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_guild_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("AutoMod field '{guild_field}' accepts an invalid Snowflake"),
+            "define the guild ID with TYPE distime_snowflake",
+        ));
+    }
+
+    let invalid_user_probe = format!(
+        "CREATE {table_name} SET {delivery_field} = 'invalid-user-probe', {guild_field} = '{guild_id}', {user_field} = $id, {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_user_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("AutoMod field '{user_field}' accepts an invalid Snowflake"),
+            "define the user ID with TYPE distime_user_id",
+        ));
+    }
+
+    let invalid_rule_probe = format!(
+        "CREATE {table_name} SET {delivery_field} = 'invalid-rule-probe', {guild_field} = '{guild_id}', {user_field} = '{user_id}', {rule_field} = $id, {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_rule_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("AutoMod field '{rule_field}' accepts an invalid Snowflake"),
+            "define the rule ID with TYPE distime_snowflake",
+        ));
+    }
+
+    let strict_probe = format!(
+        "CREATE {table_name} SET {delivery_field} = 'strict-schema-probe', {guild_field} = '{guild_id}', {user_field} = '{user_id}', {rule_field} = '{rule_id}', {trigger_field} = 1, {action_field} = 1, {source_field} = '{event_name}', {received_field} = time::now(), unexpected_story_field = true"
+    );
+    if !insert_is_rejected(&db, &strict_probe, "unused").await {
+        return Err(Error::project(
+            format!("AutoMod table '{table_name}' accepts undeclared fields"),
+            "define the AutoMod execution table as SCHEMAFULL",
+        ));
+    }
+
+    Ok(())
+}
+
 /// Verify an objective against the project's real declaration and API pipeline.
 ///
 /// Observer objectives additionally execute a synthetic Gateway event against
@@ -665,6 +978,9 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
             }
         }
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
+        "observer_automod" => {
+            verify_automod_observer_contract(root, application, objective).await
+        },
         "command" => {
             let id = required_config_string(objective, "id")?;
             if application
@@ -924,6 +1240,120 @@ RETURN fn::distime::declare::event({{ id: "aud", ignore_bots: false, channels: [
         assert!(
             error.to_string().contains("persisted 0 rows"),
             "unexpected empty observer error: {error}"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    fn automod_observer_objective() -> Objective {
+        Objective {
+            id: "persist-automod-execution".into(),
+            title: "Observe an AutoMod execution".into(),
+            instructions: "Store metadata idempotently.".into(),
+            check: ObjectiveCheck {
+                kind: "observer_automod".into(),
+                config: serde_json::json!({
+                    "event": "auto_moderation_action_execution",
+                    "migration": "V3__automod_observatory.surql",
+                    "table": "automod_execution",
+                    "delivery_field": "delivery_id",
+                    "guild_field": "guild_id",
+                    "user_field": "user_id",
+                    "rule_field": "rule_id",
+                    "trigger_field": "rule_trigger_type",
+                    "action_field": "action_type",
+                    "channel_field": "channel_id",
+                    "message_field": "message_id",
+                    "alert_message_field": "alert_system_message_id",
+                    "source_field": "source_event",
+                    "received_field": "received_at",
+                    "unique_index": "automod_execution_delivery"
+                }),
+            },
+            source: SourceLocation::new("<objective verifier>", 1),
+        }
+    }
+
+    fn automod_migration() -> &'static str {
+        r#"DEFINE TABLE OVERWRITE automod_execution SCHEMAFULL;
+DEFINE FIELD OVERWRITE delivery_id ON automod_execution TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON automod_execution TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE user_id ON automod_execution TYPE distime_user_id;
+DEFINE FIELD OVERWRITE rule_id ON automod_execution TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE rule_trigger_type ON automod_execution TYPE int;
+DEFINE FIELD OVERWRITE action_type ON automod_execution TYPE int;
+DEFINE FIELD OVERWRITE channel_id ON automod_execution TYPE option<distime_snowflake>;
+DEFINE FIELD OVERWRITE message_id ON automod_execution TYPE option<distime_snowflake>;
+DEFINE FIELD OVERWRITE alert_system_message_id ON automod_execution TYPE option<distime_snowflake>;
+DEFINE FIELD OVERWRITE source_event ON automod_execution TYPE string;
+DEFINE FIELD OVERWRITE received_at ON automod_execution TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE automod_execution_delivery ON automod_execution FIELDS delivery_id UNIQUE;"#
+    }
+
+    fn automod_event_source(persist: bool) -> String {
+        let handler = if persist {
+            r#"LET $event = $request.body.event;
+LET $delivery = $request.body.ctx.delivery_id;
+INSERT IGNORE INTO automod_execution {
+    id: type::record('automod_execution', $delivery),
+    delivery_id: $delivery,
+    guild_id: $event.guild_id,
+    user_id: $event.user_id,
+    rule_id: $event.rule_id,
+    rule_trigger_type: $event.rule_trigger_type,
+    action_type: $event.action.type,
+    channel_id: $event.channel_id,
+    message_id: $event.message_id,
+    alert_system_message_id: $event.alert_system_message_id,
+    source_event: 'auto_moderation_action_execution',
+    received_at: time::now()
+};
+RETURN fn::distime::none();"#
+        } else {
+            "RETURN fn::distime::none();"
+        };
+        format!(
+            r#"DEFINE API OVERWRITE "/amo" FOR post PERMISSIONS NONE THEN {{
+{handler}
+}};
+RETURN fn::distime::declare::event({{ id: "ame", ignore_bots: false, channels: [] }});"#
+        )
+    }
+
+    #[tokio::test]
+    async fn automod_observer_uses_delivery_id_and_keeps_replays_idempotent() {
+        let root = temporary_root();
+        let migrations = root.join("migrations");
+        let events = root.join("events");
+        fs::create_dir_all(&migrations).expect("migration directory should be created");
+        fs::create_dir_all(&events).expect("event directory should be created");
+        fs::write(
+            migrations.join("V3__automod_observatory.surql"),
+            automod_migration(),
+        )
+        .expect("AutoMod migration should be written");
+        fs::write(
+            events.join("auto_moderation_action_execution.surql"),
+            automod_event_source(true),
+        )
+        .expect("AutoMod observer feature should be written");
+
+        let objective = automod_observer_objective();
+        check(&root, &objective)
+            .await
+            .expect("a durable AutoMod observer should persist minimal execution metadata");
+
+        fs::write(
+            events.join("auto_moderation_action_execution.surql"),
+            automod_event_source(false),
+        )
+        .expect("empty AutoMod handler should be written");
+        let error = check(&root, &objective)
+            .await
+            .expect_err("a handler that discards the AutoMod event must not satisfy the objective");
+        assert!(
+            error.to_string().contains("persisted 0 rows"),
+            "unexpected empty AutoMod observer error: {error}"
         );
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
