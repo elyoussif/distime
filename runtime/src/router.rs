@@ -1006,7 +1006,7 @@ mod click_claim_database_tests {
             &[PendingState {
                 system: "app".into(),
                 token: TOKEN.into(),
-                params: json!({}),
+                route_values: json!({}),
                 limit: Some(limit),
                 ttl_secs: Some(3600),
             }],
@@ -1196,7 +1196,6 @@ mod click_claim_database_tests {
             system,
             &core,
             &payload,
-            &payload["data"],
             StatefulInteractionKind::Component,
         )
         .await
