@@ -212,6 +212,14 @@ The first Chronicle surface is intentionally small: a typed view over a bounded 
 
 The command defers ephemerally to avoid broadcasting audit details in a shared channel. Ephemeral delivery is not authorization. Command availability must be governed by Discord's native controls, and the bot's own VIEW_AUDIT_LOG permission remains separate from the permissions of people invoking the command. Distime must not create its own roles or permission system.
 
+## AutoMod Observatory
+
+The AutoMod Observatory subscribes to Discord's Auto Moderation Action Execution event. Receiving it requires the bot to have MANAGE_GUILD; Distime derives the AUTO_MODERATION_EXECUTION Gateway intent. MESSAGE_CONTENT is not needed for the initial slice because the Guild stores only execution metadata: guild/user/rule IDs, trigger/action types, optional channel/message/alert-message references, source event, and received time.
+
+The event has no Discord event ID. Distime exposes its durable inbox receipt identity as ctx.delivery_id for durable event handlers; it remains distinct from request_id, which is null for Gateway events. This receipt identity is stable for retries of that stored delivery, not a universal ID across unrelated dispatches.
+
+The Observatory deliberately does not store message content, matched keywords, matched content, or the raw event payload. Discord's AutoMod performed the configured action. The Watch only observes and explains. Missing optional message references are valid, especially for blocked messages that were never posted.
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.

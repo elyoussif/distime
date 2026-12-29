@@ -765,8 +765,8 @@ mod tests {
     fn bundled_story_has_a_valid_reachable_graph_and_multiple_chapters() {
         let story = bundled();
         story.validate().expect("story graph should be valid");
-        assert_eq!(story.chapters.len(), 10);
-        assert_eq!(story.scenes.len(), 30);
+        assert_eq!(story.chapters.len(), 11);
+        assert_eq!(story.scenes.len(), 34);
         assert!(story.characters.len() >= 8);
     }
 
@@ -887,6 +887,46 @@ mod tests {
                 .iter()
                 .any(|choice| choice.target == "the-automod-observatory")
         );
+    }
+
+    #[test]
+    fn automod_observatory_is_an_observer_only_three_step_slice() {
+        let story = bundled();
+        let intake = story.scene("the-automod-observatory").unwrap();
+        assert_eq!(
+            intake.objective.as_deref(),
+            Some("persist-automod-execution")
+        );
+        assert!(
+            intake
+                .choices
+                .iter()
+                .any(|choice| choice.target == "automod-observatory-view")
+        );
+
+        let view = story.scene("automod-observatory-view").unwrap();
+        assert_eq!(
+            view.objective.as_deref(),
+            Some("build-automod-observatory-view")
+        );
+        assert!(
+            view.choices
+                .iter()
+                .any(|choice| choice.target == "automod-observatory-command")
+        );
+
+        let command = story.scene("automod-observatory-command").unwrap();
+        assert_eq!(
+            command.objective.as_deref(),
+            Some("add-automod-observatory-command")
+        );
+        assert!(
+            command
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-observatory-ready")
+        );
+        assert!(story.scene("the-observatory-ready").unwrap().ending);
     }
 
     #[test]

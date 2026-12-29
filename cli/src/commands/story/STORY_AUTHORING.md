@@ -78,6 +78,7 @@ Only registered effects are accepted. Do not add arbitrary expressions, file acc
 - `migration_file` can check that a migration exists, or apply it in an isolated database and verify a configured schema contract.
 - `gateway_event` checks that an event declaration and API handler resolve.
 - `observer_event` goes further: it installs the event handler, invokes a representative event twice, and verifies idempotent persistence and source provenance in the configured table.
+- `observer_automod` installs an AutoMod Action Execution observer, passes the durable inbox receipt ID as `ctx.delivery_id`, invokes the handler twice with the same receipt, and verifies metadata-only persistence, idempotency, typed fields, and strict schema without message content.
 - Command, view, and job checks confirm their resolved declarations and routes; they do not claim that live Discord delivery or external services have succeeded.
 
 ### :::objective
