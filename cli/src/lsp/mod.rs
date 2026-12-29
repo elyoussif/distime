@@ -138,13 +138,26 @@ impl LanguageServer for Backend {
         let statement = surql::statement_before(&text, offset);
         let schema = self.schema_for().await;
         let api_kind = surql::api_kind_for_uri(uri);
+        let api_scope = surql::api_scope_at(&text, offset);
         let items = match surql::function_at(&text, offset) {
             Some(f) => {
-                let mut items = surql::completions(&chain, &statement, schema.as_deref(), None);
+                let mut items = surql::completions_with_scope(
+                    &chain,
+                    &statement,
+                    schema.as_deref(),
+                    None,
+                    None,
+                );
                 items.extend(surql::param_completions(&chain, &f));
                 items
             }
-            None => surql::completions(&chain, &statement, schema.as_deref(), api_kind),
+            None => surql::completions_with_scope(
+                &chain,
+                &statement,
+                schema.as_deref(),
+                api_kind,
+                api_scope.as_ref(),
+            ),
         };
         Ok(Some(CompletionResponse::Array(items)))
     }
@@ -166,10 +179,17 @@ impl LanguageServer for Backend {
         let scope = surql::function_at(&text, offset);
 
         let api_kind = surql::api_kind_for_uri(uri);
+        let api_scope = surql::api_scope_at(&text, offset);
         let markdown = match &scope {
             Some(f) => surql::hover_param(&chain, f)
-                .or_else(|| surql::hover(&chain, &statement, schema.as_deref(), None)),
-            None => surql::hover(&chain, &statement, schema.as_deref(), api_kind),
+                .or_else(|| surql::hover_with_scope(&chain, &statement, schema.as_deref(), None, None)),
+            None => surql::hover_with_scope(
+                &chain,
+                &statement,
+                schema.as_deref(),
+                api_kind,
+                api_scope.as_ref(),
+            ),
         };
         Ok(markdown.map(|value| Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -198,7 +218,7 @@ impl Backend {
         let Some(api_kind) = surql::api_kind_for_uri(&uri) else {
             return;
         };
-        let diagnostics = surql::ctx_diagnostics(src, api_kind)
+        let diagnostics = surql::context_diagnostics(src, api_kind)
             .into_iter()
             .map(|(start, end, message)| Diagnostic {
                 range: Range::new(offset_to_position(src, start), offset_to_position(src, end)),
