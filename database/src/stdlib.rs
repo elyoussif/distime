@@ -570,4 +570,104 @@ mod bootstrap_tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["route"], "/test/audit_commit");
     }
+
+    #[tokio::test]
+    async fn durable_cooldown_reads_native_request_context_and_isolates_users() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/test/cooldown"
+                FOR post
+                MIDDLEWARE fn::distime::rate::cooldown("user", 1s)
+                PERMISSIONS NONE
+                THEN {
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                };
+            "#,
+        )
+        .await
+        .expect("cooldown test API should be defined")
+        .check()
+        .expect("cooldown API definition should succeed");
+
+        let body = serde_json::json!({});
+        let first_context = serde_json::json!({
+            "route": "/test/cooldown",
+            "user_id": "11111111111111111",
+            "guild_id": "22222222222222222",
+            "channel_id": "33333333333333333"
+        });
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("first cooldown transaction should begin");
+        let first = crate::apis::invoke(
+            &transaction,
+            "/test/cooldown",
+            body.clone(),
+            first_context.clone(),
+        )
+        .await
+        .expect("the first user invocation should be admitted");
+        assert_eq!(first.status, 200);
+        transaction
+            .commit()
+            .await
+            .expect("the first cooldown bucket should commit");
+
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("repeated cooldown transaction should begin");
+        let repeated = crate::apis::invoke(
+            &transaction,
+            "/test/cooldown",
+            body.clone(),
+            first_context,
+        )
+        .await
+        .expect("a repeated user invocation should return a cooldown response");
+        assert_eq!(repeated.status, 429);
+        transaction
+            .commit()
+            .await
+            .expect("the cooldown response should complete normally");
+
+        let other_user_context = serde_json::json!({
+            "route": "/test/cooldown",
+            "user_id": "44444444444444444",
+            "guild_id": "22222222222222222",
+            "channel_id": "33333333333333333"
+        });
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("independent cooldown transaction should begin");
+        let other_user = crate::apis::invoke(
+            &transaction,
+            "/test/cooldown",
+            body,
+            other_user_context,
+        )
+        .await
+        .expect("a different user should have an independent cooldown bucket");
+        assert_eq!(other_user.status, 200);
+        transaction
+            .commit()
+            .await
+            .expect("the independent cooldown bucket should commit");
+    }
 }
