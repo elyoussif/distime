@@ -32,6 +32,18 @@ When the Guild records a business change that must send a Discord message, write
 
 :::
 
+:::hint level=1
+
+Create the business change and its outbox effect in the same database transaction. Sending afterward is not durable if the commit succeeds but the process crashes.
+
+:::
+
+:::hint level=2
+
+Build the idempotency key from the logical announcement identity, not from a random value generated on each retry.
+
+:::
+
 Tamsin adds a column to the morning report for pending work and another for attempts that need a human review. The Guild has not made the road less muddy. It has made the promise easier to follow when the road is.
 
 :::choice id=inspect-before-festival target=preparing-for-the-festival

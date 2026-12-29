@@ -30,6 +30,18 @@ The bot needs MANAGE_GUILD to receive this Discord event. Distime requests AUTO_
 
 :::
 
+:::hint level=1
+
+Use the durable inbox receipt at `$request.context.delivery_id` as the record identity. Discord's message ID is optional and may be absent.
+
+:::
+
+:::hint level=2
+
+Keep the schema metadata-only. Do not store matched content or the full raw event; use insert-ignore so a retry cannot overwrite the first observation.
+
+:::
+
 :::choice id=build-automod-observatory-view target=automod-observatory-view
 
 Give the Guild a clear board for the executions it has preserved.
@@ -55,6 +67,18 @@ Create views/automod_observatory.surql as a typed container view with a root com
 :::objective id=build-automod-observatory-view title="Give the Observatory a readable board" kind=view config.name="automod_observatory"
 
 Create views/automod_observatory.surql and return fn::distime::build::view({ id: "amv", type: "container", components: [...] }). Include a heading, a text_display component with each: true, and an empty message. Render the rule, user, trigger/action types, optional channel/message/alert references, source event, and received time using {field} interpolation. The view must not store or rewrite evidence. Run distime story verify to confirm the view resolves.
+
+:::
+
+:::hint level=1
+
+Treat the Observatory as a read-only board. It receives rows from a command; it must not query the database or rewrite execution evidence.
+
+:::
+
+:::hint level=2
+
+Render optional channel, message, and alert references as optional values. A missing message ID can be a legitimate AutoMod execution, not a malformed row.
 
 :::
 
@@ -85,6 +109,18 @@ Create commands/automod.surql with command ID amc and API POST /amc PERMISSIONS 
 :::objective id=add-automod-observatory-command title="Let an operator inspect recent AutoMod executions" kind=command config.id="amc"
 
 Create commands/automod.surql with API POST /amc PERMISSIONS NONE. Select delivery_id, guild_id, user_id, rule_id, rule_trigger_type, action_type, channel_id, message_id, alert_system_message_id, source_event, and received_at from automod_execution, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("automod_observatory", $rows). Return fn::distime::build::command with id "amc", a useful description, options [], and middleware fn::distime::build::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; ephemeral delivery is not authorization. Run distime story verify after the feature resolves.
+
+:::
+
+:::hint level=1
+
+Select only the metadata columns in the objective, order by `received_at DESC`, and limit the result to ten records.
+
+:::
+
+:::hint level=2
+
+Render those rows through `fn::distime::render`. Use Discord's native command availability controls for operator authorization; ephemeral delivery is not authorization.
 
 :::
 

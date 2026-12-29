@@ -28,6 +28,18 @@ Create jobs/daily-report.surql with an internal POST API at /job and a typed fn:
 
 :::
 
+:::hint level=1
+
+A job is a scheduled internal entry point, not an interaction command: it has no initiating user or interaction token.
+
+:::
+
+:::hint level=2
+
+Keep the declaration in `jobs/daily-report.surql` and express the 09:00 UTC schedule as cron. The verifier checks declaration resolution, not whether a human reads the report.
+
+:::
+
 Tamsin puts the new schedule beside the rota. She assigns someone to read the report and someone else to follow up on missing information. For the first time in weeks, she leaves the hall before everyone else.
 
 :::dialogue speaker=quartermaster mood=relieved

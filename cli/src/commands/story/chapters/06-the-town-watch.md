@@ -34,6 +34,18 @@ The verifier does not contact Discord or prove that VIEW_AUDIT_LOG is granted. C
 
 :::
 
+:::hint level=1
+
+Separate the evidence store from the event declaration: define the V2 migration first, then route the event through its API handler.
+
+:::
+
+:::hint level=2
+
+Use the Discord audit-entry ID as the stable record identity and first-write semantics such as `INSERT IGNORE`. Repeated delivery must not rewrite the original evidence.
+
+:::
+
 The first entry reaches the chronicle. Edda asks for the source and timestamp to remain attached. Joren asks for a note that the entry alone does not establish motive. Sera approves both requests. The Watch has a job to do, but no authority to turn its findings into a sentence.
 
 :::dialogue speaker=steward mood=careful
@@ -70,6 +82,18 @@ Create views/audit_chronicle.surql and return fn::distime::build::view({ id: "av
 
 :::
 
+:::hint level=1
+
+Treat each stored row as evidence, not as a conclusion. Render the selected fields as supplied and include an empty-state message.
+
+:::
+
+:::hint level=2
+
+A view receives rows; it should not query the database. Put sorting and the limit in the command, and preserve optional actor, target, and reason fields.
+
+:::
+
 Tavi reads the panel from the market doorway. It is no longer a pile of paper, but she can tell which entries were received recently and which details came from the source event. Joren approves of the small label at the bottom: "An audit entry records an action; it does not establish motive."
 
 :::dialogue speaker=skeptic mood=measured
@@ -103,6 +127,18 @@ Create commands/audit.surql. The human-facing command name comes from the file; 
 :::objective id=add-audit-chronicle-command title="Let an operator inspect recent audit entries" kind=command config.id="ach"
 
 Create commands/audit.surql with API POST /ach PERMISSIONS NONE. Select discord_id, guild_id, actor_id, target_id, action_type, reason, source_event, and received_at from guild_audit_entry, ordered by received_at DESC and limited to ten rows. Return fn::distime::render("audit_chronicle", $rows). Return fn::distime::build::command with id "ach", a useful description, options [], and middleware fn::distime::build::middleware({ defer: "ephemeral" }). Apply Discord's native command availability controls for authorised operators; an ephemeral response is not an authorization check. Run distime story verify after the feature resolves.
+
+:::
+
+:::hint level=1
+
+Select only the columns the Chronicle displays, order newest-first, and put a hard limit of ten rows on the query.
+
+:::
+
+:::hint level=2
+
+Pass the fetched rows to `fn::distime::render`. Use Discord's native command availability controls for operator authorization; an ephemeral response is not an access-control check.
 
 :::
 
