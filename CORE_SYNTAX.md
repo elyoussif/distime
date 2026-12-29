@@ -51,7 +51,7 @@ DEFINE API OVERWRITE "/buy/:sku<string>/:quantity<int>"
 | View component | Route values are read from the rendered row, persisted as concrete values in component state, and reconstructed on interaction. State stores values, not another schema. |
 | Modal | Typed route segments provide route values; form submission data stays in the native request body. |
 | Job | One-shot scheduling supplies concrete values matching the job route. Recurring cron jobs have no invocation payload, so they cannot require dynamic route values. |
-| Gateway event | Event fields remain in the event body, not route segments. |
+| Gateway event | Event fields remain in the event body, not route segments. Event APIs may use a static path (including static suffixes) but cannot declare typed dynamic segments. |
 
 The `params` argument accepted by `fn::distime::schedule(...)` is a **concrete values object**, not a schema. It must match the scheduled job's typed route.
 
