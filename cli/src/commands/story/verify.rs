@@ -1324,6 +1324,7 @@ async fn verify_invitation_watch_command(
     objective: &Objective,
 ) -> Result<()> {
     let id = required_config_string(objective, "id")?;
+    let command_name = required_config_string(objective, "command_name")?;
     let view_name = required_config_string(objective, "view")?;
     let invite_table = required_config_string(objective, "invite_table")?;
     let join_table = required_config_string(objective, "join_table")?;
@@ -1334,6 +1335,26 @@ async fn verify_invitation_watch_command(
                 "use a plain SurrealQL table identifier",
             ));
         }
+    }
+
+    let command_payload = application.commands.iter().find(|payload| {
+        payload.get("name").and_then(Value::as_str) == Some(command_name)
+    }).ok_or_else(|| {
+        Error::project(
+            format!("the Discord command '{command_name}' is not registered"),
+            format!("declare the '{command_name}' command in commands/{command_name}.surql"),
+        )
+    })?;
+    let permission_mask = command_payload
+        .get("default_member_permissions")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|permissions| *permissions != 0);
+    if permission_mask.is_none() {
+        return Err(Error::project(
+            "the Invitation Watch command has no explicit Discord operator permission restriction",
+            "set a nonzero default_member_permissions mask so Discord controls who can invoke the operator report",
+        ));
     }
 
     let command = application.api_routes.commands.values().find(|route| route.id == id).ok_or_else(|| {
@@ -1383,7 +1404,7 @@ async fn verify_invitation_watch_command(
     const GUILD_ID: &str = "10000000000000001";
     // Twelve observations make the ten-row bound and newest-first ordering observable.
     for index in 1..=12_u64 {
-        let age_seconds = 13 - index;
+        let age_seconds = (13 - index) * 60;
         let channel_id = (10000000000000020_u64 + index).to_string();
         let delivery_id = format!("invitation-watch-command-invite-{index}");
         let query = format!(
@@ -2242,12 +2263,17 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
 });"#
     }
 
-    fn invitation_watch_command_source(defer: &str, expose_fingerprint: bool) -> String {
+    fn invitation_watch_command_source(
+        defer: &str,
+        expose_fingerprint: bool,
+        permission_restricted: bool,
+    ) -> String {
         let projection = if expose_fingerprint {
             "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count, code_fingerprint: code_fingerprint }"
         } else {
             "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count }"
         };
+        let permissions = if permission_restricted { "\"32\"" } else { "null" };
         format!(
             r#"DEFINE API OVERWRITE "/ivw" FOR post PERMISSIONS NONE THEN {{
     LET $counts = SELECT count() AS count FROM join_observation WHERE received_at >= time::now() - 24h GROUP ALL;
@@ -2261,12 +2287,18 @@ RETURN fn::distime::declare::command({{
     id: "ivw",
     description: "Inspect invitation signals",
     options: [],
+    default_member_permissions: {permissions},
     middleware: fn::distime::build::middleware({{ defer: "{defer}" }})
 }});"#
         )
     }
 
-    fn write_invitation_watch_project(root: &Path, defer: &str, expose_fingerprint: bool) {
+    fn write_invitation_watch_project(
+        root: &Path,
+        defer: &str,
+        expose_fingerprint: bool,
+        permission_restricted: bool,
+    ) {
         for directory in ["migrations", "events", "views", "commands"] {
             fs::create_dir_all(root.join(directory))
                 .expect("Invitation Watch feature directory should be created");
@@ -2294,7 +2326,7 @@ RETURN fn::distime::declare::command({{
         .expect("Invitation Watch view should be written");
         fs::write(
             root.join("commands/invitation_watch.surql"),
-            invitation_watch_command_source(defer, expose_fingerprint),
+            invitation_watch_command_source(defer, expose_fingerprint, permission_restricted),
         )
         .expect("Invitation Watch command should be written");
     }
@@ -2341,12 +2373,13 @@ RETURN fn::distime::declare::command({{
     #[tokio::test]
     async fn invitation_watch_command_executes_aggregate_bounded_projection_and_ephemeral_contract() {
         let root = temporary_root();
-        write_invitation_watch_project(&root, "ephemeral", false);
+        write_invitation_watch_project(&root, "ephemeral", false, true);
         let objective = project_objective(
             "invitation-watch-command",
             "invitation_watch_command",
             serde_json::json!({
                 "id": "ivw",
+                "command_name": "invitation_watch",
                 "view": "invitation_watch",
                 "invite_table": "invite_observation",
                 "join_table": "join_observation"
@@ -2356,7 +2389,7 @@ RETURN fn::distime::declare::command({{
             .await
             .expect("a correct private, bounded Invitation Watch command should verify");
 
-        write_invitation_watch_project(&root, "public", false);
+        write_invitation_watch_project(&root, "public", false, true);
         let error = check(&root, &objective)
             .await
             .expect_err("a public Invitation Watch command must not verify");
@@ -2365,7 +2398,16 @@ RETURN fn::distime::declare::command({{
             "unexpected public-command error: {error}"
         );
 
-        write_invitation_watch_project(&root, "ephemeral", true);
+        write_invitation_watch_project(&root, "ephemeral", false, false);
+        let error = check(&root, &objective)
+            .await
+            .expect_err("an unrestricted operator command must not verify");
+        assert!(
+            error.to_string().contains("no explicit Discord operator permission restriction"),
+            "unexpected unrestricted-command error: {error}"
+        );
+
+        write_invitation_watch_project(&root, "ephemeral", true, true);
         let error = check(&root, &objective)
             .await
             .expect_err("a command that projects fingerprints must not verify");
