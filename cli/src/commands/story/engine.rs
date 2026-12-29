@@ -835,7 +835,7 @@ mod tests {
     fn bundled_story_has_a_valid_reachable_graph_and_multiple_chapters() {
         let story = bundled();
         story.validate().expect("story graph should be valid");
-        assert_eq!(story.chapters.len(), 11);
+        assert_eq!(story.chapters.len(), 12);
         assert_eq!(story.scenes.len(), 34);
         assert!(story.characters.len() >= 8);
     }

@@ -132,7 +132,7 @@ Review the Observatory's coverage and finish this part of the Watch.
 
 :::
 
-:::scene id=the-observatory-ready title="A Clearer Signal" ending=true
+:::scene id=the-observatory-ready title="A Clearer Signal"
 
 The Observatory board now shows which AutoMod rule executed, what kind of action Discord recorded, who and which channel were involved when those fields were supplied, and when Distime received the event. The command gives an operator a private, bounded view. The full message content was never collected for this slice.
 
@@ -157,5 +157,11 @@ We are getting better at seeing what happened without pretending we know everyth
 :::
 
 The Lantern Watch now has two connected observer surfaces: the Audit Chronicle and the AutoMod Observatory. It still does not punish, ban, timeout, or moderate. Discord's native systems remain in control; the Guild is responsible for explaining what its observers can and cannot see.
+
+:::choice id=continue-to-invitation-watch target=the-unmarked-invitation
+
+Follow the new report from Bellharbor and begin the Invitation Watch.
+
+:::
 
 :::
