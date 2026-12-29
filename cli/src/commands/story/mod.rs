@@ -243,41 +243,74 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
                 state.current_scene
             ))
         })?;
-
-        let mut body = scene
-            .beats
+        let chapter = story.chapter(&scene.chapter_id).ok_or_else(|| {
+            Error::internal(format!(
+                "story scene '{}' references missing chapter '{}'",
+                scene.id, scene.chapter_id
+            ))
+        })?;
+        let chapter_number = story
+            .chapters
             .iter()
-            .filter(|beat| beat.visible(&state))
-            .map(|beat| {
-                let markdown = beat.markdown().replace("{player}", &state.player_name);
-                match beat {
-                    StoryBeat::Narration { .. } => Ok(markdown),
-                    StoryBeat::Dialogue { speaker, mood, .. } => {
-                        let character = story.character(speaker).ok_or_else(|| {
-                            Error::internal(format!(
-                                "story dialogue references missing character '{speaker}'"
-                            ))
-                        })?;
-                        Ok(match mood {
-                            Some(mood) => {
-                                format!("**{}** _({mood})_\n\n{markdown}", character.name)
-                            }
-                            None => format!("**{}**\n\n{markdown}", character.name),
-                        })
-                    }
+            .position(|candidate| candidate.id == chapter.id)
+            .map(|index| index + 1)
+            .ok_or_else(|| Error::internal("the current story chapter is not indexed"))?;
+        let scene_number = chapter
+            .scene_ids
+            .iter()
+            .position(|scene_id| scene_id == &scene.id)
+            .map(|index| index + 1)
+            .ok_or_else(|| Error::internal("the current scene is not listed in its chapter"))?;
+
+        let context = tui::StorySceneContext {
+            chapter_title: chapter.title.clone(),
+            chapter_number,
+            chapter_count: story.chapters.len(),
+            scene_number,
+            chapter_scene_count: chapter.scene_ids.len(),
+            visited_scenes: state.visited_scenes.len(),
+            total_scenes: story.scenes.len(),
+        };
+
+        let mut visible_beats = Vec::new();
+        let mut console_body = Vec::new();
+        for beat in scene.beats.iter().filter(|beat| beat.visible(&state)) {
+            let markdown = beat.markdown().replace("{player}", &state.player_name);
+            match beat {
+                StoryBeat::Narration { .. } => {
+                    visible_beats.push(tui::StoryBeat::Narration {
+                        markdown: markdown.clone(),
+                    });
+                    console_body.push(markdown);
                 }
-            })
-            .collect::<Result<Vec<_>>>()?
-            .join("\n\n");
+                StoryBeat::Dialogue { speaker, mood, .. } => {
+                    let character = story.character(speaker).ok_or_else(|| {
+                        Error::internal(format!(
+                            "story dialogue references missing character '{speaker}'"
+                        ))
+                    })?;
+                    visible_beats.push(tui::StoryBeat::Dialogue {
+                        speaker: character.name.clone(),
+                        mood: mood.clone(),
+                        markdown: markdown.clone(),
+                    });
+                    let speaker_line = match mood {
+                        Some(mood) => format!("**{}** _({mood})_", character.name),
+                        None => format!("**{}**", character.name),
+                    };
+                    console_body.push(format!("{speaker_line}\n\n{markdown}"));
+                }
+            }
+        }
+        let console_body = console_body.join("\n\n");
+
         let pending_objective = story
             .current_objective(&state)
             .filter(|objective| !state.completed_objectives.contains(&objective.id));
-        if let Some(objective) = pending_objective {
-            body.push_str(&format!(
-                "\n\nPROJECT OBJECTIVE: {}\n{}\n\nRun 'distime story verify' after implementing it. The choices in this scene unlock when the project check passes.",
-                objective.title, objective.instructions
-            ));
-        }
+        let objective_view = pending_objective.map(|objective| tui::StoryObjective {
+            title: objective.title.clone(),
+            instructions: objective.instructions.clone(),
+        });
         let available: Vec<_> = scene
             .choices
             .iter()
@@ -285,7 +318,7 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
             .filter(|_| pending_objective.is_none())
             .collect();
 
-        let selected = if tui::available() {
+        let (selected, completed_ending) = if tui::available() {
             let choices = available
                 .iter()
                 .map(|choice| tui::StoryChoice {
@@ -293,16 +326,33 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
                     label: choice.label.clone(),
                 })
                 .collect();
-            let mut page =
-                tui::StoryScenePage::new(&scene.title, &body, choices, pending_objective.is_some());
+            let mut page = tui::StoryScenePage::new(
+                context,
+                &scene.title,
+                visible_beats,
+                choices,
+                objective_view,
+                scene.ending,
+            );
             tui::run(&mut page)
                 .map_err(|error| Error::internal(format!("story terminal UI failed: {error}")))?;
-            page.confirmed_choice().map(str::to_owned)
+            (
+                page.confirmed_choice().map(str::to_owned),
+                page.completed_ending(),
+            )
         } else {
-            console_scene(&scene.title, &body, &available, pending_objective.is_some())?
+            (
+                console_scene(
+                    &scene.title,
+                    &console_body,
+                    &available,
+                    pending_objective.is_some(),
+                )?,
+                scene.ending,
+            )
         };
 
-        if scene.ending {
+        if scene.ending && completed_ending {
             components::ui::ok("This chapter of the Lantern Guild story has reached an ending.");
             components::ui::note(
                 "Your decisions are saved. Use 'distime story replay' to explore another path.",
