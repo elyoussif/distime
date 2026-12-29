@@ -1401,9 +1401,10 @@ mod feature_source_tests {
             .expect("native API request should execute")
             .check()
             .expect("native API invocation should succeed");
-        let result: serde_json::Value = response
+        let returned: surrealdb::types::Value = response
             .take(0)
             .expect("native API response should be returned");
+        let result = returned.into_json_value();
 
         assert_eq!(
             result["body"]["body"],
