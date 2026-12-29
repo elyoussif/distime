@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn interaction_context_preserves_route_data_and_adds_common_identity() {
         let context = interaction(
-            json!({ "kind": "component", "params": { "owner": "123" }, "values": ["yes"] }),
+            json!({ "kind": "component", "values": ["yes"] }),
             "economy",
             "/economy/components/confirm",
             &json!({
