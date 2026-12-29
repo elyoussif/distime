@@ -411,9 +411,7 @@ fn collect_feature_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Strin
     };
     let mut entries = entries
         .map(|entry| {
-            entry.map_err(|error| {
-                format!("could not read an entry in '{}': {error}", dir.display())
-            })
+            entry.map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))
         })
         .collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(std::fs::DirEntry::path);
