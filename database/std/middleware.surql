@@ -9,7 +9,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::rate::cooldown(
     $scope: distime_cooldown_scope,
     $window: duration
 ) -> object {
-    LET $ctx = $req.body.ctx;
+    LET $ctx = $req.context ?? {};
     LET $subject = IF $scope = "channel" THEN $ctx.channel_id
                    ELSE IF $scope = "guild" THEN $ctx.guild_id
                    ELSE $ctx.user_id END;
