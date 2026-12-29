@@ -349,7 +349,7 @@ Not every objective should be a step-by-step tutorial. Some objectives should st
 
 #### Current implementation versus the target experience
 
-The current implementation is an early prototype of the story graph, not the final authoring or presentation architecture. It already demonstrates stable scene/choice identities, conditional routes, typed effects, project-backed objective descriptors, versioned saves, resume/replay, deterministic state-space simulation, and story validation. The present JSON format and project-local editable story copy are transitional and should be retired.
+The implementation now has a typed `Story` model compiled from the bundled Markdown chapters and character catalogue. The first nine chapter files preserve the prototype's 19-scene graph and stable scene/choice IDs; narration, dialogue, conditional passages, choices, and project objectives compile into typed beats and graph data. The deterministic simulator operates on that model. Project-local `.distime/story/` stores playthrough state only; story content is shipped with Distime and is not copied or edited inside player projects. The dedicated TUI, richer authored routes/lore, expanded objective semantics, replay-based Watch assembly, and fresh-project/TTY acceptance tests remain active development.
 
 The Observer system is the reason this dedicated story experience is being developed. The Lantern Guild is not a tutorial wrapped around a sample bot: it is intended to be a substantial, entertaining branching story whose ultimate achievement is a real Lantern Watch application. The story should be worth installing Distime for on its own; after completing it, players should understand enough of Distime to build their own applications and stories inside their own servers.
 
@@ -502,11 +502,11 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [x] Keep the old `distime guide` reader and its Markdown quiz parser retired.
 - [x] Add project-backed objective checks for migration files, resolved commands, views, Gateway events, jobs, and whole-project resolution.
 - [x] Keep the Watchhouse's core boundary explicit: observe and explain evidence; do not implement a Distime-owned moderation or permission system.
-- [ ] Replace the transitional JSON `Campaign` document with one typed `Story` definition parsed from bundled Markdown chapter files.
-- [ ] Remove the `campaigns/` content directory and `.distime/story/campaigns/lantern-guild.json` seeding/editing workflow; keep only active/run save state under `.distime/story/`.
+- [x] Replace the transitional JSON `Campaign` document with one typed `Story` definition parsed from bundled Markdown chapter files.
+- [x] Remove the `campaigns/` content directory and `.distime/story/campaigns/lantern-guild.json` seeding/editing workflow; keep only active/run save state under `.distime/story/`.
 - [ ] Define and test the constrained `:::` grammar for scenes, dialogue, choices, conditions, and objective checkpoints. Reject malformed nesting, unknown attributes, duplicate IDs, invalid targets, and unknown character references with chapter/line diagnostics.
-- [ ] Organize the nine original story chapters as Markdown files, allowing multiple scenes and branching inside a chapter while preserving stable scene/choice IDs.
-- [ ] Introduce typed narration/dialogue beats and a character catalogue; do not flatten authored dialogue into anonymous paragraph text.
+- [x] Organize the nine original story chapters as Markdown files, allowing multiple scenes and branching inside a chapter while preserving stable scene/choice IDs.
+- [x] Introduce typed narration/dialogue beats and a character catalogue; do not flatten authored dialogue into anonymous paragraph text.
 - [ ] Build a dedicated, responsive Ratatui story display with Markdown-aware text, dialogue panels, beat progression, scrolling, chapter progress, choices, and a plain-text fallback.
 - [ ] Replace campaign-specific tests with chapter parser tests, stable-ID/continuity tests, graph simulation tests, save compatibility tests, and full story-content validation.
 - [ ] Run a fresh-project end-to-end smoke test from `distime new` through story play, project objective verification, save/resume/replay, lint, and simulator checks. Include an interactive TTY smoke test for the TUI.

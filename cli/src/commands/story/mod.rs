@@ -55,7 +55,7 @@ pub async fn run(action: Option<Action>) -> Result<()> {
     let (story, simulation) = store.load_story_with_simulation().map_err(|error| {
         Error::project(
             format!("could not compile the bundled Lantern Guild story: {error}"),
-            "repair .distime/story/storys/lantern-guild.json or restore a structurally valid story file",
+            "check the chapter/line diagnostic and correct the bundled Markdown source",
         )
     })?;
     if !matches!(&action, Some(Action::Simulate { .. })) {
@@ -92,7 +92,7 @@ pub async fn run(action: Option<Action>) -> Result<()> {
             components::ui::note(
                 "Every reachable flag state has a way forward, every scene is reachable, and an ending can be reached.",
             );
-            components::ui::note("Story source: .distime/story/storys/lantern-guild.json");
+            components::ui::note("Story source: bundled Markdown chapters in the Distime binary.");
             Ok(())
         }
         Some(Action::Verify) => verify_current_objective(&store, &story).await,
@@ -162,7 +162,7 @@ async fn verify_current_objective(store: &StoryStore, story: &Story) -> Result<(
     })?;
     if !story.is_compatible_with(&state) {
         return Err(Error::project(
-            "the active save belongs to a different story version",
+            "the active save belongs to a different story content revision",
             "use 'distime story replay' to start a new run while preserving the older save",
         ));
     }
@@ -537,7 +537,7 @@ fn status(json: bool, store: &StoryStore, story: &Story) -> Result<()> {
 
     if json {
         let value = serde_json::json!({
-            "story": state.story_id,
+            "story": "lantern-guild",
             "story_version": state.story_version,
             "run_id": state.run_id,
             "player_name": state.player_name,
