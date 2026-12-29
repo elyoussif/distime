@@ -912,6 +912,284 @@ async fn verify_automod_observer_contract(
 }
 
 /// Result of checking a story objective against the real project.
+/// Verify privacy-safe invite lifecycle observations and aggregate member joins.
+/// Synthetic events exercise the project handler and never establish live Discord
+/// permissions or claim which invitation caused a particular join.
+async fn verify_invitation_observer_contract(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let create_event = required_config_string(objective, "create_event")?;
+    let delete_event = required_config_string(objective, "delete_event")?;
+    let join_event = required_config_string(objective, "join_event")?;
+    let migration = required_config_string(objective, "migration")?;
+    let invite_table = required_config_string(objective, "invite_table")?;
+    let join_table = required_config_string(objective, "join_table")?;
+    let delivery = required_config_string(objective, "delivery_field")?;
+    let guild = required_config_string(objective, "guild_field")?;
+    let channel = required_config_string(objective, "channel_field")?;
+    let fingerprint = required_config_string(objective, "fingerprint_field")?;
+    let source = required_config_string(objective, "source_field")?;
+    let created = required_config_string(objective, "created_field")?;
+    let expires = required_config_string(objective, "expires_field")?;
+    let max_age = required_config_string(objective, "max_age_field")?;
+    let max_uses = required_config_string(objective, "max_uses_field")?;
+    let temporary = required_config_string(objective, "temporary_field")?;
+    let received = required_config_string(objective, "received_field")?;
+    let joined = required_config_string(objective, "joined_field")?;
+    let invite_index = required_config_string(objective, "invite_unique_index")?;
+    let join_index = required_config_string(objective, "join_unique_index")?;
+
+    let relative = Path::new(migration);
+    if relative.as_os_str().is_empty()
+        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
+        || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error::project(
+            format!("objective '{}' has an invalid Invitation Watch migration path '{migration}'", objective.id),
+            "set config.migration to a relative .surql file inside migrations/",
+        ));
+    }
+    if !root.join("migrations").join(relative).is_file() {
+        return Err(Error::project(
+            format!("the Invitation Watch migration 'migrations/{migration}' does not exist"),
+            format!("create migrations/{migration} before verifying Invitation Watch"),
+        ));
+    }
+
+    for (label, value) in [
+        ("invite table", invite_table), ("join table", join_table),
+        ("delivery field", delivery), ("guild field", guild), ("channel field", channel),
+        ("fingerprint field", fingerprint), ("source field", source), ("created field", created),
+        ("expiry field", expires), ("maximum-age field", max_age), ("maximum-uses field", max_uses),
+        ("temporary field", temporary), ("received field", received), ("joined field", joined),
+        ("invite unique index", invite_index), ("join unique index", join_index),
+    ] {
+        if !valid_sql_identifier(value) {
+            return Err(Error::project(
+                format!("objective '{}' has an invalid {label} identifier '{value}'", objective.id),
+                "use plain SurrealQL identifiers containing ASCII letters, digits, and underscores",
+            ));
+        }
+    }
+
+    let find_route = |name: &str| application.api_routes.events.iter().find(|route| route.name == name);
+    let create_route = find_route(create_event).ok_or_else(|| Error::project(
+        format!("the Gateway event route '{create_event}' is not registered"),
+        format!("create events/{create_event}.surql with a typed event declaration"),
+    ))?;
+    let delete_route = find_route(delete_event).ok_or_else(|| Error::project(
+        format!("the Gateway event route '{delete_event}' is not registered"),
+        format!("create events/{delete_event}.surql with a typed event declaration"),
+    ))?;
+    let join_route = find_route(join_event).ok_or_else(|| Error::project(
+        format!("the Gateway event route '{join_event}' is not registered"),
+        format!("create events/{join_event}.surql with a typed event declaration"),
+    ))?;
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start isolated Invitation Watch verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install Invitation Watch verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root).await.map_err(|error| {
+        Error::migration(
+            format!("project migrations failed during Invitation Watch verification: {error}"),
+            "fix the migration error and rerun distime story verify",
+        )
+    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
+        Error::api_source(
+            format!("project feature installation failed during Invitation Watch verification: {error}"),
+            "fix the Invitation Watch event features and rerun distime story verify",
+        )
+    })?;
+
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::internal(format!("could not inspect the Invitation Watch schema: {error}"))
+    })?;
+    let invite = schema.table(invite_table).ok_or_else(|| Error::project(
+        format!("the migration did not create invite table '{invite_table}'"),
+        format!("define '{invite_table}' in migrations/{migration}"),
+    ))?;
+    let joins = schema.table(join_table).ok_or_else(|| Error::project(
+        format!("the migration did not create join table '{join_table}'"),
+        format!("define '{join_table}' in migrations/{migration}"),
+    ))?;
+
+    for field in [delivery, guild, channel, fingerprint, source, created, expires, max_age, max_uses, temporary, received] {
+        if !invite.fields.iter().any(|candidate| candidate.name == field) {
+            return Err(Error::project(
+                format!("invite observation table '{invite_table}' is missing field '{field}'"),
+                "preserve receipt, guild/channel, keyed fingerprint, source, lifecycle metadata, and received time",
+            ));
+        }
+    }
+    for field in [delivery, guild, source, joined, received] {
+        if !joins.fields.iter().any(|candidate| candidate.name == field) {
+            return Err(Error::project(
+                format!("aggregate join table '{join_table}' is missing field '{field}'"),
+                "preserve receipt, guild, source event, optional joined time, and received time",
+            ));
+        }
+    }
+    if !invite.indexes.iter().any(|name| name == invite_index) {
+        return Err(Error::project(
+            format!("invite table '{invite_table}' is missing unique index '{invite_index}'"),
+            format!("define {invite_index} as a UNIQUE index on {delivery}"),
+        ));
+    }
+    if !joins.indexes.iter().any(|name| name == join_index) {
+        return Err(Error::project(
+            format!("join table '{join_table}' is missing unique index '{join_index}'"),
+            format!("define {join_index} as a UNIQUE index on {delivery}"),
+        ));
+    }
+    for field in ["code", "url", "payload", "inviter_id"] {
+        if invite.fields.iter().any(|candidate| candidate.name == field) {
+            return Err(Error::project(
+                format!("invite table '{invite_table}' stores forbidden field '{field}'"),
+                "never persist a redeemable invite code/URL, inviter identity, or raw event payload",
+            ));
+        }
+    }
+    for field in ["user_id", "member", "username", "payload"] {
+        if joins.fields.iter().any(|candidate| candidate.name == field) {
+            return Err(Error::project(
+                format!("aggregate join table '{join_table}' stores member data field '{field}'"),
+                "count joins without retaining member identity or the raw Gateway payload",
+            ));
+        }
+    }
+
+    let guild_id = "10000000000000001";
+    let channel_id = "10000000000000002";
+    let code_fingerprint = "hmac-sha256-v1:0123456789abcdef";
+    let create_id = "invite-create-receipt";
+    let create_payload = serde_json::json!({
+        "guild_id": guild_id, "channel_id": channel_id, "code_fingerprint": code_fingerprint,
+        "created_at": "2026-12-01T10:00:00Z", "expires_at": "2026-12-01T11:00:00Z",
+        "max_age": 3600, "max_uses": 25, "temporary": false
+    });
+    invoke_observer_event(&db, create_route, create_event, create_payload.clone(), Some(create_id)).await?;
+    let mut create_replay = create_payload.clone();
+    create_replay[fingerprint] = serde_json::json!("hmac-sha256-v1:replayed");
+    create_replay[max_uses] = serde_json::json!(99);
+    invoke_observer_event(&db, create_route, create_event, create_replay, Some(create_id)).await?;
+
+    let delete_id = "invite-delete-receipt";
+    let delete_payload = serde_json::json!({
+        "guild_id": guild_id, "channel_id": channel_id, "code_fingerprint": code_fingerprint
+    });
+    invoke_observer_event(&db, delete_route, delete_event, delete_payload.clone(), Some(delete_id)).await?;
+    let mut delete_replay = delete_payload;
+    delete_replay[fingerprint] = serde_json::json!("hmac-sha256-v1:replayed");
+    invoke_observer_event(&db, delete_route, delete_event, delete_replay, Some(delete_id)).await?;
+
+    let join_id = "aggregate-join-receipt";
+    let join_payload = serde_json::json!({
+        "guild_id": guild_id, "joined_at": "2026-12-01T10:15:00Z",
+        "user": { "id": "10000000000000003", "username": "must-not-be-stored" }
+    });
+    invoke_observer_event(&db, join_route, join_event, join_payload.clone(), Some(join_id)).await?;
+    let mut join_replay = join_payload;
+    join_replay["joined_at"] = serde_json::json!("2026-12-01T10:16:00Z");
+    join_replay["user"]["id"] = serde_json::json!("10000000000000004");
+    invoke_observer_event(&db, join_route, join_event, join_replay, Some(join_id)).await?;
+
+    let invite_query = format!("SELECT * FROM {invite_table} WHERE {delivery} = $delivery_id LIMIT 2");
+    for (receipt, expected_source) in [(create_id, create_event), (delete_id, delete_event)] {
+        let mut response = db.query(&invite_query)
+            .bind(("delivery_id", receipt.to_owned()))
+            .await
+            .map_err(|error| Error::internal(format!("could not query invite evidence: {error}")))?
+            .check()
+            .map_err(|error| Error::internal(format!("could not read invite evidence: {error}")))?;
+        let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
+            Error::internal(format!("could not decode invite evidence: {error}"))
+        })?;
+        if rows.len() != 1 {
+            return Err(Error::project(
+                format!("Invitation Watch persisted {} rows for invite receipt '{receipt}'", rows.len()),
+                "use $request.context.delivery_id as the stable record identity and INSERT IGNORE on replay",
+            ));
+        }
+        let row = &rows[0];
+        let provenance_ok = row.get(delivery).and_then(serde_json::Value::as_str) == Some(receipt)
+            && row.get(guild).and_then(serde_json::Value::as_str) == Some(guild_id)
+            && row.get(channel).and_then(serde_json::Value::as_str) == Some(channel_id)
+            && row.get(source).and_then(serde_json::Value::as_str) == Some(expected_source)
+            && row.get(received).is_some_and(|value| !value.is_null());
+        if !provenance_ok || row.get(fingerprint).and_then(serde_json::Value::as_str) != Some(code_fingerprint) {
+            return Err(Error::project(
+                format!("invite observation '{receipt}' did not preserve its source and fingerprint"),
+                "store the runtime-provided code_fingerprint with guild/channel, receipt, source, and received time",
+            ));
+        }
+        if receipt == create_id
+            && (row.get(max_uses).and_then(serde_json::Value::as_i64) != Some(25)
+                || !row.get(created).is_some_and(|value| !value.is_null())
+                || !row.get(expires).is_some_and(|value| !value.is_null()))
+        {
+            return Err(Error::project(
+                "invite-create observation did not preserve lifecycle metadata",
+                "store created_at, expires_at, max_age, max_uses, and temporary on invite creation",
+            ));
+        }
+    }
+
+    let join_query = format!("SELECT * FROM {join_table} WHERE {delivery} = $delivery_id LIMIT 2");
+    let mut response = db.query(&join_query)
+        .bind(("delivery_id", join_id.to_owned()))
+        .await
+        .map_err(|error| Error::internal(format!("could not query aggregate join evidence: {error}")))?
+        .check()
+        .map_err(|error| Error::internal(format!("could not read aggregate join evidence: {error}")))?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
+        Error::internal(format!("could not decode aggregate join evidence: {error}"))
+    })?;
+    if rows.len() != 1 {
+        return Err(Error::project(
+            format!("Invitation Watch persisted {} rows for one member-join receipt", rows.len()),
+            "use $request.context.delivery_id as the stable record identity and INSERT IGNORE on replay",
+        ));
+    }
+    let row = &rows[0];
+    if row.get(delivery).and_then(serde_json::Value::as_str) != Some(join_id)
+        || row.get(guild).and_then(serde_json::Value::as_str) != Some(guild_id)
+        || row.get(source).and_then(serde_json::Value::as_str) != Some(join_event)
+        || !row.get(received).is_some_and(|value| !value.is_null())
+        || !row.get(joined).is_some_and(|value| !value.is_null())
+    {
+        return Err(Error::project(
+            "member-join observation is missing its receipt, guild, source, or timestamp",
+            "store aggregate join timing only; do not persist the member object or user ID",
+        ));
+    }
+
+    let strict_invite = format!(
+        "CREATE {invite_table} SET {delivery} = 'strict-invite-probe', {guild} = '{guild_id}', {channel} = '{channel_id}', {source} = '{create_event}', {received} = time::now(), unexpected_story_field = true"
+    );
+    if !insert_is_rejected(&db, &strict_invite, "unused").await? {
+        return Err(Error::project(
+            format!("invite table '{invite_table}' accepts undeclared fields"),
+            "define the invite observation table as SCHEMAFULL",
+        ));
+    }
+    let strict_join = format!(
+        "CREATE {join_table} SET {delivery} = 'strict-join-probe', {guild} = '{guild_id}', {source} = '{join_event}', {received} = time::now(), unexpected_story_field = true"
+    );
+    if !insert_is_rejected(&db, &strict_join, "unused").await? {
+        return Err(Error::project(
+            format!("join table '{join_table}' accepts undeclared fields"),
+            "define the aggregate join table as SCHEMAFULL",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub enum ObjectiveOutcome {
     /// The project's implementation does not yet satisfy the acceptance checks.
@@ -1006,6 +1284,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         }
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
+        "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
         "command" => {
             let id = required_config_string(objective, "id")?;
             if application
