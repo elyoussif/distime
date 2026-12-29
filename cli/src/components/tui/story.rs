@@ -36,6 +36,8 @@ pub enum StoryBeat {
 pub struct StoryObjective {
     pub title: String,
     pub instructions: String,
+    pub revealed_hints: Vec<String>,
+    pub remaining_hints: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,6 +148,28 @@ impl StoryScenePage {
             }
         }
 
+        if self.choices_revealed
+            && let Some(objective) = &self.objective
+            && !objective.revealed_hints.is_empty()
+        {
+            lines.push(Line::from(Span::styled(
+                "Guidance revealed",
+                Style::default()
+                    .fg(self.palette.warning)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            for (index, hint) in objective.revealed_hints.iter().enumerate() {
+                lines.push(Line::from(Span::styled(
+                    format!("Hint {}", index + 1),
+                    Style::default()
+                        .fg(self.palette.warning)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                lines.extend(markdown_to_lines(hint, self.palette));
+                lines.push(Line::default());
+            }
+        }
+
         while lines
             .last()
             .is_some_and(|line: &Line<'static>| line.spans.is_empty())
@@ -169,7 +193,7 @@ impl StoryScenePage {
         } else if !self.choices_revealed && !self.ending {
             "Enter reveal choices   ↑/↓ scroll   PgUp/PgDn scroll faster   q leave"
         } else if self.objective.is_some() {
-            "Objective pending: implement it, then run distime story verify   q leave"
+            "Objective pending: distime story hint for guidance · distime story verify when ready   q leave"
         } else if self.choices_are_interactive() {
             "↑/↓ choose   Enter confirm   PgUp/PgDn scroll   q leave"
         } else if self.ending {
@@ -227,7 +251,23 @@ impl StoryScenePage {
                     )),
                     Line::from(objective.instructions.clone()),
                     Line::from(Span::styled(
-                        "Implement this in the project, then run distime story verify.",
+                        format!(
+                            "Hints: {} revealed · {} remaining",
+                            objective.revealed_hints.len(),
+                            objective.remaining_hints
+                        ),
+                        Style::default().fg(self.palette.value),
+                    )),
+                    Line::from(Span::styled(
+                        if objective.remaining_hints > 0 {
+                            "Run distime story hint for the next step."
+                        } else {
+                            "No more authored hints remain."
+                        },
+                        Style::default().fg(self.palette.muted),
+                    )),
+                    Line::from(Span::styled(
+                        "Run distime story verify when the objective is ready.",
                         Style::default().fg(self.palette.muted),
                     )),
                 ];

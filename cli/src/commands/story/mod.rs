@@ -45,6 +45,8 @@ pub enum Action {
     },
     /// Validate the bundled Lantern Guild story
     Validate,
+    /// Reveal the next optional hint for the current project objective
+    Hint,
     /// Verify the current scene's project objective
     Verify,
 }
@@ -95,6 +97,7 @@ pub async fn run(action: Option<Action>) -> Result<()> {
             components::ui::note("Story source: bundled Markdown chapters in the Distime binary.");
             Ok(())
         }
+        Some(Action::Hint) => reveal_current_hint(&store, &story),
         Some(Action::Verify) => verify_current_objective(&store, &story).await,
     }
 }
@@ -151,6 +154,59 @@ fn save_state(store: &StoryStore, state: &StoryState, story: &Story) -> Result<(
     store
         .save(state, story)
         .map_err(|error| Error::internal(format!("could not persist story progress: {error}")))
+}
+
+fn reveal_current_hint(store: &StoryStore, story: &Story) -> Result<()> {
+    let mut state = load_active(store, story)?.ok_or_else(|| {
+        Error::project(
+            "there is no active story run",
+            "start the Lantern Guild story with 'distime story begin'",
+        )
+    })?;
+    if !story.is_compatible_with(&state) {
+        return Err(Error::project(
+            "the active save belongs to a different story content revision",
+            "use 'distime story replay' to start a new run while preserving the older save",
+        ));
+    }
+
+    let (objective_id, objective_title, hint_count) = story
+        .current_objective(&state)
+        .map(|objective| (objective.id.clone(), objective.title.clone(), objective.hints.len()))
+        .ok_or_else(|| {
+            Error::project(
+                "the current scene has no project objective",
+                "continue the story until you reach a scene that assigns a project objective",
+            )
+        })?;
+    if state.completed_objectives.contains(&objective_id) {
+        return Err(Error::project(
+            "the current project objective has already been verified",
+            "continue the story; hints are only available while an objective is pending",
+        ));
+    }
+
+    let Some(hint) = story
+        .reveal_next_hint(&mut state)
+        .map_err(|error| Error::project(error, "resume the story and inspect the current objective"))?
+    else {
+        if hint_count == 0 {
+            components::ui::note(&format!("'{}' has no authored hints.", objective_title));
+        } else {
+            components::ui::note(&format!("All {hint_count} hints for '{}' have already been revealed.", objective_title));
+        }
+        return Ok(());
+    };
+
+    save_state(store, &state, story)?;
+    components::ui::header(
+        "story hint",
+        &objective_title,
+        &format!("Hint {} of {hint_count}", hint.level),
+    );
+    println!("{}", hint.markdown);
+    components::ui::note("This hint is saved to the current run. Use 'distime story resume' to see all revealed hints beside the objective.");
+    Ok(())
 }
 
 async fn verify_current_objective(store: &StoryStore, story: &Story) -> Result<()> {
@@ -309,13 +365,27 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
             .filter(|objective| !state.completed_objectives.contains(&objective.id));
         if let Some(objective) = pending_objective {
             console_body.push_str(&format!(
-                "\n\nPROJECT OBJECTIVE: {}\n{}\n\nRun 'distime story verify' after implementing it. The choices in this scene unlock when the project check passes.",
+                "\n\nPROJECT OBJECTIVE: {}\n{}\n\nRun 'distime story hint' to reveal optional guidance one step at a time, then run 'distime story verify' after implementing it. The choices in this scene unlock when the project check passes.",
                 objective.title, objective.instructions
             ));
+            let revealed_count = state.revealed_hints.get(&objective.id).copied().unwrap_or(0) as usize;
+            for hint in objective.hints.iter().take(revealed_count) {
+                console_body.push_str(&format!("\n\nHINT {}:\n{}", hint.level, hint.markdown));
+            }
         }
-        let objective_view = pending_objective.map(|objective| tui::StoryObjective {
-            title: objective.title.clone(),
-            instructions: objective.instructions.clone(),
+        let objective_view = pending_objective.map(|objective| {
+            let revealed_count = state.revealed_hints.get(&objective.id).copied().unwrap_or(0) as usize;
+            tui::StoryObjective {
+                title: objective.title.clone(),
+                instructions: objective.instructions.clone(),
+                revealed_hints: objective
+                    .hints
+                    .iter()
+                    .take(revealed_count)
+                    .map(|hint| hint.markdown.clone())
+                    .collect(),
+                remaining_hints: objective.hints.len().saturating_sub(revealed_count),
+            }
         });
         let available: Vec<_> = scene
             .choices
@@ -602,6 +672,7 @@ fn status(json: bool, store: &StoryStore, story: &Story) -> Result<()> {
             "decisions": state.decisions,
             "flags": state.flags,
             "completed_objectives": state.completed_objectives,
+            "revealed_hints": state.revealed_hints,
             "completed": state.completed,
             "created_at_unix_ms": state.created_at_unix_ms,
             "updated_at_unix_ms": state.updated_at_unix_ms,
@@ -626,6 +697,10 @@ fn status(json: bool, store: &StoryStore, story: &Story) -> Result<()> {
     components::ui::item(&format!(
         "Project objectives completed: {}",
         state.completed_objectives.len()
+    ));
+    components::ui::item(&format!(
+        "Progressive hints revealed: {}",
+        state.revealed_hints.values().map(|count| *count as usize).sum::<usize>()
     ));
     if let Some(objective) = story.current_objective(&state) {
         components::ui::item(if state.completed_objectives.contains(&objective.id) {
