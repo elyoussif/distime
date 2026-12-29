@@ -247,6 +247,15 @@ An evidence link separately records the source observation time, the time it was
 
 A case is not a person record and never declares guilt. Do not store raw payloads, message content, invite codes/URLs, member objects, user IDs, or usernames in the Incident Ledger. Keep unresolved questions visible. Closing a case changes its status; it does not erase evidence, alter source records, or rewrite earlier notes. Any operator workflow must use Discord-native command permissions and private response delivery, and must leave the final interpretation with the human investigator.
 
+
+## Watchtower — health with honest coverage
+
+The Watchtower is a periodic report over durable work, not a promise that every part of Discord or the in-memory runtime is healthy. Its five-minute snapshot records event inbox pending/running/retrying/dead counts, transactional outbox pending/running/retrying/dead counts, and durable one-shot schedule pending/retrying/dead counts, with the latest relevant receipt/delivery/completion timestamps. It never stores queue payloads, effect payloads, member identity, invite fingerprints, or last_error strings. The outbox is application-wide in this single-guild application; inbox and durable one-shot schedules are scoped to the owning application.
+
+Keep only seven days of aggregate Watchtower samples. A missing sample means unknown, not zero. A sample older than fifteen minutes is stale. The private command is restricted by Discord's Manage Server default permissions and ephemeral response delivery, but these do not replace each handler's own guild context check.
+
+The current project database does not reveal live Gateway connectivity, prove Discord granted an intent or channel permission, or persist the complete in-memory recurring scheduler state. Display those as explicit coverage gaps. Never infer that no events occurred merely because the inbox is quiet, or that recurring jobs are healthy because the durable one-shot table contains no failures.
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.
@@ -292,7 +301,7 @@ The neighboring settlements are communities with their own interests, not quest 
 
 Take the investigation beyond the immediate valley and turn the Watch into a regional practice of careful observation. The Audit Chronicle, AutoMod Observatory, and first Invitation Watch slice now provide three distinct observer sources. Chapter 13 introduces the Incident Ledger as a provenance-preserving case index, while the Watchtower remains the final operational surface.
 
-The neighboring settlements should influence the mystery, the evidence available, and the Guild's relationships. Invitation patterns may suggest exposure but never prove a leak on their own. Chapter 13 makes the Incident Ledger's first promise concrete: preserve source references, observed/link times, relationship labels, confidence, and unresolved questions without copying observer payloads. Chapter 13 now includes a real operator desk: one /incident command opens cases, attaches existing observer records by source reference, reviews the timeline, and changes case status. Discord's Manage Server default command permission and ephemeral defers gate the interface, while every handler independently scopes case/source access to the current guild. Duplicate links cannot rewrite their first assessment, and observer payloads stay in their original tables. The Watchtower should make observation coverage, operational health, known gaps, and outstanding work visible to the people responsible for the Guild.
+The neighboring settlements should influence the mystery, the evidence available, and the Guild's relationships. Invitation patterns may suggest exposure but never prove a leak on their own. Chapter 13 makes the Incident Ledger's first promise concrete: preserve source references, observed/link times, relationship labels, confidence, and unresolved questions without copying observer payloads. Chapter 13 now includes a real operator desk: one /incident command opens cases, attaches existing observer records by source reference, reviews the timeline, and changes case status. Discord's Manage Server default command permission and ephemeral defers gate the interface, while every handler independently scopes case/source access to the current guild. Duplicate links cannot rewrite their first assessment, and observer payloads stay in their original tables. Chapter 14 adds a Watchtower snapshot job and private operational report for durable inbox/outbox/one-shot state. The view distinguishes missing measurements from zero, marks samples older than fifteen minutes as stale, retains seven days of aggregate history, and explicitly names Gateway/permission and recurring-scheduler visibility gaps.
 
 ### Act IV — A Guild That Remembers
 
@@ -325,7 +334,7 @@ Only Verified advances an objective. Needs Work can be a meaningful challenge wh
 
 ## Long-form story shape
 
-The current thirteen chapter files and 42 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
+The current fourteen chapter files and 47 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
 
 
 The first Invitation Watch slice is implemented as three distinct evidence sources: invite create, invite delete, and aggregate member joins. Distime removes the raw invite code before the event enters the durable inbox and replaces it with a guild-scoped HMAC-SHA256 fingerprint keyed by the bot token. The raw code is not delivered to project handlers. The fingerprint is internal correlation metadata only and must not appear in public output; rotating the bot token changes the fingerprint namespace.
