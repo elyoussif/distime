@@ -344,15 +344,12 @@ mod feature_project_tests {
         fs::write(root.join("events/message_create.surql"), event)
             .expect("event feature source should be written");
 
-        let mut job = api("/job");
+        let mut job = api("/job/:market<string>");
         job.push_str(
             r#"
             RETURN fn::distime::declare::job({
                 id: "job",
-                cron: "*/5 * * * *",
-                params: {
-                    market: { type: "string", default: "general" }
-                }
+                cron: "*/5 * * * *"
             });
             "#,
         );
@@ -399,10 +396,13 @@ mod feature_project_tests {
             .get("refresh_prices")
             .expect("typed job declaration should become a scheduled route");
         assert!(job.cron.is_some());
-        assert_eq!(job.params.len(), 1);
+        let template = database::apis::parse_api_path(&job.api)
+            .expect("job API route should define its typed inputs");
+        assert_eq!(template.params.len(), 1);
+        assert_eq!(template.params[0].name, "market");
         assert_eq!(
-            job.params["market"].default,
-            Some(serde_json::Value::String("general".into()))
+            template.params[0].kind,
+            database::apis::ApiPathParamType::String
         );
 
         fs::remove_dir_all(&root).expect("temporary project should be removed");
