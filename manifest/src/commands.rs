@@ -20,7 +20,7 @@ const DISCORD_COMMAND_KEYS: &[&str] = &[
 
 // ── Type mappings (Rule 1) ──────────────────────────────────────────
 
-/// Validates and transforms the command object returned by `declare::command`.
+/// Validates and transforms the command object returned by `build::command`.
 /// This is the single entry point called from build_routes.
 pub fn transform_command(
     command_name: &str,
@@ -75,7 +75,7 @@ pub fn transform_command(
                     "command '{command_name}' has invalid middleware: {message}"
                 ))
                 .label("invalid middleware")
-                .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                .help("wrap the configuration with fn::distime::build::middleware({ ... })")
                 .build()
         })?;
 
@@ -370,7 +370,7 @@ fn walk_options_tree(
                             .at_path(&crate::sub(&opt_path, "middleware"))
                             .message(format!("subcommand '{name}' has invalid middleware: {message}"))
                             .label("invalid middleware")
-                            .help("wrap the configuration with fn::distime::declare::middleware({ ... })")
+                            .help("wrap the configuration with fn::distime::build::middleware({ ... })")
                             .build()
                     })?;
                 if middleware.defer == Some(crate::types::Defer::Update) {
