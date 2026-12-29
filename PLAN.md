@@ -565,6 +565,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Implement Audit Chronicle using the audit-log information Discord makes available; preserve source context and distinguish incomplete access from an empty history.
 - [ ] Implement AutoMod Observatory using native AutoMod configuration/execution signals; surface repeated false positives and possible gaps as evidence for review, never as a replacement moderation policy.
 - [x] Implement the first privacy-safe Invitation Watch slice: invite create/delete lifecycle observations, guild-scoped keyed fingerprints, aggregate member-join receipts, replay-safe persistence, and a bounded private operator view.
+- [x] Verify the Invitation Watch operator command and rendered view behaviorally: bounded newest-first rows, 24-hour aggregate joins, private projection, summary row, and ephemeral defer.
 - [ ] Add the permission-aware invite-use snapshot host capability for GET /guilds/{guild.id}/invites; report missing MANAGE_GUILD/VIEW_AUDIT_LOG access as a coverage gap and compare snapshots without claiming a complete use history.
 - [ ] Grow Invitation Watch into a human-review aid for suspicious patterns and potentially exposed invitations; never revoke or purge automatically.
 - [ ] Implement Incident Ledger as a provenance-preserving correlation and investigation timeline, not an automated guilt or punishment engine.
@@ -724,6 +725,7 @@ For each development milestone:
 | Official SurrealQL language tooling plus a Distime semantic layer | Delegate generic SQL grammar/schema intelligence upstream while keeping route/request/feature semantics in Distime | A pinned grammar and integration spike proves a different boundary materially simpler |
 | Objective verification has NeedsWork, Blocked, and Verified outcomes | Do not punish players for Distime defects, external dependencies, or infrastructure failures; only a verified acceptance check advances the story | Verification semantics or objective contracts change |
 | Invitation Watch treats lifecycle events, REST snapshots, and joins as separate evidence | Do not invent an invite-used Gateway event or attribute a join to a specific invite without evidence; snapshot access needs narrow first-party REST support | Discord adds a documented invite attribution signal or Distime gains a permission-aware snapshot capability |
+| Invitation Watch operator output is behaviourally verified | Do not award the operator objectives for declarations alone; execute the command and real renderer against private sentinel data | The command is proven private, bounded, correctly aggregated, and ephemerally deferred |
 
 ## 10. How to maintain this file
 
