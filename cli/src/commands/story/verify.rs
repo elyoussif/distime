@@ -24,7 +24,6 @@ fn required_config_string<'a>(objective: &'a Objective, field: &str) -> Result<&
         })
 }
 
-
 fn valid_sql_identifier(value: &str) -> bool {
     let mut characters = value.chars();
     characters
@@ -34,11 +33,7 @@ fn valid_sql_identifier(value: &str) -> bool {
 }
 
 async fn insert_is_rejected(db: &database::Connection, sql: &str, id: &str) -> bool {
-    match db
-        .query(sql)
-        .bind(("id", id.to_owned()))
-        .await
-    {
+    match db.query(sql).bind(("id", id.to_owned())).await {
         Ok(response) => response.check().is_err(),
         Err(_) => true,
     }
@@ -71,12 +66,14 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
         }
     }
 
-    let db = database::connect_memory()
-        .await
-        .map_err(|error| Error::internal(format!("could not start isolated schema verifier: {error}")))?;
-    database::stdlib::bootstrap(&db)
-        .await
-        .map_err(|error| Error::internal(format!("could not install verifier standard library: {error}")))?;
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start isolated schema verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!(
+            "could not install verifier standard library: {error}"
+        ))
+    })?;
     database::apply_project_schema(&db, root)
         .await
         .map_err(|error| {
@@ -86,14 +83,12 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
             )
         })?;
 
-    let schema = database::schema::introspect(&db)
-        .await
-        .map_err(|error| {
-            Error::migration(
-                format!("could not inspect the migrated schema: {error}"),
-                "check the database schema definitions",
-            )
-        })?;
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::migration(
+            format!("could not inspect the migrated schema: {error}"),
+            "check the database schema definitions",
+        )
+    })?;
     let Some(table) = schema.table(table_name) else {
         return Err(Error::project(
             format!("the migration did not create the required table '{table_name}'"),
@@ -146,7 +141,9 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
             Error::internal(format!("could not read the inserted Guild member: {error}"))
         })?;
     let rows: Vec<serde_json::Value> = selected.take(0).map_err(|error| {
-        Error::internal(format!("could not decode the inserted Guild member: {error}"))
+        Error::internal(format!(
+            "could not decode the inserted Guild member: {error}"
+        ))
     })?;
     let Some(member) = rows.first() else {
         return Err(Error::project(
@@ -208,9 +205,8 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
         ));
     }
 
-    let unknown_field_sql = format!(
-        "CREATE {table_name} SET {user_id_field} = $id, unexpected_story_field = true"
-    );
+    let unknown_field_sql =
+        format!("CREATE {table_name} SET {user_id_field} = $id, unexpected_story_field = true");
     if !insert_is_rejected(&db, &unknown_field_sql, "10000000000000004").await {
         return Err(Error::project(
             format!("table '{table_name}' accepts an undeclared field"),
@@ -569,7 +565,8 @@ RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"
             .await
             .expect_err("a schemaless table must not satisfy the Guild ledger contract");
         assert!(
-            error.to_string().contains("undeclared field") || error.to_string().contains("SCHEMAFULL"),
+            error.to_string().contains("undeclared field")
+                || error.to_string().contains("SCHEMAFULL"),
             "unexpected schema mode error: {error}"
         );
 
