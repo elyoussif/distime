@@ -1411,7 +1411,7 @@ RETURN fn::distime::declare::event({ id: "aud", ignore_bots: false, channels: []
     PERMISSIONS NONE
     THEN { fn::distime::none(); };
 
-RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *", params: {} });"#,
+RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *" });"#,
         )
         .expect("job source should be written");
 
