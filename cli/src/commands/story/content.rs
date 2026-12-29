@@ -932,11 +932,8 @@ This nested dialogue is not part of the choice grammar.
 The end.
 :::
 "#;
-        let error = parse_chapter_sources(
-            &[("parser-test.md", source)],
-            test_characters(),
-        )
-        .expect_err("nested control points must be rejected");
+        let error = parse_chapter_sources(&[("parser-test.md", source)], test_characters())
+            .expect_err("nested control points must be rejected");
         assert!(error.starts_with("parser-test.md:6:"));
         assert!(error.contains("nested control points are not supported"));
     }
@@ -963,11 +960,8 @@ Continue.
 The end.
 :::
 "#;
-        let error = parse_chapter_sources(
-            &[("parser-test.md", source)],
-            test_characters(),
-        )
-        .expect_err("a chapter cannot reuse a scene ID");
+        let error = parse_chapter_sources(&[("parser-test.md", source)], test_characters())
+            .expect_err("a chapter cannot reuse a scene ID");
         assert!(error.starts_with("parser-test.md:10:"));
         assert!(error.contains("duplicate scene ID 'start'"));
     }
@@ -990,8 +984,7 @@ Second.
 The end.
 :::
 "#;
-        let error = parse_validated_story(source)
-            .expect_err("choice IDs must be globally unique");
+        let error = parse_validated_story(source).expect_err("choice IDs must be globally unique");
         assert!(error.starts_with("parser-test.md:8:"));
         assert!(error.contains("duplicate choice ID 'finish'"));
     }
@@ -1011,8 +1004,8 @@ Go.
 The end.
 :::
 "#;
-        let error = parse_validated_story(source)
-            .expect_err("every choice target must name a scene");
+        let error =
+            parse_validated_story(source).expect_err("every choice target must name a scene");
         assert!(error.starts_with("parser-test.md:5:"));
         assert!(error.contains("choice 'go-now' points to missing scene 'missing'"));
     }
@@ -1048,11 +1041,8 @@ The end.
 Text.
 :::
 "#;
-        let error = parse_chapter_sources(
-            &[("broken.md", source)],
-            test_characters(),
-        )
-        .expect_err("unterminated quoted attributes must be rejected");
+        let error = parse_chapter_sources(&[("broken.md", source)], test_characters())
+            .expect_err("unterminated quoted attributes must be rejected");
         assert!(error.contains("broken.md:3"));
         assert!(error.contains("unterminated quote"));
     }
