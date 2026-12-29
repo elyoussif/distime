@@ -38,6 +38,18 @@ Create commands/balance.surql. Keep the command declaration and API handler in t
 
 :::
 
+:::hint level=1
+
+Keep the command declaration and API handler together in `commands/balance.surql`; the feature file is the unit Distime resolves.
+
+:::
+
+:::hint level=2
+
+Use `$request.context.user_id` as the identity source. Do not accept a member ID from command options: this request context identifies the authenticated caller.
+
+:::
+
 The first member uses the command and gets an answer without calling Edda away from the ledger. Tamsin looks at the queue, then at the kitchen door, and announces that lunch may happen after all.
 
 :::dialogue speaker=mira mood=relieved

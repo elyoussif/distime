@@ -34,6 +34,18 @@ Create migrations/R__functions.surql and move the Guild balance query into fn::g
 
 :::
 
+:::hint level=1
+
+Move the calculation, not the privacy policy. The function should calculate one member's balance; each handler still decides who may see it.
+
+:::
+
+:::hint level=2
+
+Give the function an explicit user-ID parameter type and integer return type so every caller shares one stable contract.
+
+:::
+
 When the new function resolves, Tamsin removes the three old copies from the work board. She does not throw the pages away. Edda files them with a note explaining why the calculation changed, so a future correction will not resurrect an old rule by accident.
 
 :::dialogue speaker=mira mood=relieved

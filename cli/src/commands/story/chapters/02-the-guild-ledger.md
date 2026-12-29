@@ -230,6 +230,18 @@ Create migrations/V1__guild_ledger.surql. Define a SCHEMAFULL guild_member table
 
 :::
 
+:::hint level=1
+
+Start with the durable contract: `DEFINE TABLE guild_member SCHEMAFULL`. A flexible table would let misspelled or unexpected fields slip into the ledger.
+
+:::
+
+:::hint level=2
+
+Define each field explicitly, then add the unique index on `user_id`. Put the default balance and join timestamp in the schema rather than relying on handler code.
+
+:::
+
 :::choice id=protect-member-balances target=the-first-requests effect=set_flag:private_balances:true
 
 Keep each member's balance private by default.

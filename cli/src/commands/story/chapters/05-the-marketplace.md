@@ -30,6 +30,18 @@ Create views/marketplace.surql and return a typed fn::distime::build::view decla
 
 :::
 
+:::hint level=1
+
+The view is a display tree, not the place to query `guild_member`. Have a command load the rows and pass them to `fn::distime::render`.
+
+:::
+
+:::hint level=2
+
+Start with a `container` and a repeated text-display component. Use `{field}` interpolation for row values and provide a useful empty state.
+
+:::
+
 Tavi tests the board with someone who has never visited the courtyard before. Neri watches the visitor find the ferry notice without asking for help. Bram measures the space for the larger frame, but waits until the Guild has agreed what it should show.
 
 :::dialogue speaker=scout mood=hopeful
