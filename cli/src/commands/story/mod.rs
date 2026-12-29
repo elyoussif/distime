@@ -59,7 +59,7 @@ pub enum Action {
 
 pub async fn run(action: Option<Action>) -> Result<()> {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let store = StoryStore::new(root);
+    let store = StoryStore::new(root.clone());
     let (story, simulation) = store.load_story_with_simulation().map_err(|error| {
         Error::project(
             format!("could not compile the bundled Lantern Guild story: {error}"),
