@@ -409,13 +409,38 @@ fn collect_feature_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Strin
             ));
         }
     };
+    let mut entries = entries
+        .map(|entry| {
+            entry.map_err(|error| {
+                format!("could not read an entry in '{}': {error}", dir.display())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(std::fs::DirEntry::path);
+
     for entry in entries {
-        let entry = entry
-            .map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))?;
         let path = entry.path();
-        if path.is_dir() {
-            collect_feature_files(&path, out)?;
-        } else if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("could not inspect '{}': {error}", path.display()))?;
+        if file_type.is_dir() {
+            return Err(format!(
+                "feature directory '{}' must be flat; nested directory '{}' is not supported",
+                dir.display(),
+                path.display()
+            ));
+        }
+        if file_type.is_symlink()
+            && path.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        {
+            return Err(format!(
+                "feature source '{}' must be a regular file, not a symbolic link",
+                path.display()
+            ));
+        }
+        if file_type.is_file()
+            && path.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        {
             out.push(path);
         }
     }
@@ -1338,25 +1363,22 @@ mod feature_source_tests {
             .as_nanos();
         let root = std::env::temp_dir().join(format!("distime-features-{nonce}"));
         fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
-        fs::create_dir_all(root.join("views/nested"))
-            .expect("nested views directory should be created");
         fs::write(root.join("commands/z.surql"), "RETURN 2;").expect("z source should be written");
         fs::write(root.join("commands/a.surql"), "RETURN 1;").expect("a source should be written");
-        fs::write(root.join("views/nested/b.surql"), "RETURN 3;")
-            .expect("nested source should be written");
 
-        let sources = collect_feature_sources(&root).expect("sources should be read");
-        assert_eq!(sources.len(), 3);
+        let sources = collect_feature_sources(&root).expect("flat sources should be read");
+        assert_eq!(sources.len(), 2);
         assert_eq!(sources[0].path, PathBuf::from("commands/a.surql"));
         assert_eq!(sources[0].source, "RETURN 1;");
         assert_eq!(sources[1].path, PathBuf::from("commands/z.surql"));
-        assert_eq!(sources[2].path, PathBuf::from("views/nested/b.surql"));
 
-        let db = database().await;
-        let error = apply_feature_sources(&db, &sources)
-            .await
-            .expect_err("nested resource sources are unsupported");
-        assert!(error.contains("direct child"));
+        fs::create_dir_all(root.join("views/nested"))
+            .expect("nested views directory should be created");
+        fs::write(root.join("views/nested/b.surql"), "RETURN 3;")
+            .expect("nested source should be written");
+        let error = collect_feature_sources(&root)
+            .expect_err("nested feature directories must be rejected during discovery");
+        assert!(error.contains("must be flat"));
         fs::remove_dir_all(&root).expect("temporary sources should be removed");
     }
 
