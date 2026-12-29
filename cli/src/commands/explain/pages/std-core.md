@@ -8,11 +8,13 @@ The response helpers in database/std/core.surql create the tagged result envelop
 |---|---|
 | fn::distime::reply($payload: any) -> object | Return a Discord message payload. |
 | fn::distime::render($view: string, $rows: any) -> object | Render a named view with data rows. |
-| fn::distime::modal($view: string, $params: object) -> object | Open a modal with pre-bound parameters. |
+| fn::distime::modal($view: string, $values: object) -> object | Open a modal with concrete values for the modal's typed API route. |
 | fn::distime::choices($choices: distime_choices) -> object | Return autocomplete choices (maximum 25). |
 | fn::distime::none() -> object | Complete without a Discord message. |
 | fn::distime::deny($status: distime_http_status, $message: string) -> object | Refuse and roll back the handler transaction. |
 | fn::distime::refuse($status: distime_http_status, $message: string) -> object | Refuse while committing refusal-related state. |
+
+The modal values are values, not a schema. Distime validates them against the modal API's typed path, stores them with the modal's state token, and later exposes them through native `$request.params`. Submitted form fields remain in `$request.body`.
 
 ## Transaction verdict
 
