@@ -809,7 +809,7 @@ mod tests {
     fn bundled_chapters_compile_into_one_story_with_typed_dialogue() {
         let story = load_bundled_story().expect("bundled Lantern Guild story should compile");
         assert_eq!(story.chapters.len(), 9);
-        assert_eq!(story.scenes.len(), 19);
+        assert_eq!(story.scenes.len(), 22);
         assert!(story.characters.len() >= 8);
         assert!(
             story
