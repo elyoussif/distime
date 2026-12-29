@@ -426,7 +426,9 @@ async fn verify_observer_event_contract(
     });
 
     invoke_observer_event(&db, route, event_name, payload.clone()).await?;
-    invoke_observer_event(&db, route, event_name, payload.clone()).await?;
+    let mut replay_payload = payload.clone();
+    replay_payload["reason"] = serde_json::Value::String("conflicting replay detail".into());
+    invoke_observer_event(&db, route, event_name, replay_payload).await?;
 
     let query = format!("SELECT * FROM {table_name} WHERE {id_field} = $entry_id LIMIT 2");
     let mut response = db
@@ -453,7 +455,16 @@ async fn verify_observer_event_contract(
         && stored.get(action_field).and_then(serde_json::Value::as_i64) == Some(1)
         && stored.get(reason_field).and_then(serde_json::Value::as_str) == Some("Lantern Guild observer verification")
         && stored.get(source_field).and_then(serde_json::Value::as_str) == Some(event_name)
-        && stored.get(payload_field).and_then(|value| value.get("id")).and_then(serde_json::Value::as_str) == Some(entry_id)
+        && stored
+            .get(payload_field)
+            .and_then(|value| value.get("id"))
+            .and_then(serde_json::Value::as_str)
+            == Some(entry_id)
+        && stored
+            .get(payload_field)
+            .and_then(|value| value.get("reason"))
+            .and_then(serde_json::Value::as_str)
+            == Some("Lantern Guild observer verification")
         && stored.get(received_field).is_some_and(|value| !value.is_null());
     if !provenance_ok {
         return Err(Error::project(
@@ -463,7 +474,7 @@ async fn verify_observer_event_contract(
     }
 
     let duplicate_probe = format!(
-        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'duplicate probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now()"
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'duplicate probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
     if !insert_is_rejected(&db, &duplicate_probe, entry_id).await {
         return Err(Error::project(
@@ -473,7 +484,7 @@ async fn verify_observer_event_contract(
     }
 
     let invalid_id_probe = format!(
-        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid ID probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now()"
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid ID probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
     if !insert_is_rejected(&db, &invalid_id_probe, "not-a-discord-id").await {
         return Err(Error::project(
@@ -482,10 +493,60 @@ async fn verify_observer_event_contract(
         ));
     }
 
-    let strict_probe = format!(
-        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'strict schema probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now(), unexpected_story_field = true"
+    let invalid_guild_probe = format!(
+        "CREATE {table_name} SET {id_field} = '10000000000000006', {guild_field} = $id, {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid guild probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &strict_probe, "10000000000000005").await {
+    if !insert_is_rejected(&db, &invalid_guild_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("observer field '{guild_field}' accepts a non-Snowflake value"),
+            "define the guild ID with TYPE distime_snowflake",
+        ));
+    }
+
+    let invalid_actor_probe = format!(
+        "CREATE {table_name} SET {id_field} = '10000000000000007', {guild_field} = '{guild_id}', {actor_field} = $id, {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid actor probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_actor_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("observer field '{actor_field}' accepts a non-Snowflake value"),
+            "define the actor ID with TYPE option<distime_user_id>",
+        ));
+    }
+
+    let invalid_target_probe = format!(
+        "CREATE {table_name} SET {id_field} = '10000000000000008', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = $id, {action_field} = 1, {reason_field} = 'invalid target probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_target_probe, "not-a-discord-id").await {
+        return Err(Error::project(
+            format!("observer field '{target_field}' accepts a non-Snowflake value"),
+            "define the target ID with TYPE option<distime_snowflake>",
+        ));
+    }
+
+    let invalid_action_probe = format!(
+        "CREATE {table_name} SET {id_field} = '10000000000000009', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 'not-an-integer', {reason_field} = 'invalid action probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_action_probe, "unused").await {
+        return Err(Error::project(
+            format!("observer field '{action_field}' accepts a non-integer action type"),
+            "define the action type as int",
+        ));
+    }
+
+    let invalid_received_probe = format!(
+        "CREATE {table_name} SET {id_field} = '10000000000000010', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid timestamp probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = 'not-a-timestamp'"
+    );
+    if !insert_is_rejected(&db, &invalid_received_probe, "unused").await {
+        return Err(Error::project(
+            format!("observer field '{received_field}' accepts a non-timestamp value"),
+            "define the received timestamp as datetime",
+        ));
+    }
+
+    let strict_probe = format!(
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'strict schema probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now(), unexpected_story_field = true"
+    );
+    if !insert_is_rejected(&db, &strict_probe, "10000000000000011").await {
         return Err(Error::project(
             format!("observer table '{table_name}' accepts undeclared fields"),
             "define the audit-entry table as SCHEMAFULL",
@@ -497,9 +558,9 @@ async fn verify_observer_event_contract(
 
 /// Verify an objective against the project's real declaration and API pipeline.
 ///
-/// This deliberately checks the resolved event route, not the behavior of the
-/// handler or Discord-side visibility permissions. Those require live runtime
-/// conditions and are not implied by a successful project build.
+/// Observer objectives additionally execute a synthetic Gateway event against
+/// the installed project handler. This never contacts Discord or proves the
+/// bot has the required live permissions or Gateway visibility.
 pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
     let (mut units, mut errors) = project::inspect(root);
     if !errors.is_empty() {
