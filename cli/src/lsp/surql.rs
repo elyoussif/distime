@@ -472,7 +472,7 @@ pub fn statement_before(text: &str, offset: usize) -> String {
     upto.rsplit(';').next().unwrap_or("").to_string()
 }
 
-/// The identifier chain immediately left of the cursor (`t.sta`, `$request.body.ctx.opt`).
+/// The identifier chain immediately left of the cursor (`t.sta`, `$request.params.page`, `$request.context.user_id`).
 pub fn chain_before(text: &str, offset: usize) -> String {
     let upto = text.get(..offset).unwrap_or(text);
     let mut rev = Vec::new();
