@@ -1,0 +1,197 @@
+# Lantern Guild — Story Bible
+
+This is the internal creative source of truth for the one canonical Lantern Guild story. The bundled chapter Markdown remains the playable source; this document keeps the wider setting, character motives, historical evidence, and narrative promises coherent as the campaign grows.
+
+The bible distinguishes **established canon** from **disputed accounts** and **open mysteries**. A character may believe a disputed account, but narration must not quietly promote that belief into fact.
+
+## The present day
+
+### Hearthvale
+
+The Lantern Guild is based in **Hearthvale**, a small settlement built across the surviving lower terraces of **Asterhold**, the former capital of the **Kingdom of Aureth**. The village is not a throne room with a few houses around it. It is a real community living among the remains of a much larger civic centre: old foundations are reused as workshops, a public wayhouse became the Guild hall, a signal tower still overlooks the valley, and the Crown Road remains the easiest route through the region.
+
+The river **Edrin** cuts through the valley. Its crossings made the settlement valuable long before Aureth existed. The surrounding region includes three communities with their own needs and memories:
+
+- **Morrowfen** lies among the eastern marsh farms. It produces grain, reeds, and medicinal plants; its people remember the years when the Crown's storehouses were full while village granaries were not.
+- **Bellharbor** sits downstream on the Edrin. Its ferries and markets connect the valley to distant trade. It wants safe roads and predictable tolls, not a restored royal bureaucracy.
+- **Kestrel March** occupies the western high ground. Its quarry and shepherd roads supplied Asterhold with stone, wool, and watchtower crews. It is proud of having survived by relying on its own agreements.
+
+These settlements are not quest dispensers. They have competing interests, internal disagreements, and people who can become allies, critics, or friends. Reconnecting them should require listening and negotiation rather than simply announcing that the old kingdom is back.
+
+### The Lantern Guild
+
+The Guild began as a shared hall and mutual-aid ledger. It gives people a place to gather, request help, record obligations, trade, and coordinate work. Its name comes from the practical lamps once maintained along the Crown Road: a light meant to help travellers find a safe way through the valley, not to identify people for punishment.
+
+The present Guild is still small. Its resources are limited, people disagree about priorities, and many members remember institutions that promised safety before demanding obedience. The player arrives as a newcomer who can earn a place through actions, not as a chosen ruler whose authority everyone automatically accepts.
+
+The Guild's eventual application is the **Lantern Watch**. It is an observer and operations tool for a Discord community: it preserves available evidence, correlates signals, explains uncertainty, and notifies people. It does not punish members or replace Discord's own permissions, roles, audit history, or AutoMod.
+
+## Historical canon
+
+The broad sequence below is established. The exact motives behind some decisions remain disputed.
+
+### 1. The river settlement
+
+Hearthvale began as a river crossing and a place where road crews, ferrymen, and travellers could shelter. The earliest lamps were practical: they marked safe crossings, warned of flooding, and showed whether a road station had supplies. Their records were shared between settlements because no single village could maintain the whole route.
+
+### 2. The Lantern Compact
+
+After a series of conflicts over tolls and safe passage, the valley settlements formed the **Lantern Compact**. It was an agreement to maintain public roads, exchange warnings, publish toll changes, and keep copies of important records in more than one place. The lamps and their keepers were meant to report conditions. They were not judges, and a warning was not a verdict.
+
+The Compact made Hearthvale a meeting place. Its road network, archives, workshops, and river crossings helped the valley grow into a political centre.
+
+### 3. The rise of Aureth
+
+The Kingdom of Aureth grew from the Compact's trade and defence agreements. Asterhold became its capital, and the valley's roads connected the river settlements with the western highlands and the northern passes. The Crown funded bridges, archives, granaries, and watchtowers. For a time, this coordination made travel safer and disputes easier to settle.
+
+The kingdom's success came from cooperation as much as from its rulers. Its institutions worked because people believed that records could be checked, warnings could be questioned, and agreements applied to powerful families as well as ordinary travellers.
+
+### 4. The Three Roads War
+
+Aureth survived a long conflict now called the **Three Roads War**. The name refers to the three major routes that fed Asterhold. The war made the signal network strategically important. Watchtowers relayed information about troop movements, supply convoys, blocked roads, and refugees. The network was expanded quickly, and the Crown began to control more of its message formats and records.
+
+The war ended, but the emergency arrangements did not fully end with it.
+
+### 5. The Sealing and the Ash Years
+
+In the decades after the war, the Crown centralised toll collection, sealed more archives, and treated some road reports as matters of state security. A succession dispute weakened the court. Several harvests failed, the Edrin flooded key crossings, and the Crown diverted grain and labour toward its remaining military routes. Trade agreements with neighbouring settlements broke down.
+
+The signal network became less trustworthy. Some stations received contradictory orders. Other villages stopped sending reports because they feared those reports would be used to control movement or seize supplies. The lamps went dark one station at a time. This long decline is remembered as **the Ash Years**.
+
+### 6. The abandonment of Asterhold
+
+Aureth did not end in one decisive battle. The court retreated from Asterhold as roads failed, local agreements replaced royal ones, and the capital could no longer reliably feed or defend itself. Some families left; others stayed among the old terraces. The Crown's authority dissolved unevenly across the region. The kingdom's name survived in documents long after its institutions stopped functioning.
+
+Hearthvale endured because neighbours maintained the river crossing, repaired homes with old stone, and shared what remained. The Guild grew from those practical agreements. Rebuilding has been slow, and people do not agree that restoring Aureth's old hierarchy would be desirable.
+
+## Evidence, disputed accounts, and mysteries
+
+The story should reveal history through physical places, documents, conversations, and consequences. No single exposition speech should settle the whole past.
+
+### Established facts
+
+- Hearthvale stood at the heart of Aureth's roads and civic institutions.
+- The Lantern Compact preceded the kingdom and shaped its early success.
+- The Three Roads War expanded the signal network and increased Crown control over it.
+- The Ash Years involved a succession dispute, failing harvests, floods, diverted resources, and broken agreements.
+- Asterhold was abandoned through a long institutional collapse, not a single magical catastrophe.
+- The old signal network carried practical reports, but its records and authority became contested.
+
+### Disputed accounts
+
+- **The Crown Chronicle** blames distant border lords for withholding warnings and abandoning the capital. It was compiled by court officials after the retreat and presents the Crown as a victim of betrayal.
+- **The Tower Ledgers** preserve contradictory signal times, duplicated seals, and gaps between stations. They show that the information chain failed, but do not prove who altered it or why.
+- **The Morrowfen accounts** say Crown storehouses protected military convoys while nearby villages went hungry. They preserve details that official records omit, but each family remembers a different route and decision.
+- **The Bellharbor books** show toll increases and redirected grain shipments. They are strong evidence of economic pressure, but not a complete explanation for the court's choices.
+- **The Kestrel songs** remember the lamps going dark as a refusal to obey orders that would have exposed refugees. Songs compress events and change between generations; they are testimony, not a precise log.
+
+### Open mysteries
+
+1. Who issued the contradictory orders during the final years of the signal network?
+2. Did the last tower keepers silence the lamps to protect refugees, to obey a Crown order, or because the network had already become unusable?
+3. What happened to the final copy of the Lantern Compact, and why do surviving fragments disagree about its last clause?
+4. Which records were deliberately destroyed during the retreat from Asterhold, and which were simply lost?
+5. What did the final courier carry out of the capital? Several communities remember a courier, but no surviving source agrees on the destination.
+
+Some mysteries may receive strong evidence or plausible answers during the campaign, but not every question needs a single definitive reveal. The player should learn how to weigh sources and live with uncertainty.
+
+## Character bible
+
+Character IDs in characters.md are stable story references. Display names and descriptions may evolve, but IDs should not be repurposed.
+
+### Sella Fen — the gatekeeper (gatekeeper)
+
+Sella keeps the entrance to Hearthvale welcoming without pretending that every visitor is harmless or every stranger is dangerous. She once carried supplies between the river settlements and knows the road by its weather, not by a royal map. She remembers names, practical favours, and which promises were actually kept. Her flaw is that she quietly takes responsibility for everyone who passes through the gate, even when they have not asked her to.
+
+Sella taught Mira that a hall becomes a home through small, repeated acts. She distrusts grand restoration plans that begin with titles. Her voice is warm and curious, often answering a question with a more useful one: "Who told you that, and what did they see?"
+
+### Mira Vale — the Guild keeper (mira)
+
+Mira wants the Guild to become a place where people can rely on one another without having to belong to an old family or faction. She is generous, quick to notice who has been left out, and good at turning a vague wish into a practical first step. She is also overextended. She treats every unfinished promise as a personal failure and sometimes confuses being needed with being responsible for everything.
+
+Mira grew up hearing that the Lantern Compact made the valley work because people could challenge a record and still remain neighbours. She has inherited fragments of the Guild's earliest ledger but not the context for every mark. She and Orin were close when they were younger; they drifted apart over what the watchtower should do when a warning cannot be verified. Their friendship can recover through honest disagreement and shared work, not flattery.
+
+Mira speaks in concrete commitments and human consequences: "Who is waiting for us?" "What can we finish before sundown?" Her arc is about learning to trust other people with responsibility.
+
+### Orin Hale — the watchtower keeper (orin)
+
+Orin maintains the old signal tower and studies its surviving ledgers. He values evidence because he has seen how quickly an uncertain warning can become a public accusation. He is observant, patient with mechanisms, and reluctant to speak beyond what he can support. His flaw is that caution can become a reason to delay, and he sometimes treats incomplete evidence as a reason to say nothing.
+
+Orin's mother was among the last keepers to maintain the valley lamps. He inherited her key and a cabinet of records whose gaps trouble him more than their surviving entries. He and Mira disagree about when a community should act under uncertainty. His voice is spare and exact: "That is what we saw. It is not yet what it means." His arc is learning that honest uncertainty should guide action, not prevent it.
+
+### Tavi Rill — the trader (trader)
+
+Tavi runs a market stall and keeps unusually careful notes about goods, invitations, ferry schedules, and who is waiting for which road to reopen. Tavi is generous with useful information but refuses to turn a neighbour's mistake into entertainment. They want the market connected to Bellharbor again, while knowing that trade can bring exploitation as easily as opportunity.
+
+Tavi trusts Neri's reports from the road but challenges any story that has travelled through too many mouths. Tavi's voice uses prices, weights, and margins as metaphors: "A pattern is worth noticing. It is not worth charging someone for until you've checked the measure."
+
+### Sera Venn — the Watch captain (captain)
+
+Sera coordinates the Town Watch's practical work: safe routes, missing supplies, damaged buildings, and urgent calls for help. She is calm under pressure and clear about what the Watch can and cannot do. She refuses to let an observation become a punishment by itself. Her flaw is that she can focus so hard on preventing abuse that she hesitates to ask for help when the situation genuinely needs a decision.
+
+Sera respects Orin's discipline and Joren's questions, even when both frustrate her. She wants the Guild's observer tools to make people better informed, not more powerful over one another. Her voice is concise and accountable: "Tell me what happened, what we know, and what is still missing."
+
+### Tamsin Reed — the quartermaster (quartermaster)
+
+Tamsin keeps provisions, repairs, volunteer schedules, and recurring Guild work from slipping through the cracks. She is resourceful, funny in a dry way, and excellent at spotting a task that depends on one exhausted person remembering it. Years of doing invisible work have made her impatient with speeches about community that do not include a rota.
+
+Tamsin works closely with Bram and has a habit of leaving food beside Mira's ledger when Mira forgets to eat. Her voice is practical, often ending a debate with a question about who will do the work tomorrow. Her arc is about making the Guild's labour visible and shared.
+
+### Edda Marr — the steward (steward)
+
+Edda maintains the Guild's accounts and the records that connect one person's promise to another's. She is precise without being cold, and she knows that a clean ledger can still tell a dishonest story if its omissions go unexamined. Her flaw is that she can cling to a process after it has stopped serving the people it was meant to help.
+
+Edda once apprenticed under a keeper of the old public archive. She insists that corrections remain visible rather than silently rewriting history. She speaks carefully, correcting nouns and dates before she makes a conclusion. Her arc explores the difference between a record that is consistent and a record that is just.
+
+### Ilyan Rook — the chronicler (chronicler)
+
+Ilyan studies the surviving histories of Aureth and the communities around it. He is curious, meticulous, and genuinely excited when two sources disagree because the disagreement may reveal what each author could not say openly. His flaw is that he can become so absorbed in preserving a document that he forgets the living people affected by its contents.
+
+Ilyan wants to publish a history that includes ordinary voices, not only court records. He sometimes clashes with Joren over whether preserving a record can itself cause harm. His voice is full of careful qualifications: "This copy says..." "The date is disputed..." "We should keep the version that disagrees."
+
+### Bram Alder — the builder (builder)
+
+Bram repairs bridges, roofs, drainage channels, and the pieces of Asterhold that can be made useful again. He is capable, energetic, and happiest when a plan becomes something people can walk across. His flaw is impatience with consultation; he can mistake a completed structure for a solved problem.
+
+Bram works with Tamsin to make sure repairs have materials and maintenance plans. He wants the road to Morrowfen reopened because the village cannot rebuild alone. His voice is direct and physical: "A map won't hold a roof up. Show me where it leaks."
+
+### Neri Vos — the scout (scout)
+
+Neri travels between Hearthvale, Morrowfen, Bellharbor, and Kestrel March. They are curious, observant, and good at noticing small changes in a familiar landscape. They bring opportunities as well as warnings, but sometimes return with too many possibilities and no clear recommendation.
+
+Neri is Tavi's most reliable source of road news and one of the few people welcome in all three neighbouring settlements. They want those relationships to survive the Guild's rebuilding plans. Their voice is vivid and spatial: "The lower road is open, but only if the river stays where it is."
+
+### Joren Ash — the skeptic (skeptic)
+
+Joren questions the Guild's plans for collecting records and watching events. His family left a settlement where an old registry was used to mark people as unreliable after they disputed a toll. Joren knows that a record can outlive its purpose and that the people who interpret it may not be the people who created it.
+
+He is not against memory or safety. He wants clear limits, visible provenance, correction paths, and an answer to who can see a record and for how long. He respects Sera when she admits a limitation and challenges Ilyan when preservation is treated as automatically virtuous. His voice is pointed and specific: "Who can read it? Who can correct it? When does it stop being needed?"
+
+## Relationship threads
+
+These relationships should develop through shared events and decisions. They are not affinity scores and should not become romance routes.
+
+- **Mira and Orin:** old friends whose disagreement about uncertain warnings became personal. Each sees the other's strength and fears its excess: Mira fears paralysis; Orin fears reckless certainty.
+- **Mira and Sella:** a mentor-like bond. Sella supports Mira while reminding her that leadership is not the same as carrying every task.
+- **Orin and Sera:** mutual respect between careful observers. Sera pushes Orin to state what action is justified; Orin pushes Sera to preserve the evidence behind it.
+- **Ilyan and Joren:** preservation versus accountability. They need each other to build a history that is both honest and humane.
+- **Tamsin and Bram:** practical partners who disagree about whether to repair quickly or plan for maintenance.
+- **Tavi and Neri:** trusted friends who exchange market records and road observations, while refusing to treat hearsay as proof.
+- **Edda and Mira:** Edda wants the Guild to keep promises accurately; Mira wants it to keep them generously. They should learn that both are necessary.
+
+## Narrative and route rules
+
+1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.
+2. Make choices difficult because values and evidence conflict. Never hide the basic stakes just to trick the player.
+3. Let routes reconverge when the community can move forward together, but preserve their consequences in later dialogue, discoveries, and endings.
+4. Allow characters to disagree with the player and with each other. Do not make every companion instantly approve.
+5. Give every major scene a dramatic purpose: reveal a person, change a relationship, raise a question, force a choice, or show a consequence.
+6. Technical objectives should solve problems that already matter to the people in the scene. Keep the playable narrative moving around the objective; do not turn every chapter into an instruction page.
+7. Distime failure, Discord outages, missing external data, and other failures outside the player's control are indeterminate/retryable, never narrative mistakes.
+8. A bad ending must follow a clearly explained decision with foreseeable consequences. A failed route remains safe to replay; it must not damage the project or destroy a save.
+9. Do not withhold durable intake, deduplication, idempotency, recovery, provenance, or truthful Watch health as a reward. Routes may alter optional Watch surfaces or their emphasis, never their reliability.
+10. Keep Discord as the control plane. The Watch observes, records, correlates, explains, and notifies; it does not autonomously punish or moderate.
+
+## Long-form story shape
+
+The nine existing chapters are the first arc, not a hard limit on the eventual scene count. They establish the Guild and begin assembling the Watch. Later story work should take the player beyond the festival: reconnect the settlements, investigate the remaining signal records, negotiate the Guild's public responsibilities, and decide what the valley should inherit from Aureth. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.

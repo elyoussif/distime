@@ -2,27 +2,39 @@
 
 :::scene id=the-watchhouse title="The Watchhouse"
 
-The watchhouse is little more than a room beneath the tower. Mira places a blank ledger on the desk. "We are not here to decide who is guilty. First, we need to understand what happened and keep enough evidence to explain what we find."
+The watchhouse is a narrow room beneath the tower. Its walls still carry old signal diagrams, but someone has covered the royal crest with a plain piece of wood. Captain Sera Venn is sorting a handful of reports into three piles: what was seen, what someone believes it means, and what nobody can confirm.
+
+Mira places a blank ledger on the desk. She suggests keeping a record before anyone makes a public announcement. Orin checks the time written on each report and finds that two copies disagree by several minutes.
 
 :::dialogue speaker=orin mood=firm
 
-A warning without a record is only a rumor. A record without context is only a pile of ink.
+A warning without a record is only a rumour. A record without context is only a pile of ink. We need to know who saw what, and when.
 
 :::
+
+:::dialogue speaker=captain mood=resolute
+
+And we need to remember that a record is not a verdict. The Watch is here to keep people informed and safe. It does not get to decide who deserves punishment.
+
+:::
+
+The invitations could be harmless festival notices. The repeated mark could be a printing mistake. No one has reported a threat, and no source has confirmed that the notices came from the same person. Sera will support a measured watch, but she will not endorse an accusation dressed as a warning.
 
 The Watch should observe and explain. It is not a replacement for Discord's permissions or AutoMod, and it does not get to punish people simply because an event looks suspicious.
 
 :::when flag=trusted_mira value=true
 
-Mira remembers that you offered to help her.
+Mira remembers that you offered to help her. She asks you to keep the first account readable by someone who was not in the room.
 
 :::
 
 :::when flag=helped_orin value=true
 
-Orin trusts you with the tower's record key.
+Orin trusts you with the tower's record key. He shows you how the older ledgers mark an uncertain time rather than silently rounding it into a fact.
 
 :::
+
+There is enough information to preserve an observation. There is not enough to justify sending the whole village running. The choice is whether the Watch can bear the discomfort of waiting for a clearer picture.
 
 :::choice id=keep-a-chronicle target=the-first-record effect=set_flag:kept_chronicle:true
 
@@ -32,7 +44,7 @@ Start a careful chronicle before sounding an alarm.
 
 :::choice id=raise-alarm-too-soon target=the-false-alarm effect=set_flag:raised_alarm:true
 
-Sound the alarm before gathering evidence.
+Sound the old warning bell before gathering evidence.
 
 :::
 
@@ -40,25 +52,27 @@ Sound the alarm before gathering evidence.
 
 :::scene id=the-market title="The Market of Stories"
 
-The market is already busy. Shopkeepers have seen invitations arrive in sudden bursts, disappear, and return under different names. Nobody agrees on what it means. Their stories are useful clues, but none of them is evidence yet.
+The market is already busy. Tavi Rill has laid several invitations across a clean board and weighted their corners with stones. Shopkeepers have seen notices arrive in sudden bursts, disappear, and return under different names. A few copies carry the same printer's mark. None carries a clear sender.
+
+A rumour has started that one stall is responsible. Tavi has moved the stallholder's name off the public board before the crowd can turn a guess into a target. The trader is willing to share the notices, but not a list of everyone who received one.
 
 :::dialogue speaker=trader mood=practical
 
-Keep these. If the same pattern returns, you will have something to compare.
+Keep these. If the same pattern returns, you will have something to compare. But don't copy every name just because the paper has room. A useful record is not the same thing as a complete collection.
 
 :::
 
-The invitation records may one day become part of the Invitation Watch. For now, the Guild needs a clear distinction between a rumor, an observation, and a conclusion.
+The invitation records may one day become part of the Invitation Watch. For now, the Guild needs a clear distinction between a rumour, an observation, and a conclusion. Tavi suggests keeping the invitation text, the visible mark, and the time it appeared, while leaving private recipients out of the shared note.
 
 :::choice id=preserve-invitation-notices target=the-first-record effect=set_flag:tracked_invites:true
 
-Preserve the notices and record the invitation pattern.
+Preserve the notices and record the invitation pattern without publishing private recipients.
 
 :::
 
 :::choice id=leave-rumors-unwritten target=the-quiet-ending effect=set_flag:ignored_rumor:true
 
-Leave the rumors alone until clearer evidence appears.
+Leave the rumours alone until clearer evidence appears.
 
 :::
 
@@ -66,19 +80,27 @@ Leave the rumors alone until clearer evidence appears.
 
 :::scene id=the-first-record title="The First Record"
 
-By evening, the Watch has its first reliable record. No one has been accused, and no one has been punished. The village has something better than a guess: a memory it can revisit, question, and build upon.
+By evening, the Watch has its first reliable record. It is not a list of suspects. It is a small account with sources, timestamps, and a space for later corrections. The record says what was observed, what remains uncertain, and what would make the next report more useful.
 
 :::when flag=kept_chronicle value=true
 
-The chronicle begins with a careful account of the day's events.
+The chronicle begins with a careful account of the day's events. Orin adds the conflicting times rather than choosing the one that makes the report look neat.
 
 :::
 
 :::when flag=tracked_invites value=true
 
-The preserved invitations give the Guild a comparison point. A pattern can now be tested instead of merely suspected.
+The preserved invitations give the Guild a comparison point. The public note omits private recipients, but keeps enough context to test whether the same printing mark and timing return.
 
 :::
+
+:::dialogue speaker=steward mood=measured
+
+A ledger should make it possible to correct a mistake without pretending the mistake never happened. Otherwise it is only a cleaner way to forget.
+
+:::
+
+Edda Marr takes the first copy to the Guild hall. She says the record has to survive a change of shift, a damaged noticeboard, and the memory of the person who wrote it. A useful chronicle needs a place to keep its promises.
 
 :::dialogue speaker=mira mood=hopeful
 
@@ -96,23 +118,35 @@ Build the Guild's first durable ledger.
 
 :::scene id=the-false-alarm title="The Alarm Without Evidence" ending=true
 
-The alarm sends the village running. Doors close, traders abandon their stalls, and the watchtower fills with frightened voices. But the Watch has no record to explain what happened, and the invitations turn out to be ordinary festival notices.
+The warning bell rolls through Hearthvale. The market closes, the river crossing is blocked, and Sera sends people away from the road before anyone knows what they are running from. A cart carrying Morrowfen grain turns back. A family waiting for the ferry spends the night outside Bellharbor.
 
-Orin does not scold you. He only asks that next time, the Watch learn to observe before it warns. The village can recover, but trust will have to be rebuilt.
+By morning, the invitations are recognised as ordinary festival notices printed in a batch by a supplier who reused an old mark. The alarm did not merely make noise; it spent the village's trust and interrupted work that mattered to people who had no part in the rumour.
+
+Orin does not tell you never to warn anyone. He asks what the Watch should say the next time the evidence is incomplete. The village can recover, but trust will have to be rebuilt. The lesson is not that uncertainty means silence. It is that a warning must say what is known, what is suspected, and what people can safely do.
 
 :::
 
-:::scene id=the-quiet-ending title="A Rumor Left Unwritten" ending=true
+:::scene id=the-quiet-ending title="A Rumour Left Unwritten" ending=true
 
-The market settles into its usual rhythm. The invitations are forgotten by the next morning, and nobody can say whether they were harmless or the beginning of something important.
+The market settles into its usual rhythm. The notices are taken down, and the argument over the unnamed stallholder fades when no one can prove the rumour. Nothing bad is confirmed. Nothing useful is preserved either.
 
-The village is peaceful for now. Yet when the same pattern returns, the Watch will have nothing to compare it with. Some opportunities disappear simply because nobody thought to write them down.
+Weeks later, when a similar printing mark appears on a new invitation, the Guild cannot compare it with the earlier batch. Tavi remembers the shape of the paper but not the exact mark or time. The stallholder is blamed again because the loudest story has survived longer than the evidence.
+
+The village is peaceful for now, but its people have learned how easily an unrecorded rumour can become a person's reputation. Some questions deserve patience; they also deserve a fair record.
 
 :::
 
 :::scene id=the-guild-ledger title="The Guild Ledger"
 
-The steward finds three more scraps on his desk. One adventurer paid twice for a room, another has two different gold totals, and a third insists their name was never written down. The Guild has a voice now, but its memory is still made of paper.
+The next morning, Edda has three disputes waiting on her desk. One adventurer paid twice for a room. Another has two different gold totals. A third insists their name was never written down. Tamsin Reed has brought a fourth problem: the same supply crate appears in two separate lists, and nobody can tell which one is current.
+
+The Guild has a voice now, but its memory is still made of loose paper. Edda wants one ledger that can reject contradictions before they spread. Joren Ash, listening from the window, asks who will be allowed to read it. Edda answers that a reliable record must also have an honest purpose.
+
+:::dialogue speaker=steward mood=focused
+
+A record is not trustworthy because it is old, and it is not trustworthy because it is tidy. We need to know what each field means and prevent the same member from being written twice.
+
+:::
 
 Mira explains the difference between a historical change and a replaceable definition. A versioned migration records a change that must not be rewritten after it has been applied; a repeatable migration is the right home for definitions that should follow their source.
 
