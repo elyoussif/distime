@@ -385,6 +385,98 @@ async fn invoke_incident_api(
     Ok(outcome)
 }
 
+async fn verify_incident_ledger_view(
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let name = required_config_string(objective, "name")?;
+    let view = application.routes.views.values().find(|view| view.name == name).ok_or_else(|| {
+        Error::project(
+            format!("the Incident Ledger view '{name}' is not registered"),
+            "create views/incident_ledger.surql as a typed container view",
+        )
+    })?;
+    if view.is_modal {
+        return Err(Error::project(
+            "the Incident Ledger timeline must be a message view, not a modal",
+            "declare incident_ledger as a container view",
+        ));
+    }
+    let rows = vec![
+        serde_json::json!({
+            "case_title": "Bellharbor evening review",
+            "case_status": "review",
+            "source_kind": "case overview",
+            "source_record_id": "case-identifier-sentinel",
+            "relationship": "investigation",
+            "confidence": "unassessed",
+            "note": "Original observer records remain authoritative.",
+            "source_observed_at": "2026-12-30T08:00:00Z",
+            "linked_at": "2026-12-30T08:00:00Z",
+            "code_fingerprint": "private-fingerprint-sentinel",
+            "user_id": "10000000000000012",
+            "payload": { "private": true }
+        }),
+        serde_json::json!({
+            "case_title": "Bellharbor evening review",
+            "case_status": "review",
+            "source_kind": "audit",
+            "source_record_id": "audit-entry-001",
+            "relationship": "corroborates",
+            "confidence": "medium",
+            "note": "The setting change fixes the timeline.",
+            "source_observed_at": "2026-12-30T08:10:00Z",
+            "linked_at": "2026-12-30T08:20:00Z",
+            "code_fingerprint": "private-fingerprint-sentinel",
+            "user_id": "10000000000000012",
+            "payload": { "private": true }
+        }),
+    ];
+    let (rendered, _) = runtime::render::render_message(
+        &application.name,
+        view,
+        &rows,
+        &application.api_routes,
+    ).await.map_err(|error| Error::project(
+        format!("the Incident Ledger view could not render its case references: {error}"),
+        "render case title/status and source references using the supplied rows",
+    ))?;
+    let rendered = serde_json::to_string(&rendered).map_err(|error| {
+        Error::internal(format!("could not inspect rendered Incident Ledger view: {error}"))
+    })?;
+    for required in [
+        "Bellharbor evening review",
+        "review",
+        "audit",
+        "audit-entry-001",
+        "corroborates",
+        "medium",
+        "The setting change fixes the timeline.",
+        "2026-12-30T08:10:00Z",
+    ] {
+        if !rendered.contains(required) {
+            return Err(Error::project(
+                format!("the Incident Ledger view does not display '{required}'"),
+                "render the case heading and provenance-backed source-link fields",
+            ));
+        }
+    }
+    for private in [
+        "private-fingerprint-sentinel",
+        "10000000000000012",
+        "payload",
+        "private",
+    ] {
+        if rendered.contains(private) {
+            return Err(Error::project(
+                "the Incident Ledger view exposes an observer payload or member identity",
+                "render only case metadata and curated source references; do not interpolate raw source fields",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Execute the actual /incident subcommands against the source observer tables.
 /// The case file may reference those records, but may neither rewrite nor copy
 /// their payloads. Every route is guild-scoped and uses Discord-native access.
@@ -530,7 +622,7 @@ async fn verify_incident_ledger_command(
             &db,
             link_api,
             serde_json::json!({
-                "case_id": case_id,
+                "case_id": case_id.clone(),
                 "source_kind": kind,
                 "source_record_id": source_id,
                 "relationship": relationship,
@@ -553,7 +645,7 @@ async fn verify_incident_ledger_command(
         &db,
         link_api,
         serde_json::json!({
-            "case_id": case_id,
+            "case_id": case_id.clone(),
             "source_kind": "audit",
             "source_record_id": "10000000000000011",
             "relationship": "contradicts",
@@ -573,7 +665,7 @@ async fn verify_incident_ledger_command(
         &db,
         link_api,
         serde_json::json!({
-            "case_id": case_id,
+            "case_id": case_id.clone(),
             "source_kind": "invite",
             "source_record_id": "foreign-invite-seed",
             "relationship": "hypothesis",
@@ -715,7 +807,7 @@ async fn verify_incident_ledger_command(
     let status = invoke_incident_api(
         &db,
         &route_apis["incident/status"],
-        serde_json::json!({ "case_id": case_id, "status": "review" }),
+        serde_json::json!({ "case_id": case_id.clone(), "status": "review" }),
         Some(GUILD),
     ).await?;
     if status.verdict != kernel::outcome::Verdict::Commit
@@ -2386,6 +2478,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
             }
         }
         "incident_ledger_schema" => verify_incident_ledger_schema(root, objective).await,
+        "incident_ledger_view" => verify_incident_ledger_view(application, objective).await,
         "incident_ledger_command" => verify_incident_ledger_command(root, application, objective).await,
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
@@ -3224,6 +3317,58 @@ RETURN fn::distime::declare::command({
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
+    #[tokio::test]
+    async fn incident_ledger_view_renders_case_links_without_source_payloads() {
+        let root = temporary_root();
+        for directory in ["commands", "views"] {
+            fs::create_dir_all(root.join(directory))
+                .expect("project feature directory should be created");
+        }
+        fs::write(
+            root.join("commands/probe.surql"),
+            r#"DEFINE API OVERWRITE "/prb" FOR post PERMISSIONS NONE THEN {
+    RETURN fn::distime::none();
+};
+RETURN fn::distime::declare::command({
+    id: "prb",
+    description: "Verify the project",
+    options: []
+});"#,
+        ).expect("project probe command should be written");
+        fs::write(
+            root.join("views/incident_ledger.surql"),
+            incident_ledger_feature_view_source(),
+        ).expect("Incident Ledger view should be written");
+
+        let objective = project_objective(
+            "incident-ledger-view",
+            "incident_ledger_view",
+            serde_json::json!({ "name": "incident_ledger" }),
+        );
+        check(&root, &objective)
+            .await
+            .expect("the Incident Ledger view should render safe case and source-link fields");
+
+        fs::write(
+            root.join("views/incident_ledger.surql"),
+            r#"RETURN fn::distime::declare::view({
+    id: "ilv",
+    type: "container",
+    components: [
+        { type: "text_display", content: "{code_fingerprint}", each: true }
+    ]
+});"#,
+        ).expect("unsafe Incident Ledger view should be written");
+        let error = check(&root, &objective)
+            .await
+            .expect_err("the Incident Ledger view must not render fingerprints");
+        assert!(
+            error.to_string().contains("observer payload or member identity"),
+            "unexpected unsafe view error: {error}"
+        );
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
     fn incident_ledger_feature_command_source() -> &'static str {
         r##"DEFINE API OVERWRITE "/ino/:title<string>" FOR post PERMISSIONS NONE THEN {
     IF $request.context.guild_id = NONE THEN
@@ -3277,7 +3422,10 @@ DEFINE API OVERWRITE "/inl/:case_id<string>/:source_kind<string>/:source_record_
         AND $request.params.source_kind = "invite";
     LET $sources = array::concat($audit, $automod, $invites);
     LET $source = $sources[0];
-    IF $source = NONE OR $source.guild_id != $request.context.guild_id THEN
+    IF $source = NONE THEN
+        RETURN fn::distime::deny(404, "That source record is not available in this server.");
+    END;
+    IF $source.guild_id != $request.context.guild_id THEN
         RETURN fn::distime::deny(404, "That source record is not available in this server.");
     END;
 
