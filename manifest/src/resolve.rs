@@ -343,7 +343,6 @@ mod command_route_input_tests {
     }
 
     #[test]
-    #[test]
     fn command_options_cannot_bypass_the_typed_route_schema() {
         let no_params = parse_api_path("/ban").expect("API route should parse");
         let empty = json!({"options":[]});
@@ -361,6 +360,7 @@ mod command_route_input_tests {
         assert!(error.contains("declares 1 Discord option(s)"));
     }
 
+    #[test]
     fn command_subcommand_routes_use_the_leaf_option_list() {
         let spec = json!({
             "options": [{
