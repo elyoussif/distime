@@ -1,4 +1,4 @@
-use super::engine::{Campaign, StoryState, bundled_campaign_source};
+use super::engine::{Story, StoryState};
 use super::simulation::SimulationReport;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,29 +27,18 @@ impl StoryStore {
         Self { root }
     }
 
-    pub fn load_campaign(&self) -> Result<Campaign, String> {
-        let (campaign, report) = self.load_campaign_with_simulation()?;
-        campaign.validate_simulation_report(&report)?;
-        Ok(campaign)
+    pub fn load_story(&self) -> Result<Story, String> {
+        let (story, report) = self.load_story_with_simulation()?;
+        story.validate_simulation_report(&report)?;
+        Ok(story)
     }
 
-    pub fn load_campaign_with_simulation(&self) -> Result<(Campaign, SimulationReport), String> {
-        let (_, _, campaigns_dir) = ensure_story_directories(&self.root)?;
-        let path = campaigns_dir.join("lantern-guild.json");
-        let source = match read_regular_file(&path)? {
-            Some(bytes) => String::from_utf8(bytes)
-                .map_err(|error| format!("{} is not valid UTF-8: {error}", path.display()))?,
-            None => {
-                let bundled = bundled_campaign_source();
-                atomic_write(&path, bundled.as_bytes())?;
-                bundled.to_owned()
-            }
-        };
-
-        Campaign::parse_with_simulation(&source)
+    pub fn load_story_with_simulation(&self) -> Result<(Story, SimulationReport), String> {
+        ensure_story_directories(&self.root)?;
+        Story::bundled_with_simulation()
     }
 
-    pub fn load_active(&self, campaign: &Campaign) -> Result<Option<StoryState>, String> {
+    pub fn load_active(&self, story: &Story) -> Result<Option<StoryState>, String> {
         let distime_dir = self.root.join(".distime");
         if !real_directory_exists(&distime_dir)? {
             return Ok(None);
@@ -86,22 +75,22 @@ impl StoryStore {
         if state.schema_version != 1 || state.run_id != pointer.run_id {
             return Err("the active story save uses an unsupported schema or run ID".into());
         }
-        campaign
+        story
             .validate_state(&state)
             .map_err(|error| format!("the active story save is inconsistent: {error}"))?;
 
         Ok(Some(state))
     }
 
-    pub fn save(&self, state: &StoryState, campaign: &Campaign) -> Result<(), String> {
+    pub fn save(&self, state: &StoryState, story: &Story) -> Result<(), String> {
         if !valid_run_id(&state.run_id) {
             return Err("refusing to save a story state with an invalid run ID".into());
         }
-        campaign
+        story
             .validate_state(state)
             .map_err(|error| format!("refusing to save an inconsistent story state: {error}"))?;
 
-        let (story_dir, runs_dir, _) = ensure_story_directories(&self.root)?;
+        let (story_dir, runs_dir) = ensure_story_directories(&self.root)?;
         let save_path = runs_dir.join(format!("{}.json", state.run_id));
         let save_bytes = serde_json::to_vec_pretty(state)
             .map_err(|error| format!("could not serialize the story save: {error}"))?;
@@ -159,18 +148,15 @@ fn ensure_real_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_story_directories(root: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+fn ensure_story_directories(root: &Path) -> Result<(PathBuf, PathBuf), String> {
     let distime_dir = root.join(".distime");
     let story_dir = distime_dir.join("story");
     let runs_dir = story_dir.join("runs");
-    let campaigns_dir = story_dir.join("campaigns");
-
     ensure_real_directory(&distime_dir)?;
     ensure_real_directory(&story_dir)?;
     ensure_real_directory(&runs_dir)?;
-    ensure_real_directory(&campaigns_dir)?;
 
-    Ok((story_dir, runs_dir, campaigns_dir))
+    Ok((story_dir, runs_dir))
 }
 
 fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -261,51 +247,32 @@ mod tests {
     }
 
     #[test]
-    fn campaign_is_seeded_as_an_editable_project_file() {
-        let root = temporary_root("campaign");
+    fn story_content_is_bundled_and_never_copied_into_project_state() {
+        let root = temporary_root("bundled-content");
         fs::create_dir(&root).expect("temporary project root should be created");
         let store = StoryStore::new(root.clone());
+        let story = store.load_story().expect("bundled story should load");
 
-        let campaign = store
-            .load_campaign()
-            .expect("bundled campaign should be copied to the project");
-        let campaign_path = root.join(".distime/story/campaigns/lantern-guild.json");
-        assert!(campaign_path.is_file());
-        assert_eq!(campaign.id, "lantern-guild");
-        assert_eq!(campaign.version, 2);
-
-        let mut source =
-            fs::read_to_string(&campaign_path).expect("campaign source should be readable");
-        source = source.replace("\"version\": 2", "\"version\": 3");
-        fs::write(&campaign_path, source).expect("custom campaign version should be written");
-
-        let edited = store
-            .load_campaign()
-            .expect("edited campaign should load without rebuilding Distime");
-        assert_eq!(edited.version, 3);
+        assert_eq!(story.version, 2);
+        assert_eq!(story.chapters.len(), 9);
+        assert!(!root.join(".distime/story/campaigns").exists());
+        assert!(root.join(".distime/story/runs").is_dir());
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
     #[test]
     fn saves_from_before_objectives_default_to_no_completed_objectives() {
-        use crate::commands::story::engine::{Campaign, StoryState, bundled_campaign_source};
+        use crate::commands::story::engine::{Story, StoryState};
 
-        let campaign =
-            Campaign::parse(bundled_campaign_source()).expect("bundled campaign should parse");
-        let state = campaign.new_state("Ada");
+        let (story, _) = Story::bundled_with_simulation().expect("bundled story should compile");
+        let state = story.new_state("Ada");
         let mut serialized = serde_json::to_value(state).expect("story state should serialize");
-        serialized
-            .as_object_mut()
-            .expect("story state should serialize as an object")
-            .remove("completed_objectives");
+        serialized.as_object_mut().unwrap().remove("completed_objectives");
 
         let restored: StoryState =
             serde_json::from_value(serialized).expect("legacy save should remain readable");
-        assert!(
-            restored.completed_objectives.is_empty(),
-            "legacy saves should not invent completed objectives"
-        );
+        assert!(restored.completed_objectives.is_empty());
     }
 
     #[test]
@@ -313,23 +280,18 @@ mod tests {
         let root = temporary_root("roundtrip");
         fs::create_dir(&root).expect("temporary project root should be created");
         let store = StoryStore::new(root.clone());
-        let campaign = store.load_campaign().expect("campaign should load");
-        let first = campaign.new_state("Ada");
-        store
-            .save(&first, &campaign)
-            .expect("first run should be saved");
-        assert_eq!(store.load_active(&campaign).unwrap(), Some(first.clone()));
+        let story = store.load_story().expect("story should load");
+        let first = story.new_state("Ada");
+        store.save(&first, &story).expect("first run should be saved");
+        assert_eq!(store.load_active(&story).unwrap(), Some(first.clone()));
 
-        let second = campaign.new_state("Mira");
-        store
-            .save(&second, &campaign)
-            .expect("second run should become active");
-        assert_eq!(store.load_active(&campaign).unwrap(), Some(second));
+        let second = story.new_state("Mira");
+        store.save(&second, &story).expect("second run should become active");
+        assert_eq!(store.load_active(&story).unwrap(), Some(second));
         assert!(
             root.join(".distime/story/runs")
                 .join(format!("{}.json", first.run_id))
-                .is_file(),
-            "replay should preserve the previous run"
+                .is_file()
         );
 
         fs::remove_dir_all(root).expect("temporary project should be removed");
@@ -340,11 +302,9 @@ mod tests {
         let root = temporary_root("corrupt-save");
         fs::create_dir(&root).expect("temporary project root should be created");
         let store = StoryStore::new(root.clone());
-        let campaign = store.load_campaign().expect("campaign should load");
-        let state = campaign.new_state("Ada");
-        store
-            .save(&state, &campaign)
-            .expect("initial state should be saved");
+        let story = store.load_story().expect("story should load");
+        let state = story.new_state("Ada");
+        store.save(&state, &story).expect("initial state should be saved");
 
         let save_path = root
             .join(".distime/story/runs")
@@ -354,7 +314,7 @@ mod tests {
                 .expect("save should be valid JSON");
         serialized["visited_scenes"]
             .as_array_mut()
-            .expect("visited scenes should serialize as an array")
+            .unwrap()
             .push(serde_json::Value::String("missing-scene".into()));
         fs::write(
             &save_path,
@@ -363,13 +323,9 @@ mod tests {
         .expect("tampered save should be written");
 
         let error = store
-            .load_active(&campaign)
+            .load_active(&story)
             .expect_err("unknown scene references must not be trusted");
-        assert!(
-            error.contains("unknown visited scene"),
-            "unexpected corrupt-save error: {error}"
-        );
-
+        assert!(error.contains("unknown visited scene"));
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
@@ -385,51 +341,30 @@ mod tests {
         symlink(&target, root.join(".distime")).expect("state directory symlink should be created");
 
         let store = StoryStore::new(root.clone());
-        assert!(
-            store.load_campaign().is_err(),
-            "story progress must not be written through a .distime symlink"
-        );
-        assert!(
-            fs::read_dir(&target)
-                .expect("target should remain readable")
-                .next()
-                .is_none(),
-            "the symlink target must remain untouched"
-        );
+        assert!(store.load_story().is_err());
+        assert!(fs::read_dir(&target).unwrap().next().is_none());
 
-        fs::remove_file(root.join(".distime")).expect("symlink should be removed");
-        fs::remove_dir_all(root).expect("temporary project should be removed");
-        fs::remove_dir_all(target).expect("symlink target should be removed");
+        fs::remove_file(root.join(".distime")).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(target).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
-    fn story_store_rejects_a_symlinked_campaign_file() {
+    fn story_store_rejects_a_symlinked_runs_directory() {
         use std::os::unix::fs::symlink;
 
-        let root = temporary_root("campaign-symlink");
-        let external = temporary_root("external");
-        fs::create_dir(&root).expect("temporary project root should be created");
-        fs::create_dir(&external).expect("external directory should be created");
-        fs::create_dir_all(root.join(".distime/story/campaigns"))
-            .expect("campaign directory should be created");
-        fs::write(external.join("campaign.json"), "{}")
-            .expect("external campaign file should be created");
-        symlink(
-            external.join("campaign.json"),
-            root.join(".distime/story/campaigns/lantern-guild.json"),
-        )
-        .expect("campaign symlink should be created");
+        let root = temporary_root("runs-symlink");
+        let external = temporary_root("external-runs");
+        fs::create_dir_all(root.join(".distime/story")).unwrap();
+        fs::create_dir(&external).unwrap();
+        symlink(&external, root.join(".distime/story/runs")).unwrap();
 
         let store = StoryStore::new(root.clone());
-        assert!(
-            store.load_campaign().is_err(),
-            "campaign files must be regular files, not symlinks"
-        );
+        assert!(store.load_story().is_err());
 
-        fs::remove_file(root.join(".distime/story/campaigns/lantern-guild.json"))
-            .expect("campaign symlink should be removed");
-        fs::remove_dir_all(root).expect("temporary project should be removed");
-        fs::remove_dir_all(external).expect("external directory should be removed");
+        fs::remove_file(root.join(".distime/story/runs")).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(external).unwrap();
     }
 }
