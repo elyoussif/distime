@@ -483,9 +483,9 @@ async fn verify_observer_event_contract(
     }
 
     let strict_probe = format!(
-        "CREATE {table_name} SET {id_field} = '10000000000000005', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'strict schema probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now(), unexpected_story_field = true"
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'strict schema probe', {source_field} = 'guild_audit_log_entry_create', {payload_field} = {{}}, {received_field} = time::now(), unexpected_story_field = true"
     );
-    if !insert_is_rejected(&db, &strict_probe, "unused").await {
+    if !insert_is_rejected(&db, &strict_probe, "10000000000000005").await {
         return Err(Error::project(
             format!("observer table '{table_name}' accepts undeclared fields"),
             "define the audit-entry table as SCHEMAFULL",
@@ -739,41 +739,43 @@ RETURN fn::distime::declare::event({
     }
 
     fn audit_migration() -> &'static str {
-        "DEFINE TABLE OVERWRITE guild_audit_entry SCHEMAFULL;\\n\
-         DEFINE FIELD OVERWRITE discord_id ON guild_audit_entry TYPE distime_snowflake;\\n\
-         DEFINE FIELD OVERWRITE guild_id ON guild_audit_entry TYPE distime_snowflake;\\n\
-         DEFINE FIELD OVERWRITE actor_id ON guild_audit_entry TYPE option<distime_user_id>;\\n\
-         DEFINE FIELD OVERWRITE target_id ON guild_audit_entry TYPE option<distime_snowflake>;\\n\
-         DEFINE FIELD OVERWRITE action_type ON guild_audit_entry TYPE int;\\n\
-         DEFINE FIELD OVERWRITE reason ON guild_audit_entry TYPE option<string>;\\n\
-         DEFINE FIELD OVERWRITE source_event ON guild_audit_entry TYPE string;\\n\
-         DEFINE FIELD OVERWRITE payload ON guild_audit_entry TYPE object FLEXIBLE;\\n\
-         DEFINE FIELD OVERWRITE received_at ON guild_audit_entry TYPE datetime DEFAULT time::now();\\n\
-         DEFINE INDEX OVERWRITE guild_audit_entry_discord_id ON guild_audit_entry FIELDS discord_id UNIQUE;"
+        r#"DEFINE TABLE OVERWRITE guild_audit_entry SCHEMAFULL;
+DEFINE FIELD OVERWRITE discord_id ON guild_audit_entry TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE guild_id ON guild_audit_entry TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE actor_id ON guild_audit_entry TYPE option<distime_user_id>;
+DEFINE FIELD OVERWRITE target_id ON guild_audit_entry TYPE option<distime_snowflake>;
+DEFINE FIELD OVERWRITE action_type ON guild_audit_entry TYPE int;
+DEFINE FIELD OVERWRITE reason ON guild_audit_entry TYPE option<string>;
+DEFINE FIELD OVERWRITE source_event ON guild_audit_entry TYPE string;
+DEFINE FIELD OVERWRITE payload ON guild_audit_entry TYPE object FLEXIBLE;
+DEFINE FIELD OVERWRITE received_at ON guild_audit_entry TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE guild_audit_entry_discord_id ON guild_audit_entry FIELDS discord_id UNIQUE;"#
     }
 
     fn audit_event_source(persist: bool) -> String {
         let handler = if persist {
-            "LET $entry = $request.body.event;\\n\
-             INSERT IGNORE INTO guild_audit_entry {\\n\
-                 id: type::record('guild_audit_entry', $entry.id),\\n\
-                 discord_id: $entry.id,\\n\
-                 guild_id: $entry.guild_id,\\n\
-                 actor_id: $entry.user_id,\\n\
-                 target_id: $entry.target_id,\\n\
-                 action_type: $entry.action_type,\\n\
-                 reason: $entry.reason,\\n\
-                 source_event: 'guild_audit_log_entry_create',\\n\
-                 payload: $entry,\\n\
-                 received_at: time::now()\\n\
-             };\\n\
-             RETURN fn::distime::none();"
+            r#"LET $entry = $request.body.event;
+INSERT IGNORE INTO guild_audit_entry {
+    id: type::record('guild_audit_entry', $entry.id),
+    discord_id: $entry.id,
+    guild_id: $entry.guild_id,
+    actor_id: $entry.user_id,
+    target_id: $entry.target_id,
+    action_type: $entry.action_type,
+    reason: $entry.reason,
+    source_event: 'guild_audit_log_entry_create',
+    payload: $entry,
+    received_at: time::now()
+};
+RETURN fn::distime::none();"#
         } else {
             "RETURN fn::distime::none();"
         };
         format!(
-            "DEFINE API OVERWRITE \\"/aud\\" FOR post PERMISSIONS NONE THEN {{ {handler} }};\\n\\
-             RETURN fn::distime::declare::event({{ id: \\"aud\\", ignore_bots: false, channels: [] }});"
+            r#"DEFINE API OVERWRITE "/aud" FOR post PERMISSIONS NONE THEN {{
+{handler}
+}};
+RETURN fn::distime::declare::event({{ id: "aud", ignore_bots: false, channels: [] }});"#
         )
     }
 
