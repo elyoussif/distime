@@ -1,6 +1,6 @@
 pub(super) use super::content::{
     Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck, Scene, Story,
-    StoryBeat,
+    StoryBeat, STORY_CONTENT_VERSION,
 };
 use super::{content, simulation::SimulationReport};
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,6 @@ use std::{
 };
 
 const SAVE_SCHEMA_VERSION: u32 = 1;
-pub(super) const STORY_CONTENT_VERSION: u32 = 2;
 const MAX_REACHABLE_STORY_STATES: usize = 100_000;
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

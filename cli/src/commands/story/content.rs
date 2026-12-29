@@ -85,10 +85,7 @@ pub(super) struct Story {
     pub scenes: Vec<Scene>,
 }
 
-use super::engine::{
-    Character, Choice, Condition, Effect, Objective, ObjectiveCheck, STORY_CONTENT_VERSION, Scene,
-    Story, StoryBeat,
-};
+pub(super) const STORY_CONTENT_VERSION: u32 = 2;
 
 const CHARACTER_SOURCE: &str = include_str!("characters.md");
 const CHAPTER_SOURCES: &[(&str, &str)] = &[
