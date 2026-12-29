@@ -569,6 +569,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Add the permission-aware invite-use snapshot host capability for GET /guilds/{guild.id}/invites; report missing MANAGE_GUILD/VIEW_AUDIT_LOG access as a coverage gap and compare snapshots without claiming a complete use history.
 - [ ] Grow Invitation Watch into a human-review aid for suspicious patterns and potentially exposed invitations; never revoke or purge automatically.
 - [ ] Implement Incident Ledger as a provenance-preserving correlation and investigation timeline, not an automated guilt or punishment engine.
+- [x] Add the Incident Ledger story chapter and a strict case/source-reference schema objective. The V5 schema separates case state from source links, constrains relationship/confidence labels, makes source references unique per case, and rejects raw event/member/invite data fields. The story verifier applies and probes the actual schema.
 - [ ] Implement Watchtower views and jobs for coverage, ingestion health, backlog, retries, dead letters, recovery, and known external data gaps.
 - [ ] Exercise the real Distime feature surface in the capstone: Gateway events, migrations, database functions, API routes, commands, views, jobs, and durable effects, with each feature justified by an observer use case.
 - [ ] Let story choices influence optional application modules or presentation without making foundational reliability guarantees optional.
