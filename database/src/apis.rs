@@ -1070,8 +1070,8 @@ mod invoke_tests {
             json!({"attempt": 1}),
             json!({"system": "test"}),
         )
-            .await
-            .expect("non-2xx API response should remain an ordinary reply");
+        .await
+        .expect("non-2xx API response should remain an ordinary reply");
         assert_eq!(rejected.status, 429);
         assert_eq!(
             rejected.body.into_json_value(),
