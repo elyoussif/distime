@@ -4604,7 +4604,17 @@ RETURN fn::distime::declare::command({
         fs::write(
             root.join("commands/audit.surql"),
             r#"DEFINE API OVERWRITE "/ach" FOR post PERMISSIONS NONE THEN {
-    RETURN fn::distime::none();
+    LET $rows = SELECT
+        action_type,
+        actor_id,
+        target_id,
+        reason,
+        source_event,
+        received_at
+    FROM guild_audit_entry
+    ORDER BY received_at DESC
+    LIMIT 10;
+    RETURN fn::distime::render("audit_chronicle", $rows);
 };
 RETURN fn::distime::declare::command({
     id: "ach",
@@ -4617,7 +4627,20 @@ RETURN fn::distime::declare::command({
         fs::write(
             root.join("commands/automod.surql"),
             r#"DEFINE API OVERWRITE "/amc" FOR post PERMISSIONS NONE THEN {
-    RETURN fn::distime::none();
+    LET $rows = SELECT
+        rule_id,
+        user_id,
+        rule_trigger_type,
+        action_type,
+        channel_id,
+        message_id,
+        alert_system_message_id,
+        source_event,
+        received_at
+    FROM automod_execution
+    ORDER BY received_at DESC
+    LIMIT 10;
+    RETURN fn::distime::render("automod_observatory", $rows);
 };
 RETURN fn::distime::declare::command({
     id: "amc",
@@ -4646,8 +4669,10 @@ RETURN fn::distime::declare::command({
     id: "acv",
     type: "container",
     components: [
-        { type: "text_display", content: "Audit Chronicle" }
-    ]
+        { type: "text_display", content: "## Audit Chronicle" },
+        { type: "text_display", content: "**Action {action_type}** · {source_event}\nActor: {actor_id} · Target: {target_id}\n{reason}\nObserved: {received_at}", each: true }
+    ],
+    empty: "No audit entries have been observed yet."
 });"#,
         ).expect("Audit Chronicle view should be written");
         fs::write(
@@ -4656,8 +4681,10 @@ RETURN fn::distime::declare::command({
     id: "amv",
     type: "container",
     components: [
-        { type: "text_display", content: "AutoMod Observatory" }
-    ]
+        { type: "text_display", content: "## AutoMod Observatory" },
+        { type: "text_display", content: "**Rule {rule_id}** · trigger {rule_trigger_type} · action {action_type}\nMember: {user_id} · Channel: {channel_id}\nSource: {source_event} · Observed: {received_at}", each: true }
+    ],
+    empty: "No AutoMod executions have been observed yet."
 });"#,
         ).expect("AutoMod Observatory view should be written");
         fs::write(
