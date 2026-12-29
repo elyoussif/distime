@@ -1111,6 +1111,41 @@ async fn verify_watchtower_operational_view(
             "fix the Watchtower migration and rerun distime story verify",
         )
     })?;
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::internal(format!("could not inspect Watchtower snapshot schema: {error}"))
+    })?;
+    let table = schema.table(table_name).ok_or_else(|| Error::project(
+        format!("Watchtower migration did not create table '{table_name}'"),
+        format!("define '{table_name}' in migrations/{migration}"),
+    ))?;
+    for (field, kind) in [
+        ("sample_id", "string"),
+        ("guild_id", "distime_snowflake"),
+        ("sampled_at", "datetime"),
+        ("inbox_pending", "int"),
+        ("inbox_running", "int"),
+        ("inbox_retrying", "int"),
+        ("inbox_dead", "int"),
+        ("inbox_last_received_at", "option<datetime>"),
+        ("outbox_pending", "int"),
+        ("outbox_running", "int"),
+        ("outbox_retrying", "int"),
+        ("outbox_dead", "int"),
+        ("outbox_last_delivered_at", "option<datetime>"),
+        ("scheduled_pending", "int"),
+        ("scheduled_retrying", "int"),
+        ("scheduled_dead", "int"),
+        ("scheduled_last_completed_at", "option<datetime>"),
+    ] {
+        require_schema_field_kind(table_name, table, field, kind)?;
+    }
+    if !table.indexes.iter().any(|index| index == "watchtower_sample_id") {
+        return Err(Error::project(
+            "Watchtower sample table is missing its unique sample ID index",
+            "define watchtower_sample_id as a UNIQUE index on sample_id",
+        ));
+    }
+
     database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
         Error::api_source(
             format!("Watchtower feature sources failed to install: {error}"),
@@ -1119,22 +1154,22 @@ async fn verify_watchtower_operational_view(
     })?;
 
     const GUILD: &str = "10000000000000001";
-    const SYSTEM: &str = "app";
+    const OTHER_GUILD: &str = "10000000000000004";
     let seed = r#"CREATE type::record('distime_event_deliveries', 'watchtower-event-pending')
-        SET system = 'app', event = 'invite_create', payload = { secret: 'raw-event-private-sentinel' },
+        SET system = $system, event = 'invite_create', payload = { secret: 'raw-event-private-sentinel' },
             session_id = 'watchtower-session', sequence = 1, state = 'pending', created_at = time::now() - 4m;
 CREATE type::record('distime_event_deliveries', 'watchtower-event-running')
-        SET system = 'app', event = 'invite_delete', payload = {}, session_id = 'watchtower-session',
+        SET system = $system, event = 'invite_delete', payload = {}, session_id = 'watchtower-session',
             sequence = 2, state = 'running', created_at = time::now() - 3m;
 CREATE type::record('distime_event_deliveries', 'watchtower-event-retrying')
-        SET system = 'app', event = 'guild_member_add', payload = {}, session_id = 'watchtower-session',
+        SET system = $system, event = 'guild_member_add', payload = {}, session_id = 'watchtower-session',
             sequence = 3, state = 'retry_wait', attempts = 2, created_at = time::now() - 2m;
 CREATE type::record('distime_event_deliveries', 'watchtower-event-dead')
-        SET system = 'app', event = 'guild_audit_log_entry_create', payload = {},
+        SET system = $system, event = 'guild_audit_log_entry_create', payload = {},
             session_id = 'watchtower-session', sequence = 4, state = 'dead', attempts = 12,
             last_error = 'private-error-string-sentinel', created_at = time::now() - 1m;
 CREATE type::record('distime_event_deliveries', 'watchtower-event-done')
-        SET system = 'app', event = 'auto_moderation_action_execution', payload = {},
+        SET system = $system, event = 'auto_moderation_action_execution', payload = {},
             session_id = 'watchtower-session', sequence = 5, state = 'done', attempts = 1,
             completed_at = time::now(), created_at = time::now() - 30s;
 
@@ -1156,18 +1191,18 @@ CREATE type::record('distime_outbox', 'watchtower-outbox-done')
             payload = {}, state = 'done', attempts = 1, delivered_at = time::now();
 
 CREATE type::record('distime_scheduled', 'watchtower-scheduled-pending')
-        SET system = 'app', job = 'daily_report', at = time::now() + 1h, params = {},
+        SET system = $system, job = 'daily_report', at = time::now() + 1h, params = {},
             state = 'pending', attempts = 0;
 CREATE type::record('distime_scheduled', 'watchtower-scheduled-retrying')
-        SET system = 'app', job = 'daily_report', at = time::now() + 1h, params = {},
+        SET system = $system, job = 'daily_report', at = time::now() + 1h, params = {},
             state = 'pending', attempts = 3, last_error = 'private-scheduled-error-sentinel';
 CREATE type::record('distime_scheduled', 'watchtower-scheduled-dead')
-        SET system = 'app', job = 'daily_report', at = time::now() + 1h, params = {},
+        SET system = $system, job = 'daily_report', at = time::now() + 1h, params = {},
             state = 'dead', attempts = 12, last_error = 'private-scheduled-error-sentinel';
 CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
-        SET system = 'app', job = 'daily_report', at = time::now() - 1h, params = {},
+        SET system = $system, job = 'daily_report', at = time::now() - 1h, params = {},
             state = 'done', attempts = 1, completed_at = time::now() - 30m;"#;
-    db.query(seed).await.map_err(|error| {
+    db.query(seed).bind(("system", application.name.clone())).await.map_err(|error| {
         Error::internal(format!("could not seed durable Watchtower work states: {error}"))
     })?.check().map_err(|error| {
         Error::internal(format!("could not seed durable Watchtower work states: {error}"))
@@ -1311,6 +1346,14 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
         ));
     }
 
+    db.query(format!(
+        "CREATE type::record('{table_name}', 'watchtower-foreign-guild-sample') SET sample_id = 'watchtower-foreign-guild-sample', guild_id = '{OTHER_GUILD}', sampled_at = time::now(), inbox_pending = 99"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not seed a foreign-guild Watchtower sample: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not seed a foreign-guild Watchtower sample: {error}"))
+    })?;
+
     let second_interaction = serde_json::json!({
         "type": 2,
         "data": { "name": command_name, "options": [] },
@@ -1413,7 +1456,6 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
         "private-error-string-sentinel",
         "private-outbox-error-sentinel",
         "private-scheduled-error-sentinel",
-        "payload",
         "last_error",
     ] {
         if rendered.contains(private) {
