@@ -33,6 +33,8 @@ fn valid_sql_identifier(value: &str) -> bool {
 }
 
 async fn insert_is_rejected(db: &database::Connection, sql: &str, id: &str) -> Result<bool> {
+    // A rejected statement is the expected signal for an invalid-value probe;
+    // failure to execute the probe at all means the verifier is blocked.
     let response = db
         .query(sql)
         .bind(("id", id.to_owned()))

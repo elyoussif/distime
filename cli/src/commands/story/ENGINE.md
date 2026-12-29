@@ -86,7 +86,9 @@ Objective descriptors identify a check kind plus opaque configuration. The engin
 
 A successful static project check proves only what that adapter actually examines. It must not claim to have verified live Discord delivery, Gateway availability, durable retry behavior, or exactly-once effects unless a dedicated test exercises those behaviors.
 
-External failures such as Discord outages, missing intents/access, rate limits, or unavailable APIs are blocked/indeterminate conditions, not player mistakes. Never convert them into narrative failure.
+Objective verification has one typed result contract: `Verified`, `NeedsWork(error)`, or `Blocked(error)`. Only `Verified` marks the objective complete and unlocks its scene. `NeedsWork` means the project was checked and did not meet the stated acceptance conditions; preserve the diagnostic and let the player correct the implementation. `Blocked` means Distime, the verifier, the database, Discord, or another external dependency prevented a fair check; preserve the diagnostic, leave the objective pending, and allow a retry. Never turn a blocked check into a narrative failure.
+
+The current verifier classifies internal/runtime/Discord errors (including those nested in a batch) as `Blocked`; project/source/contract/migration diagnostics remain `NeedsWork`. This boundary should be refined only with explicit typed error information, not fragile string matching. External failures such as Discord outages, missing intents/access, rate limits, or unavailable APIs are blocked/indeterminate conditions, not player mistakes. Never convert them into narrative failure.
 
 ## Tests to preserve
 

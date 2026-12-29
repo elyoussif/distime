@@ -87,6 +87,8 @@ Required: id, title, and kind. Additional config.* attributes are collected as s
 
 The body contains the player-facing objective instructions. Each objective must be assigned to exactly one non-ending scene. The project adapter interprets the check kind and verifies the actual project; the story engine does not infer success from a choice.
 
+Verification produces one of three outcomes. `Verified` means the actual acceptance conditions passed and the story may advance. `NeedsWork` means the project was checked but does not yet satisfy those conditions; show the relevant diagnostic and keep the objective pending. `Blocked` means the verifier or an external dependency could not fairly perform the check; tell the player this is not their failure and allow retry. Only `Verified` is objective completion.
+
 Optional `:::hint level=N` blocks may follow the objective block in the same scene. Levels must start at 1 and be contiguous in authored order. Hint bodies retain Markdown; players reveal them one at a time with `distime story hint`, and each reveal is saved with the current run. Keep early hints directional and later hints more concrete rather than repeating the entire objective.
 
 ## Character catalogue
