@@ -307,8 +307,11 @@ async fn schedule_job(
             "cannot schedule '{system}/{job}': no such API job is declared"
         ))
     })?;
-    let params = manifest::params::bind_declared_params(system, &route.params, &params)
-        .map_err(|error| DeliveryError::permanent(error.to_string()))?;
+    database::apis::materialize_api_path(&route.api, &params).map_err(|error| {
+        DeliveryError::permanent(format!(
+            "scheduled values do not match the job API route: {error}"
+        ))
+    })?;
     drop(state);
     drop(table);
 
