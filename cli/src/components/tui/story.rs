@@ -379,11 +379,12 @@ impl Page for StoryScenePage {
             .borders(Borders::ALL)
             .border_style(self.palette.border);
         let story_inner = story_block.inner(chunks[1]);
-        let story = Paragraph::new(self.visible_story_text())
+        let story_text = self.visible_story_text();
+        let line_count = wrapped_text_height(&story_text, story_inner.width);
+        let story = Paragraph::new(story_text)
             .block(story_block)
             .style(Style::default().fg(self.palette.text))
             .wrap(Wrap { trim: true });
-        let line_count = story.line_count(story_inner.width);
         let max_scroll = line_count.saturating_sub(story_inner.height as usize);
         self.body_scroll = self
             .body_scroll
@@ -596,6 +597,57 @@ fn markdown_to_lines(markdown: &str, palette: Palette) -> Vec<Line<'static>> {
     lines
 }
 
+fn wrapped_text_height(text: &Text<'_>, width: u16) -> usize {
+    let width = usize::from(width.max(1));
+    text.lines
+        .iter()
+        .map(|line| wrapped_line_height(line, width))
+        .sum()
+}
+
+fn wrapped_line_height(line: &Line<'_>, width: usize) -> usize {
+    let mut content = String::new();
+    for span in &line.spans {
+        content.push_str(span.content.as_ref());
+    }
+    if content.trim().is_empty() {
+        return 1;
+    }
+
+    let mut rendered_lines = 1usize;
+    let mut used_width = 0usize;
+    for word in content.split_whitespace() {
+        let word_width = Span::raw(word).width().max(1);
+        if used_width == 0 {
+            if word_width > width {
+                let chunks = word_width.div_ceil(width);
+                rendered_lines += chunks.saturating_sub(1);
+                used_width = word_width % width;
+                if used_width == 0 {
+                    used_width = width;
+                }
+            } else {
+                used_width = word_width;
+            }
+        } else if used_width + 1 + word_width <= width {
+            used_width += 1 + word_width;
+        } else {
+            rendered_lines += 1;
+            if word_width > width {
+                let chunks = word_width.div_ceil(width);
+                rendered_lines += chunks.saturating_sub(1);
+                used_width = word_width % width;
+                if used_width == 0 {
+                    used_width = width;
+                }
+            } else {
+                used_width = word_width;
+            }
+        }
+    }
+    rendered_lines
+}
+
 fn current_style(stack: &[Style]) -> Style {
     stack.last().copied().unwrap_or_default()
 }
@@ -633,6 +685,17 @@ mod tests {
             visited_scenes: 1,
             total_scenes: 19,
         }
+    }
+
+    #[test]
+    fn wrapped_text_height_accounts_for_words_unicode_and_blank_lines() {
+        let text = Text::from(vec![
+            Line::raw("one two three"),
+            Line::default(),
+            Line::raw("🌙"),
+        ]);
+        assert_eq!(wrapped_text_height(&text, 5), 5);
+        assert_eq!(wrapped_text_height(&text, 0), 5);
     }
 
     #[test]

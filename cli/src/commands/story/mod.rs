@@ -302,11 +302,17 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
                 }
             }
         }
-        let console_body = console_body.join("\n\n");
+        let mut console_body = console_body.join("\n\n");
 
         let pending_objective = story
             .current_objective(&state)
             .filter(|objective| !state.completed_objectives.contains(&objective.id));
+        if let Some(objective) = pending_objective {
+            console_body.push_str(&format!(
+                "\n\nPROJECT OBJECTIVE: {}\n{}\n\nRun 'distime story verify' after implementing it. The choices in this scene unlock when the project check passes.",
+                objective.title, objective.instructions
+            ));
+        }
         let objective_view = pending_objective.map(|objective| tui::StoryObjective {
             title: objective.title.clone(),
             instructions: objective.instructions.clone(),
