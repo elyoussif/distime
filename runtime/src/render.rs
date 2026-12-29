@@ -311,7 +311,7 @@ pub async fn commit_states(
         ));
         binds.push((format!("t{i}"), json!(state.token)));
         binds.push((format!("s{i}"), json!(state.system)));
-        binds.push((format!("p{i}"), state.params.clone()));
+        binds.push((format!("p{i}"), state.route_values.clone()));
     }
     let mut query = db.query(&sql);
     for (k, v) in binds {
