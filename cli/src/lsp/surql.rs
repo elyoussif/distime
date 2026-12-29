@@ -346,11 +346,6 @@ const COMMON_CTX: &[CtxField] = &[
 ];
 const COMMAND_CTX: &[CtxField] = &[
     CtxField {
-        name: "options",
-        kind: "object",
-        note: "resolved slash-command option values",
-    },
-    CtxField {
         name: "resolved",
         kind: "object",
         note: "Discord resolved users, members, roles, channels, and attachments",
@@ -414,6 +409,11 @@ const EVENT_CTX: &[CtxField] = &[
         name: "event",
         kind: "string",
         note: "Discord Gateway event name",
+    },
+    CtxField {
+        name: "delivery_id",
+        kind: "option<string>",
+        note: "Distime receipt identity for durable inbox-managed deliveries",
     },
     CtxField {
         name: "payload",
@@ -836,7 +836,6 @@ mod current_context_tests {
             "roles",
             "permissions",
             "app_permissions",
-            "options",
             "resolved",
         ] {
             assert!(
@@ -844,6 +843,7 @@ mod current_context_tests {
                 "missing command context field {name}"
             );
         }
+        assert!(!names.contains(&"options"));
         assert!(!names.contains(&"values"));
         assert!(!names.contains(&"params"));
     }
@@ -854,7 +854,11 @@ mod current_context_tests {
             .iter()
             .map(|field| field.name)
             .collect();
-        assert!(event.contains(&"event") && event.contains(&"payload"));
+        assert!(
+            event.contains(&"event")
+                && event.contains(&"payload")
+                && event.contains(&"delivery_id")
+        );
         assert!(!event.contains(&"options"));
         let job: Vec<_> = context_fields("job")
             .iter()
@@ -866,12 +870,13 @@ mod current_context_tests {
 
     #[test]
     fn context_diagnostics_reject_wrong_family_and_unknown_fields() {
-        let source =
-            "$request.context.options.name; $request.context.values; $request.context.unknown;";
+        let source = "$request.context.user_id; $request.context.options; \
+            $request.context.values; $request.context.unknown;";
         let issues = context_diagnostics(source, "command");
-        assert_eq!(issues.len(), 2);
-        assert!(issues[0].2.contains("values"));
-        assert!(issues[1].2.contains("unknown"));
+        assert_eq!(issues.len(), 3);
+        assert!(issues[0].2.contains("options"));
+        assert!(issues[1].2.contains("values"));
+        assert!(issues[2].2.contains("unknown"));
     }
 
     #[test]
