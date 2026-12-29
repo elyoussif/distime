@@ -101,17 +101,17 @@ pub fn parse_job_meta(
     file: &std::path::Path,
     src: &str,
     span: (usize, usize),
-) -> Result<Option<cron::Schedule>> {
+) -> Result<(Option<cron::Schedule>, Vec<crate::types::JobCapability>)> {
     let Some(object) = meta.as_object() else {
         if meta.is_null() {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
         return Err(Error::source(
             file,
             src,
             span,
             format!("job '{name}' declaration spec must be an object"),
-            r#"return build::job({ id: "...", cron: NONE or a five-field expression })"#,
+            r#"return build::job({ id: "...", cron: NONE or a five-field expression, capabilities: [...] })"#,
         ));
     };
 
@@ -125,13 +125,13 @@ pub fn parse_job_meta(
         ));
     }
     for key in object.keys() {
-        if key != "cron" {
+        if !matches!(key.as_str(), "cron" | "capabilities") {
             return Err(Error::source(
                 file,
                 src,
                 span,
                 format!("job '{name}' has unknown declaration field '{key}'"),
-                "job handler inputs are defined by typed API path segments, not declaration fields",
+                "job handler inputs come from typed API paths; host integrations must be named in the job's typed capabilities array",
             ));
         }
     }
@@ -183,7 +183,50 @@ pub fn parse_job_meta(
         }
     };
 
-    Ok(schedule)
+    let mut capabilities = Vec::new();
+    if let Some(value) = object.get("capabilities") {
+        let Some(values) = value.as_array() else {
+            return Err(Error::source(
+                file,
+                src,
+                span,
+                format!("job '{name}' capabilities must be an array of supported capability names"),
+                "use capabilities: ['discord.guild_invites.read'] or omit the field",
+            ));
+        };
+        for capability in values {
+            let Some(capability_name) = capability.as_str() else {
+                return Err(Error::source(
+                    file,
+                    src,
+                    span,
+                    format!("job '{name}' capability entries must be strings"),
+                    "use the exact capability name 'discord.guild_invites.read'",
+                ));
+            };
+            let Some(capability) = crate::types::JobCapability::parse(capability_name) else {
+                return Err(Error::source(
+                    file,
+                    src,
+                    span,
+                    format!("job '{name}' requests unsupported host capability '{capability_name}'"),
+                    "only explicitly documented first-party capabilities are accepted; arbitrary HTTP access is not available",
+                ));
+            };
+            if capabilities.contains(&capability) {
+                return Err(Error::source(
+                    file,
+                    src,
+                    span,
+                    format!("job '{name}' declares host capability '{}' more than once", capability.as_str()),
+                    "declare each host capability once",
+                ));
+            }
+            capabilities.push(capability);
+        }
+    }
+
+    Ok((schedule, capabilities))
 }
 
 #[cfg(test)]
