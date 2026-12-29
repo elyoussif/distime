@@ -1304,4 +1304,58 @@ mod feature_source_tests {
         assert!(error.contains("direct child"));
         fs::remove_dir_all(&root).expect("temporary sources should be removed");
     }
+
+    #[tokio::test]
+    async fn api_invoke_accepts_native_request_context_without_a_body_wrapper() {
+        let db = database().await;
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/request-context/:page<int>"
+                FOR post
+                PERMISSIONS NONE
+                THEN {
+                    {
+                        status: 200,
+                        body: {
+                            body: $request.body,
+                            context: $request.context,
+                            params: $request.params
+                        }
+                    }
+                };
+            "#,
+        )
+        .await
+        .expect("native request API should be defined")
+        .check()
+        .expect("native request API definition should succeed");
+
+        let mut response = db
+            .query(
+                r#"
+                RETURN api::invoke(
+                    "/request-context/7",
+                    {
+                        method: "post",
+                        body: { message: "hello" },
+                        context: { system: "lantern", kind: "command" }
+                    }
+                );
+                "#,
+            )
+            .await
+            .expect("native API request should execute")
+            .check()
+            .expect("native API invocation should succeed");
+        let result: Value = response
+            .take(0)
+            .expect("native API response should be returned");
+
+        assert_eq!(result["body"]["body"], serde_json::json!({"message":"hello"}));
+        assert_eq!(
+            result["body"]["context"],
+            serde_json::json!({"system":"lantern","kind":"command"})
+        );
+        assert_eq!(result["body"]["params"]["page"], 7);
+    }
 }
