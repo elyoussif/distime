@@ -175,10 +175,9 @@ fn sql_keyword_at(bytes: &[u8], index: usize, keyword: &str) -> bool {
     if end > bytes.len() || !bytes[index..end].eq_ignore_ascii_case(keyword.as_bytes()) {
         return false;
     }
-    let before = index == 0
-        || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
-    let after = end == bytes.len()
-        || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+    let before =
+        index == 0 || !(bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_');
+    let after = end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
     before && after
 }
 
@@ -350,13 +349,11 @@ const COMMON_CTX: &[CtxField] = &[
         note: "bot permission bitfield; defaults to 0",
     },
 ];
-const COMMAND_CTX: &[CtxField] = &[
-    CtxField {
-        name: "resolved",
-        kind: "object",
-        note: "Discord resolved users, members, roles, channels, and attachments",
-    },
-];
+const COMMAND_CTX: &[CtxField] = &[CtxField {
+    name: "resolved",
+    kind: "object",
+    note: "Discord resolved users, members, roles, channels, and attachments",
+}];
 const COMPONENT_CTX: &[CtxField] = &[
     CtxField {
         name: "resolved",
@@ -616,9 +613,7 @@ pub fn completions_with_scope(
             return request_body_fields(kind)
                 .iter()
                 .filter(|(name, _)| prefix.is_empty() || name.starts_with(prefix))
-                .map(|(name, detail)| {
-                    item(name, CompletionItemKind::FIELD, (*detail).to_owned())
-                })
+                .map(|(name, detail)| item(name, CompletionItemKind::FIELD, (*detail).to_owned()))
                 .collect();
         }
     }
@@ -696,7 +691,11 @@ pub fn hover_with_scope(
                 .params
                 .iter()
                 .map(|parameter| {
-                    format!("- {} — {}", parameter.name, route_param_type(parameter.kind))
+                    format!(
+                        "- {} — {}",
+                        parameter.name,
+                        route_param_type(parameter.kind)
+                    )
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -711,7 +710,10 @@ pub fn hover_with_scope(
             ));
         }
         let name = name.split('.').next().unwrap_or(name);
-        let parameter = scope.params.iter().find(|parameter| parameter.name == name)?;
+        let parameter = scope
+            .params
+            .iter()
+            .find(|parameter| parameter.name == name)?;
         return Some(format!(
             "$request.params.{name} — {}\n\nTyped route parameter captured from {}.",
             route_param_type(parameter.kind),
@@ -721,9 +723,13 @@ pub fn hover_with_scope(
     if let Some(kind) = api_kind {
         if let Some(name) = property_remainder(chain, "$request.context") {
             if name.is_empty() {
-                return Some(format!("$request.context — Distime {kind} request metadata."));
+                return Some(format!(
+                    "$request.context — Distime {kind} request metadata."
+                ));
             }
-            let field = context_fields(kind).into_iter().find(|field| field.name == name)?;
+            let field = context_fields(kind)
+                .into_iter()
+                .find(|field| field.name == name)?;
             return Some(format!(
                 "$request.context.{name} — {}\n\n{}",
                 field.kind, field.note
@@ -742,7 +748,9 @@ pub fn hover_with_scope(
                 } else {
                     fields
                 };
-                return Some(format!("$request.body — Distime {kind} request body\n\n{details}"));
+                return Some(format!(
+                    "$request.body — Distime {kind} request body\n\n{details}"
+                ));
             }
         }
     }
@@ -821,12 +829,9 @@ fn request_property_references(
 pub fn route_param_diagnostics(src: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     for scope in api_scopes(src) {
-        for (start, end, name) in request_property_references(
-            src,
-            scope.body_start,
-            scope.body_end,
-            "$request.params.",
-        ) {
+        for (start, end, name) in
+            request_property_references(src, scope.body_start, scope.body_end, "$request.params.")
+        {
             if scope.params.iter().any(|parameter| parameter.name == name) {
                 continue;
             }
@@ -849,9 +854,7 @@ pub fn context_diagnostics(src: &str, kind: &'static str) -> Vec<(usize, usize, 
         .map(|field| field.name)
         .collect();
     let mut out = Vec::new();
-    for (start, end, name) in
-        request_property_references(src, 0, src.len(), "$request.context.")
-    {
+    for (start, end, name) in request_property_references(src, 0, src.len(), "$request.context.") {
         if known.contains(name.as_str()) {
             continue;
         }
@@ -1007,37 +1010,20 @@ DEFINE API OVERWRITE "/job/:market<string>/:page<int>"
         assert_eq!(scope.params[0].name, "market");
         assert_eq!(scope.params[1].name, "page");
 
-        let completions = completions_with_scope(
-            "$request.params",
-            "",
-            None,
-            Some("job"),
-            Some(&scope),
-        );
+        let completions =
+            completions_with_scope("$request.params", "", None, Some("job"), Some(&scope));
         let labels: Vec<_> = completions.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["market", "page"]);
 
-        let hover = hover_with_scope(
-            "$request.params.page",
-            "",
-            None,
-            Some("job"),
-            Some(&scope),
-        )
-        .expect("typed route parameter should have hover documentation");
+        let hover = hover_with_scope("$request.params.page", "", None, Some("job"), Some(&scope))
+            .expect("typed route parameter should have hover documentation");
         assert!(hover.contains("int"));
         assert!(hover.contains("/job/:market<string>/:page<int>"));
     }
 
     #[test]
     fn request_root_completion_exposes_the_three_native_request_surfaces() {
-        let items = completions_with_scope(
-            "$request.",
-            "",
-            None,
-            Some("command"),
-            None,
-        );
+        let items = completions_with_scope("$request.", "", None, Some("command"), None);
         let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["body", "context", "params"]);
     }
@@ -1061,5 +1047,4 @@ DEFINE API OVERWRITE "/job/:page<int>"
         assert_eq!(scope.params.len(), 1);
         assert_eq!(scope.params[0].name, "page");
     }
-
 }
