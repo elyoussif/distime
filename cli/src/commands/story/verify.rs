@@ -1280,7 +1280,7 @@ DEFINE INDEX OVERWRITE automod_execution_delivery ON automod_execution FIELDS de
     fn automod_event_source(persist: bool) -> String {
         let handler = if persist {
             r#"LET $execution = $request.body.event;
-LET $delivery = $request.body.ctx.delivery_id;
+LET $delivery = $request.context.delivery_id;
 INSERT IGNORE INTO automod_execution {
     id: type::record('automod_execution', $delivery),
     delivery_id: $delivery,
@@ -1373,7 +1373,7 @@ RETURN fn::distime::declare::event({{ id: "amo", ignore_bots: false, channels: [
     FOR post
     PERMISSIONS NONE
     THEN {
-        LET $member = (SELECT gold FROM guild_member WHERE user_id = $request.body.ctx.user_id)[0];
+        LET $member = (SELECT gold FROM guild_member WHERE user_id = $request.context.user_id)[0];
         LET $gold = $member.gold ?? 0;
         fn::distime::reply({ content: "Your guild balance is " + <string>$gold + " gold.", ephemeral: true });
     };
