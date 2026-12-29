@@ -272,10 +272,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("completed_objectives");
+        serialized
+            .as_object_mut()
+            .unwrap()
+            .remove("revealed_hints");
 
         let restored: StoryState =
             serde_json::from_value(serialized).expect("legacy save should remain readable");
         assert!(restored.completed_objectives.is_empty());
+        assert!(restored.revealed_hints.is_empty());
     }
 
     #[test]

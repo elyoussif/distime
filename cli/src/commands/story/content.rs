@@ -65,7 +65,15 @@ pub(super) struct Objective {
     pub id: String,
     pub title: String,
     pub instructions: String,
+    pub hints: Vec<ObjectiveHint>,
     pub check: ObjectiveCheck,
+    pub source: SourceLocation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ObjectiveHint {
+    pub level: u32,
+    pub markdown: String,
     pub source: SourceLocation,
 }
 
@@ -504,10 +512,41 @@ fn parse_scene(
                         id,
                         title,
                         instructions,
+                        hints: Vec::new(),
                         check: ObjectiveCheck {
                             kind,
                             config: serde_json::Value::Object(config),
                         },
+                        source: SourceLocation::new(path, index + 1),
+                    });
+                }
+                "hint" => {
+                    ensure_attributes(path, index + 1, &attributes, &["level"], false)?;
+                    let level_text = required_attribute(path, index + 1, &attributes, "level")?;
+                    let level = level_text
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|level| *level > 0)
+                        .ok_or_else(|| at(path, index + 1, "hint level must be a positive integer"))?;
+                    let objective = objectives
+                        .last_mut()
+                        .filter(|objective| scene.objective.as_deref() == Some(objective.id.as_str()))
+                        .ok_or_else(|| at(path, index + 1, "a hint requires an objective block earlier in the same scene"))?;
+                    let expected_level = objective.hints.last().map_or(1, |hint| hint.level + 1);
+                    if level != expected_level {
+                        return Err(at(
+                            path,
+                            index + 1,
+                            &format!("hint levels must be authored in order starting at 1; expected level {expected_level}"),
+                        ));
+                    }
+                    let markdown = body.trim().to_owned();
+                    if markdown.is_empty() {
+                        return Err(at(path, index + 1, "hint must contain text"));
+                    }
+                    objective.hints.push(ObjectiveHint {
+                        level,
+                        markdown,
                         source: SourceLocation::new(path, index + 1),
                     });
                 }
@@ -845,6 +884,78 @@ mod tests {
                 .any(|beat| matches!(beat, StoryBeat::Dialogue { .. })),
             "dialogue should remain typed instead of becoming anonymous narration"
         );
+    }
+
+    #[test]
+    fn objective_hints_are_typed_and_preserve_progressive_order() {
+        let source = r#"# Chapter 01 — Parser Test
+
+:::scene id=start title="Start"
+Build the ledger.
+:::objective id=build-ledger title="Build the ledger" kind=project_valid
+Create the ledger feature.
+:::
+:::hint level=1
+Start with the table declaration.
+:::
+:::hint level=2
+Then add the unique index.
+:::
+:::choice id=finish target=ending
+Continue.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let story = parse_validated_story(source).expect("ordered objective hints should parse");
+        let objective = story.objective("build-ledger").unwrap();
+        assert_eq!(objective.hints.len(), 2);
+        assert_eq!(objective.hints[0].level, 1);
+        assert_eq!(objective.hints[1].level, 2);
+        assert!(objective.hints[1].markdown.contains("unique index"));
+    }
+
+    #[test]
+    fn objective_hints_must_follow_an_objective_and_start_at_level_one() {
+        let before_objective = r#"# Chapter 01 — Parser Test
+:::scene id=start title="Start"
+:::hint level=1
+A misplaced hint.
+:::
+:::choice id=finish target=ending
+Continue.
+:::
+:::
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_chapter_sources(&[("parser-test.md", before_objective)], test_characters())
+            .expect_err("a hint without an objective must be rejected");
+        assert!(error.contains("a hint requires an objective block earlier in the same scene"));
+
+        let out_of_order = r#"# Chapter 01 — Parser Test
+:::scene id=start title="Start"
+:::objective id=build-ledger title="Build the ledger" kind=project_valid
+Create the ledger feature.
+:::
+:::hint level=2
+This skips the first hint.
+:::
+:::choice id=finish target=ending
+Continue.
+:::
+:::
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_chapter_sources(&[("parser-test.md", out_of_order)], test_characters())
+            .expect_err("hint levels must be contiguous and ordered");
+        assert!(error.contains("expected level 1"));
     }
 
     #[test]

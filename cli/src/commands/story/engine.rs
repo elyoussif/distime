@@ -1,5 +1,5 @@
 pub(super) use super::content::{
-    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck,
+    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck, ObjectiveHint,
     STORY_CONTENT_VERSION, Scene, SourceLocation, Story, StoryBeat,
 };
 use super::{content, simulation::SimulationReport};
@@ -27,6 +27,8 @@ pub struct StoryState {
     pub flags: BTreeMap<String, bool>,
     #[serde(default)]
     pub completed_objectives: BTreeSet<String>,
+    #[serde(default)]
+    pub revealed_hints: BTreeMap<String, u32>,
     pub completed: bool,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
@@ -320,6 +322,24 @@ impl Story {
                     ),
                 ));
             }
+            for (index, hint) in objective.hints.iter().enumerate() {
+                let expected_level = index as u32 + 1;
+                if hint.level != expected_level {
+                    return Err(source_error(
+                        &hint.source,
+                        format!(
+                            "objective '{}' hint levels must be contiguous; expected level {expected_level}",
+                            objective.id
+                        ),
+                    ));
+                }
+                if hint.markdown.trim().is_empty() {
+                    return Err(source_error(
+                        &hint.source,
+                        format!("objective '{}' contains an empty hint", objective.id),
+                    ));
+                }
+            }
         }
 
         let mut used_objectives = HashSet::new();
@@ -498,6 +518,7 @@ impl Story {
             decisions: BTreeMap::new(),
             flags: BTreeMap::new(),
             completed_objectives: BTreeSet::new(),
+            revealed_hints: BTreeMap::new(),
             completed: starts_at_ending,
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
@@ -600,6 +621,26 @@ impl Story {
             }
         }
 
+        for (objective_id, revealed_count) in &state.revealed_hints {
+            let objective = self.objective(objective_id).ok_or_else(|| {
+                format!("the save references unknown hinted objective '{objective_id}'")
+            })?;
+            if *revealed_count == 0 || *revealed_count as usize > objective.hints.len() {
+                return Err(format!(
+                    "the save has invalid hint progress for objective '{objective_id}'"
+                ));
+            }
+            let assigned_scene = self
+                .scenes
+                .iter()
+                .find(|scene| scene.objective.as_deref() == Some(objective.id.as_str()));
+            if !assigned_scene.is_some_and(|scene| state.visited_scenes.contains(&scene.id)) {
+                return Err(format!(
+                    "the save reveals a hint for objective '{objective_id}' without visiting its scene"
+                ));
+            }
+        }
+
         let current_scene = self.scene(&state.current_scene).ok_or_else(|| {
             format!(
                 "the save references unknown current scene '{}'",
@@ -637,6 +678,35 @@ impl Story {
         self.scene(&state.current_scene)
             .and_then(|scene| scene.objective.as_deref())
             .and_then(|id| self.objective(id))
+    }
+
+    pub(crate) fn reveal_next_hint(
+        &self,
+        state: &mut StoryState,
+    ) -> Result<Option<ObjectiveHint>, String> {
+        if !self.is_compatible_with(state) {
+            return Err("this save is not compatible with the active story".into());
+        }
+        if state.completed {
+            return Err("this story run has already reached an ending".into());
+        }
+        let objective_id = self
+            .current_objective(state)
+            .map(|objective| objective.id.clone())
+            .ok_or_else(|| "the current scene has no project objective".to_owned())?;
+        if state.completed_objectives.contains(&objective_id) {
+            return Err(format!("objective '{objective_id}' has already been verified"));
+        }
+        let objective = self
+            .objective(&objective_id)
+            .ok_or_else(|| format!("objective '{objective_id}' no longer exists"))?;
+        let revealed_count = state.revealed_hints.get(&objective_id).copied().unwrap_or(0);
+        let Some(hint) = objective.hints.get(revealed_count as usize).cloned() else {
+            return Ok(None);
+        };
+        state.revealed_hints.insert(objective_id, hint.level);
+        state.updated_at_unix_ms = unix_time_ms().max(state.updated_at_unix_ms);
+        Ok(Some(hint))
     }
 
     pub(crate) fn mark_current_objective_complete(
@@ -936,6 +1006,45 @@ mod tests {
                     if speaker == "mira" && mood == "earnest"
             )
         }));
+    }
+
+    #[test]
+    fn progressive_hints_reveal_one_at_a_time_and_remain_in_the_state() {
+        let story = bundled();
+        let mut state = story.new_state("Ada");
+        story.choose(&mut state, "walk-to-the-hall").unwrap();
+        story.choose(&mut state, "offer-mira-help").unwrap();
+        story.choose(&mut state, "join-the-watch").unwrap();
+        story.choose(&mut state, "keep-a-chronicle").unwrap();
+        story.choose(&mut state, "begin-guild-ledger").unwrap();
+
+        let first = story.reveal_next_hint(&mut state).unwrap().unwrap();
+        assert_eq!(first.level, 1);
+        assert_eq!(state.revealed_hints["create-guild-ledger"], 1);
+
+        let second = story.reveal_next_hint(&mut state).unwrap().unwrap();
+        assert_eq!(second.level, 2);
+        assert_eq!(state.revealed_hints["create-guild-ledger"], 2);
+        assert!(story.reveal_next_hint(&mut state).unwrap().is_none());
+
+        let serialized = serde_json::to_value(&state).unwrap();
+        let restored: super::StoryState = serde_json::from_value(serialized).unwrap();
+        story.validate_state(&restored).unwrap();
+        assert_eq!(restored.revealed_hints["create-guild-ledger"], 2);
+    }
+
+    #[test]
+    fn save_rejects_hint_progress_for_unvisited_or_unknown_objectives() {
+        let story = bundled();
+        let mut state = story.new_state("Ada");
+        state.revealed_hints.insert("create-guild-ledger".into(), 1);
+        let error = story.validate_state(&state).unwrap_err();
+        assert!(error.contains("without visiting its scene"));
+
+        state.revealed_hints.clear();
+        state.revealed_hints.insert("missing-objective".into(), 1);
+        let error = story.validate_state(&state).unwrap_err();
+        assert!(error.contains("unknown hinted objective"));
     }
 
     #[test]
