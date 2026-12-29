@@ -1,8 +1,8 @@
 //! Runtime-owned common request context.
 //!
-//! Every API route receives the same identity and routing fields in ctx.
-//! Route-specific data (options, params, fields, event payload, etc.) remains
-//! alongside these common fields rather than being flattened into one shape.
+//! Every API route receives the same identity and routing fields in
+//! $request.context. Request bodies and typed route parameters remain in their
+//! native $request.body and $request.params locations.
 
 use serde_json::{Map, Value, json};
 
