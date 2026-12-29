@@ -423,6 +423,14 @@ mod tests {
         ))
     }
 
+    struct RemoveTreeOnDrop(PathBuf);
+
+    impl Drop for RemoveTreeOnDrop {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn completed_path_reconstructs_and_rejects_a_forged_story_flag() {
         let (story, report) = Story::bundled_with_simulation()
@@ -500,6 +508,7 @@ mod tests {
     #[tokio::test]
     async fn completed_watch_assembles_all_first_party_features_without_copying_source_secrets() {
         let root = temporary_root("complete");
+        let _cleanup = RemoveTreeOnDrop(root.clone());
         fs::create_dir_all(&root).expect("source project root should be created");
         super::super::verify::tests::write_complete_watch_project(&root);
 
