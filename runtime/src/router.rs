@@ -141,6 +141,20 @@ impl StatefulInteractionKind {
         }
     }
 
+    fn input_field(self) -> &'static str {
+        match self {
+            Self::Component => "values",
+            Self::Modal => "fields",
+        }
+    }
+
+    fn input_value(self, data: &Value) -> Value {
+        match self {
+            Self::Component => data.get("values").cloned().unwrap_or_else(|| json!([])),
+            Self::Modal => modal_fields(data),
+        }
+    }
+
     fn context_kind(self) -> &'static str {
         match self {
             Self::Component => "component",
@@ -176,6 +190,7 @@ async fn route_stateful_interaction(
     payload: &Value,
     kind: StatefulInteractionKind,
 ) -> Result<()> {
+    let data = &payload["data"];
     let custom_id = data["custom_id"].as_str().unwrap_or_default();
     let Some((id, token)) = custom_id.split_once(':') else {
         state_reply(core, &system.name, kind.stale_message()).await?;
@@ -233,7 +248,7 @@ async fn route_stateful_interaction(
                 "the component state may be stale; re-render the view to create fresh state",
             )
         })?;
-        let context = json!({
+        let mut context = json!({
             "kind": kind.context_kind(),
             "user_id": payload.pointer("/member/user/id")
                 .or_else(|| payload.pointer("/user/id")),
@@ -241,6 +256,7 @@ async fn route_stateful_interaction(
             "channel_id": payload.get("channel_id"),
             "resolved": resolved_of(payload),
         });
+        context[kind.input_field()] = kind.input_value(data);
         invoke_api(system, Lane::Interaction, &api, &context, payload).await
     }
     .await;
@@ -360,11 +376,14 @@ async fn invoke_api(
     interaction: &Value,
 ) -> Result<Outcome> {
     let context = crate::context::interaction(context.clone(), &system.name, path, interaction);
-    let request = json!({
-        "ctx": context,
-        "interaction": interaction,
-    });
-    crate::invoke::run(&system.services, lane, path, request).await
+    crate::invoke::run(
+        &system.services,
+        lane,
+        path,
+        json!({ "interaction": interaction }),
+        context,
+    )
+    .await
 }
 
 fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String>) {
