@@ -495,8 +495,8 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Identify missing DTM diagnostic coverage and add explanations for common failures.
 - [ ] Keep generated artifacts deterministic and avoid rebuilding or rewriting unchanged outputs unnecessarily.
 - [x] Retire the old `distime guide` reader/parser and make `distime story` the single narrative CLI. Re-author the useful nine-chapter material inside the graph campaign instead of keeping a second linear guide surface.
-- [ ] Make typed API route templates the source of truth for command, view, and job handler parameters, with values available through SurrealDB's native `$request.params`.
-- [ ] Persist actual component route values in interaction state; remove the duplicate middleware parameter-schema mechanism.
+- [x] Make typed API route templates the source of truth for command, view, and job handler parameters, with values available through SurrealDB's native `$request.params`.
+- [x] Persist actual component route values in interaction state; remove the duplicate middleware parameter-schema mechanism.
 - [ ] Replace separate middleware authoring concepts with one coherent configuration that Distime lowers into runtime preflight, SurrealDB middleware, and component-state lifecycle work.
 - [ ] Introduce the `build::*` object/declaration builders and `transform::*` object transformers, keeping raw object authoring and compiler validation intact.
 - [ ] Align request-aware core response helpers with the native SurrealDB request object.
