@@ -238,6 +238,15 @@ The campaign verifier must execute the command against seeded in-memory data and
 
 Official source references: [Gateway Invite Create/Delete](https://github.com/discord/discord-api-docs/blob/main/developers/events/gateway-events.mdx#L1010-L1043), [Invite Resource and Metadata](https://github.com/discord/discord-api-docs/blob/main/developers/resources/invite.mdx), [Get Guild Invites](https://github.com/discord/discord-api-docs/blob/main/developers/resources/guild.mdx).
 
+
+## Incident Ledger — case files, not verdicts
+
+The Incident Ledger is a human-curated index over records already preserved by the Audit Chronicle, AutoMod Observatory, and Invitation Watch. It must not copy their raw event payloads into a second archive. Each case has a stable case ID, a human-readable title, an open/review/closed state, and creation/update timestamps. Each attached source reference identifies one supported source kind and the source record's stable identifier.
+
+An evidence link separately records the source observation time, the time it was linked, a short operator note, a relationship label, and a confidence label. Relationship values are **context**, **corroborates**, **contradicts**, and **hypothesis**; confidence values are **unassessed**, **low**, **medium**, and **high**. The link records the investigator's assessment, not a rewritten version of the source. The same source record may appear at most once in a case, but may be referenced by more than one case when the investigations differ.
+
+A case is not a person record and never declares guilt. Do not store raw payloads, message content, invite codes/URLs, member objects, user IDs, or usernames in the Incident Ledger. Keep unresolved questions visible. Closing a case changes its status; it does not erase evidence, alter source records, or rewrite earlier notes. Any operator workflow must use Discord-native command permissions and private response delivery, and must leave the final interpretation with the human investigator.
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.
@@ -281,7 +290,7 @@ The neighboring settlements are communities with their own interests, not quest 
 
 ### Act III — The Roads Beyond Hearthvale
 
-Take the investigation beyond the immediate valley and turn the Watch into a regional practice of careful observation. Complete the invitation investigation and the missing application surfaces. The AutoMod Observatory already provides an observer-only vertical slice; the Audit Chronicle provides the first durable evidence surface. The remaining major surfaces are **Invitation Watch**, **Incident Ledger**, and **Watchtower**.
+Take the investigation beyond the immediate valley and turn the Watch into a regional practice of careful observation. The Audit Chronicle, AutoMod Observatory, and first Invitation Watch slice now provide three distinct observer sources. Chapter 13 introduces the Incident Ledger as a provenance-preserving case index, while the Watchtower remains the final operational surface.
 
 The neighboring settlements should influence the mystery, the evidence available, and the Guild's relationships. Invitation patterns may suggest exposure but never prove a leak on their own. Incident timelines must preserve provenance and uncertainty rather than assign guilt. The Watchtower should make observation coverage, operational health, known gaps, and outstanding work visible to the people responsible for the Guild.
 
@@ -316,7 +325,7 @@ Only Verified advances an objective. Needs Work can be a meaningful challenge wh
 
 ## Long-form story shape
 
-The current eleven chapter files and 34 scenes are the playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
+The current thirteen chapter files and 39 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
 
 
 The first Invitation Watch slice is implemented as three distinct evidence sources: invite create, invite delete, and aggregate member joins. Distime removes the raw invite code before the event enters the durable inbox and replaces it with a guild-scoped HMAC-SHA256 fingerprint keyed by the bot token. The raw code is not delivered to project handlers. The fingerprint is internal correlation metadata only and must not appear in public output; rotating the bot token changes the fingerprint namespace.
