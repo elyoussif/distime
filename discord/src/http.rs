@@ -291,6 +291,33 @@ impl DiscordClient {
         })
     }
 
+    /// Fingerprint an invite code without exposing the redeemable code to
+    /// durable inbox storage or project event handlers.
+    ///
+    /// The bot token is a high-entropy HMAC key and remains private to this
+    /// client. Rotating the token intentionally rotates the fingerprint
+    /// namespace, so correlations do not span credential changes.
+    pub fn fingerprint_invite_code(&self, guild_id: Option<&str>, code: &str) -> String {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha256;
+
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.token.as_bytes())
+            .expect("HMAC accepts keys of any length");
+        mac.update(b"distime:discord-invite-code:v1");
+        mac.update(&[0]);
+        if let Some(guild_id) = guild_id {
+            mac.update(guild_id.as_bytes());
+        }
+        mac.update(&[0]);
+        mac.update(code.as_bytes());
+        let digest = mac.finalize().into_bytes();
+        let hex = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        format!("hmac-sha256-v1:{hex}")
+    }
+
     fn request(&self, method: Method, path: &str, authed: bool) -> reqwest::RequestBuilder {
         let verb = match method {
             Method::Get => reqwest::Method::GET,
@@ -496,5 +523,45 @@ mod bucket_key_tests {
                 "/guilds/12345678901234567/members/23456789012345678?reason=moderation"
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod invite_fingerprint_tests {
+    use super::DiscordClient;
+
+    #[test]
+    fn invite_fingerprints_are_stable_keyed_and_guild_scoped() {
+        let client = DiscordClient::with_base(
+            "test-bot-token".to_owned(),
+            "https://discord.invalid/api/v10".to_owned(),
+        )
+        .expect("test client should construct");
+        let same = DiscordClient::with_base(
+            "test-bot-token".to_owned(),
+            "https://discord.invalid/api/v10".to_owned(),
+        )
+        .expect("second test client should construct");
+        let rotated = DiscordClient::with_base(
+            "rotated-bot-token".to_owned(),
+            "https://discord.invalid/api/v10".to_owned(),
+        )
+        .expect("rotated test client should construct");
+
+        let fingerprint =
+            client.fingerprint_invite_code(Some("10000000000000001"), "raw-invite-code");
+        assert_eq!(
+            fingerprint,
+            same.fingerprint_invite_code(Some("10000000000000001"), "raw-invite-code")
+        );
+        assert_ne!(
+            fingerprint,
+            client.fingerprint_invite_code(Some("10000000000000002"), "raw-invite-code")
+        );
+        assert_ne!(
+            fingerprint,
+            rotated.fingerprint_invite_code(Some("10000000000000001"), "raw-invite-code")
+        );
+        assert!(!fingerprint.contains("raw-invite-code"));
     }
 }

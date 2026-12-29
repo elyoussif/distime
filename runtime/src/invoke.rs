@@ -150,7 +150,7 @@ async fn run_inner(
                         .query(
                             "UPDATE type::record('distime_event_deliveries', $id) \
                              SET state = 'done', completed_at = time::now(), \
-                                 lease_until = NONE, last_error = NONE \
+                                 lease_until = NONE, last_error = NONE, payload = {} \
                              WHERE state = 'running' RETURN AFTER",
                         )
                         .bind(("id", delivery_id.to_owned()))
@@ -198,7 +198,7 @@ async fn complete_event_after_rollback(db: &database::Connection, delivery_id: &
     let mut response = db
         .query(
             "UPDATE type::record('distime_event_deliveries', $id) \
-             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE \
+             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE, payload = {} \
              WHERE state = 'running' RETURN AFTER",
         )
         .bind(("id", delivery_id.to_owned()))
