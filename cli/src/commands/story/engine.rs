@@ -680,7 +680,7 @@ impl Story {
             .and_then(|id| self.objective(id))
     }
 
-    pub(crate) fn reveal_next_hint(
+    pub(super) fn reveal_next_hint(
         &self,
         state: &mut StoryState,
     ) -> Result<Option<ObjectiveHint>, String> {
