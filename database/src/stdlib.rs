@@ -182,8 +182,11 @@ mod bootstrap_tests {
                     options: []
                 });
                 RETURN fn::distime::build::raw({ type: "separator", divider: true });
-                LET $source = { type: "button", id: "nxt", label: "Next" };
-                RETURN fn::distime::transform::each($source);
+                RETURN fn::distime::transform::each({
+                    type: "button",
+                    id: "nxt",
+                    label: "Next"
+                });
                 "#,
             )
             .await
