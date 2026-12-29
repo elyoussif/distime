@@ -80,9 +80,10 @@ pub async fn invoke(
         .check()
         .map_err(|error| format!("could not invoke API '{path}': {error}"))?;
 
-    let result: Value = response
+    let returned: surrealdb::types::Value = response
         .take(0)
         .map_err(|error| format!("could not decode API response for '{path}': {error}"))?;
+    let result = returned.into_json_value();
     let status = result
         .get("status")
         .and_then(Value::as_u64)
