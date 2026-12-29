@@ -59,13 +59,18 @@ DEFINE TYPE OVERWRITE distime_cron AS string
     CONSTRAINT not_empty ASSERT string::len(string::trim($value)) > 0
     COMMENT 'Five-field cron, minute granularity, UTC.';
 
+DEFINE TYPE IF NOT EXISTS distime_job_capability AS
+    'discord.guild_invites.read';
+
 DEFINE TYPE OVERWRITE distime_job_declaration AS {
     id: distime_identifier,
-    cron: option<distime_cron>
+    cron: option<distime_cron>,
+    capabilities: option<array<distime_job_capability>>
 };
 
 DEFINE TYPE OVERWRITE distime_job_meta AS {
-    cron: option<distime_cron>
+    cron: option<distime_cron>,
+    capabilities: option<array<distime_job_capability>>
 };
 
 DEFINE TYPE OVERWRITE distime_cooldown_definition AS {
