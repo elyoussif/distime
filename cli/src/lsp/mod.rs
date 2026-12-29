@@ -332,4 +332,3 @@ mod document_version_tests {
         assert_eq!(offset_to_position(source, offset), position);
     }
 }
-
