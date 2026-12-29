@@ -103,6 +103,239 @@ fn validate_invocation_contract_source(
     true
 }
 
+fn command_leaf_options<'a>(
+    spec: &'a Value,
+    feature_name: &str,
+    route: &str,
+) -> std::result::Result<&'a [Value], String> {
+    let segments: Vec<&str> = route.split('/').collect();
+    if segments.first().copied() != Some(feature_name) {
+        return Err(format!(
+            "command route '{route}' does not belong to feature '{feature_name}'"
+        ));
+    }
+
+    let mut options = spec
+        .get("options")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+
+    for segment in segments.iter().skip(1) {
+        let selected = options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(segment))
+            .ok_or_else(|| format!("command route '{route}' is missing option group '{segment}'"))?;
+        match selected.get("type").and_then(Value::as_str) {
+            Some("subcommand") | Some("subcommand_group") => {
+                options = selected
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+            }
+            Some(kind) => {
+                return Err(format!(
+                    "command route '{route}' continues through non-group option '{segment}' of type '{kind}'"
+                ));
+            }
+            None => return Err(format!("command option '{segment}' has no declared type")),
+        }
+    }
+
+    Ok(options)
+}
+
+fn validate_command_inputs(
+    spec: &Value,
+    feature_name: &str,
+    route: &str,
+    template: &database::apis::ApiPathTemplate,
+) -> std::result::Result<(), String> {
+    if template.params.is_empty() {
+        return Ok(());
+    }
+
+    let options = command_leaf_options(spec, feature_name, route)?;
+    if options.len() != template.params.len() {
+        return Err(format!(
+            "command route '{route}' declares {} Discord option(s), but API path '{}' requires {} value(s)",
+            options.len(),
+            template.id,
+            template.params.len()
+        ));
+    }
+
+    for parameter in &template.params {
+        let option = options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(&parameter.name))
+            .ok_or_else(|| {
+                format!(
+                    "API route parameter '{}' has no matching Discord option on '{route}'",
+                    parameter.name
+                )
+            })?;
+        if option.get("required").and_then(Value::as_bool) != Some(true) {
+            return Err(format!(
+                "Discord option '{}' must be required because API route '{}' needs its value",
+                parameter.name, template.id
+            ));
+        }
+
+        let option_type = option.get("type").and_then(Value::as_str).unwrap_or_default();
+        let compatible = matches!(
+            (option_type, parameter.kind),
+            ("string", database::apis::ApiPathParamType::String)
+                | ("integer", database::apis::ApiPathParamType::Int)
+                | ("number", database::apis::ApiPathParamType::Float)
+                | ("boolean", database::apis::ApiPathParamType::Bool)
+                | ("user", database::apis::ApiPathParamType::String)
+                | ("channel", database::apis::ApiPathParamType::String)
+                | ("role", database::apis::ApiPathParamType::String)
+                | ("mentionable", database::apis::ApiPathParamType::String)
+                | ("attachment", database::apis::ApiPathParamType::String)
+        );
+        if !compatible {
+            return Err(format!(
+                "Discord option '{}' has type '{}' but API route parameter '{}' has an incompatible type",
+                parameter.name, option_type, parameter.name
+            ));
+        }
+    }
+
+    for option in options {
+        let name = option.get("name").and_then(Value::as_str).unwrap_or_default();
+        if !template.params.iter().any(|parameter| parameter.name == name) {
+            return Err(format!(
+                "Discord option '{name}' on '{route}' has no matching typed API route segment"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn feature_name_for_source(path: &std::path::Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn command_leaf_options<'a>(
+    spec: &'a Value,
+    feature_name: &str,
+    route: &str,
+) -> std::result::Result<&'a [Value], String> {
+    let segments: Vec<&str> = route.split('/').collect();
+    if segments.first().copied() != Some(feature_name) {
+        return Err(format!(
+            "command route '{route}' does not belong to feature '{feature_name}'"
+        ));
+    }
+
+    let mut options = spec
+        .get("options")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+
+    for segment in segments.iter().skip(1) {
+        let selected = options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(segment))
+            .ok_or_else(|| format!("command route '{route}' is missing option group '{segment}'"))?;
+        match selected.get("type").and_then(Value::as_str) {
+            Some("subcommand") | Some("subcommand_group") => {
+                options = selected
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+            }
+            Some(kind) => {
+                return Err(format!(
+                    "command route '{route}' continues through non-group option '{segment}' of type '{kind}'"
+                ));
+            }
+            None => return Err(format!("command option '{segment}' has no declared type")),
+        }
+    }
+
+    Ok(options)
+}
+
+fn validate_command_inputs(
+    spec: &Value,
+    feature_name: &str,
+    route: &str,
+    template: &database::apis::ApiPathTemplate,
+) -> std::result::Result<(), String> {
+    if template.params.is_empty() {
+        return Ok(());
+    }
+
+    let options = command_leaf_options(spec, feature_name, route)?;
+    if options.len() != template.params.len() {
+        return Err(format!(
+            "command route '{route}' declares {} Discord option(s), but API path '{}' requires {} value(s)",
+            options.len(),
+            template.id,
+            template.params.len()
+        ));
+    }
+
+    for parameter in &template.params {
+        let option = options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(&parameter.name))
+            .ok_or_else(|| {
+                format!(
+                    "API route parameter '{}' has no matching Discord option on '{route}'",
+                    parameter.name
+                )
+            })?;
+        if option.get("required").and_then(Value::as_bool) != Some(true) {
+            return Err(format!(
+                "Discord option '{}' must be required because API route '{}' needs its value",
+                parameter.name, template.id
+            ));
+        }
+
+        let option_type = option.get("type").and_then(Value::as_str).unwrap_or_default();
+        let compatible = matches!(
+            (option_type, parameter.kind),
+            ("string", database::apis::ApiPathParamType::String)
+                | ("integer", database::apis::ApiPathParamType::Int)
+                | ("number", database::apis::ApiPathParamType::Float)
+                | ("boolean", database::apis::ApiPathParamType::Bool)
+                | ("user", database::apis::ApiPathParamType::String)
+                | ("channel", database::apis::ApiPathParamType::String)
+                | ("role", database::apis::ApiPathParamType::String)
+                | ("mentionable", database::apis::ApiPathParamType::String)
+                | ("attachment", database::apis::ApiPathParamType::String)
+        );
+        if !compatible {
+            return Err(format!(
+                "Discord option '{}' has type '{}' but API route parameter '{}' has an incompatible type",
+                parameter.name, option_type, parameter.name
+            ));
+        }
+    }
+
+    for option in options {
+        let name = option.get("name").and_then(Value::as_str).unwrap_or_default();
+        if !template.params.iter().any(|parameter| parameter.name == name) {
+            return Err(format!(
+                "Discord option '{name}' on '{route}' has no matching typed API route segment"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>), String> {
     let Some(object) = spec.as_object() else {
         return Err("event declaration spec must be an object".into());
@@ -168,6 +401,85 @@ fn api_resolution_for_feature(
         )
     } else {
         Error::api_resolution(message, help)
+    }
+}
+
+#[cfg(test)]
+mod command_route_input_tests {
+    use super::validate_command_inputs;
+    use database::apis::parse_api_path;
+    use serde_json::json;
+
+    #[test]
+    fn command_option_names_and_types_must_match_the_typed_api_path() {
+        let spec = json!({
+            "options": [
+                {
+                    "name": "target",
+                    "type": "string",
+                    "required": true
+                },
+                {
+                    "name": "days",
+                    "type": "integer",
+                    "required": true
+                }
+            ]
+        });
+        let template = parse_api_path("/ban/:target<string>/:days<int>")
+            .expect("API route should parse");
+        assert!(
+            validate_command_inputs(&spec, "ban", "ban", &template).is_ok()
+        );
+    }
+
+    #[test]
+    fn command_route_rejects_missing_optional_extra_and_wrong_typed_options() {
+        let template = parse_api_path("/ban/:target<string>/:days<int>")
+            .expect("API route should parse");
+        let missing = json!({"options":[{"name":"target","type":"string","required":true}]});
+        assert!(validate_command_inputs(&missing, "ban", "ban", &template).is_err());
+
+        let optional = json!({"options":[
+            {"name":"target","type":"string","required":true},
+            {"name":"days","type":"integer","required":false}
+        ]});
+        assert!(validate_command_inputs(&optional, "ban", "ban", &template).is_err());
+
+        let wrong_type = json!({"options":[
+            {"name":"target","type":"string","required":true},
+            {"name":"days","type":"string","required":true}
+        ]});
+        assert!(validate_command_inputs(&wrong_type, "ban", "ban", &template).is_err());
+
+        let extra = json!({"options":[
+            {"name":"target","type":"string","required":true},
+            {"name":"days","type":"integer","required":true},
+            {"name":"reason","type":"string","required":false}
+        ]});
+        assert!(validate_command_inputs(&extra, "ban", "ban", &template).is_err());
+    }
+
+    #[test]
+    fn command_subcommand_routes_use_the_leaf_option_list() {
+        let spec = json!({
+            "options": [{
+                "name": "moderation",
+                "type": "subcommand_group",
+                "options": [{
+                    "name": "ban",
+                    "type": "subcommand",
+                    "options": [{
+                        "name": "target",
+                        "type": "user",
+                        "required": true
+                    }]
+                }]
+            }]
+        });
+        let template = parse_api_path("/b01/:target<string>")
+            .expect("API route should parse");
+        assert!(validate_command_inputs(&spec, "moderate", "moderate/moderation/ban", &template).is_ok());
     }
 }
 
@@ -334,6 +646,31 @@ pub async fn resolve_feature_sources(
                 project_root,
                 format!("API '{expected}' is not in the command's owning feature source"),
                 "keep the API definition beside the command declaration that owns its Distime ID",
+            ));
+            continue;
+        }
+        let template = match database::apis::parse_api_path(&expected) {
+            Ok(template) => template,
+            Err(message) => {
+                errors.push(Error::source(
+                    &project_root.join(&source.path),
+                    &source.source,
+                    span,
+                    format!("invalid command API route '{expected}': {message}"),
+                    "use the owning three-scalar ID followed by typed path segments",
+                ));
+                continue;
+            }
+        };
+        if let Err(message) =
+            validate_command_inputs(&source.declaration.spec, &feature_name_for_source(&source.path), route, &template)
+        {
+            errors.push(Error::source(
+                &project_root.join(&source.path),
+                &source.source,
+                span,
+                message,
+                "make every typed API path segment match one required Discord option by name and type",
             ));
             continue;
         }
