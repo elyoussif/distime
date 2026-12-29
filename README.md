@@ -43,7 +43,8 @@ Distime's learning and reference surfaces have different jobs:
 
 - `distime story` is the interactive, branching Lantern Guild campaign. It follows one continuing playthrough, with project objectives that can be verified against the application you're building.
 - `distime explain` is the authoritative reference for concepts, standard-library topics, CLI commands, and stable `DTM-xxxx` diagnostic explanations.
-- Campaign authors can edit `.distime/story/campaigns/lantern-guild.json`. See the [campaign authoring guide](cli/src/commands/story/CAMPAIGN_AUTHORING.md) and [story engine architecture](cli/src/commands/story/ENGINE.md).
+- The [core syntax reference](CORE_SYNTAX.md) explains feature declarations, typed API routes, request values, builders, and middleware. `distime explain api` and `distime explain std declare` provide the command-level reference.
+- The Lantern Guild story is bundled with Distime; `.distime/story/` stores playthrough saves only. See the [story authoring grammar](cli/src/commands/story/STORY_AUTHORING.md) and [story engine architecture](cli/src/commands/story/ENGINE.md).
 
 Use `distime explain api`, `distime explain std effects`, or `distime explain DTM-5012` to open a reference. Use `distime search explain <phrase>` to search concepts and diagnostics; `distime search <phrase>` searches the reference library, CLI command descriptions, and project files. `distime overview` summarizes the application, routes, configuration, and interactive IDs. `distime colors` browses the shared Radix-inspired palette. `distime disasm` and `distime graph` inspect resolved routes and published-function dependencies.
 
