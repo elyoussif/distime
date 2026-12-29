@@ -527,11 +527,21 @@ fn parse_scene(
                         .parse::<u32>()
                         .ok()
                         .filter(|level| *level > 0)
-                        .ok_or_else(|| at(path, index + 1, "hint level must be a positive integer"))?;
+                        .ok_or_else(|| {
+                            at(path, index + 1, "hint level must be a positive integer")
+                        })?;
                     let objective = objectives
                         .last_mut()
-                        .filter(|objective| scene.objective.as_deref() == Some(objective.id.as_str()))
-                        .ok_or_else(|| at(path, index + 1, "a hint requires an objective block earlier in the same scene"))?;
+                        .filter(|objective| {
+                            scene.objective.as_deref() == Some(objective.id.as_str())
+                        })
+                        .ok_or_else(|| {
+                            at(
+                                path,
+                                index + 1,
+                                "a hint requires an objective block earlier in the same scene",
+                            )
+                        })?;
                     let expected_level = match objective.hints.last() {
                         Some(hint) => hint.level.checked_add(1).ok_or_else(|| {
                             at(path, index + 1, "hint level exceeds the maximum supported level")
@@ -542,7 +552,9 @@ fn parse_scene(
                         return Err(at(
                             path,
                             index + 1,
-                            &format!("hint levels must be authored in order starting at 1; expected level {expected_level}"),
+                            &format!(
+                                "hint levels must be authored in order starting at 1; expected level {expected_level}"
+                            ),
                         ));
                     }
                     let markdown = body.trim().to_owned();
