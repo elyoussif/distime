@@ -136,7 +136,7 @@ Review the new schema with Edda before anyone starts attaching records.
 
 :::
 
-:::scene id=the-ledger-keeps-its-margins title="A Case, Not a Verdict" ending=true
+:::scene id=the-ledger-keeps-its-margins title="A Case, Not a Verdict"
 
 The structure passes its first review. There is a place for the investigation, a place for each source reference, and a place to explain how the Guild thinks the pieces relate. A contradiction can remain a contradiction. A hypothesis can stay open. Closing a case will not erase the evidence or rewrite the note that was made when it was linked.
 
@@ -155,5 +155,114 @@ And when we do, the person linking a record must choose what the link means. The
 :::
 
 The Watch has learned to keep three kinds of evidence apart. Now it has a place to ask what they might mean together, without changing what any of them originally said.
+
+Sera asks the Guild to build a desk where an authorised operator can open a case, attach a real source record, and review the timeline without copying the underlying evidence into a new store.
+
+:::choice id=build-the-incident-desk target=the-incident-desk
+
+Give the Guild an operator's desk for the new case ledger.
+
+:::
+
+:::
+
+:::scene id=the-incident-desk title="A Door for the People on Watch"
+
+Sera wants one place for the work, not four unrelated commands with four different rules. The desk will use a single /incident command with four actions: open a case, link an existing source, review its timeline, and change its state.
+
+Discord's Manage Server permission is the default command gate. Every response is ephemeral. The command is still only a doorway: each handler must independently check the current guild, and a source from another guild must never be attached by guessing its identifier.
+
+:::dialogue speaker=sera mood=practical
+
+An operator should be able to do the work without announcing a case to the whole hall. The authority stays in Discord, the evidence stays with its observer, and the case file keeps only the connection.
+
+:::
+
+Create views/incident_ledger.surql as a container view. Its first text display should render the case title and status from the first row. Its repeated evidence text display should show source kind, source record ID, relationship, confidence, note, source observation time, and link time. Do not render observer payloads, member IDs, invite fingerprints, or raw event data.
+
+:::objective id=build-incident-ledger-view title="Give operators a readable case timeline" kind=incident_ledger_view config.name=incident_ledger
+
+Create the typed incident_ledger container view. It receives rows from the review API; keep it presentational. The first row is a case overview, and later rows are source references with human-selected relationship/confidence labels. Run distime story verify; it renders synthetic private sentinels through the actual component renderer.
+
+:::
+
+:::hint level=1
+
+The case header can use the first row without each:true. Use each:true only for the source-reference list.
+
+:::
+
+:::hint level=2
+
+The source reference is the observer kind and record ID. Do not interpolate any raw observer fields; the review API returns only the case metadata and the curated link.
+
+:::
+
+:::choice id=build-the-case-command target=the-case-command
+
+Add the private command that opens, links, reviews, and updates cases.
+
+:::
+
+:::
+
+:::scene id=the-case-command title="Four Actions, One Ledger"
+
+The operator's command should not become a second moderation system. It opens and maintains case files, but it cannot ban, kick, timeout, revoke an invitation, or change an AutoMod rule. When a source is linked, the handler looks it up in its original observer table and confirms the source belongs to the current guild. The original record remains untouched.
+
+The link records four things the observer did not decide for the investigator: the relationship, confidence, a short note, and when the link was added. The source observation timestamp is copied from the observer record so a case chronology does not confuse when an event was seen with when it was attached.
+
+:::objective id=build-incident-ledger-command title="Open and investigate cases through one private command" kind=incident_ledger_command config.command_name=incident config.view=incident_ledger config.case_table=watch_incident config.evidence_table=incident_evidence
+
+Create commands/incident.surql with one command named incident and four executable subcommands: open, link, review, and status. Use separate stable three-character IDs and typed API route parameters for each leaf. Set default_member_permissions to "32" (Discord Manage Server), and set every subcommand to defer ephemerally.
+
+- open: create a UUID case ID, bind the case to $request.context.guild_id, and start it with status open.
+- link: accept case ID, source kind (audit/automod/invite), source record ID, relationship (context/corroborates/contradicts/hypothesis), confidence (unassessed/low/medium/high), and a short note. Resolve the source against its owning observer table, require the source's guild_id to match the current guild, and preserve its received_at as source_observed_at. Never copy its payload or identity fields. A duplicate link must leave the first note and assessment unchanged.
+- review: scope the case by case ID and current guild, then render one case overview row followed by the attached source-reference rows through incident_ledger.
+- status: allow only open, review, or closed and update updated_at. A case status is not a verdict about a person.
+
+Run distime story verify. It executes the real API handlers against synthetic Audit Chronicle, AutoMod, and Invitation Watch records, tests duplicate and cross-guild rejection, renders the real view, and verifies that changing status leaves the source evidence count unchanged.
+
+:::
+
+:::hint level=1
+
+One command file can declare a top-level command and four subcommands, each with its own ID, typed route, middleware, and API handler. Discord's default_member_permissions belongs on the root command.
+
+:::
+
+:::hint level=2
+
+The audit source ID is its Discord audit-entry ID. AutoMod and Invitation Watch source IDs are Distime delivery IDs. Query received_at from the correct source table; never accept an operator-supplied timestamp.
+
+:::
+
+:::choice id=review-the-incident-ledger target=the-incident-ledger-in-use
+
+Review a case from the operator desk and confirm that its evidence remains separate.
+
+:::
+
+:::
+
+:::scene id=the-incident-ledger-in-use title="The Record and the Margin" ending=true
+
+The command opens a case and gives it an identity. It can attach the Audit Chronicle entry, the AutoMod execution, and the invitation lifecycle record without rewriting any of them. A second attempt to attach the same source leaves the first note untouched. A source from another server is refused, and the case itself cannot be reviewed from outside its guild.
+
+When the operator opens the timeline, the case title and state appear above the source references. Each reference keeps its observer, record ID, relationship, confidence, note, observation time, and link time. The member who joined is not copied into this file. Neither is the invite fingerprint. The Guild can see why the records were brought together without pretending they prove one another.
+
+:::dialogue speaker=eda mood=content
+
+A ledger can preserve a disagreement as carefully as it preserves an agreement. Now the next keeper can see what we linked, when we linked it, and why we thought it mattered.
+
+:::
+
+:::dialogue speaker=orin mood=hopeful
+
+The sources still speak in their own voices. The case file only tells us which pages we should read beside one another.
+
+:::
+
+The Incident Ledger is now useful as an investigation tool, not an automatic verdict. The Watch still needs its final operational surface: a place where the people responsible can see whether the observers themselves are healthy, delayed, or missing signals.
 
 :::
