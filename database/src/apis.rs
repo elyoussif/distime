@@ -994,6 +994,7 @@ mod invoke_tests {
                             "$distime": "reply",
                             "tx": "commit",
                             payload: $request.body,
+                            context: $request.context,
                         }
                     }
                 };
@@ -1032,7 +1033,12 @@ mod invoke_tests {
         assert!(rollback.permissions_none);
 
         let transaction = db.clone().begin().await.expect("transaction should begin");
-        let reply = invoke(&transaction, "/test/echo", json!({"message": "hello"}))
+        let reply = invoke(
+            &transaction,
+            "/test/echo",
+            json!({"message": "hello"}),
+            json!({"system": "test"}),
+        )
             .await
             .expect("defined API should be invoked");
 
@@ -1043,7 +1049,8 @@ mod invoke_tests {
             json!({
                 "$distime": "reply",
                 "tx": "commit",
-                "payload": {"message": "hello"}
+                "payload": {"message": "hello"},
+                "context": {"system": "test"}
             })
         );
 
@@ -1057,7 +1064,12 @@ mod invoke_tests {
             .begin()
             .await
             .expect("second transaction should begin");
-        let rejected = invoke(&transaction, "/test/rollback", json!({"attempt": 1}))
+        let rejected = invoke(
+            &transaction,
+            "/test/rollback",
+            json!({"attempt": 1}),
+            json!({"system": "test"}),
+        )
             .await
             .expect("non-2xx API response should remain an ordinary reply");
         assert_eq!(rejected.status, 429);
@@ -1086,9 +1098,9 @@ mod invoke_tests {
             .expect("test namespace and database should be selected");
         let transaction = db.begin().await.expect("transaction should begin");
 
-        assert!(invoke(&transaction, "test/echo", json!({})).await.is_err());
+        assert!(invoke(&transaction, "test/echo", json!({}), json!({})).await.is_err());
         assert!(
-            invoke(&transaction, "//other/path", json!({}))
+            invoke(&transaction, "//other/path", json!({}), json!({}))
                 .await
                 .is_err()
         );
