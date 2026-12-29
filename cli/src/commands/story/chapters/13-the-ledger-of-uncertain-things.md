@@ -108,7 +108,7 @@ Then the file must remember two things: what the source said, and what we though
 
 Create migrations/V5__incident_ledger.surql with two SCHEMAFULL tables.
 
-watch_incident stores case_id (string, UNIQUE), title (string), status (string restricted to open, review, or closed), created_at (datetime DEFAULT time::now()), and updated_at (datetime DEFAULT time::now()).
+watch_incident stores case_id (string, UNIQUE), guild_id (distime_snowflake), title (string), status (string restricted to open, review, or closed), created_at (datetime DEFAULT time::now()), and updated_at (datetime DEFAULT time::now()). The command may only open, link, review, or update cases belonging to the current guild.
 
 incident_evidence stores case_id, source_kind (audit, automod, or invite), source_record_id, relationship (context, corroborates, contradicts, or hypothesis), confidence (unassessed, low, medium, or high), note, source_observed_at, and linked_at (datetime DEFAULT time::now()). Add a UNIQUE index across case_id, source_kind, and source_record_id so the same source cannot be attached twice to one case.
 
