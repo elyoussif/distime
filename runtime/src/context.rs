@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn direct_messages_receive_safe_empty_role_and_permission_defaults() {
         let context = interaction(
-            json!({ "kind": "command", "options": { "ping": true } }),
+            json!({ "kind": "command" }),
             "general",
             "/general/commands/ping",
             &json!({
@@ -170,6 +170,7 @@ mod tests {
         );
 
         assert_eq!(context["user_id"], "12345678901234567");
+        assert!(context.get("options").is_none());
         assert!(context["guild_id"].is_null());
         assert_eq!(context["roles"], json!([]));
         assert_eq!(context["permissions"], "0");
