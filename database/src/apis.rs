@@ -98,6 +98,180 @@ pub fn validate_identifier(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+
+/// The type of one parameter captured from a typed DEFINE API path segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiPathParamType {
+    String,
+    Int,
+    Float,
+    Bool,
+}
+
+/// A named, typed parameter in an API path template.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiPathParam {
+    pub name: String,
+    pub kind: ApiPathParamType,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ApiPathSegment {
+    Static(String),
+    Parameter(ApiPathParam),
+}
+
+/// A parsed Distime API path. The first segment is always the feature's
+/// three-scalar identity; any later typed segments are the handler inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiPathTemplate {
+    pub id: String,
+    pub params: Vec<ApiPathParam>,
+    segments: Vec<ApiPathSegment>,
+}
+
+/// Parse and validate a Distime API route template.
+///
+/// Examples: `/buy`, `/cmd/:what<string>/:when<string>`,
+/// `/job/:page<int>`. Static suffix segments are allowed, but the first
+/// segment is always the globally unique three-scalar Distime ID.
+pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
+    let Some(relative) = path.strip_prefix('/') else {
+        return Err("API path must start with '/'".into());
+    };
+    if relative.is_empty() || path.starts_with("//") || path.contains(['?', '#', '%']) {
+        return Err("API path must be a non-empty database-local path without query, fragment, or encoded segments".into());
+    }
+
+    let raw_segments: Vec<&str> = relative.split('/').collect();
+    if raw_segments.iter().any(|segment| segment.is_empty()) {
+        return Err("API path cannot contain empty segments".into());
+    }
+
+    let id = raw_segments[0];
+    validate_identifier(id)?;
+
+    let mut params = Vec::new();
+    let mut segments = vec![ApiPathSegment::Static(id.to_owned())];
+    let mut names = std::collections::HashSet::new();
+
+    for raw in raw_segments.iter().skip(1) {
+        if let Some(parameter) = raw.strip_prefix(':') {
+            let Some(open) = parameter.find('<') else {
+                return Err(format!("route parameter '{raw}' must include an explicit type such as :what<string>"));
+            };
+            if !parameter.ends_with('>') || parameter[open + 1..parameter.len() - 1].contains(['<', '>']) {
+                return Err(format!("route parameter '{raw}' has malformed type syntax"));
+            }
+            let name = &parameter[..open];
+            let type_name = &parameter[open + 1..parameter.len() - 1];
+            let mut chars = name.chars();
+            let valid_name = chars
+                .next()
+                .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+                && chars.all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_');
+            if !valid_name {
+                return Err(format!("route parameter name '{name}' must use lowercase ASCII letters, digits, and underscores"));
+            }
+            if !names.insert(name.to_owned()) {
+                return Err(format!("route parameter '{name}' is declared more than once"));
+            }
+            let kind = match type_name {
+                "string" => ApiPathParamType::String,
+                "int" => ApiPathParamType::Int,
+                "float" => ApiPathParamType::Float,
+                "bool" => ApiPathParamType::Bool,
+                _ => return Err(format!("route parameter '{name}' uses unsupported type '{type_name}'")),
+            };
+            let param = ApiPathParam {
+                name: name.to_owned(),
+                kind,
+            };
+            params.push(param.clone());
+            segments.push(ApiPathSegment::Parameter(param));
+        } else {
+            let valid_static = !raw.is_empty()
+                && raw.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'_' | b'-')
+                });
+            if !valid_static {
+                return Err(format!("static API path segment '{raw}' must use lowercase ASCII letters, digits, '_' or '-'"));
+            }
+            segments.push(ApiPathSegment::Static((*raw).to_owned()));
+        }
+    }
+
+    Ok(ApiPathTemplate {
+        id: id.to_owned(),
+        params,
+        segments,
+    })
+}
+
+/// Turn concrete handler values into the path SurrealDB will match. The
+/// template owns names and types; this function only checks and encodes values.
+pub fn materialize_api_path(path: &str, values: &Value) -> Result<String, String> {
+    let template = parse_api_path(path)?;
+    let Some(values) = values.as_object() else {
+        return Err("route values must be an object".into());
+    };
+    if values.len() != template.params.len() {
+        return Err(format!(
+            "route expects {} value(s), but {} were supplied",
+            template.params.len(),
+            values.len()
+        ));
+    }
+
+    let mut output = Vec::with_capacity(template.segments.len());
+    for segment in &template.segments {
+        match segment {
+            ApiPathSegment::Static(value) => output.push(value.clone()),
+            ApiPathSegment::Parameter(param) => {
+                let value = values
+                    .get(&param.name)
+                    .ok_or_else(|| format!("missing route value '{}'", param.name))?;
+                let text = match param.kind {
+                    ApiPathParamType::String => value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| format!("route value '{}' must be a string", param.name))?,
+                    ApiPathParamType::Int => value
+                        .as_i64()
+                        .map(|number| number.to_string())
+                        .ok_or_else(|| format!("route value '{}' must be an integer", param.name))?,
+                    ApiPathParamType::Float => value
+                        .as_f64()
+                        .filter(|number| number.is_finite())
+                        .map(|number| number.to_string())
+                        .ok_or_else(|| format!("route value '{}' must be a finite number", param.name))?,
+                    ApiPathParamType::Bool => value
+                        .as_bool()
+                        .map(|boolean| boolean.to_string())
+                        .ok_or_else(|| format!("route value '{}' must be a boolean", param.name))?,
+                };
+                output.push(encode_path_segment(&text));
+            }
+        }
+    }
+
+    Ok(format!("/{}", output.join("/")))
+}
+
+fn encode_path_segment(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// A self-contained feature source, relative to the application root.
 #[derive(Clone, Debug)]
 pub struct FeatureSource {
@@ -238,11 +412,13 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
     Ok((folder, name))
 }
 
-fn feature_api_path_allowed(_folder: &str, _name: &str, path: &str) -> bool {
-    let Some(id) = path.strip_prefix('/') else {
+fn feature_api_path_allowed(folder: &str, _name: &str, path: &str) -> bool {
+    let Ok(template) = parse_api_path(path) else {
         return false;
     };
-    !id.contains('/') && validate_identifier(id).is_ok()
+    // Gateway payloads already provide their event data. Dynamic path values
+    // belong to commands, views, and jobs, not event declarations.
+    folder != "events" || template.params.is_empty()
 }
 
 fn feature_declaration(
@@ -344,7 +520,7 @@ pub async fn apply_feature_sources(
         for definition in &definitions {
             if !feature_api_path_allowed(folder, file_name, &definition.path) {
                 return Err(format!(
-                    "API '{}' in '{}' must use a single-segment path with a valid three-scalar ID",
+                    "API '{}' in '{}' must start with its valid three-scalar ID and use supported typed path segments",
                     definition.path,
                     feature.path.display()
                 ));
@@ -428,15 +604,16 @@ pub async fn apply_feature_sources(
             ));
         }
         if matches!(folder.as_str(), "events" | "jobs") {
-            let expected_path = format!("/{}", declaration.id);
-            if definitions
+            let definition = definitions
                 .first()
-                .map(|definition| definition.path.as_str())
-                != Some(expected_path.as_str())
-            {
+                .expect("event and job feature sources were checked for one API");
+            let template = parse_api_path(&definition.path)?;
+            if template.id != declaration.id {
                 return Err(format!(
-                    "feature source '{}' must define exactly one API at '{expected_path}'",
-                    feature.path.display()
+                    "feature source '{}' must define its API under declaration ID '{}', got '{}'",
+                    feature.path.display(),
+                    declaration.id,
+                    template.id
                 ));
             }
         }
@@ -476,6 +653,71 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
         _ => {}
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod api_path_template_tests {
+    use super::{ApiPathParamType, materialize_api_path, parse_api_path};
+    use serde_json::json;
+
+    #[test]
+    fn parses_a_typed_route_template_after_the_feature_id() {
+        let path = parse_api_path("/cmd/:what<string>/:when<string>")
+            .expect("a typed API route should parse");
+        assert_eq!(path.id, "cmd");
+        assert_eq!(
+            path.params,
+            vec![
+                super::ApiPathParam {
+                    name: "what".into(),
+                    kind: ApiPathParamType::String,
+                },
+                super::ApiPathParam {
+                    name: "when".into(),
+                    kind: ApiPathParamType::String,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn materializes_typed_values_and_encodes_each_value_as_one_segment() {
+        let path = materialize_api_path(
+            "/cmd/:what<string>/:count<int>/:enabled<bool>",
+            &json!({
+                "what": "hello/world",
+                "count": 4,
+                "enabled": true
+            }),
+        )
+        .expect("matching route values should materialize");
+        assert_eq!(path, "/cmd/hello%2Fworld/4/true");
+    }
+
+    #[test]
+    fn rejects_duplicate_names_unsupported_types_and_malformed_segments() {
+        for path in [
+            "/cmd/:value<string>/:value<int>",
+            "/cmd/:value<decimal>",
+            "/cmd/:value",
+            "/cmd/:value<string",
+            "/cmd//:value<string>",
+            "/:bad/:value<string>",
+        ] {
+            assert!(parse_api_path(path).is_err(), "accepted route {path}");
+        }
+    }
+
+    #[test]
+    fn materialization_requires_exactly_the_declared_values_and_types() {
+        assert!(
+            materialize_api_path("/cmd/:page<int>", &json!({"page": "2"})).is_err()
+        );
+        assert!(
+            materialize_api_path("/cmd/:page<int>", &json!({"page": 2, "unused": 3})).is_err()
+        );
+        assert!(materialize_api_path("/cmd/:page<int>", &json!({})).is_err());
+    }
 }
 
 #[cfg(test)]
