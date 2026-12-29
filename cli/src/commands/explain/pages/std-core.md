@@ -14,7 +14,7 @@ The response helpers in database/std/core.surql create the tagged result envelop
 | fn::distime::deny($status: distime_http_status, $message: string) -> object | Refuse and roll back the handler transaction. |
 | fn::distime::refuse($status: distime_http_status, $message: string) -> object | Refuse while committing refusal-related state. |
 
-The modal values are values, not a schema. Distime validates them against the modal API's typed path, stores them with the modal's state token, and later exposes them through native `$request.params`. Submitted form fields remain in `$request.body`.
+The modal values are concrete route values, not a schema. Distime validates them against the modal API's typed path, stores them with the modal's state token, and later exposes them through native `$request.params`. Submitted text-input fields are parsed into `$request.context.fields`; the original Discord interaction is available at `$request.body.interaction`.
 
 ## Transaction verdict
 
