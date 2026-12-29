@@ -1049,7 +1049,7 @@ mod invoke_tests {
         assert_eq!(reply.status, 201);
         assert_eq!(reply.request_id().as_deref(), Some("req-123"));
         assert_eq!(
-            reply.body.into_json_value(),
+            reply.body,
             json!({
                 "$distime": "reply",
                 "tx": "commit",
@@ -1078,7 +1078,7 @@ mod invoke_tests {
         .expect("non-2xx API response should remain an ordinary reply");
         assert_eq!(rejected.status, 429);
         assert_eq!(
-            rejected.body.into_json_value(),
+            rejected.body,
             json!({
                 "$distime": "deny",
                 "tx": "rollback",
@@ -1401,7 +1401,7 @@ mod feature_source_tests {
             .expect("native API request should execute")
             .check()
             .expect("native API invocation should succeed");
-        let result: Value = response
+        let result: serde_json::Value = response
             .take(0)
             .expect("native API response should be returned");
 
