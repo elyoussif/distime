@@ -463,7 +463,9 @@ mod feature_api_ownership_tests {
             .expect_err("view sources cannot define component APIs absent from their tree");
         assert!(error.to_string().contains("/bad"));
         assert!(
-            error.to_string().contains("is not declared by this command or view"),
+            error
+                .to_string()
+                .contains("is not declared by this command or view"),
             "unexpected ownership diagnostic: {error}"
         );
     }
