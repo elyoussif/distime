@@ -226,21 +226,74 @@ The Watch observes, records, correlates, explains, and notifies. It does not aut
 
 #### Current implementation versus the target experience
 
-The current story engine is intentionally smaller than the long-term game design. It already has stable scene/choice IDs, a graph campaign, Boolean flags, conditional paragraphs/choices, typed choice effects, project-backed objective descriptors, versioned saves, resume/replay, deterministic state-space simulation, and campaign validation. The project adapter checks resolved project/migration/command/view/event/job facts; a successful static check is not a claim about live Discord delivery or business behavior.
+The current implementation is an early prototype of the story graph, not the final authoring or presentation architecture. It already demonstrates stable scene/choice identities, conditional routes, typed effects, project-backed objective descriptors, versioned saves, resume/replay, deterministic state-space simulation, and campaign validation. The present JSON format and project-local editable campaign copy are transitional and should be retired.
 
-The campaign presentation is currently a terminal scene-and-choice interface. Character/faction/world state, authored dialogue beats, discoveries, codex, journal, map navigation, richer objective kinds, branch-specific application composition, and full Lantern Watch modules remain future work. Do not pretend those systems exist just because the campaign prose describes the destination.
+#### One story, authored in chapters
 
-Keep the boundaries logical before creating new crates:
+Distime has exactly one canonical story: **The Lantern Guild**. Do not build campaign selection, a campaign registry, multiple bundled campaigns, third-party campaign loading, or campaign-specific compatibility machinery. The user-facing command and domain model should speak about `distime story`, not a generic campaign platform.
+
+The canonical story source should be Markdown chapter files under `cli/src/commands/story/chapters/`. Markdown owns narrative prose, headings, emphasis, lists, code examples, and dialogue text. Small typed `:::` control points provide the game structure:
+
+- `:::scene` declares a stable scene ID and title. A chapter may contain multiple scenes; a scene may span multiple narrative and dialogue beats.
+- `:::dialogue` declares a character speaking, with optional presentation hints such as mood. Dialogue is a first-class beat, not flattened into anonymous prose.
+- `:::choice` declares a stable choice ID, destination scene, optional condition, and a small registered state effect.
+- `:::objective` declares a project-backed checkpoint and its typed verification request.
+- `:::when` (or an equivalent narrowly scoped condition directive) conditionally includes a passage or dialogue beat based on story state.
+
+Illustrative shape (the exact grammar should be kept small and validated, not treated as arbitrary scripting):
+
+```md
+# Chapter 01 — A Place to Gather
+
+:::scene id=old-road title="The Road Beneath the Lantern"
+
+The rain has finally stopped over the old road.
+
+:::dialogue speaker=mira mood=uncertain
+\"We weren't expecting anyone today. But perhaps that's exactly what we needed.\"
+:::
+
+:::choice id=walk-to-hall target=guild-hall effect=met_mira
+Follow the lantern toward the Guild hall.
+:::
+
+:::choice id=climb-to-watchtower target=watchtower effect=met_orin
+Take the steep path toward the old watchtower.
+:::
+:::
+```
+
+The parser should turn these files directly into a typed in-memory `Story` definition: ordered chapters, scenes, beats, choices, and objective descriptors. Do not use JSON as the authoring layer or as an unnecessary intermediate representation. The graph engine remains responsible for transitions and state; the Markdown parser is responsible for producing typed content and precise source diagnostics.
+
+A chapter is an editorial/narrative grouping, not necessarily a single graph node. A scene is the graph node the player visits. A beat is one displayed unit of narration or dialogue. Stable scene and choice IDs remain save identities. The nine original chapters provide the backbone, while the opening can use multiple scenes and branches inside the relevant chapter.
+
+The bundled Markdown files are the source shipped with Distime. Do not copy a mutable campaign document into `.distime/` or make users maintain their own campaign file. `.distime/story/` should contain playthrough state only (active pointer and preserved run saves). Keep the story content version as an explicit compatibility value for saves, not as a multi-campaign identity/version framework.
+
+#### Dialogue and TUI presentation
+
+Story content and the terminal UI must be separate. The parser produces typed beats and character references; the UI renders them. The TUI must not parse `:::` directives or infer who is speaking from prose.
+
+The presentation target is a dedicated, responsive Ratatui story interface with:
+
+- A chapter header and unobtrusive progress indicator.
+- A readable Markdown-aware narrative panel that preserves emphasis, paragraphs, lists, and code formatting.
+- Distinct dialogue presentation with a visible speaker identity, character-specific visual treatment, and room for portraits/assets later.
+- Beat-by-beat progression, scrolling, and a clear transition from story beats into available choices.
+- Keyboard navigation that remains usable in smaller terminals and a useful plain-text fallback when no TTY is available.
+
+Build the dialogue model and TUI around the same typed `StoryBeat` representation (`Narration`, `Dialogue`, and any later explicit beat kinds). Begin with names and presentation metadata; add portraits, expressions, animation, and richer character state only when the basic experience is solid.
+
+#### Logical boundaries
 
 | Boundary | Responsibility |
 | --- | --- |
-| Story engine | Campaign state, graph transitions, conditions, registered effects |
-| Story content | Bundled Lantern Guild campaign, characters, places, lore, assets |
+| Story engine | Story state, graph transitions, conditions, registered effects, save invariants |
+| Story content/parser | Bundled Markdown chapters, directive grammar, characters, places, lore, source diagnostics |
 | Story project adapter | Validate real Distime projects and objective evidence |
-| Story UI | Terminal presentation, dialogue, map, journal, codex, choices |
-| Story simulation | Deterministic path exploration, witnesses, campaign acceptance checks |
+| Story UI | Dialogue, Markdown rendering, chapter/scene presentation, choices, progress |
+| Story simulation | Deterministic path exploration, witnesses, chapter/scene/choice coverage, acceptance checks |
 
-These are module boundaries, not a demand for five crates. The story engine must not know Discord event schemas or Ratatui; the runtime must not know which character the player trusted. Build one excellent official campaign first. Do not build a public campaign marketplace or generic third-party story plugin system now.
+These are module boundaries, not a demand for new crates. The story engine must not know Discord event schemas or Ratatui; the TUI must not parse source files; and the runtime must not know which character the player trusted. Build one excellent official story. Do not build a public campaign marketplace or generic third-party story plugin system.
 
 ## 4. Recently completed foundations
 
@@ -318,16 +371,24 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Goal:** Turn the existing branching story foundation into a memorable, project-backed adventure whose result is a real observer application.
 
-- [x] Rework the original nine Lantern Guild chapters into a connected campaign route, preserving their useful characters, story beats, and technical progression.
-- [x] Keep the old linear guide reader and Markdown objective parser retired; make the bundled graph campaign the one narrative experience.
+- [x] Prototype the original nine-chapter progression as a connected, simulated graph with meaningful opening branches and project-backed objective descriptors.
+- [x] Keep the old `distime guide` reader and its Markdown quiz parser retired.
 - [x] Add project-backed objective checks for migration files, resolved commands, views, Gateway events, jobs, and whole-project resolution.
 - [x] Keep the Watchhouse's core boundary explicit: observe and explain evidence; do not implement a Distime-owned moderation or permission system.
-- [ ] Add stronger objective adapters for behavior that static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
+- [ ] Replace the transitional JSON `Campaign` document with one typed `Story` definition parsed from bundled Markdown chapter files.
+- [ ] Remove the `campaigns/` content directory and `.distime/story/campaigns/lantern-guild.json` seeding/editing workflow; keep only active/run save state under `.distime/story/`.
+- [ ] Define and test the constrained `:::` grammar for scenes, dialogue, choices, conditions, and objective checkpoints. Reject malformed nesting, unknown attributes, duplicate IDs, invalid targets, and unknown character references with chapter/line diagnostics.
+- [ ] Organize the nine original story chapters as Markdown files, allowing multiple scenes and branching inside a chapter while preserving stable scene/choice IDs.
+- [ ] Introduce typed narration/dialogue beats and a character catalogue; do not flatten authored dialogue into anonymous paragraph text.
+- [ ] Build a dedicated, responsive Ratatui story display with Markdown-aware text, dialogue panels, beat progression, scrolling, chapter progress, choices, and a plain-text fallback.
+- [ ] Replace campaign-specific tests with chapter parser tests, stable-ID/continuity tests, graph simulation tests, save compatibility tests, and full story-content validation.
+- [ ] Run a fresh-project end-to-end smoke test from `distime new` through story play, project objective verification, save/resume/replay, lint, and simulator checks. Include an interactive TTY smoke test for the TUI.
+- [ ] Add stronger objective adapters for behavior static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
 - [ ] Add discoveries, codex, journal, and character/faction/world state only when real scenes need those primitives.
 - [ ] Grow the Lantern Watch through vertical slices: Audit Chronicle, AutoMod Observatory, Invitation Watch, Incident Ledger, and Watchtower.
 - [ ] Let story choices influence optional application modules or presentation without making foundational reliability guarantees optional.
-- [ ] Treat every playable path and ending as a campaign acceptance test; verify the resulting project with Distime's real compiler and simulator.
-- [ ] Keep the story engine, content, project adapter, UI, and simulation as logical module boundaries; split crates only when dependencies justify it.
+- [ ] Treat every playable path and ending as a story acceptance test; verify the resulting project with Distime's real compiler and simulator.
+- [ ] Keep the story engine, content/parser, project adapter, UI, and simulation as logical module boundaries; split crates only when dependencies justify it.
 
 **Why:** The story is both Distime's audience bridge and its first-party reference application. It should teach by giving the player a reason to build useful systems, then prove that those systems work.
 
@@ -435,7 +496,7 @@ For each development milestone:
 | distime explain is an authoritative reference | Strict systems need excellent diagnostics and explanations | Not expected; improve the library rather than removing it |
 | Route templates define handler parameter names and types | Avoid repeating one input contract in the API route and a separate Distime schema | A concrete Discord/runtime limitation requires a small additional mapping |
 | Build and transform are separate authoring operations | Keep object construction simple and make modifiers reusable across objects | A demonstrated authoring pattern makes the split confusing |
-| distime story replaces the old guide command | Keep one branching first-party experience; preserve and re-author the old chapters instead of deleting their teaching/story value or maintaining two readers | The story is no longer the product's audience bridge and reference application |
+| One canonical Lantern Guild story, authored as Markdown chapters | Make the game memorable and pleasant to author; avoid a generic campaign platform and keep `:::` directives constrained to typed story controls | The product explicitly needs more than one official story |
 
 ## 10. How to maintain this file
 
