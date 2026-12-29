@@ -24,7 +24,7 @@ A job has no Discord interaction attached to it: no initiating user and no inter
 
 :::objective id=schedule-the-daily-report title="Give the quartermaster a reliable morning routine" kind=job config.name="daily-report"
 
-Create jobs/daily-report.surql with an internal POST API at /job and a typed fn::distime::declare::job declaration. A cron value of 0 9 * * * requests a daily run at 09:00 UTC. Jobs have no interaction token or initiating user. Run distime story verify after the scheduler declaration resolves.
+Create jobs/daily-report.surql with an internal POST API at /job and a typed fn::distime::build::job declaration. A cron value of 0 9 * * * requests a daily run at 09:00 UTC. Jobs have no interaction token or initiating user. Run distime story verify after the scheduler declaration resolves.
 
 :::
 
