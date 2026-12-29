@@ -152,9 +152,9 @@ The summary row keeps the view renderable when no invite lifecycle rows exist. T
 
 :::
 
-:::objective id=add-invitation-watch-command title="Let an authorised operator inspect invitation signals" kind=invitation_watch_command config.id=ivw config.view=invitation_watch config.invite_table=invite_observation config.join_table=join_observation
+:::objective id=add-invitation-watch-command title="Let an authorised operator inspect invitation signals" kind=invitation_watch_command config.id=ivw config.command_name=invitation_watch config.view=invitation_watch config.invite_table=invite_observation config.join_table=join_observation
 
-Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Count join_observation receipts received in the last 24 hours. Select the latest ten invite_observation rows, projecting only source_event, channel_id, received_at, and the aggregate as joins_24h. Also create a one-row summary array with source_event set to "24-hour join summary", blank channel_id/received_at, and the aggregate count. Combine the selected rows and summary row with array::concat, then return fn::distime::render("invitation_watch", $rows). Defer ephemerally. Use Discord's native command availability controls for authorised operators; ephemeral delivery is not authorisation.
+Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Count join_observation receipts received in the last 24 hours. Select the latest ten invite_observation rows, projecting only source_event, channel_id, received_at, and the aggregate as joins_24h. Also create a one-row summary array with source_event set to "24-hour join summary", blank channel_id/received_at, and the aggregate count. Combine the selected rows and summary row with array::concat, then return fn::distime::render("invitation_watch", $rows). Set a nonzero default_member_permissions mask so Discord's native command controls restrict this operator report, then defer ephemerally. Ephemeral delivery is not authorisation.
 
 :::
 
