@@ -217,19 +217,15 @@ async fn verify_migration_contract(root: &Path, objective: &Objective) -> Result
     Ok(())
 }
 
-
-
 async fn invoke_observer_event(
     db: &database::Connection,
     route: &manifest::resolve::EventRoute,
     event_name: &str,
     payload: serde_json::Value,
 ) -> Result<()> {
-    let tx = db
-        .clone()
-        .begin()
-        .await
-        .map_err(|error| Error::internal(format!("could not begin observer verification: {error}")))?;
+    let tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin observer verification: {error}"))
+    })?;
     let context = runtime::context::event(
         serde_json::json!({
             "kind": "event",
@@ -250,7 +246,10 @@ async fn invoke_observer_event(
         Err(error) => {
             let _ = tx.cancel().await;
             return Err(Error::project(
-                format!("observer API '{}' failed during event verification: {error}", route.api),
+                format!(
+                    "observer API '{}' failed during event verification: {error}",
+                    route.api
+                ),
                 "check the event handler and its persisted audit-entry schema",
             ));
         }
@@ -260,23 +259,29 @@ async fn invoke_observer_event(
         Err(error) => {
             let _ = tx.cancel().await;
             return Err(Error::project(
-                format!("observer API '{}' returned an invalid Distime response: {error}", route.api),
+                format!(
+                    "observer API '{}' returned an invalid Distime response: {error}",
+                    route.api
+                ),
                 "return a valid Distime response envelope from the event handler",
             ));
         }
     };
     if outcome.verdict != kernel::outcome::Verdict::Commit {
-        tx.cancel()
-            .await
-            .map_err(|error| Error::internal(format!("could not cancel observer verification: {error}")))?;
+        tx.cancel().await.map_err(|error| {
+            Error::internal(format!("could not cancel observer verification: {error}"))
+        })?;
         return Err(Error::project(
-            format!("observer API '{}' rolled back a valid audit entry", route.api),
+            format!(
+                "observer API '{}' rolled back a valid audit entry",
+                route.api
+            ),
             "persist the observed entry and return a committing Distime response",
         ));
     }
-    tx.commit()
-        .await
-        .map_err(|error| Error::internal(format!("could not commit observer verification: {error}")))?;
+    tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not commit observer verification: {error}"))
+    })?;
     Ok(())
 }
 
@@ -303,13 +308,19 @@ async fn verify_observer_event_contract(
 
     let relative = Path::new(migration);
     let safe_relative_path = !relative.as_os_str().is_empty()
-        && relative.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        && relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            == Some("surql")
         && relative
             .components()
             .all(|component| matches!(component, Component::Normal(_)));
     if !safe_relative_path {
         return Err(Error::project(
-            format!("objective '{}' has an invalid observer migration path '{migration}'", objective.id),
+            format!(
+                "objective '{}' has an invalid observer migration path '{migration}'",
+                objective.id
+            ),
             "set config.migration to a relative .surql file inside migrations/",
         ));
     }
@@ -335,7 +346,10 @@ async fn verify_observer_event_contract(
     ] {
         if !valid_sql_identifier(identifier) {
             return Err(Error::project(
-                format!("objective '{}' has an invalid {label} identifier '{identifier}'", objective.id),
+                format!(
+                    "objective '{}' has an invalid {label} identifier '{identifier}'",
+                    objective.id
+                ),
                 "use plain SurrealQL identifiers containing ASCII letters, digits, and underscores",
             ));
         }
@@ -349,15 +363,21 @@ async fn verify_observer_event_contract(
     else {
         return Err(Error::project(
             format!("the Gateway event route '{event_name}' is not registered"),
-            format!("create events/{event_name}.surql with a matching API handler and typed event declaration"),
+            format!(
+                "create events/{event_name}.surql with a matching API handler and typed event declaration"
+            ),
         ));
     };
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start isolated observer verifier: {error}"))
+        Error::internal(format!(
+            "could not start isolated observer verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install observer verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install observer verifier standard library: {error}"
+        ))
     })?;
     database::apply_project_schema(&db, root)
         .await
@@ -371,14 +391,19 @@ async fn verify_observer_event_contract(
         .await
         .map_err(|error| {
             Error::api_source(
-                format!("project feature installation failed during observer verification: {error}"),
+                format!(
+                    "project feature installation failed during observer verification: {error}"
+                ),
                 "fix the event feature source and rerun distime story verify",
             )
         })?;
 
-    let schema = database::schema::introspect(&db)
-        .await
-        .map_err(|error| Error::migration(format!("could not inspect the observer schema: {error}"), "check the audit-entry migration"))?;
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::migration(
+            format!("could not inspect the observer schema: {error}"),
+            "check the audit-entry migration",
+        )
+    })?;
     let Some(table) = schema.table(table_name) else {
         return Err(Error::project(
             format!("the migration did not create the required observer table '{table_name}'"),
@@ -435,25 +460,38 @@ async fn verify_observer_event_contract(
         .query(&query)
         .bind(("entry_id", entry_id.to_owned()))
         .await
-        .map_err(|error| Error::internal(format!("could not query the persisted audit entry: {error}")))?
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not query the persisted audit entry: {error}"
+            ))
+        })?
         .check()
-        .map_err(|error| Error::internal(format!("could not read the persisted audit entry: {error}")))?;
-    let rows: Vec<serde_json::Value> = response
-        .take(0)
-        .map_err(|error| Error::internal(format!("could not decode the persisted audit entry: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("could not read the persisted audit entry: {error}"))
+        })?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
+            "could not decode the persisted audit entry: {error}"
+        ))
+    })?;
     if rows.len() != 1 {
         return Err(Error::project(
-            format!("the observer persisted {} rows for one Discord audit entry", rows.len()),
+            format!(
+                "the observer persisted {} rows for one Discord audit entry",
+                rows.len()
+            ),
             "key the durable audit entry by Discord's event ID and make replay idempotent (for example, INSERT IGNORE with a stable record ID)",
         ));
     }
 
     let stored = &rows[0];
-    let provenance_ok = stored.get(guild_field).and_then(serde_json::Value::as_str) == Some(guild_id)
+    let provenance_ok = stored.get(guild_field).and_then(serde_json::Value::as_str)
+        == Some(guild_id)
         && stored.get(actor_field).and_then(serde_json::Value::as_str) == Some(actor_id)
         && stored.get(target_field).and_then(serde_json::Value::as_str) == Some(target_id)
         && stored.get(action_field).and_then(serde_json::Value::as_i64) == Some(1)
-        && stored.get(reason_field).and_then(serde_json::Value::as_str) == Some("Lantern Guild observer verification")
+        && stored.get(reason_field).and_then(serde_json::Value::as_str)
+            == Some("Lantern Guild observer verification")
         && stored.get(source_field).and_then(serde_json::Value::as_str) == Some(event_name)
         && stored
             .get(payload_field)
@@ -465,7 +503,9 @@ async fn verify_observer_event_contract(
             .and_then(|value| value.get("reason"))
             .and_then(serde_json::Value::as_str)
             == Some("Lantern Guild observer verification")
-        && stored.get(received_field).is_some_and(|value| !value.is_null());
+        && stored
+            .get(received_field)
+            .is_some_and(|value| !value.is_null());
     if !provenance_ok {
         return Err(Error::project(
             "the persisted audit entry is missing source context or raw event evidence",
@@ -857,8 +897,11 @@ RETURN fn::distime::declare::event({{ id: "aud", ignore_bots: false, channels: [
         let events = root.join("events");
         fs::create_dir_all(&migrations).expect("migration directory should be created");
         fs::create_dir_all(&events).expect("event directory should be created");
-        fs::write(migrations.join("V1__audit_chronicle.surql"), audit_migration())
-            .expect("audit migration should be written");
+        fs::write(
+            migrations.join("V1__audit_chronicle.surql"),
+            audit_migration(),
+        )
+        .expect("audit migration should be written");
         fs::write(
             events.join("guild_audit_log_entry_create.surql"),
             audit_event_source(true),
