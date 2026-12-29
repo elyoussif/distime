@@ -408,7 +408,7 @@ mod tests {
         let mut state = story.new_state("Ada");
         let runs = root.join(".distime/story/runs");
         let save_path = runs.join(format!("{}.json", state.run_id));
-        state.player_name = "Ada\\nMira".into();
+        state.player_name = "Ada\nMira".into();
         fs::write(
             &save_path,
             serde_json::to_vec_pretty(&state).expect("tampered save should serialize"),
