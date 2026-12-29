@@ -160,7 +160,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::check;
-    use crate::commands::story::engine::{Objective, ObjectiveCheck};
+    use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
     use std::{
         fs,
         path::PathBuf,
@@ -193,6 +193,7 @@ mod tests {
                     "event": "guild_audit_log_entry_create"
                 }),
             },
+            source: SourceLocation::new("<objective verifier>", 1),
         }
     }
 
@@ -243,6 +244,7 @@ RETURN fn::distime::declare::event({
                 kind: kind.into(),
                 config,
             },
+            source: SourceLocation::new("<objective verifier>", 1),
         }
     }
 
