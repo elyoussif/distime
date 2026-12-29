@@ -181,8 +181,9 @@ impl LanguageServer for Backend {
         let api_kind = surql::api_kind_for_uri(uri);
         let api_scope = surql::api_scope_at(&text, offset);
         let markdown = match &scope {
-            Some(f) => surql::hover_param(&chain, f)
-                .or_else(|| surql::hover_with_scope(&chain, &statement, schema.as_deref(), None, None)),
+            Some(f) => surql::hover_param(&chain, f).or_else(|| {
+                surql::hover_with_scope(&chain, &statement, schema.as_deref(), None, None)
+            }),
             None => surql::hover_with_scope(
                 &chain,
                 &statement,
