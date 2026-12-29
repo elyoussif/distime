@@ -44,7 +44,7 @@ pub fn decode(reply: database::apis::Reply) -> Result<Outcome, String> {
     decode_body(
         reply.status,
         reply.request_id(),
-        reply.body.into_json_value(),
+        reply.body,
     )
 }
 

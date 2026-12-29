@@ -33,7 +33,7 @@ impl ApiRef {
 pub struct Reply {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
-    pub body: surrealdb::types::Value,
+    pub body: Value,
 }
 
 impl Reply {
@@ -42,7 +42,10 @@ impl Reply {
     pub fn request_id(&self) -> Option<String> {
         self.headers
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("x-request-id"))
+            .find(|(name, _)| {
+                name.eq_ignore_ascii_case("x-request-id")
+                    || name.eq_ignore_ascii_case("x-surreal-request-id")
+            })
             .map(|(_, value)| value.clone())
     }
 }
@@ -55,7 +58,8 @@ impl Reply {
 pub async fn invoke(
     transaction: &Transaction<Db>,
     path: &str,
-    request: Value,
+    body: Value,
+    context: Value,
 ) -> Result<Reply, String> {
     if !path.starts_with('/') || path.starts_with("//") {
         return Err(format!(
@@ -63,16 +67,46 @@ pub async fn invoke(
         ));
     }
 
-    let response = transaction
-        .api()
-        .post(path, request)
+    // Use SurrealDB's native ApiRequest fields. Context is not wrapped into
+    // the body: handlers read $request.body and $request.context, while typed
+    // route segments populate $request.params.
+    let mut response = transaction
+        .query("RETURN api::invoke($path, { method: 'post', body: $body, context: $context })")
+        .bind(("path", path.to_owned()))
+        .bind(("body", body))
+        .bind(("context", context))
         .await
+        .map_err(|error| format!("could not invoke API '{path}': {error}"))?
+        .check()
         .map_err(|error| format!("could not invoke API '{path}': {error}"))?;
 
+    let result: Value = response
+        .take(0)
+        .map_err(|error| format!("could not decode API response for '{path}': {error}"))?;
+    let status = result
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())
+        .ok_or_else(|| format!("API '{path}' returned a response without a valid status"))?;
+    let headers = result
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|headers| {
+            headers
+                .iter()
+                .filter_map(|(name, value)| {
+                    value
+                        .as_str()
+                        .map(|value| (name.clone(), value.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     Ok(Reply {
-        status: response.status,
-        headers: response.headers,
-        body: response.body,
+        status,
+        headers,
+        body: result.get("body").cloned().unwrap_or(Value::Null),
     })
 }
 
