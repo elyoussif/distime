@@ -170,9 +170,15 @@ fn reveal_current_hint(store: &StoryStore, story: &Story) -> Result<()> {
         ));
     }
 
-    let (objective_id, objective_title, hint_count) = story
-        .current_objective(&state)
-        .map(|objective| (objective.id.clone(), objective.title.clone(), objective.hints.len()))
+    let (objective_id, objective_title, hint_count) = story.current_objective(&state).map(
+        |objective| {
+            (
+                objective.id.clone(),
+                objective.title.clone(),
+                objective.hints.len(),
+            )
+        },
+    )
         .ok_or_else(|| {
             Error::project(
                 "the current scene has no project objective",
@@ -188,12 +194,17 @@ fn reveal_current_hint(store: &StoryStore, story: &Story) -> Result<()> {
 
     let Some(hint) = story
         .reveal_next_hint(&mut state)
-        .map_err(|error| Error::project(error, "resume the story and inspect the current objective"))?
+        .map_err(|error| {
+            Error::project(error, "resume the story and inspect the current objective")
+        })?
     else {
         if hint_count == 0 {
             components::ui::note(&format!("'{}' has no authored hints.", objective_title));
         } else {
-            components::ui::note(&format!("All {hint_count} hints for '{}' have already been revealed.", objective_title));
+            components::ui::note(&format!(
+                "All {hint_count} hints for '{}' have already been revealed.",
+                objective_title
+            ));
         }
         return Ok(());
     };
@@ -205,7 +216,9 @@ fn reveal_current_hint(store: &StoryStore, story: &Story) -> Result<()> {
         &format!("Hint {} of {hint_count}", hint.level),
     );
     println!("{}", hint.markdown);
-    components::ui::note("This hint is saved to the current run. Use 'distime story resume' to see all revealed hints beside the objective.");
+    components::ui::note(
+        "This hint is saved to the current run. Use 'distime story resume' to see all revealed hints beside the objective.",
+    );
     Ok(())
 }
 
@@ -368,13 +381,24 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
                 "\n\nPROJECT OBJECTIVE: {}\n{}\n\nRun 'distime story hint' to reveal optional guidance one step at a time, then run 'distime story verify' after implementing it. The choices in this scene unlock when the project check passes.",
                 objective.title, objective.instructions
             ));
-            let revealed_count = state.revealed_hints.get(&objective.id).copied().unwrap_or(0) as usize;
+            let revealed_count = state
+                .revealed_hints
+                .get(&objective.id)
+                .copied()
+                .unwrap_or(0) as usize;
             for hint in objective.hints.iter().take(revealed_count) {
-                console_body.push_str(&format!("\n\nHINT {}:\n{}", hint.level, hint.markdown));
+                console_body.push_str(&format!(
+                    "\n\nHINT {}:\n{}",
+                    hint.level, hint.markdown
+                ));
             }
         }
         let objective_view = pending_objective.map(|objective| {
-            let revealed_count = state.revealed_hints.get(&objective.id).copied().unwrap_or(0) as usize;
+            let revealed_count = state
+                .revealed_hints
+                .get(&objective.id)
+                .copied()
+                .unwrap_or(0) as usize;
             tui::StoryObjective {
                 title: objective.title.clone(),
                 instructions: objective.instructions.clone(),
@@ -700,7 +724,11 @@ fn status(json: bool, store: &StoryStore, story: &Story) -> Result<()> {
     ));
     components::ui::item(&format!(
         "Progressive hints revealed: {}",
-        state.revealed_hints.values().map(|count| *count as usize).sum::<usize>()
+        state
+            .revealed_hints
+            .values()
+            .map(|count| *count as usize)
+            .sum::<usize>()
     ));
     if let Some(objective) = story.current_objective(&state) {
         components::ui::item(if state.completed_objectives.contains(&objective.id) {
