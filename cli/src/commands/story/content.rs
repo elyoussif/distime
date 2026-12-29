@@ -388,12 +388,16 @@ fn parse_scene(
     let mut narration: Vec<(usize, String)> = Vec::new();
     let mut index = start + 1;
     let mut fence = None;
+    let mut hint_sequence_open = false;
 
     while index < lines.len() {
         let line = lines[index];
         let trimmed = line.trim();
 
         if consume_fence_line(line, &mut fence) {
+            if !trimmed.is_empty() {
+                hint_sequence_open = false;
+            }
             narration.push((index + 1, line.to_owned()));
             index += 1;
             continue;
@@ -406,6 +410,9 @@ fn parse_scene(
             flush_narration(path, &mut narration, &mut scene.beats);
             let (kind, attributes) = parse_header(path, index + 1, trimmed)?;
             let (body, next) = read_control_body(path, lines, index)?;
+            if kind != "hint" && kind != "objective" {
+                hint_sequence_open = false;
+            }
 
             match kind.as_str() {
                 "dialogue" => {
@@ -519,8 +526,16 @@ fn parse_scene(
                         },
                         source: SourceLocation::new(path, index + 1),
                     });
+                    hint_sequence_open = true;
                 }
                 "hint" => {
+                    if !hint_sequence_open {
+                        return Err(at(
+                            path,
+                            index + 1,
+                            "hints must immediately follow the objective or another hint",
+                        ));
+                    }
                     ensure_attributes(path, index + 1, &attributes, &["level"], false)?;
                     let level_text = required_attribute(path, index + 1, &attributes, "level")?;
                     let level = level_text
@@ -580,6 +595,9 @@ fn parse_scene(
             continue;
         }
 
+        if !trimmed.is_empty() {
+            hint_sequence_open = false;
+        }
         narration.push((index + 1, line.to_owned()));
         index += 1;
     }
@@ -973,6 +991,26 @@ The end.
         let error = parse_chapter_sources(&[("parser-test.md", out_of_order)], test_characters())
             .expect_err("hint levels must be contiguous and ordered");
         assert!(error.contains("expected level 1"));
+
+        let after_choice = r#"# Chapter 01 — Parser Test
+:::scene id=start title="Start"
+:::objective id=build-ledger title="Build the ledger" kind=project_valid
+Create the ledger feature.
+:::
+:::choice id=finish target=ending
+Continue.
+:::
+:::hint level=1
+This hint is no longer adjacent to its objective.
+:::
+:::
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#;
+        let error = parse_chapter_sources(&[("parser-test.md", after_choice)], test_characters())
+            .expect_err("hints must immediately follow their objective");
+        assert!(error.contains("hints must immediately follow the objective or another hint"));
     }
 
     #[test]
