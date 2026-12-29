@@ -24,6 +24,14 @@ Distime should:
 
 Distime is a prototype. Reliability and a coherent core come before claiming production readiness or adding a large feature surface.
 
+### Primary audience and experience promise
+
+Distime is built for the person responsible for making a Discord community work: the server owner or operator who wants useful tools, memory, history, and room for the community to grow. The default user should not need to understand Gateway dispatches, outbox leases, interaction custom IDs, or worker recovery just to create something meaningful.
+
+The principle is **technical complexity belongs inside Distime; the experience should feel simple**. Batteries-included defaults, actionable diagnostics, and story-led learning should let an owner make something useful without becoming a systems programmer. Keep SurrealQL and deeper inspection available for people who want them, but do not make framework internals the normal entry point.
+
+Judge the product by what the community can accomplish and understand, not by how many abstractions Distime exposes. Optimize for server owners who want to make something work, not for maximal abstraction or architectural separation.
+
 ## 2. Guiding principles
 
 1. **Reliability before breadth.** Fix lifecycle, concurrency, state, and failure semantics before adding convenience features.
@@ -49,6 +57,12 @@ Distime is a prototype. Reliability and a coherent core come before claiming pro
 - Shared database schema and reusable application functions belong in migrations.
 - File names remain human-readable feature names. They are not runtime identity.
 - A feature's declaration supplies its stable execution ID.
+
+### Project-managed data layout
+
+Newly scaffolded projects should keep Distime-managed runtime state together under `.distime/`, including the default application database at `.distime/data`, private configuration, and story run state. The `DATABASE` environment variable and configured database-path override remain supported.
+
+This is a default for new projects, not an implicit migration. Never silently move an existing project's `data/` directory or reinterpret an explicit database path. New scaffolds should ignore `.distime/`; a separate `data/` ignore entry is unnecessary when the default lives inside it. Implement this as a small, focused project-layout change rather than mixing it into the story work.
 
 ### Declarations
 
@@ -188,6 +202,17 @@ Diagnostic code families:
 | DTM-7xxx | Runtime and interaction behavior |
 
 Diagnostic codes are public interfaces. Keep them stable, document them, test them, and avoid reusing retired codes for unrelated meanings.
+
+### SurrealQL language tooling
+
+Evaluate the SurrealDB-maintained [surrealql-language-server](https://github.com/surrealdb/surrealql-language-server) as the owner of generic SurrealQL language intelligence rather than continuing to recreate a full SQL language service inside Distime.
+
+The intended division is:
+
+- **Upstream SurrealQL tooling:** grammar and syntax diagnostics, built-in functions/signatures, generic completions, schema-aware table/field analysis, hover, navigation, references, rename, and other ordinary language features.
+- **Distime's extension:** typed `$request.params`, `$request.body`, and `$request.context` semantics; feature-folder context; declaration ownership; and cross-checks such as command options against API route parameters.
+
+This is an integration investigation, not permission to delete Distime's existing LSP implementation immediately. Upstream build integration currently expects a matching `surrealql-tree-sitter` grammar checkout (or an explicit `TREE_SITTER_SURREALQL_DIR`); pin and test that dependency as part of a small spike. First prove library/server-core reuse and preserve Distime's route semantics. If reliable in-process integration is too awkward, prefer running the official server alongside a small Distime-specific LSP over maintaining duplicate generic SQL features. Do not remove current language intelligence until the replacement has passed real project and editor acceptance tests.
 
 ### The Lantern Guild story and the Lantern Watch
 
@@ -514,7 +539,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [x] Keep the Watchhouse's core boundary explicit: observe and explain evidence; do not implement a Distime-owned moderation or permission system.
 - [x] Replace the transitional JSON `Campaign` document with one typed `Story` definition parsed from bundled Markdown chapter files.
 - [x] Remove the `campaigns/` content directory and `.distime/story/campaigns/lantern-guild.json` seeding/editing workflow; keep only active/run save state under `.distime/story/`.
-- [ ] Define and test the constrained `:::` grammar for scenes, dialogue, choices, conditions, and objective checkpoints. Reject malformed nesting, unknown attributes, duplicate IDs, invalid targets, and unknown character references with chapter/line diagnostics.
+- [x] Define and test the constrained `:::` grammar for scenes, dialogue, choices, conditions, objective checkpoints, and progressive hints. Reject malformed nesting, unknown attributes, duplicate IDs, invalid targets, and unknown character references with chapter/line diagnostics.
 - [x] Organize the nine original story chapters as Markdown files, allowing multiple scenes and branching inside a chapter while preserving stable scene/choice IDs.
 - [x] Introduce typed narration/dialogue beats and a character catalogue; do not flatten authored dialogue into anonymous paragraph text.
 - [x] Build a dedicated, responsive Ratatui story display with Markdown-aware text, dialogue panels, beat progression, scrolling, chapter progress, choices, and a plain-text fallback.
@@ -524,12 +549,16 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Add stronger objective adapters for behavior static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
 - [x] Establish the initial story bible with the kingdom's rise, wars, collapse, surviving history, present-day settlements, character motivations, and unresolved mysteries; keep it updated as the playable story expands.
 - [x] Give the initial eleven-character cast distinct names, motivations, flaws, relationships, and dialogue voices; continue developing their arcs and conflicts through later chapters.
+- [ ] Restructure the festival so it is an act finale, not an early positive ending before the main Lantern Watch arc. The rushed-festival failure remains an earned ending; all successful routes continue toward the complete Watch.
 - [ ] Expand the evidence-led investigation and post-festival road-history routes into deeper choices whose consequences persist across chapters, relationships, world state, and endings.
-- [ ] Add discoveries, codex, journal, and character/faction/world state when the authored story needs those primitives; reveal lore through play rather than exposition dumps.
-- [ ] Design independent objectives with explicit outcomes and acceptance checks, optional hints, and fair opportunities to learn; support earned failed rounds and bad endings without punishing external or Distime failures.
+- [ ] Add a small journal/codex for discoveries, conflicting source accounts, important decisions, and character/faction developments when the authored story needs it. Do not build a generic RPG inventory, affinity-score, or quest framework; reveal lore through play rather than exposition dumps.
+- [x] Add optional progressive objective hints with typed Markdown content, contiguous authoring levels, persisted per-run reveal progress, CLI reveal flow, and plain-text/Ratatui presentation.
+- [ ] Give objective verification explicit `NeedsWork`, `Blocked`, and `Verified` outcomes. Infrastructure, external dependencies, and Distime defects must never be scored as player mistakes; only `Verified` completes an objective.
+- [ ] Design independent objectives with clear acceptance conditions and fair opportunities to learn; keep hints optional and increasingly specific rather than turning every objective into a recipe. Support earned failed rounds and bad endings without punishing external or Distime failures.
 - [x] Record the story-first quality bar, kingdom-history and character-bible direction, and an initial route-to-Watch matrix for the existing prototype choices in `PLAN.md`.
 - [ ] Turn the initial route-to-Watch matrix into authored, tested route designs with explicit component unlocks, replay behavior, and safe application assembly.
-- [ ] Make replay a first-class experience: preserve playthroughs, expose alternate routes, unlock curated Watch components, and provide a safe way to assemble the fuller Lantern Watch without overwriting an existing project.
+- [ ] Make replay a first-class experience: preserve playthroughs, expose alternate routes, and unlock curated optional Watch components while every successful run still produces a useful, reliable baseline application.
+- [ ] Implement `distime story assemble` as a safe, inspectable project assembly flow. By default it must create a new project/directory and must never silently modify the player's existing application or data.
 - [ ] Grow the Lantern Watch through real vertical slices: Audit Chronicle, AutoMod Observatory, Invitation Watch, Incident Ledger, and Watchtower.
 - [ ] Implement Audit Chronicle using the audit-log information Discord makes available; preserve source context and distinguish incomplete access from an empty history.
 - [ ] Implement AutoMod Observatory using native AutoMod configuration/execution signals; surface repeated false positives and possible gaps as evidence for review, never as a replacement moderation policy.
@@ -543,6 +572,19 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Why:** The story is both Distime's audience bridge and its first-party reference application. It should teach by giving the player a reason to build useful systems, then prove that those systems work.
 
+### Active development order
+
+The current story initiative follows this order:
+
+1. Finish the constrained story engine, including objective guidance, explicit verification outcomes, save invariants, parser coverage, and terminal acceptance.
+2. Complete the playable Lantern Guild campaign: deepen character consequences and evidence investigations, restructure the festival as an act finale, and author the remaining Watch story slices.
+3. Complete and test the Lantern Watch capstone, including a useful baseline on every successful route, curated replay variations, and safe assembly into a new inspectable project.
+4. Run route-by-route simulation, fresh-project verification, replay/assembly tests, and real TTY acceptance on the exact PR head.
+5. Merge PR #34 only after the story and capstone are complete and the exact head has green checks, with the repository owner's explicit instruction.
+6. Address unrelated runtime reliability work in separate PRs after the story PR is merged. Do not mix watcher, inbox, outbox, scheduler, retention, or general recovery refactors into the story branch unless a core contract blocks story correctness.
+
+PR #34 (`architecture/story-cli-cleanup`) remains a draft while this work is in progress. A cancelled test run, a skipped workflow job, or a runner failure is not a green result; report precisely which checks actually executed.
+
 ### Phase E — Runtime and operational hardening
 
 **Goal:** Make long-running behavior understandable and resilient.
@@ -552,6 +594,10 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Verify graceful shutdown ordering: stop new work, drain or cancel in-flight work according to a documented policy, stop workers, and release resources.
 - [ ] Verify runtime health/status metrics reflect actual Gateway, scheduler, queue, and database readiness.
 - [ ] Define and test observer intake, durable persistence, idempotent processing, bounded retry, dead-letter inspection, and recovery behavior.
+- [ ] Fix the hot-reload watcher/source-layout mismatch: runtime watch fingerprints legacy `commands/*.json`, `views/*.json`, and `api/*.surql` paths while feature discovery uses `commands/*.surql`, `views/*.surql`, `events/*.surql`, and `jobs/*.surql`.
+- [ ] Make outbox idempotency keys genuinely idempotent: `fn::distime::emit()` must resolve an existing stable key safely rather than surfacing a unique-index conflict from an unconditional create.
+- [ ] Define retention/cleanup for durable event-delivery, outbox, and scheduled-work records without deleting work that is pending, leased, retryable, or needed for recovery.
+- [ ] Add crash/restart, duplicate-delivery, reconnect, shutdown, worker-health, and recovery tests across the inbox, scheduler, and outbox.
 - [ ] Test Gateway resume and reconnect behavior; record an explicit observation gap when replay is unavailable and reconcile only through supported Discord APIs.
 - [ ] Expose per-signal coverage and capability status so missing intents, Discord permissions, privileged-intent access, rate limits, and unavailable endpoints are not mistaken for an absence of activity.
 - [ ] Exercise database disconnect/reconnect and transient Discord API failures without silently losing internally accepted work or falsely reporting healthy coverage.
@@ -669,6 +715,10 @@ For each development milestone:
 | One middleware authoring concept | Let SurrealDB's native pipeline define middleware while Distime handles acknowledgement and component lifecycle internally | A simpler native capability removes the lowering step |
 | Build and transform are separate authoring operations | Keep object construction simple and make modifiers reusable across objects | A demonstrated authoring pattern makes the split confusing |
 | One canonical Lantern Guild story, authored as Markdown chapters | Make the game memorable and pleasant to author; avoid a generic campaign platform and keep `:::` directives constrained to typed story controls | The product explicitly needs more than one official story |
+| Server-owner-first product experience | Put framework complexity behind batteries-included defaults, clear diagnostics, and useful community outcomes; do not optimize for abstraction for its own sake | The default audience or one-guild product scope changes |
+| New projects store generated database state under `.distime/data` | Keep Distime-managed state together while preserving `DATABASE` and config overrides; never silently migrate existing explicit paths | A concrete deployment or storage constraint justifies another default |
+| Official SurrealQL language tooling plus a Distime semantic layer | Delegate generic SQL grammar/schema intelligence upstream while keeping route/request/feature semantics in Distime | A pinned grammar and integration spike proves a different boundary materially simpler |
+| Objective verification has NeedsWork, Blocked, and Verified outcomes | Do not punish players for Distime defects, external dependencies, or infrastructure failures; only a verified acceptance check advances the story | Verification semantics or objective contracts change |
 
 ## 10. How to maintain this file
 

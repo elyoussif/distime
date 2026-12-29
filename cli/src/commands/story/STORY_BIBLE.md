@@ -228,7 +228,7 @@ The Observatory deliberately does not store message content, matched keywords, m
 4. Allow characters to disagree with the player and with each other. Do not make every companion instantly approve.
 5. Give every major scene a dramatic purpose: reveal a person, change a relationship, raise a question, force a choice, or show a consequence.
 6. Technical objectives should solve problems that already matter to the people in the scene. Keep the playable narrative moving around the objective; do not turn every chapter into an instruction page.
-7. Distime failure, Discord outages, missing external data, and other failures outside the player's control are indeterminate/retryable, never narrative mistakes.
+7. Objective verification has three distinct outcomes: **Needs Work** means the player's project does not yet meet the stated acceptance conditions; **Blocked** means Distime, the database, Discord, or another external dependency prevented a fair verification; **Verified** means the actual acceptance conditions passed. Only Verified completes the objective. Needs Work should provide actionable guidance; Blocked is never a player mistake or an earned failure.
 8. A bad ending must follow a clearly explained decision with foreseeable consequences. A failed route remains safe to replay; it must not damage the project or destroy a save.
 9. Do not withhold durable intake, deduplication, idempotency, recovery, provenance, or truthful Watch health as a reward. Routes may alter optional Watch surfaces or their emphasis, never their reliability.
 10. Keep Discord as the control plane. The Watch observes, records, correlates, explains, and notifies; it does not autonomously punish or moderate.
@@ -243,6 +243,59 @@ The first post-festival journey reconnects Hearthvale with Morrowfen, Bellharbor
 
 The player can choose which road to visit first, which records to preserve, whether to publish a provisional chronology, and whether Kestrel's song should be shared beyond its community. Routes reconverge at the watchtower, but those choices remain visible in later dialogue. The story does not crown one source as the whole truth.
 
+## Campaign structure and act promises
+
+The Lantern Guild is a four-act adventure. The acts are a narrative structure, not a requirement that every act map to one chapter or one linear route. Chapters may be split, revisited, reordered, or made conditional when that serves the characters and the investigation.
+
+### Act I — A Place to Belong
+
+Establish Hearthvale, the Guild, its people, the surviving lower terraces of Asterhold, and the player's place in the community. The first decisions should define relationships through actions: whom the player helps, which records they trust enough to preserve, and how they respond when the Guild's needs compete. The act should make the player care about the people before asking them to build the systems those people need.
+
+**Current state:** the opening Guild, ledger, requests, treasury, marketplace, Town Watch, Adventurers' Desk, durable-promises, and festival-preparation material is substantially implemented. The priority is deeper character consequences and better playable transitions, not another introductory tutorial.
+
+### Act II — What We Choose to Remember
+
+Deepen the historical investigations and the choices surrounding evidence, trust, and responsibility. Let the player compare the Crown Chronicle, Tower Ledgers, Morrowfen accounts, Bellharbor books, and Kestrel songs. Revisit meaningful places, interview people with different stakes, and learn what a record preserves as well as what it omits. Earlier decisions should change later conversations and what the Guild is prepared to publish.
+
+The neighboring settlements are communities with their own interests, not quest boards. Morrowfen must be able to protect private testimony; Bellharbor can disagree about trade and toll records; Kestrel can insist that oral testimony remain attached to the people who chose to share it. No single source should become an all-knowing exposition device.
+
+**Current state:** the evidence and post-festival road-history foundation exists, but its investigations and consequences need richer playable branches.
+
+### Act III — The Roads Beyond Hearthvale
+
+Take the investigation beyond the immediate valley and turn the Watch into a regional practice of careful observation. Complete the invitation investigation and the missing application surfaces. The AutoMod Observatory already provides an observer-only vertical slice; the Audit Chronicle provides the first durable evidence surface. The remaining major surfaces are **Invitation Watch**, **Incident Ledger**, and **Watchtower**.
+
+The neighboring settlements should influence the mystery, the evidence available, and the Guild's relationships. Invitation patterns may suggest exposure but never prove a leak on their own. Incident timelines must preserve provenance and uncertainty rather than assign guilt. The Watchtower should make observation coverage, operational health, known gaps, and outstanding work visible to the people responsible for the Guild.
+
+### Act IV — A Guild That Remembers
+
+Bring the characters' arcs, the kingdom's history, the player's decisions, and the assembled Lantern Watch together. The Guild must decide what it will preserve, what it will publish, what should remain private, and what authority the Watch must never claim. Deliver satisfying endings that reflect the player's choices and the relationships they built, with meaningful replay that reveals alternate but compatible views of the same history.
+
+The campaign's capstone is a real, useful first-party observer application. Every successful playthrough must produce a respectable baseline Watch; replay can add curated optional modules and presentation variations, but must not withhold reliable intake, idempotency, recovery, provenance, or truthful health reporting.
+
+The festival in the current chapter structure is an act finale and turning point, **not** the successful end of the main campaign. A rushed opening that ignores clearly established readiness concerns may remain an earned failure ending. Successful festival outcomes must continue into the wider investigation and toward the complete Lantern Watch. Do not make a seemingly successful early choice end the story before its defining capstone.
+
+## Journal and codex
+
+Use a small, narrative-first journal/codex when the playable story needs it. It should help the player remember:
+- discoveries and locations they have investigated;
+- which historical sources support, contradict, or leave a claim unresolved;
+- important choices and promises the Guild made;
+- character and settlement developments that changed because of the player's actions.
+
+This is not a generic RPG inventory, quest tracker, XP system, or affinity-score engine. The journal should preserve the player's understanding of the world and its uncertainty, not turn every discovery into a collectible.
+
+## Objective guidance and fair verification
+
+Project objectives are part of the story, but the narrative must keep moving around them. State what the Guild needs and why it matters. Give the player enough acceptance criteria to understand success without dictating every implementation step. Optional progressive hints should be directional first and more concrete later; they must remain optional and be saved as part of the playthrough.
+
+A verifier must never confuse these states:
+- **Needs Work:** the project is understood and checkable, but the authored implementation does not yet satisfy the acceptance conditions.
+- **Blocked:** Distime, SurrealDB, Discord, the filesystem, or another dependency prevented a fair check. The player's progress is not judged, and the objective remains available for retry.
+- **Verified:** the actual acceptance conditions passed and the story may advance.
+
+Only Verified advances an objective. Needs Work can be a meaningful challenge when the expected result and guidance were clear. Blocked is not a bad ending, a failed round, or evidence about the player's skill.
+
 ## Long-form story shape
 
-The nine existing chapters are the first arc, not a hard limit on the eventual scene count. They establish the Guild and begin assembling the Watch. Later story work should take the player beyond the festival: reconnect the settlements, investigate the remaining signal records, negotiate the Guild's public responsibilities, and decide what the valley should inherit from Aureth. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
+The current eleven chapter files and 34 scenes are the playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
