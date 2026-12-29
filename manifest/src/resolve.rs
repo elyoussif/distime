@@ -264,6 +264,16 @@ fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>),
     Ok((ignore_bots, channels))
 }
 
+fn validate_event_route(
+    template: &database::apis::ApiPathTemplate,
+) -> std::result::Result<(), String> {
+    if template.params.is_empty() {
+        Ok(())
+    } else {
+        Err("Gateway event routes cannot require typed path values".into())
+    }
+}
+
 fn declaration_source_error(
     file: &Path,
     source: &str,
@@ -397,7 +407,8 @@ mod command_route_input_tests {
 
 #[cfg(test)]
 mod event_option_tests {
-    use super::{declaration_source_error, parse_event_options};
+    use super::{declaration_source_error, parse_event_options, validate_event_route};
+    use database::apis::parse_api_path;
     use database::apis::FeatureDeclaration;
     use diagnostics::Error;
     use serde_json::{Value, json};
@@ -424,6 +435,23 @@ mod event_option_tests {
             Error::Manifest(source_error) => assert_eq!(source_error.span.offset(), 7),
             other => panic!("expected a source-backed event diagnostic, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn event_routes_are_static_because_payload_fields_live_in_the_body() {
+        let static_path = parse_api_path("/evt")
+            .expect("static event route should parse");
+        assert!(validate_event_route(&static_path).is_ok());
+
+        let static_suffix = parse_api_path("/evt/observe")
+            .expect("static event suffix should parse");
+        assert!(validate_event_route(&static_suffix).is_ok());
+
+        let dynamic_path = parse_api_path("/evt/:channel<string>")
+            .expect("typed event route should parse");
+        let error = validate_event_route(&dynamic_path)
+            .expect_err("Gateway event routes cannot require route values");
+        assert!(error.contains("cannot require typed path values"));
     }
 
     #[test]
@@ -793,6 +821,30 @@ pub async fn resolve_feature_sources(
         }
 
         if kind == "events" {
+            let template = match database::apis::parse_api_path(&expected) {
+                Ok(template) => template,
+                Err(message) => {
+                    errors.push(declaration_source_error(
+                        &file,
+                        &source.source,
+                        declaration,
+                        format!("event API route '{expected}' is invalid: {message}"),
+                        "use the event's three-scalar ID with a static path; Gateway data is supplied in $request.body.event",
+                    ));
+                    continue;
+                }
+            };
+            if let Err(message) = validate_event_route(&template) {
+                errors.push(declaration_source_error(
+                    &file,
+                    &source.source,
+                    declaration,
+                    format!("event API route '{expected}' is invalid: {message}"),
+                    "use a static event API path; read event fields from $request.body.event and runtime metadata from $request.context",
+                ));
+                continue;
+            }
+
             let Some(bits) = crate::intents::event_intents(feature_name) else {
                 errors.push(declaration_source_error(
                     &file,
