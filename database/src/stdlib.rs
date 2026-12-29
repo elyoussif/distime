@@ -12,6 +12,8 @@ pub const MODULES: &[(&str, &str)] = &[
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
+    ("build", include_str!("../std/build.surql")),
+    ("transform", include_str!("../std/transform.surql")),
 ];
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -131,6 +133,105 @@ mod bootstrap_tests {
                 }
             })
         );
+    }
+
+    #[tokio::test]
+    async fn build_and_transform_helpers_return_compiler_ready_objects() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        let mut response = db
+            .query(
+                r#"
+                RETURN fn::distime::build::command({
+                    id: "cmd",
+                    description: "A command",
+                    options: []
+                });
+                RETURN fn::distime::build::view({
+                    id: "vie",
+                    components: []
+                });
+                RETURN fn::distime::build::event({
+                    id: "evt",
+                    ignore_bots: true
+                });
+                RETURN fn::distime::build::job({
+                    id: "job",
+                    cron: "0 8 * * *"
+                });
+                RETURN fn::distime::build::middleware({
+                    defer: "ephemeral"
+                });
+                RETURN fn::distime::build::text("Hello");
+                RETURN fn::distime::build::buttons([
+                    { type: "button", style: "primary", id: "yes", label: "Yes" },
+                    { type: "button", style: "secondary", id: "noo", label: "No" }
+                ]);
+                RETURN fn::distime::build::select({
+                    type: "string_select",
+                    id: "sel",
+                    options: []
+                });
+                RETURN fn::distime::build::raw({ type: "separator", divider: true });
+                LET $source = { type: "button", id: "nxt", label: "Next" };
+                RETURN fn::distime::transform::each($source);
+                "#,
+            )
+            .await
+            .expect("builder functions should execute")
+            .check()
+            .expect("builder functions should return compiler-ready values");
+
+        let mut values = Vec::new();
+        for index in 0..response.num_statements() {
+            let value: Value = response
+                .take::<surrealdb::types::Value>(index)
+                .expect("builder result should decode")
+                .into_json_value();
+            values.push(value);
+        }
+
+        assert_eq!(values[0]["$distime"], "declaration");
+        assert_eq!(values[0]["kind"], "command");
+        assert_eq!(values[1]["kind"], "view");
+        assert_eq!(values[2]["kind"], "event");
+        assert_eq!(values[3]["kind"], "job");
+        assert_eq!(values[4]["$distime"], "middleware");
+        assert_eq!(values[4]["spec"]["defer"], "ephemeral");
+        assert_eq!(values[5], serde_json::json!({
+            "type": "text_display",
+            "content": "Hello"
+        }));
+        assert_eq!(values[6], serde_json::json!({
+            "type": "row",
+            "components": [
+                { "type": "button", "style": "primary", "id": "yes", "label": "Yes" },
+                { "type": "button", "style": "secondary", "id": "noo", "label": "No" }
+            ]
+        }));
+        assert_eq!(values[7], serde_json::json!({
+            "type": "row",
+            "components": [{
+                "type": "string_select",
+                "id": "sel",
+                "options": []
+            }]
+        }));
+        assert_eq!(values[8], serde_json::json!({
+            "type": "separator",
+            "divider": true
+        }));
+        assert_eq!(values[9]["each"], true);
+        assert_eq!(values[9]["id"], "nxt");
     }
 
     #[tokio::test]
