@@ -39,14 +39,6 @@ DEFINE TYPE IF NOT EXISTS distime_effect_kind AS
 DEFINE TYPE OVERWRITE distime_choices AS array
     CONSTRAINT discord_limit ASSERT array::len($value) <= 25;
 
--- The no-merge invariant, enforced structurally. Object types are EXACT:
--- an extra key or a missing key is refused. A merged body cannot coerce.
-DEFINE TYPE OVERWRITE distime_request_body AS {
-    ctx: object,
-    params: object,
-    options: object
-};
-
 DEFINE TYPE IF NOT EXISTS distime_tx           AS 'commit' | 'rollback';
 DEFINE TYPE IF NOT EXISTS distime_response_kind AS 'none' | 'data' | 'reply' | 'render' | 'deny' | 'choices';
 DEFINE TYPE IF NOT EXISTS distime_outbox_state AS 'pending' | 'running' | 'retry_wait' | 'done' | 'dead';
