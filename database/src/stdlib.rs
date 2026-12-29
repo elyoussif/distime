@@ -210,29 +210,41 @@ mod bootstrap_tests {
         assert_eq!(values[3]["kind"], "job");
         assert_eq!(values[4]["$distime"], "middleware");
         assert_eq!(values[4]["spec"]["defer"], "ephemeral");
-        assert_eq!(values[5], serde_json::json!({
-            "type": "text_display",
-            "content": "Hello"
-        }));
-        assert_eq!(values[6], serde_json::json!({
-            "type": "row",
-            "components": [
-                { "type": "button", "style": "primary", "id": "yes", "label": "Yes" },
-                { "type": "button", "style": "secondary", "id": "noo", "label": "No" }
-            ]
-        }));
-        assert_eq!(values[7], serde_json::json!({
-            "type": "row",
-            "components": [{
-                "type": "string_select",
-                "id": "sel",
-                "options": []
-            }]
-        }));
-        assert_eq!(values[8], serde_json::json!({
-            "type": "separator",
-            "divider": true
-        }));
+        assert_eq!(
+            values[5],
+            serde_json::json!({
+                "type": "text_display",
+                "content": "Hello"
+            })
+        );
+        assert_eq!(
+            values[6],
+            serde_json::json!({
+                "type": "row",
+                "components": [
+                    { "type": "button", "style": "primary", "id": "yes", "label": "Yes" },
+                    { "type": "button", "style": "secondary", "id": "noo", "label": "No" }
+                ]
+            })
+        );
+        assert_eq!(
+            values[7],
+            serde_json::json!({
+                "type": "row",
+                "components": [{
+                    "type": "string_select",
+                    "id": "sel",
+                    "options": []
+                }]
+            })
+        );
+        assert_eq!(
+            values[8],
+            serde_json::json!({
+                "type": "separator",
+                "divider": true
+            })
+        );
         assert_eq!(values[9]["each"], true);
         assert_eq!(values[9]["id"], "nxt");
     }
@@ -735,14 +747,10 @@ mod bootstrap_tests {
             .begin()
             .await
             .expect("repeated cooldown transaction should begin");
-        let repeated = crate::apis::invoke(
-            &transaction,
-            "/test/cooldown",
-            body.clone(),
-            first_context,
-        )
-        .await
-        .expect("a repeated user invocation should return a cooldown response");
+        let repeated =
+            crate::apis::invoke(&transaction, "/test/cooldown", body.clone(), first_context)
+                .await
+                .expect("a repeated user invocation should return a cooldown response");
         assert_eq!(repeated.status, 429);
         transaction
             .commit()
@@ -760,14 +768,10 @@ mod bootstrap_tests {
             .begin()
             .await
             .expect("independent cooldown transaction should begin");
-        let other_user = crate::apis::invoke(
-            &transaction,
-            "/test/cooldown",
-            body,
-            other_user_context,
-        )
-        .await
-        .expect("a different user should have an independent cooldown bucket");
+        let other_user =
+            crate::apis::invoke(&transaction, "/test/cooldown", body, other_user_context)
+                .await
+                .expect("a different user should have an independent cooldown bucket");
         assert_eq!(other_user.status, 200);
         transaction
             .commit()
