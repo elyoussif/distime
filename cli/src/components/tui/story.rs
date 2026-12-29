@@ -806,6 +806,37 @@ mod tests {
     }
 
     #[test]
+    fn revealed_objective_hints_are_part_of_the_scrollable_story_text() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "Watchhouse",
+            vec![StoryBeat::Narration {
+                markdown: "The ledger waits.".into(),
+            }],
+            Vec::new(),
+            Some(StoryObjective {
+                title: "Create the ledger".into(),
+                instructions: "Add the project feature.".into(),
+                revealed_hints: vec!["Begin with the schema declaration.".into()],
+                remaining_hints: 1,
+            }),
+            false,
+        );
+
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
+        let text = page.visible_story_text();
+        let rendered = text
+            .lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(rendered.contains("Begin with the schema declaration."));
+    }
+
+    #[test]
     fn choices_remain_hidden_until_every_story_beat_has_been_revealed() {
         let mut page = StoryScenePage::new(
             context(),
