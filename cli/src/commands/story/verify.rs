@@ -974,19 +974,39 @@ async fn verify_invitation_observer_contract(
         }
     }
 
-    let find_route = |name: &str| application.api_routes.events.iter().find(|route| route.name == name);
-    let create_route = find_route(create_event).ok_or_else(|| Error::project(
-        format!("the Gateway event route '{create_event}' is not registered"),
-        format!("create events/{create_event}.surql with a typed event declaration"),
-    ))?;
-    let delete_route = find_route(delete_event).ok_or_else(|| Error::project(
-        format!("the Gateway event route '{delete_event}' is not registered"),
-        format!("create events/{delete_event}.surql with a typed event declaration"),
-    ))?;
-    let join_route = find_route(join_event).ok_or_else(|| Error::project(
-        format!("the Gateway event route '{join_event}' is not registered"),
-        format!("create events/{join_event}.surql with a typed event declaration"),
-    ))?;
+    let create_route = application
+        .api_routes
+        .events
+        .iter()
+        .find(|route| route.name == create_event)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Gateway event route '{create_event}' is not registered"),
+                format!("create events/{create_event}.surql with a typed event declaration"),
+            )
+        })?;
+    let delete_route = application
+        .api_routes
+        .events
+        .iter()
+        .find(|route| route.name == delete_event)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Gateway event route '{delete_event}' is not registered"),
+                format!("create events/{delete_event}.surql with a typed event declaration"),
+            )
+        })?;
+    let join_route = application
+        .api_routes
+        .events
+        .iter()
+        .find(|route| route.name == join_event)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Gateway event route '{join_event}' is not registered"),
+                format!("create events/{join_event}.surql with a typed event declaration"),
+            )
+        })?;
 
     let db = database::connect_memory().await.map_err(|error| {
         Error::internal(format!("could not start isolated Invitation Watch verifier: {error}"))
