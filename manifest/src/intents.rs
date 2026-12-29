@@ -110,6 +110,9 @@ mod tests {
             event_intents("auto_moderation_action_execution"),
             Some(1 << 21)
         );
+        assert_eq!(event_intents("invite_create"), Some(1 << 6));
+        assert_eq!(event_intents("invite_delete"), Some(1 << 6));
+        assert_eq!(event_intents("guild_member_add"), Some(1 << 1));
         assert_eq!(event_intents("message_crate"), None); // typo → load error
     }
 }

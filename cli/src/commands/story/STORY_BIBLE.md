@@ -220,6 +220,20 @@ The event has no Discord event ID. Distime exposes its durable inbox receipt ide
 
 The Observatory deliberately does not store message content, matched keywords, matched content, or the raw event payload. Discord's AutoMod performed the configured action. The Watch only observes and explains. Missing optional message references are valid, especially for blocked messages that were never posted.
 
+## Invitation Watch — signal limits and honest correlation
+
+Invitation Watch must be built around three different evidence sources, not a fictional unified invite event:
+
+1. **Invite lifecycle:** Discord's `INVITE_CREATE` and `INVITE_DELETE` Gateway events. They require the `GUILD_INVITES` intent, and Discord only sends invite-related events to bots with `MANAGE_CHANNELS` on the invite's channel. Create includes the code, channel, creation time, optional guild/inviter, maximum age/uses, temporary flag, initial uses count (zero), and expiry. Delete includes the code, channel, and optional guild. Neither event is an invite-use notification.
+2. **Invite-use snapshots:** `GET /guilds/{guild.id}/invites` is a separate REST endpoint. It requires `MANAGE_GUILD` or `VIEW_AUDIT_LOG`; the Invite Metadata fields, including `uses`, are included with `MANAGE_GUILD`. A snapshot is a point-in-time view, not a complete history of every use.
+3. **Member joins:** `GUILD_MEMBER_ADD` requires the privileged `GUILD_MEMBERS` intent. It can support aggregate join-rate observations, but it does not include the invite code that caused the join.
+
+The first Invitation Watch should preserve minimal invite create/delete evidence and aggregate join activity. It may compare a permissioned snapshot with earlier snapshots when Distime has a carefully scoped first-party REST integration. The project language must not grow an arbitrary HTTP escape hatch merely to fetch invite metadata; the runtime must expose the specific read operation with clear permissions, bounded response fields, and explicit blocked/coverage reporting.
+
+Do not store the raw invite code or a redeemable invite URL in public output. If a stable cross-event fingerprint is needed, use a one-way fingerprint for internal correlation and keep it out of public views. A nearby join, a rising uses count, or unusual invite churn may justify a human review; none proves which invite a member used or that an invitation was leaked. The Watch must distinguish measured facts, time-window correlation, and hypotheses. It must never automatically delete or revoke an invitation.
+
+Official source references: [Gateway Invite Create/Delete](https://github.com/discord/discord-api-docs/blob/main/developers/events/gateway-events.mdx#L1010-L1043), [Invite Resource and Metadata](https://github.com/discord/discord-api-docs/blob/main/developers/resources/invite.mdx), [Get Guild Invites](https://github.com/discord/discord-api-docs/blob/main/developers/resources/guild.mdx).
+
 ## Narrative and route rules
 
 1. The player is a newcomer who earns belonging through choices, contribution, and relationships. Do not make the player a hidden heir, prophesied ruler, or automatic authority.
