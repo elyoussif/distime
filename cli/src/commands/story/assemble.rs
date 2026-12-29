@@ -157,22 +157,11 @@ pub async fn run(
         }
     }
 
-    // Refuse links and special files. Assembly reads only ordinary feature files
-    // from the active project and never follows a symlink outside its root.
+    // Refuse symlinks and special files at every path component. Checking
+    // only the final file would still allow a symlinked events/ or migrations/
+    // directory to redirect the allowlist outside the source project.
     for relative in WATCH_FILES {
-        let source = root.join(relative);
-        let metadata = fs::symlink_metadata(&source).map_err(|error| {
-            Error::project(
-                format!("required Lantern Watch source '{relative}' is missing or unreadable: {error}"),
-                format!("complete the corresponding Watch objective and create '{relative}'"),
-            )
-        })?;
-        if !metadata.file_type().is_file() {
-            return Err(Error::project(
-                format!("required Lantern Watch source '{relative}' is not a regular file"),
-                "replace symlinks or special files with ordinary .surql feature files before assembly",
-            ));
-        }
+        validate_watch_source(root, relative)?;
     }
 
     // create_dir is exclusive: a concurrent creator cannot be overwritten.
@@ -256,6 +245,47 @@ fn validate_completed_path(story: &Story, saved: &StoryState) -> Result<()> {
             "the completed story save does not match a valid path through the bundled story graph",
             "replay the story from its beginning and reach the Watchtower ending without editing the save",
         ));
+    }
+    Ok(())
+}
+
+fn validate_watch_source(root: &Path, relative: &str) -> Result<()> {
+    let relative_path = Path::new(relative);
+    if relative_path.as_os_str().is_empty()
+        || !relative_path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(Error::internal(format!(
+            "the built-in Lantern Watch allowlist contains an unsafe path '{relative}'"
+        )));
+    }
+
+    let mut current = root.to_path_buf();
+    let mut components = relative_path.components().peekable();
+    while let Some(component) = components.next() {
+        current.push(component.as_os_str());
+        let metadata = fs::symlink_metadata(&current).map_err(|error| {
+            Error::project(
+                format!("required Lantern Watch source '{relative}' is missing or unreadable: {error}"),
+                format!("complete the corresponding Watch objective and create '{relative}'"),
+            )
+        })?;
+        let is_final = components.peek().is_none();
+        let valid_kind = if is_final {
+            metadata.file_type().is_file()
+        } else {
+            metadata.file_type().is_dir()
+        };
+        if !valid_kind {
+            let expected = if is_final { "regular file" } else { "ordinary directory" };
+            return Err(Error::project(
+                format!(
+                    "required Lantern Watch source '{relative}' contains a symlink or non-{expected} path component"
+                ),
+                "replace symlinks and special files in every allowlisted path with ordinary project directories and .surql files",
+            ));
+        }
     }
     Ok(())
 }
@@ -431,6 +461,31 @@ mod tests {
             validate_completed_path(&story, &forged).is_err(),
             "a save with a route flag not produced by its choices must not assemble"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_allowlist_rejects_symlinked_parent_directories() {
+        use std::os::unix::fs::symlink;
+
+        let root = temporary_root("symlink-source");
+        let outside = temporary_root("symlink-outside");
+        fs::create_dir_all(&root).expect("source project root should be created");
+        fs::create_dir_all(&outside).expect("outside directory should be created");
+        fs::write(outside.join("event.surql"), "RETURN fn::distime::none();")
+            .expect("outside feature should be written");
+        symlink(&outside, root.join("events"))
+            .expect("source event directory should be symlinked");
+
+        let error = super::validate_watch_source(&root, "events/event.surql")
+            .expect_err("the allowlist must reject a symlinked parent directory");
+        assert!(
+            error.to_string().contains("symlink or non-ordinary directory"),
+            "unexpected symlink validation error: {error}"
+        );
+
+        fs::remove_dir_all(root).expect("source project should be removed");
+        fs::remove_dir_all(outside).expect("outside directory should be removed");
     }
 
     #[test]
