@@ -524,9 +524,9 @@ async fn verify_observer_event_contract(
     }
 
     let invalid_action_probe = format!(
-        "CREATE {table_name} SET {id_field} = '10000000000000009', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 'not-an-integer', {reason_field} = 'invalid action probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 'not-an-integer', {reason_field} = 'invalid action probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_action_probe, "unused").await {
+    if !insert_is_rejected(&db, &invalid_action_probe, "10000000000000009").await {
         return Err(Error::project(
             format!("observer field '{action_field}' accepts a non-integer action type"),
             "define the action type as int",
@@ -534,12 +534,22 @@ async fn verify_observer_event_contract(
     }
 
     let invalid_received_probe = format!(
-        "CREATE {table_name} SET {id_field} = '10000000000000010', {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid timestamp probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = 'not-a-timestamp'"
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid timestamp probe', {source_field} = '{event_name}', {payload_field} = {{}}, {received_field} = 'not-a-timestamp'"
     );
-    if !insert_is_rejected(&db, &invalid_received_probe, "unused").await {
+    if !insert_is_rejected(&db, &invalid_received_probe, "10000000000000010").await {
         return Err(Error::project(
             format!("observer field '{received_field}' accepts a non-timestamp value"),
             "define the received timestamp as datetime",
+        ));
+    }
+
+    let invalid_payload_probe = format!(
+        "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid payload probe', {source_field} = '{event_name}', {payload_field} = 'not-an-object', {received_field} = time::now()"
+    );
+    if !insert_is_rejected(&db, &invalid_payload_probe, "10000000000000012").await {
+        return Err(Error::project(
+            format!("observer field '{payload_field}' accepts a non-object payload"),
+            "define the raw Gateway payload as TYPE object FLEXIBLE",
         ));
     }
 
