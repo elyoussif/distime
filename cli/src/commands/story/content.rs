@@ -975,8 +975,11 @@ Continue.
 The end.
 :::
 "#;
-        let error = parse_chapter_sources(&[("parser-test.md", before_objective)], test_characters())
-            .expect_err("a hint without an objective must be rejected");
+        let error = parse_chapter_sources(
+            &[("parser-test.md", before_objective)],
+            test_characters(),
+        )
+        .expect_err("a hint without an objective must be rejected");
         assert!(
             error.contains("hints must immediately follow the objective or another hint")
         );
