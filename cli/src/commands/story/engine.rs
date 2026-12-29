@@ -1,5 +1,8 @@
+pub(super) use super::content::{
+    Chapter, Character, Choice, Condition, Effect, Objective, ObjectiveCheck, Scene, Story,
+    StoryBeat,
+};
 use super::{content, simulation::SimulationReport};
-pub(super) use super::content::{Character, Choice, Chapter, Condition, Effect, Objective, ObjectiveCheck, Scene, Story, StoryBeat};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -68,7 +71,9 @@ impl StoryBeat {
 
 impl Choice {
     pub fn available(&self, state: &StoryState) -> bool {
-        self.when.as_ref().is_none_or(|condition| condition.matches(state))
+        self.when
+            .as_ref()
+            .is_none_or(|condition| condition.matches(state))
     }
 }
 
@@ -112,21 +117,33 @@ impl Story {
 
         for chapter in &self.chapters {
             if !valid_slug(&chapter.id) || !chapter_ids.insert(chapter.id.as_str()) {
-                return Err(format!("empty, invalid, or duplicate chapter ID '{}'", chapter.id));
+                return Err(format!(
+                    "empty, invalid, or duplicate chapter ID '{}'",
+                    chapter.id
+                ));
             }
             if chapter.title.trim().is_empty() || chapter.scene_ids.is_empty() {
-                return Err(format!("chapter '{}' needs a title and at least one scene", chapter.id));
+                return Err(format!(
+                    "chapter '{}' needs a title and at least one scene",
+                    chapter.id
+                ));
             }
             for scene_id in &chapter.scene_ids {
                 if !chapter_scene_ids.insert(scene_id.as_str()) {
-                    return Err(format!("scene '{}' appears in more than one chapter", scene_id));
+                    return Err(format!(
+                        "scene '{}' appears in more than one chapter",
+                        scene_id
+                    ));
                 }
             }
         }
 
         for character in &self.characters {
             if !valid_slug(&character.id) || !character_ids.insert(character.id.as_str()) {
-                return Err(format!("empty, invalid, or duplicate character ID '{}'", character.id));
+                return Err(format!(
+                    "empty, invalid, or duplicate character ID '{}'",
+                    character.id
+                ));
             }
             if character.name.trim().is_empty() {
                 return Err(format!("character '{}' needs a display name", character.id));
@@ -135,16 +152,25 @@ impl Story {
 
         for scene in &self.scenes {
             if !valid_slug(&scene.id) || !scene_ids.insert(scene.id.as_str()) {
-                return Err(format!("empty, invalid, or duplicate scene ID '{}'", scene.id));
+                return Err(format!(
+                    "empty, invalid, or duplicate scene ID '{}'",
+                    scene.id
+                ));
             }
             if !chapter_ids.contains(scene.chapter_id.as_str()) {
-                return Err(format!("scene '{}' references unknown chapter '{}'", scene.id, scene.chapter_id));
+                return Err(format!(
+                    "scene '{}' references unknown chapter '{}'",
+                    scene.id, scene.chapter_id
+                ));
             }
             if !chapter_scene_ids.contains(scene.id.as_str()) {
                 return Err(format!("scene '{}' is not listed by its chapter", scene.id));
             }
             if scene.title.trim().is_empty() || scene.beats.is_empty() {
-                return Err(format!("scene '{}' needs a title and narrative beats", scene.id));
+                return Err(format!(
+                    "scene '{}' needs a title and narrative beats",
+                    scene.id
+                ));
             }
             if scene.ending != scene.choices.is_empty() {
                 return Err(format!(
@@ -177,7 +203,10 @@ impl Story {
 
             for choice in &scene.choices {
                 if !valid_slug(&choice.id) || !choice_ids.insert(choice.id.as_str()) {
-                    return Err(format!("empty, invalid, or duplicate choice ID '{}'", choice.id));
+                    return Err(format!(
+                        "empty, invalid, or duplicate choice ID '{}'",
+                        choice.id
+                    ));
                 }
                 if choice.label.trim().is_empty() {
                     return Err(format!("choice '{}' needs a label", choice.id));
@@ -192,7 +221,10 @@ impl Story {
                 }
                 if let Some(Effect::SetFlag { flag, .. }) = &choice.effect {
                     if !valid_flag(flag) {
-                        return Err(format!("choice '{}' sets an invalid flag '{}'", choice.id, flag));
+                        return Err(format!(
+                            "choice '{}' sets an invalid flag '{}'",
+                            choice.id, flag
+                        ));
                     }
                     produced_flags.insert(flag.as_str());
                 }
@@ -208,10 +240,16 @@ impl Story {
         let mut objective_ids = HashSet::new();
         for objective in &self.objectives {
             if !valid_slug(&objective.id) || !objective_ids.insert(objective.id.as_str()) {
-                return Err(format!("empty, invalid, or duplicate objective ID '{}'", objective.id));
+                return Err(format!(
+                    "empty, invalid, or duplicate objective ID '{}'",
+                    objective.id
+                ));
             }
             if objective.title.trim().is_empty() || objective.instructions.trim().is_empty() {
-                return Err(format!("objective '{}' needs a title and instructions", objective.id));
+                return Err(format!(
+                    "objective '{}' needs a title and instructions",
+                    objective.id
+                ));
             }
             if !valid_identifier(&objective.check.kind) {
                 return Err(format!(
@@ -220,7 +258,10 @@ impl Story {
                 ));
             }
             if !objective.check.config.is_object() {
-                return Err(format!("objective '{}' check config must be an object", objective.id));
+                return Err(format!(
+                    "objective '{}' check config must be an object",
+                    objective.id
+                ));
             }
         }
 
@@ -228,18 +269,30 @@ impl Story {
         for scene in &self.scenes {
             if let Some(objective_id) = scene.objective.as_deref() {
                 if !objective_ids.contains(objective_id) {
-                    return Err(format!("scene '{}' references missing objective '{}'", scene.id, objective_id));
+                    return Err(format!(
+                        "scene '{}' references missing objective '{}'",
+                        scene.id, objective_id
+                    ));
                 }
                 if scene.ending {
-                    return Err(format!("ending scene '{}' cannot require an objective", scene.id));
+                    return Err(format!(
+                        "ending scene '{}' cannot require an objective",
+                        scene.id
+                    ));
                 }
                 if !used_objectives.insert(objective_id) {
-                    return Err(format!("objective '{}' is assigned to more than one scene", objective_id));
+                    return Err(format!(
+                        "objective '{}' is assigned to more than one scene",
+                        objective_id
+                    ));
                 }
             }
         }
         if used_objectives.len() != objective_ids.len() {
-            let unused: Vec<_> = objective_ids.difference(&used_objectives).copied().collect();
+            let unused: Vec<_> = objective_ids
+                .difference(&used_objectives)
+                .copied()
+                .collect();
             return Err(format!("unassigned objective(s): {}", unused.join(", ")));
         }
 
@@ -260,7 +313,10 @@ impl Story {
             }
             for choice in &scene.choices {
                 if !scene_ids.contains(choice.target.as_str()) {
-                    return Err(format!("choice '{}' points to missing scene '{}'", choice.id, choice.target));
+                    return Err(format!(
+                        "choice '{}' points to missing scene '{}'",
+                        choice.id, choice.target
+                    ));
                 }
                 if let Some(condition) = &choice.when
                     && !produced_flags.contains(condition.flag.as_str())
@@ -620,17 +676,25 @@ mod tests {
 
         let mut tower = story.new_state("Ada");
         story.choose(&mut tower, "climb-to-watchtower").unwrap();
-        story.choose(&mut tower, "repair-watchtower-lantern").unwrap();
+        story
+            .choose(&mut tower, "repair-watchtower-lantern")
+            .unwrap();
         assert_eq!(tower.current_scene, "the-first-light");
         assert!(tower.flags["helped_orin"]);
 
         let first_light = story.scene("the-first-light").unwrap();
-        assert!(first_light.beats.iter().any(|beat| {
-            beat.visible(&hall) && beat.markdown().contains("Mira brings")
-        }));
-        assert!(first_light.beats.iter().any(|beat| {
-            beat.visible(&tower) && beat.markdown().contains("Orin leaves")
-        }));
+        assert!(
+            first_light
+                .beats
+                .iter()
+                .any(|beat| { beat.visible(&hall) && beat.markdown().contains("Mira brings") })
+        );
+        assert!(
+            first_light
+                .beats
+                .iter()
+                .any(|beat| { beat.visible(&tower) && beat.markdown().contains("Orin leaves") })
+        );
     }
 
     #[test]
@@ -677,7 +741,8 @@ mod tests {
         assert!(state.completed);
         assert_eq!(state.current_scene, "the-quiet-ending");
         assert!(
-            story.choose(&mut state, "begin-guild-ledger")
+            story
+                .choose(&mut state, "begin-guild-ledger")
                 .unwrap_err()
                 .contains("already reached an ending")
         );

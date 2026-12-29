@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::components::{self, tui};
-use engine::{Story, StoryState, StoryBeat};
+use engine::{Story, StoryBeat, StoryState};
 use save::StoryStore;
 use simulation::{PathWitness, SimulationReport};
 
@@ -259,10 +259,9 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
                             ))
                         })?;
                         Ok(match mood {
-                            Some(mood) => format!(
-                                "**{}** _({mood})_\n\n{markdown}",
-                                character.name
-                            ),
+                            Some(mood) => {
+                                format!("**{}** _({mood})_\n\n{markdown}", character.name)
+                            }
                             None => format!("**{}**\n\n{markdown}", character.name),
                         })
                     }

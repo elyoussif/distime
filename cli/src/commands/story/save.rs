@@ -268,7 +268,10 @@ mod tests {
         let (story, _) = Story::bundled_with_simulation().expect("bundled story should compile");
         let state = story.new_state("Ada");
         let mut serialized = serde_json::to_value(state).expect("story state should serialize");
-        serialized.as_object_mut().unwrap().remove("completed_objectives");
+        serialized
+            .as_object_mut()
+            .unwrap()
+            .remove("completed_objectives");
 
         let restored: StoryState =
             serde_json::from_value(serialized).expect("legacy save should remain readable");
@@ -282,11 +285,15 @@ mod tests {
         let store = StoryStore::new(root.clone());
         let story = store.load_story().expect("story should load");
         let first = story.new_state("Ada");
-        store.save(&first, &story).expect("first run should be saved");
+        store
+            .save(&first, &story)
+            .expect("first run should be saved");
         assert_eq!(store.load_active(&story).unwrap(), Some(first.clone()));
 
         let second = story.new_state("Mira");
-        store.save(&second, &story).expect("second run should become active");
+        store
+            .save(&second, &story)
+            .expect("second run should become active");
         assert_eq!(store.load_active(&story).unwrap(), Some(second));
         assert!(
             root.join(".distime/story/runs")
@@ -304,7 +311,9 @@ mod tests {
         let store = StoryStore::new(root.clone());
         let story = store.load_story().expect("story should load");
         let state = story.new_state("Ada");
-        store.save(&state, &story).expect("initial state should be saved");
+        store
+            .save(&state, &story)
+            .expect("initial state should be saved");
 
         let save_path = root
             .join(".distime/story/runs")
