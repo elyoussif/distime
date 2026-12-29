@@ -1145,6 +1145,26 @@ async fn verify_watchtower_operational_view(
             "define watchtower_sample_id as a UNIQUE index on sample_id",
         ));
     }
+    for forbidden in [
+        "payload",
+        "event_payload",
+        "effect_payload",
+        "last_error",
+        "error",
+        "member",
+        "user_id",
+        "username",
+        "code",
+        "code_fingerprint",
+        "invite_url",
+    ] {
+        if table.fields.iter().any(|field| field.name == forbidden) {
+            return Err(Error::project(
+                format!("Watchtower snapshot table stores forbidden field '{forbidden}'"),
+                "store aggregate counts and timestamps only; never persist queue payloads, errors, member identities, or invitation secrets",
+            ));
+        }
+    }
 
     database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
         Error::api_source(
@@ -1456,6 +1476,9 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         "Retrying 1",
         "Dead 1",
         "Recurring scheduler runtime state",
+        "live Gateway connectivity",
+        "Discord intents and guild permissions",
+        "application-wide",
     ] {
         let report = serde_json::to_string(rows).unwrap_or_default();
         if !report.contains(required) {
@@ -4569,6 +4592,22 @@ RETURN fn::distime::declare::command({
         check(&root, &objective)
             .await
             .expect("the Watchtower should report durable queue state and explicit coverage gaps");
+
+        let unsafe_migration = format!(
+            "{}\nDEFINE FIELD OVERWRITE last_error ON watchtower_sample TYPE option<string>;",
+            watchtower_migration_source()
+        );
+        fs::write(
+            root.join("migrations/V6__watchtower.surql"),
+            unsafe_migration,
+        ).expect("unsafe Watchtower migration should be written");
+        let error = check(&root, &objective)
+            .await
+            .expect_err("the Watchtower schema must not store error strings");
+        assert!(
+            error.to_string().contains("stores forbidden field 'last_error'"),
+            "unexpected unsafe Watchtower schema error: {error}"
+        );
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
