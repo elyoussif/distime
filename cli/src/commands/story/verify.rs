@@ -1472,7 +1472,7 @@ async fn verify_observer_event_contract(
     let invalid_payload_probe = format!(
         "CREATE {table_name} SET {id_field} = $id, {guild_field} = '{guild_id}', {actor_field} = '{actor_id}', {target_field} = '{target_id}', {action_field} = 1, {reason_field} = 'invalid payload probe', {source_field} = '{event_name}', {payload_field} = 'not-an-object', {received_field} = time::now()"
     );
-    if !insert_is_rejected(&db, &invalid_payload_probe, "member-id-secret-sentinel").await? {
+    if !insert_is_rejected(&db, &invalid_payload_probe, "10000000000000012").await? {
         return Err(Error::project(
             format!("observer field '{payload_field}' accepts a non-object payload"),
             "define the raw Gateway payload as TYPE object FLEXIBLE",
