@@ -110,6 +110,28 @@ pub struct EndpointCall {
 /// Bindings the runtime fills from the interaction context.
 pub const CONTEXT_BINDINGS: &[&str] = &["user_id", "guild_id", "channel_id"];
 
+/// Narrow host-owned capabilities a project job may explicitly request.
+/// These are not HTTP methods or arbitrary API access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JobCapability {
+    DiscordGuildInvitesRead,
+}
+
+impl JobCapability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DiscordGuildInvitesRead => "discord.guild_invites.read",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "discord.guild_invites.read" => Some(Self::DiscordGuildInvitesRead),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Asset {
     pub name: String,
