@@ -391,10 +391,10 @@ pub async fn handle_event(
         event_context["delivery_id"] = json!(id);
     }
     let context = crate::context::event(event_context, &system.name, &route.api, payload);
-    let request = json!({ "ctx": context, "event": payload });
+    let body = json!({ "event": payload });
     let outcome = match delivery_id {
-        Some(id) => invoke::run_event(&system.services, &route.api, request, id).await?,
-        None => invoke::run(&system.services, Lane::Event, &route.api, request).await?,
+        Some(id) => invoke::run_event(&system.services, &route.api, body, context, id).await?,
+        None => invoke::run(&system.services, Lane::Event, &route.api, body, context).await?,
     };
     dispatch_api_outcome(system, outcome).await
 }
