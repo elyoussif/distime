@@ -708,10 +708,11 @@ pub async fn apply_feature_sources(
             let template = parse_api_path(&definition.path)?;
             if template.id != declaration.id {
                 return Err(format!(
-                    "feature source '{}' must define its API under declaration ID '{}', got '{}'",
+                    "feature source '{}' must define its API under declaration ID '{}': expected '/{}', got '{}'",
                     feature.path.display(),
                     declaration.id,
-                    template.id
+                    declaration.id,
+                    definition.path
                 ));
             }
         }
@@ -1296,7 +1297,7 @@ mod feature_source_tests {
             .await
             .expect_err("event must own its conventional route");
         assert!(error.contains("/evt"));
-        assert!(error.contains("exactly one API"));
+        assert!(error.contains("/bad"));
     }
 
     #[tokio::test]
