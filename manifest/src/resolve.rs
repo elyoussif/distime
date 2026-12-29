@@ -286,7 +286,7 @@ pub async fn resolve_feature_sources(
                 );
                 if !inserted {
                     errors.push(Error::project(
-                        format!("duplicate command route '{expected}'"),
+                        format!("duplicate command route '{route}'"),
                         "Discord command and subcommand routes must be unique",
                     ));
                 }

@@ -267,6 +267,33 @@ pub fn materialize_api_path(path: &str, values: &Value) -> Result<String, String
     Ok(format!("/{}", output.join("/")))
 }
 
+/// Extract only the concrete values named by a route template from a
+/// rendered data row. This is value capture, not a second parameter schema.
+pub fn extract_api_path_values(path: &str, row: &Value) -> Result<Value, String> {
+    let template = parse_api_path(path)?;
+    let Some(object) = row.as_object() else {
+        if template.params.is_empty() {
+            return Ok(Value::Object(serde_json::Map::new()));
+        }
+        return Err("route values must be extracted from an object row".into());
+    };
+
+    let mut values = serde_json::Map::new();
+    for parameter in &template.params {
+        let value = object.get(&parameter.name).ok_or_else(|| {
+            format!(
+                "rendered row is missing route value '{}'",
+                parameter.name
+            )
+        })?;
+        values.insert(parameter.name.clone(), value.clone());
+    }
+
+    let values = Value::Object(values);
+    materialize_api_path(path, &values)?;
+    Ok(values)
+}
+
 fn encode_path_segment(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {

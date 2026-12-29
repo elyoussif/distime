@@ -5,7 +5,7 @@ use kernel::{
     outcome::{Outcome, Response, Verdict},
     registry::Lane,
 };
-use manifest::{params::bind_declared_params, types::CooldownMode};
+use manifest::types::CooldownMode;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -227,28 +227,30 @@ async fn route_stateful_interaction(
     }
 
     let result: Result<Outcome> = async {
-        let stored = state.get("params").cloned().unwrap_or(json!({}));
-        let params = bind_declared_params(&system.name, &route.middleware.params, &stored)?;
-        let mut context = json!({
-            "kind": kind.context_kind(),
-            "user_id": payload.pointer("/member/user/id")
-                .or_else(|| payload.pointer("/user/id")),
-            "guild_id": payload.get("guild_id"),
-            "channel_id": payload.get("channel_id"),
-            "params": params,
-            "resolved": resolved_of(payload),
-        });
-        context
-            .as_object_mut()
-            .expect("interaction context is always an object")
-            .insert(kind.input_field().to_owned(), kind.input_value(data));
-        let api = route.api.as_deref().ok_or_else(|| {
+        let stored = state
+            .get("route_values")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let template = route.api.as_deref().ok_or_else(|| {
             Error::internal(format!(
                 "{} route '{id}' has no API endpoint",
                 kind.route_label()
             ))
         })?;
-        invoke_api(system, Lane::Interaction, api, &context, payload).await
+        let api = database::apis::materialize_api_path(template, &stored)
+            .map_err(|error| Error::project(
+                format!("stored route values for '{id}' are invalid: {error}"),
+                "the component state may be stale; re-render the view to create fresh state",
+            ))?;
+        let context = json!({
+            "kind": kind.context_kind(),
+            "user_id": payload.pointer("/member/user/id")
+                .or_else(|| payload.pointer("/user/id")),
+            "guild_id": payload.get("guild_id"),
+            "channel_id": payload.get("channel_id"),
+            "resolved": resolved_of(payload),
+        });
+        invoke_api(system, Lane::Interaction, &api, &context, payload).await
     }
     .await;
 
