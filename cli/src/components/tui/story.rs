@@ -676,7 +676,11 @@ mod tests {
         Line, Page, StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage,
         Text, wrapped_text_height,
     };
-    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers},
+    };
 
     fn context() -> StorySceneContext {
         StorySceneContext {
@@ -698,6 +702,70 @@ mod tests {
             Line::raw("🌙"),
         ]);
         assert_eq!(wrapped_text_height(&text, 5), 5);
+    }
+
+    #[test]
+    fn renders_choice_and_objective_scenes_at_normal_and_compact_sizes() {
+        let beats = vec![
+            StoryBeat::Narration {
+                markdown: "The Guild hall is warm again.\n\n**Mira** left a note.".into(),
+            },
+            StoryBeat::Dialogue {
+                speaker: "Mira".into(),
+                mood: Some("hopeful".into()),
+                markdown: "We can build something worth remembering.".into(),
+            },
+        ];
+        let choices = vec![StoryChoice {
+            id: "enter".into(),
+            label: "Step into the hall.".into(),
+        }];
+        let objective = StoryObjective {
+            title: "Create the Guild Ledger".into(),
+            instructions: "Add the ledger feature to the project.".into(),
+        };
+
+        for (width, height) in [(100, 32), (40, 14)] {
+            let backend = TestBackend::new(width, height);
+            let mut terminal =
+                Terminal::new(backend).expect("test terminal should initialize");
+
+            let mut choice_page = StoryScenePage::new(
+                context(),
+                "The Guild Hall",
+                beats.clone(),
+                choices.clone(),
+                None,
+                false,
+            );
+            terminal
+                .draw(|frame| choice_page.render(frame))
+                .expect("story reader should render before choices are revealed");
+
+            let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(!choice_page.handle_event(enter()));
+            assert!(!choice_page.handle_event(enter()));
+            terminal
+                .draw(|frame| choice_page.render(frame))
+                .expect("story reader should render its choice panel");
+
+            let mut objective_page = StoryScenePage::new(
+                context(),
+                "The Watchhouse",
+                beats.clone(),
+                Vec::new(),
+                Some(objective.clone()),
+                false,
+            );
+            terminal
+                .draw(|frame| objective_page.render(frame))
+                .expect("story reader should render before its objective appears");
+            assert!(!objective_page.handle_event(enter()));
+            assert!(!objective_page.handle_event(enter()));
+            terminal
+                .draw(|frame| objective_page.render(frame))
+                .expect("story reader should render the project objective panel");
+        }
     }
 
     #[test]
