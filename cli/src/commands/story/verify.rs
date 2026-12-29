@@ -3284,7 +3284,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Error, ObjectiveOutcome, check, classify};
     use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
     use std::{
@@ -4550,6 +4550,132 @@ RETURN fn::distime::declare::command({
     options: [],
     middleware: fn::distime::build::middleware({ defer: "ephemeral" })
 });"##
+    }
+
+    /// Materialise the complete first-party Watch fixture used by the assembly
+    /// acceptance test. These are the same feature sources exercised by the
+    /// individual behavioral objective tests above.
+    pub(crate) fn write_complete_watch_project(root: &Path) {
+        for directory in ["migrations", "events", "commands", "views", "jobs"] {
+            fs::create_dir_all(root.join(directory))
+                .expect("Watch fixture directories should be created");
+        }
+
+        fs::write(
+            root.join("migrations/V2__audit_chronicle.surql"),
+            audit_migration(),
+        ).expect("Audit Chronicle migration should be written");
+        fs::write(
+            root.join("migrations/V3__automod_observatory.surql"),
+            automod_migration(),
+        ).expect("AutoMod Observatory migration should be written");
+        fs::write(
+            root.join("migrations/V4__invitation_watch.surql"),
+            invitation_migration(),
+        ).expect("Invitation Watch migration should be written");
+        fs::write(
+            root.join("migrations/V5__incident_ledger.surql"),
+            incident_ledger_migration(),
+        ).expect("Incident Ledger migration should be written");
+        fs::write(
+            root.join("migrations/V6__watchtower.surql"),
+            watchtower_migration_source(),
+        ).expect("Watchtower migration should be written");
+
+        fs::write(
+            root.join("events/guild_audit_log_entry_create.surql"),
+            audit_event_source(true),
+        ).expect("Audit Chronicle event should be written");
+        fs::write(
+            root.join("events/auto_moderation_action_execution.surql"),
+            automod_event_source(true),
+        ).expect("AutoMod event should be written");
+        for (event, api, id) in [
+            ("invite_create", "/inc", "inc"),
+            ("invite_delete", "/ind", "ind"),
+            ("guild_member_add", "/joi", "joi"),
+        ] {
+            fs::write(
+                root.join(format!("events/{event}.surql")),
+                invitation_event_source(event, api, id, true),
+            ).expect("Invitation Watch event should be written");
+        }
+
+        fs::write(
+            root.join("commands/audit.surql"),
+            r#"DEFINE API OVERWRITE "/ach" FOR post PERMISSIONS NONE THEN {
+    RETURN fn::distime::none();
+};
+RETURN fn::distime::declare::command({
+    id: "ach",
+    description: "Inspect the Audit Chronicle",
+    default_member_permissions: "32",
+    options: [],
+    middleware: fn::distime::build::middleware({ defer: "ephemeral" })
+});"#,
+        ).expect("Audit Chronicle command should be written");
+        fs::write(
+            root.join("commands/automod.surql"),
+            r#"DEFINE API OVERWRITE "/amc" FOR post PERMISSIONS NONE THEN {
+    RETURN fn::distime::none();
+};
+RETURN fn::distime::declare::command({
+    id: "amc",
+    description: "Inspect the AutoMod Observatory",
+    default_member_permissions: "32",
+    options: [],
+    middleware: fn::distime::build::middleware({ defer: "ephemeral" })
+});"#,
+        ).expect("AutoMod Observatory command should be written");
+        fs::write(
+            root.join("commands/invitation_watch.surql"),
+            invitation_watch_command_source("ephemeral", false, true),
+        ).expect("Invitation Watch command should be written");
+        fs::write(
+            root.join("commands/incident.surql"),
+            incident_ledger_feature_command_source(),
+        ).expect("Incident Ledger command should be written");
+        fs::write(
+            root.join("commands/watchtower.surql"),
+            watchtower_command_source(),
+        ).expect("Watchtower command should be written");
+
+        fs::write(
+            root.join("views/audit_chronicle.surql"),
+            r#"RETURN fn::distime::declare::view({
+    id: "acv",
+    type: "container",
+    components: [
+        { type: "text_display", content: "Audit Chronicle" }
+    ]
+});"#,
+        ).expect("Audit Chronicle view should be written");
+        fs::write(
+            root.join("views/automod_observatory.surql"),
+            r#"RETURN fn::distime::declare::view({
+    id: "amv",
+    type: "container",
+    components: [
+        { type: "text_display", content: "AutoMod Observatory" }
+    ]
+});"#,
+        ).expect("AutoMod Observatory view should be written");
+        fs::write(
+            root.join("views/invitation_watch.surql"),
+            invitation_watch_view_source(),
+        ).expect("Invitation Watch view should be written");
+        fs::write(
+            root.join("views/incident_ledger.surql"),
+            incident_ledger_feature_view_source(),
+        ).expect("Incident Ledger view should be written");
+        fs::write(
+            root.join("views/watchtower.surql"),
+            watchtower_view_source(),
+        ).expect("Watchtower view should be written");
+        fs::write(
+            root.join("jobs/watchtower_snapshot.surql"),
+            watchtower_job_source(),
+        ).expect("Watchtower snapshot job should be written");
     }
 
     #[tokio::test]
