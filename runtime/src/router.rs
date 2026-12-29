@@ -64,8 +64,8 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     }
 
     let (options, _) = convert_options_json(&resolved_options);
-    let option_values = Value::Object(options.clone());
-    let mut context = json!({
+    let option_values = Value::Object(options);
+    let context = json!({
         "kind": "command",
         "user_id": payload.pointer("/member/user/id")
             .or_else(|| payload.pointer("/user/id")),
@@ -80,7 +80,6 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
                 Error::internal(format!("resolved command API path '{template}' is invalid: {error}"))
             })?;
             let concrete = if parsed.params.is_empty() {
-                context["options"] = option_values;
                 template.to_owned()
             } else {
                 database::apis::materialize_api_path(template, &option_values).map_err(|error| {
