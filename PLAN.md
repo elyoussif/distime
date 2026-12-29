@@ -565,7 +565,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Implement Audit Chronicle using the audit-log information Discord makes available; preserve source context and distinguish incomplete access from an empty history.
 - [ ] Implement AutoMod Observatory using native AutoMod configuration/execution signals; surface repeated false positives and possible gaps as evidence for review, never as a replacement moderation policy.
 - [x] Implement the first privacy-safe Invitation Watch slice: invite create/delete lifecycle observations, guild-scoped keyed fingerprints, aggregate member-join receipts, replay-safe persistence, and a bounded private operator view.
-- [x] Verify the Invitation Watch operator command and rendered view behaviorally: bounded newest-first rows, 24-hour aggregate joins, private projection, summary row, and ephemeral defer.
+- [x] Verify the Invitation Watch operator command and rendered view behaviourally: bounded newest-first rows, 24-hour aggregate joins, private projection, summary row, explicit Discord-native default permissions, and ephemeral defer.
 - [ ] Add the permission-aware invite-use snapshot host capability for GET /guilds/{guild.id}/invites; report missing MANAGE_GUILD/VIEW_AUDIT_LOG access as a coverage gap and compare snapshots without claiming a complete use history.
 - [ ] Grow Invitation Watch into a human-review aid for suspicious patterns and potentially exposed invitations; never revoke or purge automatically.
 - [ ] Implement Incident Ledger as a provenance-preserving correlation and investigation timeline, not an automated guilt or punishment engine.
