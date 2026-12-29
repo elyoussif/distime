@@ -170,15 +170,15 @@ fn reveal_current_hint(store: &StoryStore, story: &Story) -> Result<()> {
         ));
     }
 
-    let (objective_id, objective_title, hint_count) = story.current_objective(&state).map(
-        |objective| {
+    let (objective_id, objective_title, hint_count) = story
+        .current_objective(&state)
+        .map(|objective| {
             (
                 objective.id.clone(),
                 objective.title.clone(),
                 objective.hints.len(),
             )
-        },
-    )
+        })
         .ok_or_else(|| {
             Error::project(
                 "the current scene has no project objective",

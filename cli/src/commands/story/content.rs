@@ -558,9 +558,16 @@ fn parse_scene(
                             )
                         })?;
                     let expected_level = match objective.hints.last() {
-                        Some(hint) => hint.level.checked_add(1).ok_or_else(|| {
-                            at(path, index + 1, "hint level exceeds the maximum supported level")
-                        })?,
+                        Some(hint) => hint
+                            .level
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                at(
+                                    path,
+                                    index + 1,
+                                    "hint level exceeds the maximum supported level",
+                                )
+                            })?,
                         None => 1,
                     };
                     if level != expected_level {
@@ -970,7 +977,9 @@ The end.
 "#;
         let error = parse_chapter_sources(&[("parser-test.md", before_objective)], test_characters())
             .expect_err("a hint without an objective must be rejected");
-        assert!(error.contains("a hint requires an objective block earlier in the same scene"));
+        assert!(
+            error.contains("hints must immediately follow the objective or another hint")
+        );
 
         let out_of_order = r#"# Chapter 01 — Parser Test
 :::scene id=start title="Start"
