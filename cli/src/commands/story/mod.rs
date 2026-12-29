@@ -1,3 +1,4 @@
+mod content;
 mod engine;
 mod save;
 mod simulation;
@@ -10,7 +11,7 @@ use std::{
 };
 
 use crate::components::{self, tui};
-use engine::{Campaign, StoryState};
+use engine::{Story, StoryState, StoryBeat};
 use save::StoryStore;
 use simulation::{PathWitness, SimulationReport};
 
@@ -36,13 +37,13 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Explore reachable campaign states and report path coverage
+    /// Explore reachable story states and report path coverage
     Simulate {
         /// Emit the full simulation report as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Validate the project's editable campaign file
+    /// Validate the bundled Lantern Guild story
     Validate,
     /// Verify the current scene's project objective
     Verify,
@@ -51,55 +52,55 @@ pub enum Action {
 pub async fn run(action: Option<Action>) -> Result<()> {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let store = StoryStore::new(root);
-    let (campaign, simulation) = store.load_campaign_with_simulation().map_err(|error| {
+    let (story, simulation) = store.load_story_with_simulation().map_err(|error| {
         Error::project(
-            format!("could not load the Lantern Guild campaign: {error}"),
-            "repair .distime/story/campaigns/lantern-guild.json or restore a structurally valid campaign file",
+            format!("could not compile the bundled Lantern Guild story: {error}"),
+            "repair .distime/story/storys/lantern-guild.json or restore a structurally valid story file",
         )
     })?;
     if !matches!(&action, Some(Action::Simulate { .. })) {
-        campaign
+        story
             .validate_simulation_report(&simulation)
             .map_err(|error| {
                 Error::project(
-                    format!("campaign validation failed: {error}"),
+                    format!("story validation failed: {error}"),
                     "run 'distime story simulate' to inspect reachable paths and coverage",
                 )
             })?;
     }
 
     match action {
-        None => match load_active(&store, &campaign)? {
-            Some(state) => play(state, &store, &campaign),
-            None => begin(None, &store, &campaign),
+        None => match load_active(&store, &story)? {
+            Some(state) => play(state, &store, &story),
+            None => begin(None, &store, &story),
         },
-        Some(Action::Begin { name }) => begin(name, &store, &campaign),
+        Some(Action::Begin { name }) => begin(name, &store, &story),
         Some(Action::Resume) => {
-            let state = load_active(&store, &campaign)?.ok_or_else(|| {
+            let state = load_active(&store, &story)?.ok_or_else(|| {
                 Error::project(
                     "there is no active story to resume",
                     "start one with 'distime story begin'",
                 )
             })?;
-            play(state, &store, &campaign)
+            play(state, &store, &story)
         }
-        Some(Action::Replay { name }) => replay(name, &store, &campaign),
-        Some(Action::Status { json }) => status(json, &store, &campaign),
-        Some(Action::Simulate { json }) => simulate(&campaign, &simulation, json),
+        Some(Action::Replay { name }) => replay(name, &store, &story),
+        Some(Action::Status { json }) => status(json, &store, &story),
+        Some(Action::Simulate { json }) => simulate(&story, &simulation, json),
         Some(Action::Validate) => {
-            components::ui::ok("The Lantern Guild campaign is valid.");
+            components::ui::ok("The bundled Lantern Guild story is valid.");
             components::ui::note(
                 "Every reachable flag state has a way forward, every scene is reachable, and an ending can be reached.",
             );
-            components::ui::note("Campaign source: .distime/story/campaigns/lantern-guild.json");
+            components::ui::note("Story source: .distime/story/storys/lantern-guild.json");
             Ok(())
         }
-        Some(Action::Verify) => verify_current_objective(&store, &campaign).await,
+        Some(Action::Verify) => verify_current_objective(&store, &story).await,
     }
 }
 
-fn begin(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    if load_active(store, campaign)?.is_some() {
+fn begin(name: Option<String>, store: &StoryStore, story: &Story) -> Result<()> {
+    if load_active(store, story)?.is_some() {
         return Err(Error::project(
             "a story run already exists",
             "continue it with 'distime story resume', or preserve it and start over with 'distime story replay'",
@@ -107,17 +108,17 @@ fn begin(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Resul
     }
 
     let player_name = resolve_player_name(name)?;
-    let state = campaign.new_state(&player_name);
-    save_state(store, &state, campaign)?;
+    let state = story.new_state(&player_name);
+    save_state(store, &state, story)?;
     components::ui::note(&format!(
         "The Lantern Guild will remember you as {}.",
         state.player_name
     ));
-    play(state, store, campaign)
+    play(state, store, story)
 }
 
-fn replay(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    let previous = load_active(store, campaign)?;
+fn replay(name: Option<String>, store: &StoryStore, story: &Story) -> Result<()> {
+    let previous = load_active(store, story)?;
     let player_name = match name {
         Some(name) => validate_player_name(&name)?,
         None => match previous.as_ref() {
@@ -126,19 +127,19 @@ fn replay(name: Option<String>, store: &StoryStore, campaign: &Campaign) -> Resu
         },
     };
 
-    let state = campaign.new_state(&player_name);
-    save_state(store, &state, campaign)?;
+    let state = story.new_state(&player_name);
+    save_state(store, &state, story)?;
     if let Some(previous) = previous {
         components::ui::note(&format!(
             "Previous run {} is preserved in .distime/story/runs/.",
             previous.run_id
         ));
     }
-    play(state, store, campaign)
+    play(state, store, story)
 }
 
-fn load_active(store: &StoryStore, campaign: &Campaign) -> Result<Option<StoryState>> {
-    store.load_active(campaign).map_err(|error| {
+fn load_active(store: &StoryStore, story: &Story) -> Result<Option<StoryState>> {
+    store.load_active(story).map_err(|error| {
         Error::project(
             format!("could not load the active story: {error}"),
             "inspect .distime/story/ and restore a valid story save before continuing",
@@ -146,27 +147,27 @@ fn load_active(store: &StoryStore, campaign: &Campaign) -> Result<Option<StorySt
     })
 }
 
-fn save_state(store: &StoryStore, state: &StoryState, campaign: &Campaign) -> Result<()> {
+fn save_state(store: &StoryStore, state: &StoryState, story: &Story) -> Result<()> {
     store
-        .save(state, campaign)
+        .save(state, story)
         .map_err(|error| Error::internal(format!("could not persist story progress: {error}")))
 }
 
-async fn verify_current_objective(store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    let mut state = load_active(store, campaign)?.ok_or_else(|| {
+async fn verify_current_objective(store: &StoryStore, story: &Story) -> Result<()> {
+    let mut state = load_active(store, story)?.ok_or_else(|| {
         Error::project(
             "there is no active story run",
             "start the Lantern Guild story with 'distime story begin'",
         )
     })?;
-    if !campaign.is_compatible_with(&state) {
+    if !story.is_compatible_with(&state) {
         return Err(Error::project(
-            "the active save belongs to a different campaign version",
+            "the active save belongs to a different story version",
             "use 'distime story replay' to start a new run while preserving the older save",
         ));
     }
 
-    let objective = campaign.current_objective(&state).ok_or_else(|| {
+    let objective = story.current_objective(&state).ok_or_else(|| {
         Error::project(
             "the current scene has no project objective",
             "continue the story until you reach a scene that assigns a project objective",
@@ -181,12 +182,12 @@ async fn verify_current_objective(store: &StoryStore, campaign: &Campaign) -> Re
     }
 
     verify::check(std::path::Path::new("."), objective).await?;
-    campaign
+    story
         .mark_current_objective_complete(&mut state)
         .map_err(|error| {
             Error::internal(format!("could not record objective completion: {error}"))
         })?;
-    save_state(store, &state, campaign)?;
+    save_state(store, &state, story)?;
     components::ui::ok(&format!("Objective '{}' verified.", objective.title));
     components::ui::note("Continue with 'distime story resume'.");
     Ok(())
@@ -227,16 +228,16 @@ fn validate_player_name(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    if !campaign.is_compatible_with(&state) {
+fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> {
+    if !story.is_compatible_with(&state) {
         return Err(Error::project(
-            "the active save belongs to a different campaign version",
-            "the campaign was edited in a save-incompatible way; use 'distime story replay' to start a new run while preserving the old one",
+            "the active save belongs to a different story version",
+            "the story was edited in a save-incompatible way; use 'distime story replay' to start a new run while preserving the old one",
         ));
     }
 
     loop {
-        let scene = campaign.scene(&state.current_scene).ok_or_else(|| {
+        let scene = story.scene(&state.current_scene).ok_or_else(|| {
             Error::internal(format!(
                 "story scene '{}' does not exist",
                 state.current_scene
@@ -244,13 +245,32 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
         })?;
 
         let mut body = scene
-            .paragraphs
+            .beats
             .iter()
-            .filter(|paragraph| paragraph.visible(&state))
-            .map(|paragraph| paragraph.text.replace("{player}", &state.player_name))
-            .collect::<Vec<_>>()
+            .filter(|beat| beat.visible(&state))
+            .map(|beat| {
+                let markdown = beat.markdown().replace("{player}", &state.player_name);
+                match beat {
+                    StoryBeat::Narration { .. } => Ok(markdown),
+                    StoryBeat::Dialogue { speaker, mood, .. } => {
+                        let character = story.character(speaker).ok_or_else(|| {
+                            Error::internal(format!(
+                                "story dialogue references missing character '{speaker}'"
+                            ))
+                        })?;
+                        Ok(match mood {
+                            Some(mood) => format!(
+                                "**{}** _({mood})_\n\n{markdown}",
+                                character.name
+                            ),
+                            None => format!("**{}**\n\n{markdown}", character.name),
+                        })
+                    }
+                }
+            })
+            .collect::<Result<Vec<_>>>()?
             .join("\n\n");
-        let pending_objective = campaign
+        let pending_objective = story
             .current_objective(&state)
             .filter(|objective| !state.completed_objectives.contains(&objective.id));
         if let Some(objective) = pending_objective {
@@ -294,10 +314,10 @@ fn play(mut state: StoryState, store: &StoryStore, campaign: &Campaign) -> Resul
         let Some(choice_id) = selected else {
             return Ok(());
         };
-        campaign
+        story
             .choose(&mut state, &choice_id)
             .map_err(|error| Error::internal(format!("could not apply story choice: {error}")))?;
-        save_state(store, &state, campaign)?;
+        save_state(store, &state, story)?;
     }
 }
 
@@ -365,7 +385,7 @@ fn console_scene(
     }
 }
 
-fn simulate(campaign: &Campaign, report: &SimulationReport, json: bool) -> Result<()> {
+fn simulate(story: &Story, report: &SimulationReport, json: bool) -> Result<()> {
     if json {
         let serialized = serde_json::to_string_pretty(report).map_err(|error| {
             Error::internal(format!("could not serialize the story simulation: {error}"))
@@ -459,11 +479,11 @@ fn simulate(campaign: &Campaign, report: &SimulationReport, json: bool) -> Resul
         );
     } else {
         components::ui::note(
-            "The simulation found campaign paths that need attention. Run 'distime story validate' after fixing them.",
+            "The simulation found story paths that need attention. Run 'distime story validate' after fixing them.",
         );
     }
 
-    let authored_endings = campaign.scenes.iter().filter(|scene| scene.ending).count();
+    let authored_endings = story.scenes.iter().filter(|scene| scene.ending).count();
     components::ui::item(&format!(
         "Ending coverage: {} / {authored_endings}",
         report.endings.len()
@@ -498,27 +518,27 @@ fn format_witness(report: &SimulationReport, witness: &PathWitness) -> String {
         .unwrap_or_else(|error| format!("invalid witness: {error}"))
 }
 
-fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {
-    let state = load_active(store, campaign)?.ok_or_else(|| {
+fn status(json: bool, store: &StoryStore, story: &Story) -> Result<()> {
+    let state = load_active(store, story)?.ok_or_else(|| {
         Error::project(
             "there is no active story run",
             "start the Lantern Guild story with 'distime story begin'",
         )
     })?;
-    if !campaign.is_compatible_with(&state) {
+    if !story.is_compatible_with(&state) {
         return Err(Error::project(
-            "the active save belongs to a different campaign version",
+            "the active save belongs to a different story version",
             "use 'distime story replay' to start a new run while preserving the older save",
         ));
     }
-    let scene = campaign
+    let scene = story
         .scene(&state.current_scene)
         .ok_or_else(|| Error::internal("the active story references a missing scene"))?;
 
     if json {
         let value = serde_json::json!({
-            "campaign": state.campaign_id,
-            "campaign_version": state.campaign_version,
+            "story": state.story_id,
+            "story_version": state.story_version,
             "run_id": state.run_id,
             "player_name": state.player_name,
             "current_scene": state.current_scene,
@@ -552,7 +572,7 @@ fn status(json: bool, store: &StoryStore, campaign: &Campaign) -> Result<()> {
         "Project objectives completed: {}",
         state.completed_objectives.len()
     ));
-    if let Some(objective) = campaign.current_objective(&state) {
+    if let Some(objective) = story.current_objective(&state) {
         components::ui::item(if state.completed_objectives.contains(&objective.id) {
             "Current project objective: verified"
         } else {
