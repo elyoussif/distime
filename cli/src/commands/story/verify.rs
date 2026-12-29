@@ -881,7 +881,7 @@ async fn verify_incident_ledger_command(
     let stale_reply = database::apis::invoke(
         &stale_tx,
         command_api,
-        serde_json::json!({ "interaction": second_interaction }),
+        serde_json::json!({ "interaction": second_interaction.clone() }),
         stale_context,
     ).await.map_err(|error| {
         Error::project(
@@ -4498,7 +4498,7 @@ RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
             report_label: "Transactional outbox",
             summary: "Pending " + <string>$latest.outbox_pending + " · Running " + <string>$latest.outbox_running + " · Retrying " + <string>$latest.outbox_retrying + " · Dead " + <string>$latest.outbox_dead,
             last_activity: $last_outbox,
-            note: "Payloads and internal error strings are intentionally excluded from this report."
+            note: "The outbox is application-wide for this one-guild application; payloads and internal error strings are intentionally excluded."
         },
         {
             snapshot_status: $snapshot_status,
