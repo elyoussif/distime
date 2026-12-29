@@ -727,8 +727,7 @@ mod tests {
 
         for (width, height) in [(100, 32), (40, 14)] {
             let backend = TestBackend::new(width, height);
-            let mut terminal =
-                Terminal::new(backend).expect("test terminal should initialize");
+            let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
 
             let mut choice_page = StoryScenePage::new(
                 context(),
