@@ -1290,7 +1290,7 @@ async fn verify_invitation_watch_view(
         "invite_create",
         "10000000000000092",
         "2026-12-30T00:00:00Z",
-        "7",
+        "7 joins in 24 hours",
     ] {
         if !rendered.contains(required) {
             return Err(Error::project(
@@ -1738,7 +1738,7 @@ mod tests {
     use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
     use std::{
         fs,
-        path::PathBuf,
+        path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
@@ -2244,9 +2244,9 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
 
     fn invitation_watch_command_source(defer: &str, expose_fingerprint: bool) -> String {
         let projection = if expose_fingerprint {
-            "{ source_event, channel_id, received_at, joins_24h: $join_count, code_fingerprint }"
+            "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count, code_fingerprint: code_fingerprint }"
         } else {
-            "{ source_event, channel_id, received_at, joins_24h: $join_count }"
+            "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count }"
         };
         format!(
             r#"DEFINE API OVERWRITE "/ivw" FOR post PERMISSIONS NONE THEN {{
