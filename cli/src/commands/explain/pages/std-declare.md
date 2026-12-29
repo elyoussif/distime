@@ -43,7 +43,7 @@ For command trees, each executable subcommand has its own three-scalar `id` and 
 
 ## Views and components
 
-A view has one feature ID. Every interactive component and modal has its own separate global ID and API route. Component route parameters are captured from the row used to render the view. Distime persists those concrete values in component state and exposes them as native `$request.params` when the user interacts. It does not persist another parameter schema.
+A view has one feature ID. Every interactive component and modal has its own separate global ID and API route. Component route parameters are captured from the row used to render the view. Distime persists those concrete values in component state and exposes them as native `$request.params` when the user interacts. It does not persist another parameter schema. When opening a modal with `fn::distime::modal(view, values)`, the supplied object contains concrete values for the modal's typed API route. On submission, the route values return as `$request.params`, parsed text-input fields are available in `$request.context.fields`, and the raw Discord interaction is in `$request.body.interaction`.
 
 Use `build::text`, `build::buttons`, and `build::select` for common Discord layouts. They return ordinary Discord component objects. `build::raw(object)` is an unchanged escape hatch; all objects still pass through compiler validation.
 
