@@ -313,3 +313,10 @@ Only Verified advances an objective. Needs Work can be a meaningful challenge wh
 ## Long-form story shape
 
 The current eleven chapter files and 34 scenes are the playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
+
+
+The first Invitation Watch slice is implemented as three distinct evidence sources: invite create, invite delete, and aggregate member joins. Distime removes the raw invite code before the event enters the durable inbox and replaces it with a guild-scoped HMAC-SHA256 fingerprint keyed by the bot token. The raw code is not delivered to project handlers. The fingerprint is internal correlation metadata only and must not appear in public output; rotating the bot token changes the fingerprint namespace.
+
+Invite observations use the durable delivery receipt as their idempotency key and preserve source event, channel, lifecycle metadata when present, and receive time. Join observations preserve the receipt, guild, source event, optional Discord joined time, and receive time only; they must not store a member ID, username, member object, or raw payload. Once a durable inbox event succeeds, is intentionally skipped, or becomes a dead letter, its stored payload is cleared while receipt and status metadata remain. A retryable delivery retains its sanitised payload until processing reaches a terminal state.
+
+The operator window shows recent lifecycle observations and an aggregate join count, never the fingerprint or a redeemable URL. It cannot attribute a join to an invite. Permission-aware invite-use snapshots remain a future first-party runtime capability and require explicit MANAGE_GUILD or VIEW_AUDIT_LOG coverage reporting; no arbitrary HTTP surface should be added to project SurrealQL.
