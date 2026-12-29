@@ -241,7 +241,7 @@ Official source references: [Gateway Invite Create/Delete](https://github.com/di
 
 ## Incident Ledger — case files, not verdicts
 
-The Incident Ledger is a human-curated index over records already preserved by the Audit Chronicle, AutoMod Observatory, and Invitation Watch. It must not copy their raw event payloads into a second archive. Each case has a stable case ID, a human-readable title, an open/review/closed state, and creation/update timestamps. Each attached source reference identifies one supported source kind and the source record's stable identifier.
+The Incident Ledger is a human-curated index over records already preserved by the Audit Chronicle, AutoMod Observatory, and Invitation Watch. It must not copy their raw event payloads into a second archive. Each case has a stable case ID, its guild ID, a human-readable title, an open/review/closed state, and creation/update timestamps. Case queries and evidence links must be scoped to the guild in the interaction context. Each attached source reference identifies one supported source kind and the source record's stable identifier.
 
 An evidence link separately records the source observation time, the time it was linked, a short operator note, a relationship label, and a confidence label. Relationship values are **context**, **corroborates**, **contradicts**, and **hypothesis**; confidence values are **unassessed**, **low**, **medium**, and **high**. The link records the investigator's assessment, not a rewritten version of the source. The same source record may appear at most once in a case, but may be referenced by more than one case when the investigations differ.
 
