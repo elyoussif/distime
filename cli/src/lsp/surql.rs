@@ -503,8 +503,8 @@ const JOB_CTX: &[CtxField] = &[
     },
     CtxField {
         name: "fired_at",
-        kind: "datetime",
-        note: "time this job execution started",
+        kind: "string",
+        note: "RFC3339 time this job execution started",
     },
 ];
 
@@ -1040,6 +1040,24 @@ mod current_context_tests {
         assert!(!names.contains(&"options"));
         assert!(!names.contains(&"values"));
         assert!(!names.contains(&"params"));
+    }
+
+    #[test]
+    fn lsp_request_context_types_match_runtime_metadata() {
+        let common = context_fields("command");
+        let guild = common
+            .iter()
+            .find(|field| field.name == "guild_id")
+            .expect("guild ID should be part of common context");
+        assert_eq!(guild.kind, "option<distime_guild_id>");
+
+        let job = context_fields("job");
+        let fired_at = job
+            .iter()
+            .find(|field| field.name == "fired_at")
+            .expect("job context should expose its firing timestamp");
+        assert_eq!(fired_at.kind, "string");
+        assert!(fired_at.note.contains("RFC3339"));
     }
 
     #[test]
