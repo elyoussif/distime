@@ -8,6 +8,7 @@ DEFINE TYPE OVERWRITE distime_snowflake AS string
 
 -- Semantic aliases: inner checks run first, zero extra cost.
 DEFINE TYPE OVERWRITE distime_user_id    AS distime_snowflake;
+DEFINE TYPE OVERWRITE distime_guild_id   AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_channel_id AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_role_id    AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_message_id AS distime_snowflake;
