@@ -72,8 +72,9 @@ change AutoMod rules, or replace Discord's native moderation controls.
 
 1. Run distime login and select the guild this bot should serve.
 2. Run distime lint and distime doctor.
-3. Review command permissions in Discord. Operator commands use Discord's
-   Manage Server default permission and private responses.
+3. Review command availability in Discord. Some operator commands have
+   Manage Server as their default permission; private responses do not grant
+   authorization.
 4. Run distime run.
 
 The Watchtower reports only durable work stored by this application. It cannot
