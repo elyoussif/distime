@@ -206,8 +206,8 @@ mod route_middleware_tests {
             "limit": 2,
             "ttl": 3600
         }));
-        let parsed = parse_route_middleware(Some(&middleware))
-            .expect("valid typed middleware should parse");
+        let parsed =
+            parse_route_middleware(Some(&middleware)).expect("valid typed middleware should parse");
         assert_eq!(parsed.defer, Some(crate::types::Defer::Ephemeral));
         assert_eq!(parsed.cooldown.expect("cooldown should exist").time, 15);
         assert_eq!(parsed.limit, Some(2));
