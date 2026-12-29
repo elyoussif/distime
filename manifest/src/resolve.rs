@@ -740,7 +740,10 @@ pub async fn resolve_feature_sources(
                 &source.source,
                 declaration.span,
                 format!("no API handler is defined for {kind} ID '{}'", declaration.id),
-                format!("define API OVERWRITE \"/{}\"" + " or a typed route template beginning with that ID in this feature source", declaration.id),
+                format!(
+                    "define API OVERWRITE \"/{}\" or a typed route template beginning with that ID in this feature source",
+                    declaration.id
+                ),
             ));
             continue;
         };
