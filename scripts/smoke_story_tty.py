@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 
-SCENE_MARKER = b"Chapter 01/09"
+SCENE_MARKER = b"Chapter 01/"
 TTY_TIMEOUT_SECONDS = 20
 
 
