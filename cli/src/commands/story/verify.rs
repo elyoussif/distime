@@ -5201,7 +5201,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         )
         .expect("Invitation Watch migration should be written");
         for (event, api, id) in [
-            ("invite_create", "/inc", "inc"),
+            ("invite_create", "/ivc", "ivc"),
             ("invite_delete", "/ind", "ind"),
             ("guild_member_add", "/joi", "joi"),
         ] {
@@ -5361,7 +5361,7 @@ RETURN fn::distime::declare::command({{
         )
         .expect("Invitation Watch snapshot job should be written");
         for (event, api, id) in [
-            ("invite_create", "/inc", "inc"),
+            ("invite_create", "/ivc", "ivc"),
             ("invite_delete", "/ind", "ind"),
             ("guild_member_add", "/joi", "joi"),
         ] {
@@ -6165,7 +6165,7 @@ RETURN fn::distime::declare::command({
         )
         .expect("AutoMod event should be written");
         for (event, api, id) in [
-            ("invite_create", "/inc", "inc"),
+            ("invite_create", "/ivc", "ivc"),
             ("invite_delete", "/ind", "ind"),
             ("guild_member_add", "/joi", "joi"),
         ] {
