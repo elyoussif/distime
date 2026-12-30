@@ -1,0 +1,54 @@
+name: Temporary Rust formatting export
+
+on:
+  push:
+    branches:
+      - architecture/story-cli-cleanup
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install stable Rust formatter
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Format changed Rust sources
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          base="$(git merge-base origin/main HEAD)"
+          mapfile -d '' files < <(
+            git diff --name-only --diff-filter=ACMR -z "$base" HEAD -- '*.rs'
+          )
+
+          if (("${#files[@]}" == 0)); then
+            echo "No changed Rust files."
+            exit 0
+          fi
+
+          rustfmt --edition 2024 --config skip_children=true "${files[@]}"
+          mkdir -p /tmp/formatted
+          for file in "${files[@]}"; do
+            mkdir -p "/tmp/formatted/$(dirname "$file")"
+            cp "$file" "/tmp/formatted/$file"
+          done
+          printf '%s\n' "${files[@]}" > /tmp/formatted-files.txt
+          cp /tmp/formatted-files.txt /tmp/formatted/
+
+      - name: Upload formatted source files
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-output
+          path: /tmp/formatted/
+          if-no-files-found: error
+          retention-days: 1
