@@ -1156,7 +1156,7 @@ mod invoke_tests {
             .expect("test namespace and database should be selected");
         db.query(
             r#"
-            DEFINE API OVERWRITE "/test/:title"
+            DEFINE API OVERWRITE "/tst/:title"
                 FOR post
                 PERMISSIONS NONE
                 THEN {
@@ -1177,11 +1177,11 @@ mod invoke_tests {
         .expect("typed path test API should install");
 
         let path = materialize_api_path(
-            "/test/:title<string>",
+            "/tst/:title<string>",
             &json!({ "title": "Bellharbor evening review — café" }),
         )
         .expect("the native string value should materialize without URL encoding");
-        assert_eq!(path, "/test/Bellharbor evening review — café");
+        assert_eq!(path, "/tst/Bellharbor evening review — café");
 
         let tx = db.clone().begin().await.expect("transaction should begin");
         let reply = super::invoke(&tx, &path, json!({}), json!({ "system": "test" }))
