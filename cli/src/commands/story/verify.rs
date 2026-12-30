@@ -2953,6 +2953,24 @@ async fn verify_invitation_snapshot_job(
             }),
         ),
         (
+            "empty",
+            serde_json::json!({
+                "access_state": "empty",
+                "invite_count": 0,
+                "metadata_complete": null,
+                "invites": []
+            }),
+        ),
+        (
+            "guild_unavailable",
+            serde_json::json!({
+                "access_state": "guild_unavailable",
+                "invite_count": null,
+                "metadata_complete": false,
+                "invites": []
+            }),
+        ),
+        (
             "metadata_partial",
             serde_json::json!({
                 "access_state": "metadata_partial",
@@ -3024,13 +3042,13 @@ async fn verify_invitation_snapshot_job(
     let headers: Vec<Value> = headers.take(0).map_err(|error| {
         Error::internal(format!("could not decode Invitation Watch snapshot headers: {error}"))
     })?;
-    if headers.len() != 3 {
+    if headers.len() != 5 {
         return Err(Error::project(
-            format!("Invitation Watch stored {} snapshot headers; expected three coverage states", headers.len()),
-            "persist one header for available, permission_missing, and metadata_partial responses",
+            format!("Invitation Watch stored {} snapshot headers; expected five coverage states", headers.len()),
+            "persist one header for available, permission_missing, guild_unavailable, empty, and metadata_partial responses",
         ));
     }
-    for state in ["available", "permission_missing", "metadata_partial"] {
+    for state in ["available", "permission_missing", "guild_unavailable", "empty", "metadata_partial"] {
         if !headers.iter().any(|row| row.get("access_state").and_then(Value::as_str) == Some(state)) {
             return Err(Error::project(
                 format!("Invitation Watch did not preserve snapshot access state '{state}'"),
