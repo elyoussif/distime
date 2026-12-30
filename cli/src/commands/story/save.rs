@@ -293,8 +293,9 @@ mod tests {
         let store = StoryStore::new(root.clone());
         let story = store.load_story().expect("bundled story should load");
 
-        assert_eq!(story.version, 4);
-        assert_eq!(story.chapters.len(), 12);
+        assert_eq!(story.version, 9);
+        assert_eq!(story.chapters.len(), 14);
+        assert_eq!(story.scenes.len(), 54);
         assert!(!root.join(".distime/story/campaigns").exists());
         assert!(root.join(".distime/story/runs").is_dir());
 
@@ -462,6 +463,38 @@ mod tests {
             .load_active(&story)
             .expect_err("unknown scene references must not be trusted");
         assert!(error.contains("unknown visited scene"));
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn active_save_rejects_a_known_but_forged_story_flag() {
+        let root = temporary_root("forged-flag");
+        fs::create_dir(&root).expect("temporary project root should be created");
+        let store = StoryStore::new(root.clone());
+        let story = store.load_story().expect("story should load");
+        let mut state = story.new_state("Ada");
+        state.flags.insert("trusted_mira".into(), true);
+        assert!(
+            store.save(&state, &story).is_err(),
+            "a flag must be produced by a choice on the recorded route"
+        );
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn active_save_rejects_a_disconnected_but_known_visited_scene() {
+        let root = temporary_root("disconnected-scene");
+        fs::create_dir(&root).expect("temporary project root should be created");
+        let store = StoryStore::new(root.clone());
+        let story = store.load_story().expect("story should load");
+        let mut state = story.new_state("Ada");
+        store.save(&state, &story).expect("initial state should save");
+
+        state.visited_scenes.insert("the-watchtower-ready".into());
+        let error = store
+            .save(&state, &story)
+            .expect_err("an unrelated known scene cannot be added to the route");
+        assert!(error.contains("visited-scene history does not match"));
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 

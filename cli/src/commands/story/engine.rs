@@ -663,6 +663,111 @@ impl Story {
             (false, None) => {}
         }
 
+        self.validate_recorded_path(state)?;
+
+        Ok(())
+    }
+
+    /// Rebuild the saved route from the bundled story graph instead of trusting
+    /// individually plausible scene, choice, and flag fields in the save.
+    fn validate_recorded_path(&self, state: &StoryState) -> Result<(), String> {
+        let mut current_scene = self.start_scene.clone();
+        let mut visited_scenes = BTreeSet::from([current_scene.clone()]);
+        let mut decisions = BTreeMap::new();
+        let mut flags = BTreeMap::new();
+        let mut completed_objectives = BTreeSet::new();
+
+        while current_scene != state.current_scene {
+            if decisions.len() >= state.decisions.len() {
+                return Err(format!(
+                    "the save's recorded path does not reach its claimed current scene '{}'",
+                    state.current_scene
+                ));
+            }
+
+            let scene = self
+                .scene(&current_scene)
+                .ok_or_else(|| format!("the recorded path reaches unknown scene '{current_scene}'"))?;
+            if scene.ending {
+                return Err(format!(
+                    "the save's recorded path continues beyond ending scene '{}'",
+                    scene.id
+                ));
+            }
+
+            if let Some(objective_id) = scene.objective.as_deref() {
+                if !state.completed_objectives.contains(objective_id) {
+                    return Err(format!(
+                        "the save leaves objective scene '{}' without verifying objective '{objective_id}'",
+                        scene.id
+                    ));
+                }
+                completed_objectives.insert(objective_id.to_owned());
+            }
+
+            let choice_id = state.decisions.get(&current_scene).ok_or_else(|| {
+                format!(
+                    "the save has no recorded choice for scene '{}' on the path to '{}'",
+                    current_scene, state.current_scene
+                )
+            })?;
+            let choice = scene
+                .choices
+                .iter()
+                .find(|choice| choice.id == *choice_id)
+                .ok_or_else(|| {
+                    format!(
+                        "the save records unknown choice '{choice_id}' for scene '{}'",
+                        current_scene
+                    )
+                })?;
+
+            if let Some(condition) = &choice.when
+                && flags.get(&condition.flag).copied().unwrap_or(false) != condition.value
+            {
+                return Err(format!(
+                    "the save records choice '{}' while its condition '{}' is not satisfied",
+                    choice.id, condition.flag
+                ));
+            }
+
+            decisions.insert(current_scene.clone(), choice.id.clone());
+            if let Some(Effect::SetFlag { flag, value }) = &choice.effect {
+                flags.insert(flag.clone(), *value);
+            }
+
+            current_scene = choice.target.clone();
+            if !visited_scenes.insert(current_scene.clone()) {
+                return Err(format!(
+                    "the save's recorded path loops through scene '{}' more than once",
+                    current_scene
+                ));
+            }
+        }
+
+        // The active scene may have a verified objective even though the player
+        // has not selected the next choice yet.
+        if let Some(objective_id) = self
+            .scene(&current_scene)
+            .and_then(|scene| scene.objective.as_deref())
+            && state.completed_objectives.contains(objective_id)
+        {
+            completed_objectives.insert(objective_id.to_owned());
+        }
+
+        if decisions != state.decisions {
+            return Err("the save contains decisions that do not belong to its recorded route".into());
+        }
+        if visited_scenes != state.visited_scenes {
+            return Err("the save's visited-scene history does not match its recorded route".into());
+        }
+        if flags != state.flags {
+            return Err("the save's story flags do not match the effects of its recorded choices".into());
+        }
+        if completed_objectives != state.completed_objectives {
+            return Err("the save's completed objectives do not match the objectives on its recorded route".into());
+        }
+
         Ok(())
     }
 
@@ -1237,6 +1342,41 @@ mod tests {
         let error = story.validate_state(&state).unwrap_err();
         assert!(error.contains("unknown visited scene"));
         assert!(!story.is_compatible_with(&state));
+    }
+
+    #[test]
+    fn persisted_state_rejects_flags_and_scenes_not_produced_by_its_route() {
+        let story = bundled();
+        let mut forged_flag = story.new_state("Ada");
+        forged_flag.flags.insert("trusted_mira".into(), true);
+        let error = story.validate_state(&forged_flag).unwrap_err();
+        assert!(error.contains("story flags do not match"));
+
+        let mut disconnected_scene = story.new_state("Ada");
+        disconnected_scene
+            .visited_scenes
+            .insert("the-watchtower-ready".into());
+        let error = story.validate_state(&disconnected_scene).unwrap_err();
+        assert!(error.contains("visited-scene history does not match"));
+    }
+
+    #[test]
+    fn persisted_state_rejects_choices_that_were_locked_by_the_recorded_flags() {
+        let story = bundled();
+        let mut state = story.new_state("Ada");
+        story.choose(&mut state, "walk-to-the-hall").unwrap();
+        story.choose(&mut state, "offer-mira-help").unwrap();
+        story.choose(&mut state, "join-the-watch").unwrap();
+        story.choose(&mut state, "keep-a-chronicle").unwrap();
+        story.choose(&mut state, "begin-guild-ledger").unwrap();
+
+        state.completed_objectives.insert("create-guild-ledger".into());
+        state.decisions.insert("the-guild-ledger".into(), "share-balance-openly".into());
+
+        // The recorded route is still valid up to the objective scene, but the
+        // forged extra decision cannot be part of the current path.
+        let error = story.validate_state(&state).unwrap_err();
+        assert!(error.contains("recorded path") || error.contains("decisions"));
     }
 
     #[test]

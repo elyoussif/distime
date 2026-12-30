@@ -214,50 +214,12 @@ pub async fn run(
 }
 
 fn validate_completed_path(story: &Story, saved: &StoryState) -> Result<()> {
-    let mut replay = story.new_state(&saved.player_name);
-
-    // Reconstruct the saved run using the actual graph. Objective completions
-    // are copied only when the replay reaches their owning scene.
-    for _ in 0..=saved.decisions.len() {
-        if replay.completed {
-            break;
-        }
-        if let Some(objective) = story.current_objective(&replay) {
-            if !saved.completed_objectives.contains(&objective.id) {
-                return Err(Error::project(
-                    format!("the saved path reaches objective '{}' without a verified completion", objective.id),
-                    "verify every required objective on the route before assembling Lantern Watch",
-                ));
-            }
-            replay.completed_objectives.insert(objective.id.clone());
-        }
-        let choice = saved.decisions.get(&replay.current_scene).ok_or_else(|| {
-            Error::project(
-                format!("the saved playthrough has no decision recorded for scene '{}'", replay.current_scene),
-                "resume the story and complete the remaining choices before assembly",
-            )
-        })?;
-        story.choose(&mut replay, choice).map_err(|error| {
-            Error::project(
-                format!("the saved playthrough cannot be replayed through the current story graph: {error}"),
-                "replay the story to a valid ending before assembling Lantern Watch",
-            )
-        })?;
-    }
-
-    if !replay.completed
-        || replay.current_scene != saved.current_scene
-        || replay.visited_scenes != saved.visited_scenes
-        || replay.decisions != saved.decisions
-        || replay.flags != saved.flags
-        || replay.completed_objectives != saved.completed_objectives
-    {
-        return Err(Error::project(
-            "the completed story save does not match a valid path through the bundled story graph",
+    story.validate_state(saved).map_err(|error| {
+        Error::project(
+            format!("the completed story save is not a valid route: {error}"),
             "replay the story from its beginning and reach the Watchtower ending without editing the save",
-        ));
-    }
-    Ok(())
+        )
+    })
 }
 
 fn validate_watch_source(root: &Path, relative: &str) -> Result<()> {
