@@ -1010,7 +1010,7 @@ mod tests {
         let story = bundled();
         story.validate().expect("story graph should be valid");
         assert_eq!(story.chapters.len(), 14);
-        assert_eq!(story.scenes.len(), 58);
+        assert_eq!(story.scenes.len(), 59);
         assert!(story.characters.len() >= 8);
     }
 
