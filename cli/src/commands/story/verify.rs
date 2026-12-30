@@ -3386,6 +3386,68 @@ async fn verify_invitation_watch_command(
             ))?;
     }
 
+    // Before the first completed snapshot, the report must say unknown rather
+    // than incorrectly claiming the guild has zero invites.
+    let unsampled_interaction = serde_json::json!({
+        "type": 2,
+        "data": { "name": "invitation_watch", "options": [] },
+        "guild_id": GUILD_ID,
+        "channel_id": "10000000000000002",
+        "member": { "user": { "id": "10000000000000093" }, "roles": [], "permissions": "0" }
+    });
+    let unsampled_context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        api,
+        &unsampled_interaction,
+    );
+    let unsampled_tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin unsampled Invitation Watch report: {error}"))
+    })?;
+    let unsampled_reply = match database::apis::invoke(
+        &unsampled_tx,
+        api,
+        serde_json::json!({ "interaction": unsampled_interaction }),
+        unsampled_context,
+    ).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            let _ = unsampled_tx.cancel().await;
+            return Err(Error::project(
+                format!("Invitation Watch failed before the first invite snapshot: {error}"),
+                "render explicit not-sampled-yet/unknown values before a snapshot exists",
+            ));
+        }
+    };
+    let unsampled_outcome = kernel::outcome::decode(unsampled_reply).map_err(|error| {
+        Error::internal(format!("unsampled Invitation Watch report returned an invalid response: {error}"))
+    })?;
+    let unsampled_rows = match unsampled_outcome.response {
+        kernel::outcome::Response::Render { view: returned_view, rows, .. } if returned_view == view_name => rows,
+        _ => {
+            let _ = unsampled_tx.cancel().await;
+            return Err(Error::project(
+                "Invitation Watch does not render a missing-snapshot state",
+                "show not sampled yet and unknown counts instead of displaying zero",
+            ));
+        }
+    };
+    unsampled_tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish the unsampled Invitation Watch report: {error}"))
+    })?;
+    let unsampled_summary = unsampled_rows.as_array().and_then(|rows| rows.first());
+    if unsampled_outcome.verdict != kernel::outcome::Verdict::Commit
+        || unsampled_summary.and_then(|row| row.get("snapshot_access_state")).and_then(Value::as_str) != Some("not sampled yet")
+        || unsampled_summary.and_then(|row| row.get("snapshot_freshness")).and_then(Value::as_str) != Some("not sampled yet")
+        || unsampled_summary.and_then(|row| row.get("snapshot_invite_count")).and_then(Value::as_str) != Some("unknown")
+        || unsampled_summary.and_then(|row| row.get("snapshot_metadata_status")).and_then(Value::as_str) != Some("unknown")
+    {
+        return Err(Error::project(
+            "Invitation Watch treats a missing snapshot as a measured empty list",
+            "before the first snapshot, display not sampled yet, unknown freshness, and an unknown invite count",
+        ));
+    }
+
     db.query(format!(
         "CREATE type::record('{snapshot_table}', 'invitation-watch-latest') SET snapshot_id = 'invitation-watch-latest', guild_id = '{GUILD_ID}', observed_at = time::now() - 2m, access_state = 'metadata_partial', invite_count = 2, metadata_complete = false"
     )).await.map_err(|error| {
