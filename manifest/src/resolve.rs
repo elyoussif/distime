@@ -235,6 +235,12 @@ fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>),
     let Some(object) = spec.as_object() else {
         return Err("event declaration spec must be an object".into());
     };
+    const ALLOWED_FIELDS: &[&str] = &["ignore_bots", "channels"];
+    for field in object.keys() {
+        if !ALLOWED_FIELDS.contains(&field.as_str()) {
+            return Err(format!("event declaration has unknown field '{field}'"));
+        }
+    }
 
     let ignore_bots = match object.get("ignore_bots") {
         None | Some(Value::Null) => false,
@@ -250,9 +256,10 @@ fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>),
                 let Some(channel) = value.as_str() else {
                     return Err(format!("channels[{index}] must be a string"));
                 };
-                let channel = channel.trim();
-                if channel.is_empty() {
-                    return Err(format!("channels[{index}] must not be empty"));
+                if !is_snowflake_id(channel) {
+                    return Err(format!(
+                        "channels[{index}] must be a 17–20 digit Discord snowflake ID"
+                    ));
                 }
                 if !channels.iter().any(|existing: &String| existing == channel) {
                     channels.push(channel.to_owned());
@@ -263,6 +270,10 @@ fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>),
     }
 
     Ok((ignore_bots, channels))
+}
+
+fn is_snowflake_id(value: &str) -> bool {
+    (17..=20).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn validate_event_route(
@@ -459,10 +470,20 @@ mod event_option_tests {
         assert_eq!(
             parse_event_options(&json!({
                 "ignore_bots": true,
-                "channels": ["123", "456", "123"]
+                "channels": [
+                    "12345678901234567",
+                    "123456789012345678",
+                    "12345678901234567"
+                ]
             }))
             .expect("valid event filters should parse"),
-            (true, vec!["123".to_owned(), "456".to_owned()])
+            (
+                true,
+                vec![
+                    "12345678901234567".to_owned(),
+                    "123456789012345678".to_owned()
+                ]
+            )
         );
         assert_eq!(
             parse_event_options(&json!({})).expect("missing optional filters should use defaults"),
@@ -474,8 +495,27 @@ mod event_option_tests {
             (false, Vec::new())
         );
         assert!(parse_event_options(&json!({"ignore_bots": "yes"})).is_err());
-        assert!(parse_event_options(&json!({"channels": "123"})).is_err());
-        assert!(parse_event_options(&json!({"channels": ["  "]})).is_err());
+        assert!(parse_event_options(&json!({"channels": "12345678901234567"})).is_err());
+
+        for channel in [
+            "1234567890123456",
+            "123456789012345678901",
+            "1234567890123456a",
+            " 12345678901234567",
+            "１２３４５６７８９０１２３４５６７",
+        ] {
+            let error = parse_event_options(&json!({"channels": [channel]}))
+                .expect_err("malformed Discord snowflakes must be rejected");
+            assert!(error.contains("17–20 digit"), "unexpected error: {error}");
+        }
+
+        let error = parse_event_options(&json!({
+            "ignore_bots": false,
+            "channels": null,
+            "channel": "12345678901234567"
+        }))
+        .expect_err("unknown event metadata fields must not be ignored");
+        assert!(error.contains("unknown field 'channel'"));
     }
 }
 
