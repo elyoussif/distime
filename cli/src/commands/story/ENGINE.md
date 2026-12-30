@@ -103,3 +103,30 @@ The current verifier classifies internal/runtime/Discord errors (including those
 - Fresh-project end-to-end story play, verification, resume, replay, and a real TTY smoke test.
 
 Do not reintroduce campaign selection, an editable story copy, arbitrary script execution, or an alternate authoring/parser path.
+
+
+## Full-campaign acceptance and closeout
+
+The engine's structural tools and the campaign's product acceptance answer different questions. Keep the evidence distinct:
+
+- `distime story validate` checks the bundled content grammar, typed references, and graph invariants.
+- `distime story simulate` explores reachable scene/flag states and reports graph coverage, witness paths, dead ends, and unreachable content.
+- `distime story verify` runs the current project's actual objective adapter. Only `Verified` advances; `NeedsWork` remains actionable; `Blocked` remains retryable and never becomes a player failure.
+- A route-by-route campaign playthrough checks narrative quality, conditional visibility, consequences, endings, and actual player-facing TUI behavior. None of the static tools replaces this.
+- The assembly integration and fresh-project acceptance checks prove that the completed Watch can leave the story project and stand on its own.
+
+Before closing the story initiative:
+
+1. Walk every reachable route, including conditional branches, all successful endings, and earned failure endings. Record witness paths for important branches and verify that branch state remains meaningful after reconvergence.
+2. Complete every objective on the successful route(s) using the real project verifiers. Exercise `NeedsWork` and `Blocked` intentionally so neither can be mistaken for success or punished as a player mistake.
+3. Complete and replay runs while confirming previous run files remain unchanged and the new run begins from the current story revision.
+4. Execute the successful assembly test on the exact candidate commit. The current assembly inventory is 23 files: six migrations, five events, five commands, five views, and two jobs. Reconcile stale 21-file or route-count assertions in tests/docs against the actual resolved project before treating the result as evidence.
+5. Assemble into a genuinely fresh directory, independently resolve it with normal tooling, inspect the generated README and all exported feature files, and verify that secrets, source database files, playthrough saves, and unrelated project files are absent.
+6. Run lint/doctor and the POSIX TTY smoke flow inside the assembled project, not only in the original story project. Confirm the plain-text fallback remains usable.
+7. Obtain actual formatter, Clippy, and workspace test results on the same commit. A workflow setup failure or skipped test job must be reported as unvalidated, not green.
+
+The assembler's filesystem guarantee must match its implementation and threat model. Checking path components for symlinks and then opening them later leaves a potential time-of-check/time-of-use window if another process can replace a path between those operations. If the contract must resist a concurrent filesystem actor, use no-follow or descriptor-relative operations; otherwise document the narrower local-project threat model honestly.
+
+Use one canonical graph replay/validation routine for saved decision histories wherever possible. Resume, status, verification, and assembly should not each implement slightly different interpretations of what constitutes a valid completed path. A save that is structurally parseable but does not replay to its claimed current/ending scene must not be accepted as a completed playthrough.
+
+After all acceptance criteria pass and PR #34 is merged by the repository owner, keep the story in a stable maintenance period. Fix defects, corrupt-save handling, fairness problems, and material narrative issues, but do not keep the campaign in an endless state of feature expansion before work can resume on Distime's core.
