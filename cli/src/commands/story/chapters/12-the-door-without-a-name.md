@@ -6,13 +6,13 @@ A second report arrives from Bellharbor. Someone says an invitation was posted w
 
 Tavi lays two copies of the report on the table. Neither names the person who posted the invitation. Neither proves that the people who arrived used it. Sera asks the Guild not to turn a coincidence into an accusation.
 
-:::dialogue speaker=tavi mood=thoughtful
+:::dialogue speaker=trader mood=thoughtful
 
 The ferry board tells us what was written there and when someone noticed it was gone. It does not tell us who read it, who copied it, or which boat brought each passenger.
 
 :::
 
-:::dialogue speaker=sera mood=firm
+:::dialogue speaker=captain mood=firm
 
 Then we start with what the Watch can actually receive. No names to satisfy a rumour. No certainty borrowed from a missing page.
 
@@ -38,7 +38,7 @@ Ask Joren to write down what the Watch must never collect just to make a pattern
 
 Tavi spreads the ferry notices beside the Bellharbor toll book. The papers confirm that an invitation was discussed publicly and later removed. The toll book records traffic through the harbour, but its entries cannot identify Discord members or connect a particular person to an invitation.
 
-:::dialogue speaker=tavi mood=measured
+:::dialogue speaker=trader mood=measured
 
 Two records can agree about the day and still be silent about the person. I would rather leave a blank than write a name into it.
 
@@ -58,7 +58,7 @@ Bring the posting history to Sera and build a Watch that distinguishes a record 
 
 Joren opens the Guild's own ledger and draws a line beneath the heading. He does not want a second book of members: the Guild already has Discord's membership list, and a join notification is not permission to create a dossier. A count can show that arrivals increased. It cannot tell the Guild which invitation each person used.
 
-:::dialogue speaker=joren mood=serious
+:::dialogue speaker=skeptic mood=serious
 
 An empty space is sometimes the most honest part of a record. We should not fill it with a guess merely because someone asks us to.
 
@@ -88,7 +88,7 @@ Three signals may help us ask a better question. They do not become one fact jus
 
 :::
 
-:::dialogue speaker=sera mood=steady
+:::dialogue speaker=captain mood=steady
 
 Keep the source event and the time we received it. Keep the invite fingerprint out of public view. And let a join remain a join until stronger evidence says more.
 
@@ -156,7 +156,7 @@ Build the private operator window so the Guild can inspect lifecycle evidence an
 
 The first records are now in the Guild's ledger. Sera wants an operator to inspect the latest lifecycle observations and a rolling count of joins, without exposing the internal fingerprint or the people who arrived. Joren insists that the result be private, bounded, and governed by Discord's own command availability controls.
 
-:::dialogue speaker=sera mood=focused
+:::dialogue speaker=captain mood=focused
 
 A useful report should fit in one glance. It should show the source and the time, not invite everyone in the hall to guess who is responsible.
 
@@ -206,7 +206,7 @@ Review the finished signal board with Sera and decide what the Guild can respons
 
 :::
 
-:::scene id=invitation-watch-ready title="A Signal Without an Accusation" ending=true
+:::scene id=invitation-watch-ready title="A Signal Without an Accusation"
 
 The Invitation Watch can now preserve when an invitation was created or deleted, which channel it belonged to, and the limited lifecycle metadata Discord supplied. It can also count member-join receipts over a recent window. Replayed deliveries leave one observation, and the project tables do not contain redeemable codes, invite URLs, inviter identities, member IDs, or raw event payloads.
 
@@ -214,7 +214,7 @@ The board still cannot say which invitation brought a particular person into the
 
 The snapshot panel now reports the latest permission-aware response. MANAGE_GUILD can provide Invite Metadata; VIEW_AUDIT_LOG may permit the list without those usage fields. A missing permission is not an empty server, and an absent uses value is not zero. Consecutive snapshots may reveal that a still-visible invite's count changed, but they do not form a complete usage history and cannot attribute any member join to a specific invitation.
 
-:::dialogue speaker=joren mood=relieved
+:::dialogue speaker=skeptic mood=relieved
 
 We have a count without a list of names, and a record without a secret that can open the door. That is more useful than a confident story built from missing pages.
 
@@ -228,4 +228,9 @@ Then keep the question open. The Guild can investigate without deciding the answ
 
 The Lantern Watch now has three observer surfaces: the Audit Chronicle, the AutoMod Observatory, and the Invitation Watch with a permission-aware, sanitized invite snapshot job. It still does not punish or moderate. The next challenge is to bring separate records together without making their gaps disappear.
 
+:::choice id=begin-incident-ledger target=the-bellharbor-case
+
+Bring the three observers' records together without treating their overlapping timestamps as a single explanation.
+
 :::
+

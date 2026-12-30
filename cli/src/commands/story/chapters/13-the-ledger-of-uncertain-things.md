@@ -8,7 +8,7 @@ The times overlap. The sources do not explain one another.
 
 Tavi thinks the records belong in one investigation because they concern the same night. Orin worries that placing them together will make the Guild read them as one chain of cause and effect. Edda points out that a chronology can be accurate and still mislead when its labels are careless.
 
-:::dialogue speaker=tavi mood=thoughtful
+:::dialogue speaker=trader mood=thoughtful
 
 If we keep the pages in separate rooms, nobody will notice that they describe the same evening. If we bind them too tightly, someone will think one page proves the next. There must be a way to keep the connection visible without pretending it is settled.
 
@@ -142,13 +142,13 @@ The structure passes its first review. There is a place for the investigation, a
 
 The Ledger still has no operator desk. The next work will give the Watch a careful way to open a case, attach existing records, and read the timeline without copying the underlying evidence into a new store.
 
-:::dialogue speaker=joren mood=relieved
+:::dialogue speaker=skeptic mood=relieved
 
 The file can hold the question without naming a culprit. That is enough for tonight. Tomorrow we can decide how people should use it.
 
 :::
 
-:::dialogue speaker=sera mood=steady
+:::dialogue speaker=captain mood=steady
 
 And when we do, the person linking a record must choose what the link means. The Ledger will not decide that for them.
 
@@ -172,7 +172,7 @@ Sera wants one place for the work, not four unrelated commands with four differe
 
 Discord's Manage Server permission is the default command gate. Every response is ephemeral. The command is still only a doorway: each handler must independently check the current guild, and a source from another guild must never be attached by guessing its identifier.
 
-:::dialogue speaker=sera mood=practical
+:::dialogue speaker=captain mood=practical
 
 An operator should be able to do the work without announcing a case to the whole hall. The authority stays in Discord, the evidence stays with its observer, and the case file keeps only the connection.
 
@@ -245,13 +245,13 @@ Review a case from the operator desk and confirm that its evidence remains separ
 
 :::
 
-:::scene id=the-incident-ledger-in-use title="The Record and the Margin" ending=true
+:::scene id=the-incident-ledger-in-use title="The Record and the Margin"
 
 The command opens a case and gives it an identity. It can attach the Audit Chronicle entry, the AutoMod execution, and the invitation lifecycle record without rewriting any of them. A second attempt to attach the same source leaves the first note untouched. A source from another server is refused, and the case itself cannot be reviewed from outside its guild.
 
 When the operator opens the timeline, the case title and state appear above the source references. Each reference keeps its observer, record ID, relationship, confidence, note, observation time, and link time. The member who joined is not copied into this file. Neither is the invite fingerprint. The Guild can see why the records were brought together without pretending they prove one another.
 
-:::dialogue speaker=eda mood=content
+:::dialogue speaker=steward mood=content
 
 A ledger can preserve a disagreement as carefully as it preserves an agreement. Now the next keeper can see what we linked, when we linked it, and why we thought it mattered.
 
@@ -265,4 +265,9 @@ The sources still speak in their own voices. The case file only tells us which p
 
 The Incident Ledger is now useful as an investigation tool, not an automatic verdict. The Watch still needs its final operational surface: a place where the people responsible can see whether the observers themselves are healthy, delayed, or missing signals.
 
+:::choice id=measure-the-watchtower target=the-unanswered-bell
+
+Turn to the Watchtower and ask what the system can truthfully say about its own health.
+
 :::
+

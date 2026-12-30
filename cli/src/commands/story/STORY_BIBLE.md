@@ -338,7 +338,7 @@ Only Verified advances an objective. Needs Work can be a meaningful challenge wh
 
 ## Long-form story shape
 
-The current fourteen chapter files and 48 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
+The current fourteen chapter files and 54 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
 
 
 The first Invitation Watch slice is implemented as three distinct evidence sources: invite create, invite delete, and aggregate member joins. Distime removes the raw invite code before the event enters the durable inbox and replaces it with a guild-scoped HMAC-SHA256 fingerprint keyed by the bot token. The raw code is not delivered to project handlers. The fingerprint is internal correlation metadata only and must not appear in public output; rotating the bot token changes the fingerprint namespace.
@@ -373,6 +373,6 @@ The Lantern Watch remains the capstone and the practical reward. Every successfu
 
 A story objective has three outcomes and no hidden fourth state: `Verified` advances; `NeedsWork` means the player's project needs a correction; `Blocked` means the test could not be fairly performed and must be retried without narrative penalty. Never turn environmental uncertainty into a judgment about the player.
 
-For the current PR, the baseline draft is fourteen Markdown chapters and forty-eight scenes at story content revision 8. Those counts describe the current implementation snapshot, not a quota or a substitute for quality. Once the campaign, route matrix, assembled Watch, replay, and exact-head checks satisfy the completion gate in `PLAN.md`, put story expansion into a stable maintenance period. Reopen it for bugs, unfair objectives, broken paths, or meaningful quality defects—not because the story must grow forever before the rest of Distime can progress.
+For the current PR, the baseline draft is fourteen Markdown chapters and forty-eight scenes at story content revision 9. Those counts describe the current implementation snapshot, not a quota or a substitute for quality. Once the campaign, route matrix, assembled Watch, replay, and exact-head checks satisfy the completion gate in `PLAN.md`, put story expansion into a stable maintenance period. Reopen it for bugs, unfair objectives, broken paths, or meaningful quality defects—not because the story must grow forever before the rest of Distime can progress.
 
 Keep Lantern Guild as the single bundled official story. Do not introduce campaign selection, multi-campaign infrastructure, third-party campaign loading, or a generic story-sharing platform.

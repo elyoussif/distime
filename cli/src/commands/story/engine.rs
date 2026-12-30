@@ -836,7 +836,7 @@ mod tests {
         let story = bundled();
         story.validate().expect("story graph should be valid");
         assert_eq!(story.chapters.len(), 14);
-        assert_eq!(story.scenes.len(), 48);
+        assert_eq!(story.scenes.len(), 54);
         assert!(story.characters.len() >= 8);
     }
 
@@ -873,11 +873,40 @@ mod tests {
         ));
 
         let finale = story.scene("the-ledger-keeps-its-margins").unwrap();
-        assert!(finale.ending);
+        assert!(!finale.ending, "the case design must continue into the operator desk");
+        assert!(
+            finale.choices.iter().any(|choice| choice.target == "the-incident-desk"),
+            "the case design should lead to the private incident desk"
+        );
         assert!(
             finale.beats.iter().any(|beat| beat.markdown().contains("case")),
-            "the Incident Ledger finale should describe the open case-file boundary"
+            "the Incident Ledger should describe the open case-file boundary"
         );
+    }
+
+    #[test]
+    fn observer_campaign_transitions_reach_the_watchtower_capstone() {
+        let story = bundled();
+        for (from, to) in [
+            ("the-observatory-ready", "the-unmarked-invitation"),
+            ("invitation-watch-ready", "the-bellharbor-case"),
+            ("the-incident-ledger-in-use", "the-unanswered-bell"),
+        ] {
+            let scene = story.scene(from).unwrap();
+            assert!(
+                !scene.ending,
+                "{from} is a transition scene and must not complete the campaign"
+            );
+            assert!(
+                scene.choices.iter().any(|choice| choice.target == to),
+                "{from} must continue to {to}"
+            );
+        }
+        assert!(
+            story.scene("the-watchtower-ready").unwrap().ending,
+            "the Watchtower should remain the successful campaign capstone"
+        );
+        story.validate().expect("the complete story graph should be reachable");
     }
 
     #[test]
@@ -1087,7 +1116,12 @@ mod tests {
                 .iter()
                 .any(|choice| choice.target == "the-observatory-ready")
         );
-        assert!(story.scene("the-observatory-ready").unwrap().ending);
+        let ready = story.scene("the-observatory-ready").unwrap();
+        assert!(!ready.ending, "the Observatory is an act transition, not a campaign ending");
+        assert!(
+            ready.choices.iter().any(|choice| choice.target == "the-unmarked-invitation"),
+            "the Observatory should continue into Invitation Watch"
+        );
     }
 
     #[test]
