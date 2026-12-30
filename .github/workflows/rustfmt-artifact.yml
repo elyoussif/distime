@@ -37,13 +37,20 @@ jobs:
           fi
 
           rustfmt --edition 2024 --config skip_children=true "${files[@]}"
+          mapfile -d '' formatted < <(
+            git diff --name-only --diff-filter=ACMR -z -- '*.rs'
+          )
+          if (("${#formatted[@]}" == 0)); then
+            echo "All changed Rust sources are already formatted."
+            exit 0
+          fi
+
           mkdir -p /tmp/formatted
-          for file in "${files[@]}"; do
+          for file in "${formatted[@]}"; do
             mkdir -p "/tmp/formatted/$(dirname "$file")"
             cp "$file" "/tmp/formatted/$file"
           done
-          printf '%s\n' "${files[@]}" > /tmp/formatted-files.txt
-          cp /tmp/formatted-files.txt /tmp/formatted/
+          printf '%s\n' "${formatted[@]}" > /tmp/formatted/formatted-files.txt
 
       - name: Upload formatted source files
         uses: actions/upload-artifact@v4
