@@ -6040,7 +6040,7 @@ RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
         WHERE guild_id = $request.context.guild_id
         ORDER BY sampled_at DESC
         LIMIT 1)[0];
-    IF !$latest THEN
+    IF $latest IS NONE THEN
         RETURN fn::distime::render("watchtower", [{
             snapshot_status: "Not sampled yet",
             sampled_at: "Not available",
@@ -6053,9 +6053,9 @@ RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
 
     LET $snapshot_status = IF $latest.sampled_at < time::now() - 15m THEN "Stale" ELSE "Recent" END;
     LET $sampled_at = <string>$latest.sampled_at;
-    LET $last_event = IF !$latest.inbox_last_received_at THEN "Not yet observed" ELSE <string>$latest.inbox_last_received_at END;
-    LET $last_outbox = IF !$latest.outbox_last_delivered_at THEN "No successful delivery recorded" ELSE <string>$latest.outbox_last_delivered_at END;
-    LET $last_scheduled = IF !$latest.scheduled_last_completed_at THEN "No completed one-shot recorded" ELSE <string>$latest.scheduled_last_completed_at END;
+    LET $last_event = IF $latest.inbox_last_received_at IS NONE THEN "Not yet observed" ELSE <string>$latest.inbox_last_received_at END;
+    LET $last_outbox = IF $latest.outbox_last_delivered_at IS NONE THEN "No successful delivery recorded" ELSE <string>$latest.outbox_last_delivered_at END;
+    LET $last_scheduled = IF $latest.scheduled_last_completed_at IS NONE THEN "No completed one-shot recorded" ELSE <string>$latest.scheduled_last_completed_at END;
     LET $rows = [
         {
             snapshot_status: $snapshot_status,
