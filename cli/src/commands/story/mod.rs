@@ -206,11 +206,9 @@ fn reveal_current_hint(store: &StoryStore, story: &Story) -> Result<()> {
         ));
     }
 
-    let Some(hint) = story
-        .reveal_next_hint(&mut state)
-        .map_err(|error| {
-            Error::project(error, "resume the story and inspect the current objective")
-        })?
+    let Some(hint) = story.reveal_next_hint(&mut state).map_err(|error| {
+        Error::project(error, "resume the story and inspect the current objective")
+    })?
     else {
         if hint_count == 0 {
             components::ui::note(&format!("'{}' has no authored hints.", objective_title));
@@ -415,10 +413,7 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
                 .copied()
                 .unwrap_or(0) as usize;
             for hint in objective.hints.iter().take(revealed_count) {
-                console_body.push_str(&format!(
-                    "\n\nHINT {}:\n{}",
-                    hint.level, hint.markdown
-                ));
+                console_body.push_str(&format!("\n\nHINT {}:\n{}", hint.level, hint.markdown));
             }
         }
         let objective_view = pending_objective.map(|objective| {

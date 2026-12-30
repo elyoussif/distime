@@ -31,12 +31,16 @@ fn require_schema_field_kind(
     field_name: &str,
     expected_kind: &str,
 ) -> Result<()> {
-    let field = table.fields.iter().find(|field| field.name == field_name).ok_or_else(|| {
-        Error::project(
-            format!("table '{table_name}' is missing required field '{field_name}'"),
-            format!("define '{field_name}' on '{table_name}' as TYPE {expected_kind}"),
-        )
-    })?;
+    let field = table
+        .fields
+        .iter()
+        .find(|field| field.name == field_name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("table '{table_name}' is missing required field '{field_name}'"),
+                format!("define '{field_name}' on '{table_name}' as TYPE {expected_kind}"),
+            )
+        })?;
     if field.kind.as_deref() != Some(expected_kind) {
         return Err(Error::project(
             format!(
@@ -83,11 +87,19 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
 
     let relative = Path::new(migration);
     if relative.as_os_str().is_empty()
-        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
-        || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+        || relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("surql")
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
     {
         return Err(Error::project(
-            format!("objective '{}' has an invalid Incident Ledger migration path '{migration}'", objective.id),
+            format!(
+                "objective '{}' has an invalid Incident Ledger migration path '{migration}'",
+                objective.id
+            ),
             "set config.migration to a relative .surql file inside migrations/",
         ));
     }
@@ -106,38 +118,56 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     ] {
         if !valid_sql_identifier(value) {
             return Err(Error::project(
-                format!("objective '{}' has an invalid {label} identifier '{value}'", objective.id),
+                format!(
+                    "objective '{}' has an invalid {label} identifier '{value}'",
+                    objective.id
+                ),
                 "use a plain SurrealQL identifier containing ASCII letters, digits, and underscores",
             ));
         }
     }
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start isolated Incident Ledger verifier: {error}"))
+        Error::internal(format!(
+            "could not start isolated Incident Ledger verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install Incident Ledger verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install Incident Ledger verifier standard library: {error}"
+        ))
     })?;
-    database::apply_project_schema(&db, root).await.map_err(|error| {
-        Error::migration(
-            format!("project migrations failed during Incident Ledger verification: {error}"),
-            "fix the migration error and rerun distime story verify",
-        )
-    })?;
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("project migrations failed during Incident Ledger verification: {error}"),
+                "fix the migration error and rerun distime story verify",
+            )
+        })?;
 
     let schema = database::schema::introspect(&db).await.map_err(|error| {
         Error::internal(format!("could not inspect Incident Ledger schema: {error}"))
     })?;
-    let cases = schema.table(case_table).ok_or_else(|| Error::project(
-        format!("the migration did not create case table '{case_table}'"),
-        format!("define '{case_table}' as a SCHEMAFULL case table in migrations/{migration}"),
-    ))?;
+    let cases = schema.table(case_table).ok_or_else(|| {
+        Error::project(
+            format!("the migration did not create case table '{case_table}'"),
+            format!("define '{case_table}' as a SCHEMAFULL case table in migrations/{migration}"),
+        )
+    })?;
     let evidence = schema.table(evidence_table).ok_or_else(|| Error::project(
         format!("the migration did not create evidence table '{evidence_table}'"),
         format!("define '{evidence_table}' as a SCHEMAFULL source-reference table in migrations/{migration}"),
     ))?;
 
-    for field in ["case_id", "guild_id", "title", "status", "created_at", "updated_at"] {
+    for field in [
+        "case_id",
+        "guild_id",
+        "title",
+        "status",
+        "created_at",
+        "updated_at",
+    ] {
         if !cases.fields.iter().any(|candidate| candidate.name == field) {
             return Err(Error::project(
                 format!("Incident Ledger case table '{case_table}' is missing field '{field}'"),
@@ -155,9 +185,15 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
         "source_observed_at",
         "linked_at",
     ] {
-        if !evidence.fields.iter().any(|candidate| candidate.name == field) {
+        if !evidence
+            .fields
+            .iter()
+            .any(|candidate| candidate.name == field)
+        {
             return Err(Error::project(
-                format!("Incident Ledger evidence table '{evidence_table}' is missing field '{field}'"),
+                format!(
+                    "Incident Ledger evidence table '{evidence_table}' is missing field '{field}'"
+                ),
                 "store a source reference, its relationship/confidence, a note, source time, and link time",
             ));
         }
@@ -182,14 +218,20 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     }
     if !cases.indexes.iter().any(|name| name == case_index) {
         return Err(Error::project(
-            format!("Incident Ledger case table '{case_table}' is missing unique index '{case_index}'"),
+            format!(
+                "Incident Ledger case table '{case_table}' is missing unique index '{case_index}'"
+            ),
             format!("define {case_index} as a UNIQUE index on case_id"),
         ));
     }
     if !evidence.indexes.iter().any(|name| name == evidence_index) {
         return Err(Error::project(
-            format!("Incident Ledger evidence table '{evidence_table}' is missing unique index '{evidence_index}'"),
-            format!("define {evidence_index} as a UNIQUE index on case_id, source_kind, and source_record_id"),
+            format!(
+                "Incident Ledger evidence table '{evidence_table}' is missing unique index '{evidence_index}'"
+            ),
+            format!(
+                "define {evidence_index} as a UNIQUE index on case_id, source_kind, and source_record_id"
+            ),
         ));
     }
 
@@ -208,9 +250,16 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
         "matched_content",
     ];
     for (table_name, table) in [(case_table, cases), (evidence_table, evidence)] {
-        if let Some(field) = table.fields.iter().find(|field| FORBIDDEN_FIELDS.contains(&field.name.as_str())) {
+        if let Some(field) = table
+            .fields
+            .iter()
+            .find(|field| FORBIDDEN_FIELDS.contains(&field.name.as_str()))
+        {
             return Err(Error::project(
-                format!("Incident Ledger table '{table_name}' stores forbidden source or identity field '{}'", field.name),
+                format!(
+                    "Incident Ledger table '{table_name}' stores forbidden source or identity field '{}'",
+                    field.name
+                ),
                 "store source table/record references only; never copy raw payloads, member identity, message content, or redeemable invitation data",
             ));
         }
@@ -219,13 +268,16 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     let valid_case = format!(
         "CREATE {case_table} SET case_id = 'incident-verifier-case', guild_id = '10000000000000001', title = 'Bellharbor timeline', status = 'open'"
     );
-    db.query(&valid_case).await
+    db.query(&valid_case)
+        .await
         .map_err(|error| Error::internal(format!("could not seed Incident Ledger case: {error}")))?
         .check()
-        .map_err(|error| Error::project(
-            format!("Incident Ledger rejected a valid open case: {error}"),
-            "use a string case_id/title/status and datetime defaults",
-        ))?;
+        .map_err(|error| {
+            Error::project(
+                format!("Incident Ledger rejected a valid open case: {error}"),
+                "use a string case_id/title/status and datetime defaults",
+            )
+        })?;
 
     let mut case_response = db.query(format!(
         "SELECT created_at, updated_at FROM {case_table} WHERE case_id = 'incident-verifier-case'"
@@ -235,11 +287,17 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
         Error::internal(format!("could not inspect Incident Ledger case defaults: {error}"))
     })?;
     let case_rows: Vec<serde_json::Value> = case_response.take(0).map_err(|error| {
-        Error::internal(format!("could not decode Incident Ledger case defaults: {error}"))
+        Error::internal(format!(
+            "could not decode Incident Ledger case defaults: {error}"
+        ))
     })?;
     if case_rows.len() != 1
-        || case_rows[0].get("created_at").is_none_or(serde_json::Value::is_null)
-        || case_rows[0].get("updated_at").is_none_or(serde_json::Value::is_null)
+        || case_rows[0]
+            .get("created_at")
+            .is_none_or(serde_json::Value::is_null)
+        || case_rows[0]
+            .get("updated_at")
+            .is_none_or(serde_json::Value::is_null)
     {
         return Err(Error::project(
             "Incident Ledger case timestamps do not receive defaults",
@@ -286,10 +344,14 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
         Error::internal(format!("could not inspect Incident Ledger evidence defaults: {error}"))
     })?;
     let evidence_rows: Vec<serde_json::Value> = evidence_response.take(0).map_err(|error| {
-        Error::internal(format!("could not decode Incident Ledger evidence defaults: {error}"))
+        Error::internal(format!(
+            "could not decode Incident Ledger evidence defaults: {error}"
+        ))
     })?;
     if evidence_rows.len() != 1
-        || evidence_rows[0].get("linked_at").is_none_or(serde_json::Value::is_null)
+        || evidence_rows[0]
+            .get("linked_at")
+            .is_none_or(serde_json::Value::is_null)
     {
         return Err(Error::project(
             "Incident Ledger evidence links do not receive a linked_at timestamp",
@@ -302,8 +364,12 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     );
     if !insert_is_rejected(&db, &duplicate_evidence, "unused").await? {
         return Err(Error::project(
-            format!("Incident Ledger evidence table '{evidence_table}' allows the same source to be linked twice to one case"),
-            format!("make {evidence_index} a UNIQUE index across case_id, source_kind, and source_record_id"),
+            format!(
+                "Incident Ledger evidence table '{evidence_table}' allows the same source to be linked twice to one case"
+            ),
+            format!(
+                "make {evidence_index} a UNIQUE index across case_id, source_kind, and source_record_id"
+            ),
         ));
     }
 
@@ -369,11 +435,15 @@ async fn verify_incident_ledger_schema(root: &Path, objective: &Objective) -> Re
     for (table_name, query) in [
         (
             case_table,
-            format!("CREATE {case_table} SET case_id = 'strict-case-probe', title = 'Strict', status = 'open', created_at = time::now(), updated_at = time::now(), unexpected_story_field = true"),
+            format!(
+                "CREATE {case_table} SET case_id = 'strict-case-probe', title = 'Strict', status = 'open', created_at = time::now(), updated_at = time::now(), unexpected_story_field = true"
+            ),
         ),
         (
             evidence_table,
-            format!("CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'automod', source_record_id = 'strict-probe', relationship = 'hypothesis', confidence = 'low', note = 'Strict', source_observed_at = time::now(), linked_at = time::now(), unexpected_story_field = true"),
+            format!(
+                "CREATE {evidence_table} SET case_id = 'incident-verifier-case', source_kind = 'automod', source_record_id = 'strict-probe', relationship = 'hypothesis', confidence = 'low', note = 'Strict', source_observed_at = time::now(), linked_at = time::now(), unexpected_story_field = true"
+            ),
         ),
     ] {
         if !insert_is_rejected(&db, &query, "unused").await? {
@@ -417,14 +487,18 @@ async fn invoke_incident_api(
         &interaction,
     );
     let tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Incident Ledger API verification: {error}"))
+        Error::internal(format!(
+            "could not begin Incident Ledger API verification: {error}"
+        ))
     })?;
     let reply = match database::apis::invoke(
         &tx,
         &path,
         serde_json::json!({ "interaction": interaction }),
         context,
-    ).await {
+    )
+    .await
+    {
         Ok(reply) => reply,
         Err(error) => {
             let _ = tx.cancel().await;
@@ -435,17 +509,23 @@ async fn invoke_incident_api(
         }
     };
     let outcome = kernel::outcome::decode(reply).map_err(|error| {
-        Error::internal(format!("Incident Ledger API returned an invalid Distime response: {error}"))
+        Error::internal(format!(
+            "Incident Ledger API returned an invalid Distime response: {error}"
+        ))
     })?;
     match outcome.verdict {
         kernel::outcome::Verdict::Commit => {
             tx.commit().await.map_err(|error| {
-                Error::internal(format!("could not commit Incident Ledger API '{path}': {error}"))
+                Error::internal(format!(
+                    "could not commit Incident Ledger API '{path}': {error}"
+                ))
             })?;
         }
         kernel::outcome::Verdict::Rollback => {
             tx.cancel().await.map_err(|error| {
-                Error::internal(format!("could not roll back Incident Ledger API '{path}': {error}"))
+                Error::internal(format!(
+                    "could not roll back Incident Ledger API '{path}': {error}"
+                ))
             })?;
         }
     }
@@ -465,12 +545,17 @@ async fn verify_incident_ledger_view(
     objective: &Objective,
 ) -> Result<()> {
     let name = required_config_string(objective, "name")?;
-    let view = application.routes.views.values().find(|view| view.name == name).ok_or_else(|| {
-        Error::project(
-            format!("the Incident Ledger view '{name}' is not registered"),
-            "create views/incident_ledger.surql as a typed container view",
-        )
-    })?;
+    let view = application
+        .routes
+        .views
+        .values()
+        .find(|view| view.name == name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Incident Ledger view '{name}' is not registered"),
+                "create views/incident_ledger.surql as a typed container view",
+            )
+        })?;
     if view.is_modal {
         return Err(Error::project(
             "the Incident Ledger timeline must be a message view, not a modal",
@@ -507,17 +592,21 @@ async fn verify_incident_ledger_view(
             "payload": { "private": true }
         }),
     ];
-    let (rendered, _) = runtime::render::render_message(
-        &application.name,
-        view,
-        &rows,
-        &application.api_routes,
-    ).await.map_err(|error| Error::project(
-        format!("the Incident Ledger view could not render its case references: {error}"),
-        "render case title/status and source references using the supplied rows",
-    ))?;
+    let (rendered, _) =
+        runtime::render::render_message(&application.name, view, &rows, &application.api_routes)
+            .await
+            .map_err(|error| {
+                Error::project(
+                    format!(
+                        "the Incident Ledger view could not render its case references: {error}"
+                    ),
+                    "render case title/status and source references using the supplied rows",
+                )
+            })?;
     let rendered = serde_json::to_string(&rendered).map_err(|error| {
-        Error::internal(format!("could not inspect rendered Incident Ledger view: {error}"))
+        Error::internal(format!(
+            "could not inspect rendered Incident Ledger view: {error}"
+        ))
     })?;
     for required in [
         "Bellharbor evening review",
@@ -563,7 +652,10 @@ async fn verify_incident_ledger_command(
     let view_name = required_config_string(objective, "view")?;
     let case_table = required_config_string(objective, "case_table")?;
     let evidence_table = required_config_string(objective, "evidence_table")?;
-    for (label, identifier) in [("case table", case_table), ("evidence table", evidence_table)] {
+    for (label, identifier) in [
+        ("case table", case_table),
+        ("evidence table", evidence_table),
+    ] {
         if !valid_sql_identifier(identifier) {
             return Err(Error::project(
                 format!("Incident Ledger has an invalid {label} identifier '{identifier}'"),
@@ -577,7 +669,11 @@ async fn verify_incident_ledger_command(
         format!("the Incident Ledger command '{command_name}' is not registered"),
         "create commands/incident.surql with the open, link, review, and status subcommands",
     ))?;
-    if command_payload.get("default_member_permissions").and_then(Value::as_str) != Some("32") {
+    if command_payload
+        .get("default_member_permissions")
+        .and_then(Value::as_str)
+        != Some("32")
+    {
         return Err(Error::project(
             "the Incident Ledger command is not restricted by Discord's Manage Server permission",
             "set default_member_permissions to \"32\" (Manage Server); command privacy is not authorization",
@@ -592,38 +688,56 @@ async fn verify_incident_ledger_command(
     ];
     let mut route_apis = std::collections::HashMap::new();
     for (route_name, expected_id) in route_specs {
-        let route = application.api_routes.commands.get(route_name).ok_or_else(|| {
-            Error::project(
-                format!("Incident Ledger subcommand '{route_name}' is not executable"),
-                "define all four typed API routes next to the incident command declaration",
-            )
-        })?;
+        let route = application
+            .api_routes
+            .commands
+            .get(route_name)
+            .ok_or_else(|| {
+                Error::project(
+                    format!("Incident Ledger subcommand '{route_name}' is not executable"),
+                    "define all four typed API routes next to the incident command declaration",
+                )
+            })?;
         if route.id != expected_id {
             return Err(Error::project(
-                format!("Incident Ledger subcommand '{route_name}' uses ID '{}', expected '{expected_id}'", route.id),
+                format!(
+                    "Incident Ledger subcommand '{route_name}' uses ID '{}', expected '{expected_id}'",
+                    route.id
+                ),
                 "keep the four execution IDs stable so the story and feature remain compatible",
             ));
         }
-        if !matches!(route.middleware.defer, Some(manifest::types::Defer::Ephemeral)) {
+        if !matches!(
+            route.middleware.defer,
+            Some(manifest::types::Defer::Ephemeral)
+        ) {
             return Err(Error::project(
                 format!("Incident Ledger subcommand '{route_name}' does not defer ephemerally"),
                 "apply fn::distime::build::middleware({ defer: 'ephemeral' }) to every executable subcommand",
             ));
         }
-        route_apis.insert(route_name, route.api.clone().ok_or_else(|| {
-            Error::project(
-                format!("Incident Ledger subcommand '{route_name}' has no API handler"),
-                "define the matching typed DEFINE API in commands/incident.surql",
-            )
-        })?);
+        route_apis.insert(
+            route_name,
+            route.api.clone().ok_or_else(|| {
+                Error::project(
+                    format!("Incident Ledger subcommand '{route_name}' has no API handler"),
+                    "define the matching typed DEFINE API in commands/incident.surql",
+                )
+            })?,
+        );
     }
 
-    let view = application.routes.views.values().find(|view| view.name == view_name).ok_or_else(|| {
-        Error::project(
-            format!("the Incident Ledger view '{view_name}' is not registered"),
-            "create views/incident_ledger.surql as a typed container view",
-        )
-    })?;
+    let view = application
+        .routes
+        .views
+        .values()
+        .find(|view| view.name == view_name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Incident Ledger view '{view_name}' is not registered"),
+                "create views/incident_ledger.surql as a typed container view",
+            )
+        })?;
     if view.is_modal {
         return Err(Error::project(
             "the Incident Ledger timeline must be a message view, not a modal",
@@ -632,10 +746,14 @@ async fn verify_incident_ledger_command(
     }
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start isolated Incident Ledger workflow verifier: {error}"))
+        Error::internal(format!(
+            "could not start isolated Incident Ledger workflow verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install Incident Ledger verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install Incident Ledger verifier standard library: {error}"
+        ))
     })?;
     database::apply_project_schema(&db, root).await.map_err(|error| {
         Error::migration(
@@ -643,12 +761,14 @@ async fn verify_incident_ledger_command(
             "fix the project migrations and rerun distime story verify",
         )
     })?;
-    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
-        Error::api_source(
-            format!("Incident Ledger feature sources failed to install: {error}"),
-            "check the incident command APIs and the incident_ledger view declaration",
-        )
-    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources)
+        .await
+        .map_err(|error| {
+            Error::api_source(
+                format!("Incident Ledger feature sources failed to install: {error}"),
+                "check the incident command APIs and the incident_ledger view declaration",
+            )
+        })?;
 
     const GUILD: &str = "10000000000000001";
     const OTHER_GUILD: &str = "10000000000000004";
@@ -658,11 +778,19 @@ async fn verify_incident_ledger_command(
          CREATE type::record('invite_observation', 'invite-seed') SET delivery_id = 'invite-seed', guild_id = '{GUILD}', channel_id = '10000000000000014', code_fingerprint = 'private-fingerprint-sentinel', source_event = 'invite_create', received_at = time::now() - 10m; \
          CREATE type::record('invite_observation', 'foreign-invite-seed') SET delivery_id = 'foreign-invite-seed', guild_id = '{OTHER_GUILD}', channel_id = '10000000000000014', code_fingerprint = 'foreign-private-fingerprint', source_event = 'invite_create', received_at = time::now() - 5m"
     );
-    db.query(&seed).await.map_err(|error| {
-        Error::internal(format!("could not seed observer sources for Incident Ledger: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not seed observer sources for Incident Ledger: {error}"))
-    })?;
+    db.query(&seed)
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not seed observer sources for Incident Ledger: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not seed observer sources for Incident Ledger: {error}"
+            ))
+        })?;
 
     let open_api = &route_apis["incident/open"];
     let no_guild_open = invoke_incident_api(
@@ -670,9 +798,13 @@ async fn verify_incident_ledger_command(
         open_api,
         serde_json::json!({ "title": "Must not open outside a server" }),
         None,
-    ).await?;
+    )
+    .await?;
     if no_guild_open.verdict != kernel::outcome::Verdict::Rollback
-        || !matches!(no_guild_open.response, kernel::outcome::Response::Deny { .. })
+        || !matches!(
+            no_guild_open.response,
+            kernel::outcome::Response::Deny { .. }
+        )
     {
         return Err(Error::project(
             "the Incident Ledger permits case creation without a Discord guild context",
@@ -685,7 +817,8 @@ async fn verify_incident_ledger_command(
         open_api,
         serde_json::json!({ "title": "Bellharbor evening review" }),
         Some(GUILD),
-    ).await?;
+    )
+    .await?;
     if !incident_ledger_reply_is_ephemeral(&opened)
         || opened.verdict != kernel::outcome::Verdict::Commit
     {
@@ -702,18 +835,44 @@ async fn verify_incident_ledger_command(
         Error::internal(format!("could not read the new Incident Ledger case: {error}"))
     })?;
     let cases: Vec<Value> = case_response.take(0).map_err(|error| {
-        Error::internal(format!("could not decode the new Incident Ledger case: {error}"))
+        Error::internal(format!(
+            "could not decode the new Incident Ledger case: {error}"
+        ))
     })?;
-    let case_id = cases.first().and_then(Value::as_str).ok_or_else(|| Error::project(
-        "the Incident Ledger did not persist the case identity",
-        "store case_id, guild_id, title, and status before acknowledging the new case",
-    ))?.to_owned();
+    let case_id = cases
+        .first()
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            Error::project(
+                "the Incident Ledger did not persist the case identity",
+                "store case_id, guild_id, title, and status before acknowledging the new case",
+            )
+        })?
+        .to_owned();
 
     let link_api = &route_apis["incident/link"];
     for (kind, source_id, relationship, confidence, note) in [
-        ("audit", "10000000000000011", "context", "unassessed", "The audit entry fixes the administrative timeline."),
-        ("automod", "automod-seed", "corroborates", "medium", "The AutoMod execution occurred during the same watch."),
-        ("invite", "invite-seed", "hypothesis", "low", "The invite deletion may be relevant, but does not identify who used it."),
+        (
+            "audit",
+            "10000000000000011",
+            "context",
+            "unassessed",
+            "The audit entry fixes the administrative timeline.",
+        ),
+        (
+            "automod",
+            "automod-seed",
+            "corroborates",
+            "medium",
+            "The AutoMod execution occurred during the same watch.",
+        ),
+        (
+            "invite",
+            "invite-seed",
+            "hypothesis",
+            "low",
+            "The invite deletion may be relevant, but does not identify who used it.",
+        ),
     ] {
         let linked = invoke_incident_api(
             &db,
@@ -727,7 +886,8 @@ async fn verify_incident_ledger_command(
                 "note": note
             }),
             Some(GUILD),
-        ).await?;
+        )
+        .await?;
         if linked.verdict != kernel::outcome::Verdict::Commit
             || !incident_ledger_reply_is_ephemeral(&linked)
         {
@@ -750,7 +910,8 @@ async fn verify_incident_ledger_command(
             "note": "A second link must not overwrite the original assessment."
         }),
         Some(GUILD),
-    ).await?;
+    )
+    .await?;
     if duplicate.verdict != kernel::outcome::Verdict::Commit
         || !incident_ledger_reply_is_ephemeral(&duplicate)
     {
@@ -772,7 +933,8 @@ async fn verify_incident_ledger_command(
             "note": "This cross-server record must not be attached."
         }),
         Some(GUILD),
-    ).await?;
+    )
+    .await?;
     if foreign.verdict != kernel::outcome::Verdict::Rollback
         || !matches!(foreign.response, kernel::outcome::Response::Deny { .. })
     {
@@ -787,18 +949,25 @@ async fn verify_incident_ledger_command(
         open_api,
         serde_json::json!({ "title": "Other server case" }),
         Some(OTHER_GUILD),
-    ).await?;
+    )
+    .await?;
     if other_guild_case.verdict != kernel::outcome::Verdict::Commit {
-        return Err(Error::internal("could not create cross-guild Incident Ledger test case"));
+        return Err(Error::internal(
+            "could not create cross-guild Incident Ledger test case",
+        ));
     }
     let foreign_case = invoke_incident_api(
         &db,
         &route_apis["incident/review"],
         serde_json::json!({ "case_id": case_id.clone() }),
         Some(OTHER_GUILD),
-    ).await?;
+    )
+    .await?;
     if foreign_case.verdict != kernel::outcome::Verdict::Rollback
-        || !matches!(foreign_case.response, kernel::outcome::Response::Deny { .. })
+        || !matches!(
+            foreign_case.response,
+            kernel::outcome::Response::Deny { .. }
+        )
     {
         return Err(Error::project(
             "the Incident Ledger allows another guild to review a case",
@@ -811,13 +980,20 @@ async fn verify_incident_ledger_command(
         &route_apis["incident/review"],
         serde_json::json!({ "case_id": case_id.clone() }),
         Some(GUILD),
-    ).await?;
+    )
+    .await?;
     let rows = match review.response {
-        kernel::outcome::Response::Render { view: returned, rows, .. } if returned == view_name => rows,
-        _ => return Err(Error::project(
-            "the Incident Ledger review command does not render the requested case timeline",
-            "return fn::distime::render('incident_ledger', $rows) after looking up the case in the current guild",
-        )),
+        kernel::outcome::Response::Render {
+            view: returned,
+            rows,
+            ..
+        } if returned == view_name => rows,
+        _ => {
+            return Err(Error::project(
+                "the Incident Ledger review command does not render the requested case timeline",
+                "return fn::distime::render('incident_ledger', $rows) after looking up the case in the current guild",
+            ));
+        }
     };
     if review.verdict != kernel::outcome::Verdict::Commit {
         return Err(Error::project(
@@ -825,19 +1001,28 @@ async fn verify_incident_ledger_command(
             "return the rendered case timeline without mutating the original observer records",
         ));
     }
-    let rows = rows.as_array().ok_or_else(|| Error::project(
-        "the Incident Ledger review response does not contain a row array",
-        "render the case summary and source references as one array",
-    ))?;
+    let rows = rows.as_array().ok_or_else(|| {
+        Error::project(
+            "the Incident Ledger review response does not contain a row array",
+            "render the case summary and source references as one array",
+        )
+    })?;
     if rows.len() != 4 {
         return Err(Error::project(
-            format!("the Incident Ledger timeline returned {} rows; expected one case header and three source references", rows.len()),
+            format!(
+                "the Incident Ledger timeline returned {} rows; expected one case header and three source references",
+                rows.len()
+            ),
             "include one case summary row followed by all attached evidence rows",
         ));
     }
     if rows[0].get("case_title").and_then(Value::as_str) != Some("Bellharbor evening review")
         || rows[0].get("case_status").and_then(Value::as_str) != Some("open")
-        || rows.iter().filter(|row| row.get("source_kind").is_some()).count() != 4
+        || rows
+            .iter()
+            .filter(|row| row.get("source_kind").is_some())
+            .count()
+            != 4
     {
         return Err(Error::project(
             "the Incident Ledger timeline is missing its case header or linked evidence",
@@ -845,9 +1030,27 @@ async fn verify_incident_ledger_command(
         ));
     }
     let expected_links = [
-        ("audit", "10000000000000011", "context", "unassessed", "The audit entry fixes the administrative timeline."),
-        ("automod", "automod-seed", "corroborates", "medium", "The AutoMod execution occurred during the same watch."),
-        ("invite", "invite-seed", "hypothesis", "low", "The invite deletion may be relevant, but does not identify who used it."),
+        (
+            "audit",
+            "10000000000000011",
+            "context",
+            "unassessed",
+            "The audit entry fixes the administrative timeline.",
+        ),
+        (
+            "automod",
+            "automod-seed",
+            "corroborates",
+            "medium",
+            "The AutoMod execution occurred during the same watch.",
+        ),
+        (
+            "invite",
+            "invite-seed",
+            "hypothesis",
+            "low",
+            "The invite deletion may be relevant, but does not identify who used it.",
+        ),
     ];
     for (kind, source_id, relation, confidence, note) in expected_links {
         if !rows.iter().any(|row| {
@@ -856,11 +1059,15 @@ async fn verify_incident_ledger_command(
                 && row.get("relationship").and_then(Value::as_str) == Some(relation)
                 && row.get("confidence").and_then(Value::as_str) == Some(confidence)
                 && row.get("note").and_then(Value::as_str) == Some(note)
-                && row.get("source_observed_at").is_some_and(|value| !value.is_null())
+                && row
+                    .get("source_observed_at")
+                    .is_some_and(|value| !value.is_null())
                 && row.get("linked_at").is_some_and(|value| !value.is_null())
         }) {
             return Err(Error::project(
-                format!("the Incident Ledger timeline lost the {kind} source reference or its human assessment"),
+                format!(
+                    "the Incident Ledger timeline lost the {kind} source reference or its human assessment"
+                ),
                 "keep source kind, source record ID, relationship, and confidence as separate values",
             ));
         }
@@ -876,7 +1083,9 @@ async fn verify_incident_ledger_command(
         "render the case header and source-reference timeline using the actual component renderer",
     ))?;
     let rendered = serde_json::to_string(&rendered).map_err(|error| {
-        Error::internal(format!("could not inspect rendered Incident Ledger timeline: {error}"))
+        Error::internal(format!(
+            "could not inspect rendered Incident Ledger timeline: {error}"
+        ))
     })?;
     for private in [
         "fingerprint-secret-sentinel",
@@ -911,9 +1120,13 @@ async fn verify_incident_ledger_command(
         &route_apis["incident/status"],
         serde_json::json!({ "case_id": case_id.clone(), "status": "guilty" }),
         Some(GUILD),
-    ).await?;
+    )
+    .await?;
     if invalid_status.verdict != kernel::outcome::Verdict::Rollback
-        || !matches!(invalid_status.response, kernel::outcome::Response::Deny { .. })
+        || !matches!(
+            invalid_status.response,
+            kernel::outcome::Response::Deny { .. }
+        )
     {
         return Err(Error::project(
             "the Incident Ledger accepts a case status outside open/review/closed",
@@ -926,7 +1139,8 @@ async fn verify_incident_ledger_command(
         &route_apis["incident/status"],
         serde_json::json!({ "case_id": case_id.clone(), "status": "review" }),
         Some(GUILD),
-    ).await?;
+    )
+    .await?;
     if status.verdict != kernel::outcome::Verdict::Commit
         || !incident_ledger_reply_is_ephemeral(&status)
     {
@@ -943,7 +1157,9 @@ async fn verify_incident_ledger_command(
         Error::internal(format!("could not inspect Incident Ledger case status: {error}"))
     })?;
     let statuses: Vec<Value> = status_response.take(0).map_err(|error| {
-        Error::internal(format!("could not decode Incident Ledger case status: {error}"))
+        Error::internal(format!(
+            "could not decode Incident Ledger case status: {error}"
+        ))
     })?;
     if statuses.first().and_then(Value::as_str) != Some("review") {
         return Err(Error::project(
@@ -952,19 +1168,26 @@ async fn verify_incident_ledger_command(
         ));
     }
 
-    let before_count: i64 = {
-        let mut result = db.query(format!(
+    let before_count: i64 =
+        {
+            let mut result = db.query(format!(
             "SELECT count() AS total FROM {evidence_table} WHERE case_id = $case_id GROUP ALL"
         )).bind(("case_id", case_id.clone())).await.map_err(|error| {
             Error::internal(format!("could not count Incident Ledger evidence: {error}"))
         })?.check().map_err(|error| {
             Error::internal(format!("could not inspect Incident Ledger evidence count: {error}"))
         })?;
-        let values: Vec<Value> = result.take(0).map_err(|error| {
-            Error::internal(format!("could not decode Incident Ledger evidence count: {error}"))
-        })?;
-        values.first().and_then(|value| value.get("total")).and_then(Value::as_i64).unwrap_or_default()
-    };
+            let values: Vec<Value> = result.take(0).map_err(|error| {
+                Error::internal(format!(
+                    "could not decode Incident Ledger evidence count: {error}"
+                ))
+            })?;
+            values
+                .first()
+                .and_then(|value| value.get("total"))
+                .and_then(Value::as_i64)
+                .unwrap_or_default()
+        };
     if before_count != 3 {
         return Err(Error::project(
             format!("the Incident Ledger contains {before_count} source links; expected three"),
@@ -980,7 +1203,9 @@ async fn verify_incident_ledger_command(
         Error::internal(format!("could not inspect original Invitation Watch source: {error}"))
     })?;
     let invite_fingerprints: Vec<Value> = invite_source.take(0).map_err(|error| {
-        Error::internal(format!("could not decode original Invitation Watch source: {error}"))
+        Error::internal(format!(
+            "could not decode original Invitation Watch source: {error}"
+        ))
     })?;
     if invite_fingerprints.first().and_then(Value::as_str) != Some("private-fingerprint-sentinel") {
         return Err(Error::project(
@@ -989,13 +1214,20 @@ async fn verify_incident_ledger_command(
         ));
     }
 
-    let mut automod_source = db.query(
-        "SELECT VALUE user_id FROM automod_execution WHERE delivery_id = 'automod-seed'"
-    ).await.map_err(|error| {
-        Error::internal(format!("could not re-read original AutoMod source: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not inspect original AutoMod source: {error}"))
-    })?;
+    let mut automod_source = db
+        .query("SELECT VALUE user_id FROM automod_execution WHERE delivery_id = 'automod-seed'")
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not re-read original AutoMod source: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not inspect original AutoMod source: {error}"
+            ))
+        })?;
     let automod_users: Vec<Value> = automod_source.take(0).map_err(|error| {
         Error::internal(format!("could not decode original AutoMod source: {error}"))
     })?;
@@ -1023,11 +1255,19 @@ async fn verify_watchtower_operational_view(
 
     let relative = Path::new(migration);
     if relative.as_os_str().is_empty()
-        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
-        || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+        || relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("surql")
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
     {
         return Err(Error::project(
-            format!("objective '{}' has an invalid Watchtower migration path '{migration}'", objective.id),
+            format!(
+                "objective '{}' has an invalid Watchtower migration path '{migration}'",
+                objective.id
+            ),
             "set config.migration to a relative .surql file inside migrations/",
         ));
     }
@@ -1044,44 +1284,66 @@ async fn verify_watchtower_operational_view(
         ));
     }
 
-    let command_payload = application.commands.iter().find(|payload| {
-        payload.get("name").and_then(Value::as_str) == Some(command_name)
-    }).ok_or_else(|| Error::project(
-        format!("the Watchtower command '{command_name}' is not registered"),
-        "create commands/watchtower.surql with a typed command declaration",
-    ))?;
-    if command_payload.get("default_member_permissions").and_then(Value::as_str) != Some("32") {
+    let command_payload = application
+        .commands
+        .iter()
+        .find(|payload| payload.get("name").and_then(Value::as_str) == Some(command_name))
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Watchtower command '{command_name}' is not registered"),
+                "create commands/watchtower.surql with a typed command declaration",
+            )
+        })?;
+    if command_payload
+        .get("default_member_permissions")
+        .and_then(Value::as_str)
+        != Some("32")
+    {
         return Err(Error::project(
             "the Watchtower command is not restricted by Discord's Manage Server permission",
             "set default_member_permissions to \"32\"; private delivery is not authorization",
         ));
     }
 
-    let command = application.api_routes.commands.get(command_name).ok_or_else(|| {
-        Error::project(
-            format!("Watchtower command '{command_name}' is not executable"),
-            "define API POST /wtr and a matching command declaration",
-        )
-    })?;
+    let command = application
+        .api_routes
+        .commands
+        .get(command_name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("Watchtower command '{command_name}' is not executable"),
+                "define API POST /wtr and a matching command declaration",
+            )
+        })?;
     if command.id != command_id
-        || !matches!(command.middleware.defer, Some(manifest::types::Defer::Ephemeral))
+        || !matches!(
+            command.middleware.defer,
+            Some(manifest::types::Defer::Ephemeral)
+        )
     {
         return Err(Error::project(
             "the Watchtower command has the wrong execution ID or does not defer ephemerally",
             "use ID wtr and fn::distime::build::middleware({ defer: 'ephemeral' })",
         ));
     }
-    let command_api = command.api.as_deref().ok_or_else(|| Error::project(
-        "the Watchtower command has no API handler",
-        "define API OVERWRITE '/wtr' FOR post PERMISSIONS NONE",
-    ))?;
-
-    let job = application.api_routes.jobs.values().find(|route| route.name == job_name).ok_or_else(|| {
+    let command_api = command.api.as_deref().ok_or_else(|| {
         Error::project(
-            format!("the Watchtower snapshot job '{job_name}' is not registered"),
-            "create jobs/watchtower_snapshot.surql with a typed five-minute job declaration",
+            "the Watchtower command has no API handler",
+            "define API OVERWRITE '/wtr' FOR post PERMISSIONS NONE",
         )
     })?;
+
+    let job = application
+        .api_routes
+        .jobs
+        .values()
+        .find(|route| route.name == job_name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Watchtower snapshot job '{job_name}' is not registered"),
+                "create jobs/watchtower_snapshot.surql with a typed five-minute job declaration",
+            )
+        })?;
     if job.api != format!("/{job_id}") || job.cron.is_none() {
         return Err(Error::project(
             "the Watchtower snapshot job is missing its stable ID or recurring cron schedule",
@@ -1090,12 +1352,17 @@ async fn verify_watchtower_operational_view(
     }
     let job_api = job.api.as_str();
 
-    let view = application.routes.views.values().find(|view| view.name == view_name).ok_or_else(|| {
-        Error::project(
-            format!("the Watchtower view '{view_name}' is not registered"),
-            "create views/watchtower.surql as a typed container view",
-        )
-    })?;
+    let view = application
+        .routes
+        .views
+        .values()
+        .find(|view| view.name == view_name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Watchtower view '{view_name}' is not registered"),
+                "create views/watchtower.surql as a typed container view",
+            )
+        })?;
     if view.is_modal {
         return Err(Error::project(
             "the Watchtower report must be a message view, not a modal",
@@ -1104,24 +1371,34 @@ async fn verify_watchtower_operational_view(
     }
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start isolated Watchtower verifier: {error}"))
+        Error::internal(format!(
+            "could not start isolated Watchtower verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install Watchtower verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install Watchtower verifier standard library: {error}"
+        ))
     })?;
-    database::apply_project_schema(&db, root).await.map_err(|error| {
-        Error::migration(
-            format!("project migrations failed during Watchtower verification: {error}"),
-            "fix the Watchtower migration and rerun distime story verify",
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("project migrations failed during Watchtower verification: {error}"),
+                "fix the Watchtower migration and rerun distime story verify",
+            )
+        })?;
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::internal(format!(
+            "could not inspect Watchtower snapshot schema: {error}"
+        ))
+    })?;
+    let table = schema.table(table_name).ok_or_else(|| {
+        Error::project(
+            format!("Watchtower migration did not create table '{table_name}'"),
+            format!("define '{table_name}' in migrations/{migration}"),
         )
     })?;
-    let schema = database::schema::introspect(&db).await.map_err(|error| {
-        Error::internal(format!("could not inspect Watchtower snapshot schema: {error}"))
-    })?;
-    let table = schema.table(table_name).ok_or_else(|| Error::project(
-        format!("Watchtower migration did not create table '{table_name}'"),
-        format!("define '{table_name}' in migrations/{migration}"),
-    ))?;
     for (field, kind) in [
         ("sample_id", "string"),
         ("guild_id", "distime_snowflake"),
@@ -1143,7 +1420,11 @@ async fn verify_watchtower_operational_view(
     ] {
         require_schema_field_kind(table_name, table, field, kind)?;
     }
-    if !table.indexes.iter().any(|index| index == "watchtower_sample_id") {
+    if !table
+        .indexes
+        .iter()
+        .any(|index| index == "watchtower_sample_id")
+    {
         return Err(Error::project(
             "Watchtower sample table is missing its unique sample ID index",
             "define watchtower_sample_id as a UNIQUE index on sample_id",
@@ -1170,12 +1451,14 @@ async fn verify_watchtower_operational_view(
         }
     }
 
-    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
-        Error::api_source(
-            format!("Watchtower feature sources failed to install: {error}"),
-            "check the snapshot job, report command, and Watchtower view",
-        )
-    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources)
+        .await
+        .map_err(|error| {
+            Error::api_source(
+                format!("Watchtower feature sources failed to install: {error}"),
+                "check the snapshot job, report command, and Watchtower view",
+            )
+        })?;
 
     const GUILD: &str = "10000000000000001";
     const OTHER_GUILD: &str = "10000000000000004";
@@ -1230,11 +1513,20 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
 CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         SET sample_id = 'watchtower-old-sample', guild_id = '10000000000000001',
             sampled_at = time::now() - 10d;"#;
-    db.query(seed).bind(("system", application.name.clone())).await.map_err(|error| {
-        Error::internal(format!("could not seed durable Watchtower work states: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not seed durable Watchtower work states: {error}"))
-    })?;
+    db.query(seed)
+        .bind(("system", application.name.clone()))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not seed durable Watchtower work states: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not seed durable Watchtower work states: {error}"
+            ))
+        })?;
 
     // The report must tell the operator that no measurement is not the same as zero.
     let interaction = serde_json::json!({
@@ -1256,22 +1548,32 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         &interaction,
     );
     let tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Watchtower pre-sample verification: {error}"))
+        Error::internal(format!(
+            "could not begin Watchtower pre-sample verification: {error}"
+        ))
     })?;
     let reply = database::apis::invoke(
         &tx,
         command_api,
         serde_json::json!({ "interaction": interaction }),
         context,
-    ).await.map_err(|error| Error::project(
-        format!("Watchtower command failed before its first snapshot: {error}"),
-        "return an explicit 'Not sampled yet' report rather than displaying zero measurements",
-    ))?;
+    )
+    .await
+    .map_err(|error| {
+        Error::project(
+            format!("Watchtower command failed before its first snapshot: {error}"),
+            "return an explicit 'Not sampled yet' report rather than displaying zero measurements",
+        )
+    })?;
     let outcome = kernel::outcome::decode(reply).map_err(|error| {
-        Error::internal(format!("Watchtower command returned an invalid response: {error}"))
+        Error::internal(format!(
+            "Watchtower command returned an invalid response: {error}"
+        ))
     })?;
     let no_sample_rows = match outcome.response {
-        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        kernel::outcome::Response::Render {
+            view: name, rows, ..
+        } if name == view_name => rows,
         _ => {
             let _ = tx.cancel().await;
             return Err(Error::project(
@@ -1281,13 +1583,18 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         }
     };
     tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish Watchtower pre-sample verification: {error}"))
+        Error::internal(format!(
+            "could not finish Watchtower pre-sample verification: {error}"
+        ))
     })?;
     if outcome.verdict != kernel::outcome::Verdict::Commit
         || !no_sample_rows.as_array().is_some_and(|rows| {
             rows.len() == 1
                 && rows[0].get("snapshot_status").and_then(Value::as_str) == Some("Not sampled yet")
-                && rows[0].get("summary").and_then(Value::as_str).is_some_and(|summary| summary.contains("unknown, not zero"))
+                && rows[0]
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .is_some_and(|summary| summary.contains("unknown, not zero"))
         })
     {
         return Err(Error::project(
@@ -1303,17 +1610,22 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         GUILD,
     );
     let job_tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Watchtower snapshot verification: {error}"))
+        Error::internal(format!(
+            "could not begin Watchtower snapshot verification: {error}"
+        ))
     })?;
     let job_reply = database::apis::invoke(&job_tx, job_api, serde_json::json!({}), job_context)
-        .await.map_err(|error| {
+        .await
+        .map_err(|error| {
             Error::project(
                 format!("Watchtower snapshot job failed: {error}"),
                 "count durable inbox, outbox, and one-shot states and persist one aggregate sample",
             )
         })?;
     let job_outcome = kernel::outcome::decode(job_reply).map_err(|error| {
-        Error::internal(format!("Watchtower snapshot job returned an invalid response: {error}"))
+        Error::internal(format!(
+            "Watchtower snapshot job returned an invalid response: {error}"
+        ))
     })?;
     if job_outcome.verdict != kernel::outcome::Verdict::Commit
         || !matches!(job_outcome.response, kernel::outcome::Response::None)
@@ -1324,9 +1636,10 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
             "write one sample and return fn::distime::none()",
         ));
     }
-    job_tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not commit Watchtower sample: {error}"))
-    })?;
+    job_tx
+        .commit()
+        .await
+        .map_err(|error| Error::internal(format!("could not commit Watchtower sample: {error}")))?;
 
     let mut retained_response = db.query(format!(
         "SELECT VALUE sample_id FROM {table_name} WHERE sample_id = 'watchtower-old-sample' LIMIT 1"
@@ -1336,7 +1649,9 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         Error::internal(format!("could not query Watchtower sample retention: {error}"))
     })?;
     let retained: Vec<Value> = retained_response.take(0).map_err(|error| {
-        Error::internal(format!("could not decode Watchtower sample retention: {error}"))
+        Error::internal(format!(
+            "could not decode Watchtower sample retention: {error}"
+        ))
     })?;
     if !retained.is_empty() {
         return Err(Error::project(
@@ -1345,13 +1660,20 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         ));
     }
 
-    let mut sample_response = db.query(format!(
-        "SELECT * FROM {table_name} WHERE guild_id = '{GUILD}' ORDER BY sampled_at DESC LIMIT 1"
-    )).await.map_err(|error| {
-        Error::internal(format!("could not read the Watchtower snapshot: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not inspect the Watchtower snapshot: {error}"))
-    })?;
+    let mut sample_response = db
+        .query(format!(
+            "SELECT * FROM {table_name} WHERE guild_id = '{GUILD}' ORDER BY sampled_at DESC LIMIT 1"
+        ))
+        .await
+        .map_err(|error| {
+            Error::internal(format!("could not read the Watchtower snapshot: {error}"))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not inspect the Watchtower snapshot: {error}"
+            ))
+        })?;
     let samples: Vec<Value> = sample_response.take(0).map_err(|error| {
         Error::internal(format!("could not decode the Watchtower snapshot: {error}"))
     })?;
@@ -1376,14 +1698,22 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
     ] {
         if sample.get(field).and_then(Value::as_i64) != Some(expected) {
             return Err(Error::project(
-                format!("Watchtower snapshot field '{field}' does not equal the seeded state count"),
+                format!(
+                    "Watchtower snapshot field '{field}' does not equal the seeded state count"
+                ),
                 "count pending, running, retrying, and dead records in their own durable work table",
             ));
         }
     }
-    if sample.get("inbox_last_received_at").is_none_or(Value::is_null)
-        || sample.get("outbox_last_delivered_at").is_none_or(Value::is_null)
-        || sample.get("scheduled_last_completed_at").is_none_or(Value::is_null)
+    if sample
+        .get("inbox_last_received_at")
+        .is_none_or(Value::is_null)
+        || sample
+            .get("outbox_last_delivered_at")
+            .is_none_or(Value::is_null)
+        || sample
+            .get("scheduled_last_completed_at")
+            .is_none_or(Value::is_null)
     {
         return Err(Error::project(
             "Watchtower snapshot is missing one of the latest successful/observed timestamps",
@@ -1418,22 +1748,32 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         &second_interaction,
     );
     let second_tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Watchtower report verification: {error}"))
+        Error::internal(format!(
+            "could not begin Watchtower report verification: {error}"
+        ))
     })?;
     let second_reply = database::apis::invoke(
         &second_tx,
         command_api,
         serde_json::json!({ "interaction": second_interaction }),
         second_context,
-    ).await.map_err(|error| Error::project(
-        format!("Watchtower command failed after a successful sample: {error}"),
-        "render the most recent snapshot for the current guild",
-    ))?;
+    )
+    .await
+    .map_err(|error| {
+        Error::project(
+            format!("Watchtower command failed after a successful sample: {error}"),
+            "render the most recent snapshot for the current guild",
+        )
+    })?;
     let second_outcome = kernel::outcome::decode(second_reply).map_err(|error| {
-        Error::internal(format!("Watchtower report returned an invalid response: {error}"))
+        Error::internal(format!(
+            "Watchtower report returned an invalid response: {error}"
+        ))
     })?;
     let rows = match second_outcome.response {
-        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        kernel::outcome::Response::Render {
+            view: name, rows, ..
+        } if name == view_name => rows,
         _ => {
             let _ = second_tx.cancel().await;
             return Err(Error::project(
@@ -1443,7 +1783,9 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         }
     };
     second_tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish Watchtower report verification: {error}"))
+        Error::internal(format!(
+            "could not finish Watchtower report verification: {error}"
+        ))
     })?;
     if second_outcome.verdict != kernel::outcome::Verdict::Commit {
         return Err(Error::project(
@@ -1451,13 +1793,13 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
             "return the sampled report without mutating the queue or scheduler tables",
         ));
     }
-    let rows = rows.as_array().ok_or_else(|| Error::project(
-        "Watchtower report did not return an array of sections",
-        "render the event inbox, outbox, one-shot schedule, and coverage-gap sections",
-    ))?;
-    if rows.len() != 4
-        || rows[0].get("snapshot_status").and_then(Value::as_str) != Some("Recent")
-    {
+    let rows = rows.as_array().ok_or_else(|| {
+        Error::project(
+            "Watchtower report did not return an array of sections",
+            "render the event inbox, outbox, one-shot schedule, and coverage-gap sections",
+        )
+    })?;
+    if rows.len() != 4 || rows[0].get("snapshot_status").and_then(Value::as_str) != Some("Recent") {
         return Err(Error::project(
             "Watchtower report has the wrong sections or does not identify a recent snapshot",
             "render four operational sections and mark a sample younger than fifteen minutes as Recent",
@@ -1495,10 +1837,18 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
 
     db.query(format!(
         "UPDATE {table_name} SET sampled_at = time::now() - 20m WHERE guild_id = '{GUILD}'"
-    )).await.map_err(|error| {
-        Error::internal(format!("could not age Watchtower sample for stale-state test: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not update Watchtower sample freshness: {error}"))
+    ))
+    .await
+    .map_err(|error| {
+        Error::internal(format!(
+            "could not age Watchtower sample for stale-state test: {error}"
+        ))
+    })?
+    .check()
+    .map_err(|error| {
+        Error::internal(format!(
+            "could not update Watchtower sample freshness: {error}"
+        ))
     })?;
     let stale_context = runtime::context::interaction(
         serde_json::json!({ "kind": "command" }),
@@ -1507,24 +1857,32 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         &second_interaction,
     );
     let stale_tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Watchtower stale-report test: {error}"))
+        Error::internal(format!(
+            "could not begin Watchtower stale-report test: {error}"
+        ))
     })?;
     let stale_reply = database::apis::invoke(
         &stale_tx,
         command_api,
         serde_json::json!({ "interaction": second_interaction.clone() }),
         stale_context,
-    ).await.map_err(|error| {
+    )
+    .await
+    .map_err(|error| {
         Error::project(
             format!("Watchtower could not read its aged sample: {error}"),
             "mark snapshots older than fifteen minutes as Stale",
         )
     })?;
     let stale_outcome = kernel::outcome::decode(stale_reply).map_err(|error| {
-        Error::internal(format!("Watchtower stale report returned an invalid response: {error}"))
+        Error::internal(format!(
+            "Watchtower stale report returned an invalid response: {error}"
+        ))
     })?;
     let stale_rows = match stale_outcome.response {
-        kernel::outcome::Response::Render { view: name, rows, .. } if name == view_name => rows,
+        kernel::outcome::Response::Render {
+            view: name, rows, ..
+        } if name == view_name => rows,
         _ => {
             let _ = stale_tx.cancel().await;
             return Err(Error::project(
@@ -1534,12 +1892,17 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         }
     };
     stale_tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish Watchtower stale-report test: {error}"))
+        Error::internal(format!(
+            "could not finish Watchtower stale-report test: {error}"
+        ))
     })?;
     if stale_outcome.verdict != kernel::outcome::Verdict::Commit
-        || stale_rows.as_array().and_then(|rows| rows.first())
+        || stale_rows
+            .as_array()
+            .and_then(|rows| rows.first())
             .and_then(|row| row.get("snapshot_status"))
-            .and_then(Value::as_str) != Some("Stale")
+            .and_then(Value::as_str)
+            != Some("Stale")
     {
         return Err(Error::project(
             "Watchtower does not label a sample older than fifteen minutes as stale",
@@ -1557,7 +1920,9 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
         "render the snapshot header and four operational sections with the real component renderer",
     ))?;
     let rendered = serde_json::to_string(&rendered).map_err(|error| {
-        Error::internal(format!("could not inspect rendered Watchtower output: {error}"))
+        Error::internal(format!(
+            "could not inspect rendered Watchtower output: {error}"
+        ))
     })?;
     for private in [
         "raw-event-private-sentinel",
@@ -2473,11 +2838,19 @@ async fn verify_invitation_observer_contract(
 
     let relative = Path::new(migration);
     if relative.as_os_str().is_empty()
-        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
-        || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+        || relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("surql")
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
     {
         return Err(Error::project(
-            format!("objective '{}' has an invalid Invitation Watch migration path '{migration}'", objective.id),
+            format!(
+                "objective '{}' has an invalid Invitation Watch migration path '{migration}'",
+                objective.id
+            ),
             "set config.migration to a relative .surql file inside migrations/",
         ));
     }
@@ -2489,16 +2862,29 @@ async fn verify_invitation_observer_contract(
     }
 
     for (label, value) in [
-        ("invite table", invite_table), ("join table", join_table),
-        ("delivery field", delivery), ("guild field", guild), ("channel field", channel),
-        ("fingerprint field", fingerprint), ("source field", source), ("created field", created),
-        ("expiry field", expires), ("maximum-age field", max_age), ("maximum-uses field", max_uses),
-        ("temporary field", temporary), ("received field", received), ("joined field", joined),
-        ("invite unique index", invite_index), ("join unique index", join_index),
+        ("invite table", invite_table),
+        ("join table", join_table),
+        ("delivery field", delivery),
+        ("guild field", guild),
+        ("channel field", channel),
+        ("fingerprint field", fingerprint),
+        ("source field", source),
+        ("created field", created),
+        ("expiry field", expires),
+        ("maximum-age field", max_age),
+        ("maximum-uses field", max_uses),
+        ("temporary field", temporary),
+        ("received field", received),
+        ("joined field", joined),
+        ("invite unique index", invite_index),
+        ("join unique index", join_index),
     ] {
         if !valid_sql_identifier(value) {
             return Err(Error::project(
-                format!("objective '{}' has an invalid {label} identifier '{value}'", objective.id),
+                format!(
+                    "objective '{}' has an invalid {label} identifier '{value}'",
+                    objective.id
+                ),
                 "use plain SurrealQL identifiers containing ASCII letters, digits, and underscores",
             ));
         }
@@ -2539,17 +2925,23 @@ async fn verify_invitation_observer_contract(
         })?;
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start isolated Invitation Watch verifier: {error}"))
+        Error::internal(format!(
+            "could not start isolated Invitation Watch verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install Invitation Watch verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install Invitation Watch verifier standard library: {error}"
+        ))
     })?;
-    database::apply_project_schema(&db, root).await.map_err(|error| {
-        Error::migration(
-            format!("project migrations failed during Invitation Watch verification: {error}"),
-            "fix the migration error and rerun distime story verify",
-        )
-    })?;
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("project migrations failed during Invitation Watch verification: {error}"),
+                "fix the migration error and rerun distime story verify",
+            )
+        })?;
     database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
         Error::api_source(
             format!("project feature installation failed during Invitation Watch verification: {error}"),
@@ -2558,19 +2950,41 @@ async fn verify_invitation_observer_contract(
     })?;
 
     let schema = database::schema::introspect(&db).await.map_err(|error| {
-        Error::internal(format!("could not inspect the Invitation Watch schema: {error}"))
+        Error::internal(format!(
+            "could not inspect the Invitation Watch schema: {error}"
+        ))
     })?;
-    let invite = schema.table(invite_table).ok_or_else(|| Error::project(
-        format!("the migration did not create invite table '{invite_table}'"),
-        format!("define '{invite_table}' in migrations/{migration}"),
-    ))?;
-    let joins = schema.table(join_table).ok_or_else(|| Error::project(
-        format!("the migration did not create join table '{join_table}'"),
-        format!("define '{join_table}' in migrations/{migration}"),
-    ))?;
+    let invite = schema.table(invite_table).ok_or_else(|| {
+        Error::project(
+            format!("the migration did not create invite table '{invite_table}'"),
+            format!("define '{invite_table}' in migrations/{migration}"),
+        )
+    })?;
+    let joins = schema.table(join_table).ok_or_else(|| {
+        Error::project(
+            format!("the migration did not create join table '{join_table}'"),
+            format!("define '{join_table}' in migrations/{migration}"),
+        )
+    })?;
 
-    for field in [delivery, guild, channel, fingerprint, source, created, expires, max_age, max_uses, temporary, received] {
-        if !invite.fields.iter().any(|candidate| candidate.name == field) {
+    for field in [
+        delivery,
+        guild,
+        channel,
+        fingerprint,
+        source,
+        created,
+        expires,
+        max_age,
+        max_uses,
+        temporary,
+        received,
+    ] {
+        if !invite
+            .fields
+            .iter()
+            .any(|candidate| candidate.name == field)
+        {
             return Err(Error::project(
                 format!("invite observation table '{invite_table}' is missing field '{field}'"),
                 "preserve receipt, guild/channel, keyed fingerprint, source, lifecycle metadata, and received time",
@@ -2598,7 +3012,11 @@ async fn verify_invitation_observer_contract(
         ));
     }
     for field in ["code", "url", "payload", "inviter_id", "inviter"] {
-        if invite.fields.iter().any(|candidate| candidate.name == field) {
+        if invite
+            .fields
+            .iter()
+            .any(|candidate| candidate.name == field)
+        {
             return Err(Error::project(
                 format!("invite table '{invite_table}' stores forbidden field '{field}'"),
                 "never persist a redeemable invite code/URL, inviter identity, or raw event payload",
@@ -2623,35 +3041,72 @@ async fn verify_invitation_observer_contract(
         "created_at": "2026-12-01T10:00:00Z", "expires_at": "2026-12-01T11:00:00Z",
         "max_age": 3600, "max_uses": 25, "temporary": false
     });
-    invoke_observer_event(&db, create_route, create_event, create_payload.clone(), Some(create_id)).await?;
+    invoke_observer_event(
+        &db,
+        create_route,
+        create_event,
+        create_payload.clone(),
+        Some(create_id),
+    )
+    .await?;
     let mut create_replay = create_payload.clone();
     create_replay[fingerprint] = serde_json::json!("hmac-sha256-v1:replayed");
     create_replay[max_uses] = serde_json::json!(99);
-    invoke_observer_event(&db, create_route, create_event, create_replay, Some(create_id)).await?;
+    invoke_observer_event(
+        &db,
+        create_route,
+        create_event,
+        create_replay,
+        Some(create_id),
+    )
+    .await?;
 
     let delete_id = "invite-delete-receipt";
     let delete_payload = serde_json::json!({
         "guild_id": guild_id, "channel_id": channel_id, "code_fingerprint": code_fingerprint
     });
-    invoke_observer_event(&db, delete_route, delete_event, delete_payload.clone(), Some(delete_id)).await?;
+    invoke_observer_event(
+        &db,
+        delete_route,
+        delete_event,
+        delete_payload.clone(),
+        Some(delete_id),
+    )
+    .await?;
     let mut delete_replay = delete_payload;
     delete_replay[fingerprint] = serde_json::json!("hmac-sha256-v1:replayed");
-    invoke_observer_event(&db, delete_route, delete_event, delete_replay, Some(delete_id)).await?;
+    invoke_observer_event(
+        &db,
+        delete_route,
+        delete_event,
+        delete_replay,
+        Some(delete_id),
+    )
+    .await?;
 
     let join_id = "aggregate-join-receipt";
     let join_payload = serde_json::json!({
         "guild_id": guild_id, "joined_at": "2026-12-01T10:15:00Z",
         "user": { "id": "10000000000000003", "username": "must-not-be-stored" }
     });
-    invoke_observer_event(&db, join_route, join_event, join_payload.clone(), Some(join_id)).await?;
+    invoke_observer_event(
+        &db,
+        join_route,
+        join_event,
+        join_payload.clone(),
+        Some(join_id),
+    )
+    .await?;
     let mut join_replay = join_payload;
     join_replay["joined_at"] = serde_json::json!("2026-12-01T10:16:00Z");
     join_replay["user"]["id"] = serde_json::json!("10000000000000004");
     invoke_observer_event(&db, join_route, join_event, join_replay, Some(join_id)).await?;
 
-    let invite_query = format!("SELECT * FROM {invite_table} WHERE {delivery} = $delivery_id LIMIT 2");
+    let invite_query =
+        format!("SELECT * FROM {invite_table} WHERE {delivery} = $delivery_id LIMIT 2");
     for (receipt, expected_source) in [(create_id, create_event), (delete_id, delete_event)] {
-        let mut response = db.query(&invite_query)
+        let mut response = db
+            .query(&invite_query)
             .bind(("delivery_id", receipt.to_owned()))
             .await
             .map_err(|error| Error::internal(format!("could not query invite evidence: {error}")))?
@@ -2662,7 +3117,10 @@ async fn verify_invitation_observer_contract(
         })?;
         if rows.len() != 1 {
             return Err(Error::project(
-                format!("Invitation Watch persisted {} rows for invite receipt '{receipt}'", rows.len()),
+                format!(
+                    "Invitation Watch persisted {} rows for invite receipt '{receipt}'",
+                    rows.len()
+                ),
                 "use $request.context.delivery_id as the stable record identity and INSERT IGNORE on replay",
             ));
         }
@@ -2672,9 +3130,13 @@ async fn verify_invitation_observer_contract(
             && row.get(channel).and_then(serde_json::Value::as_str) == Some(channel_id)
             && row.get(source).and_then(serde_json::Value::as_str) == Some(expected_source)
             && row.get(received).is_some_and(|value| !value.is_null());
-        if !provenance_ok || row.get(fingerprint).and_then(serde_json::Value::as_str) != Some(code_fingerprint) {
+        if !provenance_ok
+            || row.get(fingerprint).and_then(serde_json::Value::as_str) != Some(code_fingerprint)
+        {
             return Err(Error::project(
-                format!("invite observation '{receipt}' did not preserve its source and fingerprint"),
+                format!(
+                    "invite observation '{receipt}' did not preserve its source and fingerprint"
+                ),
                 "store the runtime-provided code_fingerprint with guild/channel, receipt, source, and received time",
             ));
         }
@@ -2693,18 +3155,26 @@ async fn verify_invitation_observer_contract(
     }
 
     let join_query = format!("SELECT * FROM {join_table} WHERE {delivery} = $delivery_id LIMIT 2");
-    let mut response = db.query(&join_query)
+    let mut response = db
+        .query(&join_query)
         .bind(("delivery_id", join_id.to_owned()))
         .await
-        .map_err(|error| Error::internal(format!("could not query aggregate join evidence: {error}")))?
+        .map_err(|error| {
+            Error::internal(format!("could not query aggregate join evidence: {error}"))
+        })?
         .check()
-        .map_err(|error| Error::internal(format!("could not read aggregate join evidence: {error}")))?;
+        .map_err(|error| {
+            Error::internal(format!("could not read aggregate join evidence: {error}"))
+        })?;
     let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
         Error::internal(format!("could not decode aggregate join evidence: {error}"))
     })?;
     if rows.len() != 1 {
         return Err(Error::project(
-            format!("Invitation Watch persisted {} rows for one member-join receipt", rows.len()),
+            format!(
+                "Invitation Watch persisted {} rows for one member-join receipt",
+                rows.len()
+            ),
             "use $request.context.delivery_id as the stable record identity and INSERT IGNORE on replay",
         ));
     }
@@ -2774,7 +3244,10 @@ async fn verify_invitation_snapshot_job(
     let entry_table = required_config_string(objective, "entry_table")?;
     let job_name = required_config_string(objective, "job")?;
     let capability_name = required_config_string(objective, "capability")?;
-    for (label, value) in [("snapshot table", snapshot_table), ("entry table", entry_table)] {
+    for (label, value) in [
+        ("snapshot table", snapshot_table),
+        ("entry table", entry_table),
+    ] {
         if !valid_sql_identifier(value) {
             return Err(Error::project(
                 format!("Invitation Watch has an invalid {label} identifier '{value}'"),
@@ -2790,8 +3263,13 @@ async fn verify_invitation_snapshot_job(
     }
     let relative = Path::new(migration);
     if relative.as_os_str().is_empty()
-        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
-        || !relative.components().all(|component| matches!(component, Component::Normal(_)))
+        || relative
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("surql")
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
         || !root.join("migrations").join(relative).is_file()
     {
         return Err(Error::project(
@@ -2806,7 +3284,9 @@ async fn verify_invitation_snapshot_job(
             "create jobs/invitation_watch_snapshot.surql with the explicit invite-read capability",
         )
     })?;
-    if !job.capabilities.contains(&manifest::types::JobCapability::DiscordGuildInvitesRead)
+    if !job
+        .capabilities
+        .contains(&manifest::types::JobCapability::DiscordGuildInvitesRead)
         || job.capabilities.len() != 1
     {
         return Err(Error::project(
@@ -2814,19 +3294,25 @@ async fn verify_invitation_snapshot_job(
             "declare capabilities: ['discord.guild_invites.read']; do not add generic HTTP capabilities",
         ));
     }
-    let schedule = job.cron.as_ref().ok_or_else(|| Error::project(
-        "Invitation Watch snapshot job must run periodically",
-        "use a 15-minute cron schedule so point-in-time invite metadata is refreshed regularly",
-    ))?;
+    let schedule = job.cron.as_ref().ok_or_else(|| {
+        Error::project(
+            "Invitation Watch snapshot job must run periodically",
+            "use a 15-minute cron schedule so point-in-time invite metadata is refreshed regularly",
+        )
+    })?;
     let mut upcoming = schedule.upcoming(chrono::Utc);
-    let first = upcoming.next().ok_or_else(|| Error::project(
-        "Invitation Watch snapshot schedule never fires",
-        "use cron: '*/15 * * * *'",
-    ))?;
-    let second = upcoming.next().ok_or_else(|| Error::project(
-        "Invitation Watch snapshot schedule has no next occurrence",
-        "use cron: '*/15 * * * *'",
-    ))?;
+    let first = upcoming.next().ok_or_else(|| {
+        Error::project(
+            "Invitation Watch snapshot schedule never fires",
+            "use cron: '*/15 * * * *'",
+        )
+    })?;
+    let second = upcoming.next().ok_or_else(|| {
+        Error::project(
+            "Invitation Watch snapshot schedule has no next occurrence",
+            "use cron: '*/15 * * * *'",
+        )
+    })?;
     if (second - first).num_seconds() != 900 {
         return Err(Error::project(
             "Invitation Watch snapshot job is not scheduled every fifteen minutes",
@@ -2835,19 +3321,27 @@ async fn verify_invitation_snapshot_job(
     }
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start the Invitation Watch snapshot verifier: {error}"))
+        Error::internal(format!(
+            "could not start the Invitation Watch snapshot verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install the snapshot verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install the snapshot verifier standard library: {error}"
+        ))
     })?;
-    database::apply_project_schema(&db, root).await.map_err(|error| {
-        Error::migration(
-            format!("Invitation Watch snapshot migrations failed: {error}"),
-            "fix the snapshot migration and rerun distime story verify",
-        )
-    })?;
+    database::apply_project_schema(&db, root)
+        .await
+        .map_err(|error| {
+            Error::migration(
+                format!("Invitation Watch snapshot migrations failed: {error}"),
+                "fix the snapshot migration and rerun distime story verify",
+            )
+        })?;
     let schema = database::schema::introspect(&db).await.map_err(|error| {
-        Error::internal(format!("could not inspect Invitation Watch snapshot schema: {error}"))
+        Error::internal(format!(
+            "could not inspect Invitation Watch snapshot schema: {error}"
+        ))
     })?;
     for (table_name, required_fields, unique_index) in [
         (
@@ -2880,23 +3374,40 @@ async fn verify_invitation_snapshot_job(
             "invite_use_snapshot_unique",
         ),
     ] {
-        let table = schema.table(table_name).ok_or_else(|| Error::project(
-            format!("Invitation Watch snapshot migration did not create '{table_name}'"),
-            format!("define the SCHEMAFULL table '{table_name}' in migrations/{migration}"),
-        ))?;
+        let table = schema.table(table_name).ok_or_else(|| {
+            Error::project(
+                format!("Invitation Watch snapshot migration did not create '{table_name}'"),
+                format!("define the SCHEMAFULL table '{table_name}' in migrations/{migration}"),
+            )
+        })?;
         for (field, kind) in required_fields {
             require_schema_field_kind(table_name, table, field, kind)?;
         }
         if !table.indexes.iter().any(|index| index == unique_index) {
             return Err(Error::project(
-                format!("Invitation Watch snapshot table '{table_name}' is missing index '{unique_index}'"),
+                format!(
+                    "Invitation Watch snapshot table '{table_name}' is missing index '{unique_index}'"
+                ),
                 "use unique indexes for snapshot identity and per-snapshot invite fingerprints",
             ));
         }
     }
-    for forbidden in ["code", "invite_code", "invite_url", "url", "inviter_id", "user_id", "username", "payload"] {
-        if schema.table(snapshot_table).is_some_and(|table| table.fields.iter().any(|field| field.name == forbidden))
-            || schema.table(entry_table).is_some_and(|table| table.fields.iter().any(|field| field.name == forbidden))
+    for forbidden in [
+        "code",
+        "invite_code",
+        "invite_url",
+        "url",
+        "inviter_id",
+        "user_id",
+        "username",
+        "payload",
+    ] {
+        if schema
+            .table(snapshot_table)
+            .is_some_and(|table| table.fields.iter().any(|field| field.name == forbidden))
+            || schema
+                .table(entry_table)
+                .is_some_and(|table| table.fields.iter().any(|field| field.name == forbidden))
         {
             return Err(Error::project(
                 format!("Invitation Watch snapshot schema stores forbidden field '{forbidden}'"),
@@ -2905,12 +3416,14 @@ async fn verify_invitation_snapshot_job(
         }
     }
 
-    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
-        Error::api_source(
-            format!("Invitation Watch snapshot feature installation failed: {error}"),
-            "check jobs/invitation_watch_snapshot.surql and its matching API route",
-        )
-    })?;
+    database::apis::apply_feature_sources(&db, &application.feature_sources)
+        .await
+        .map_err(|error| {
+            Error::api_source(
+                format!("Invitation Watch snapshot feature installation failed: {error}"),
+                "check jobs/invitation_watch_snapshot.surql and its matching API route",
+            )
+        })?;
     let route = application.api_routes.jobs.get(job_name).ok_or_else(|| {
         Error::internal("Invitation Watch snapshot job disappeared after feature installation")
     })?;
@@ -3009,26 +3522,38 @@ async fn verify_invitation_snapshot_job(
         );
         // Make the invocation path explicit: the snapshot comes from the
         // host capability, not from project-supplied request body data.
-        if context.pointer("/discord/guild_invites/access_state").and_then(Value::as_str)
+        if context
+            .pointer("/discord/guild_invites/access_state")
+            .and_then(Value::as_str)
             != Some(expected_state)
         {
-            return Err(Error::internal("Invitation Watch verifier lost the host snapshot context"));
+            return Err(Error::internal(
+                "Invitation Watch verifier lost the host snapshot context",
+            ));
         }
         let tx = db.clone().begin().await.map_err(|error| {
-            Error::internal(format!("could not begin Invitation Watch snapshot transaction: {error}"))
+            Error::internal(format!(
+                "could not begin Invitation Watch snapshot transaction: {error}"
+            ))
         })?;
-        let reply = match database::apis::invoke(&tx, &route.api, serde_json::json!({}), context).await {
+        let reply = match database::apis::invoke(&tx, &route.api, serde_json::json!({}), context)
+            .await
+        {
             Ok(reply) => reply,
             Err(error) => {
                 let _ = tx.cancel().await;
                 return Err(Error::project(
-                    format!("Invitation Watch snapshot job failed for state '{expected_state}': {error}"),
+                    format!(
+                        "Invitation Watch snapshot job failed for state '{expected_state}': {error}"
+                    ),
                     "read only the sanitized $request.context.discord.guild_invites snapshot and persist its metadata",
                 ));
             }
         };
         let outcome = kernel::outcome::decode(reply).map_err(|error| {
-            Error::internal(format!("Invitation Watch snapshot job returned an invalid response: {error}"))
+            Error::internal(format!(
+                "Invitation Watch snapshot job returned an invalid response: {error}"
+            ))
         })?;
         if outcome.verdict != kernel::outcome::Verdict::Commit
             || !matches!(outcome.response, kernel::outcome::Response::None)
@@ -3040,28 +3565,53 @@ async fn verify_invitation_snapshot_job(
             ));
         }
         tx.commit().await.map_err(|error| {
-            Error::internal(format!("could not commit Invitation Watch snapshot: {error}"))
+            Error::internal(format!(
+                "could not commit Invitation Watch snapshot: {error}"
+            ))
         })?;
     }
 
-    let mut headers = db.query(format!(
-        "SELECT * FROM {snapshot_table} WHERE guild_id = '{GUILD}' ORDER BY observed_at ASC"
-    )).await.map_err(|error| {
-        Error::internal(format!("could not read Invitation Watch snapshot headers: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not inspect Invitation Watch snapshot headers: {error}"))
-    })?;
+    let mut headers = db
+        .query(format!(
+            "SELECT * FROM {snapshot_table} WHERE guild_id = '{GUILD}' ORDER BY observed_at ASC"
+        ))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not read Invitation Watch snapshot headers: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not inspect Invitation Watch snapshot headers: {error}"
+            ))
+        })?;
     let headers: Vec<Value> = headers.take(0).map_err(|error| {
-        Error::internal(format!("could not decode Invitation Watch snapshot headers: {error}"))
+        Error::internal(format!(
+            "could not decode Invitation Watch snapshot headers: {error}"
+        ))
     })?;
     if headers.len() != 5 {
         return Err(Error::project(
-            format!("Invitation Watch stored {} snapshot headers; expected five coverage states", headers.len()),
+            format!(
+                "Invitation Watch stored {} snapshot headers; expected five coverage states",
+                headers.len()
+            ),
             "persist one header for available, permission_missing, guild_unavailable, empty, and metadata_partial responses",
         ));
     }
-    for state in ["available", "permission_missing", "guild_unavailable", "empty", "metadata_partial"] {
-        if !headers.iter().any(|row| row.get("access_state").and_then(Value::as_str) == Some(state)) {
+    for state in [
+        "available",
+        "permission_missing",
+        "guild_unavailable",
+        "empty",
+        "metadata_partial",
+    ] {
+        if !headers
+            .iter()
+            .any(|row| row.get("access_state").and_then(Value::as_str) == Some(state))
+        {
             return Err(Error::project(
                 format!("Invitation Watch did not preserve snapshot access state '{state}'"),
                 "keep permission and metadata coverage states visible instead of collapsing them into zero invite counts",
@@ -3076,14 +3626,18 @@ async fn verify_invitation_snapshot_job(
         ("empty", Some(0), None),
         ("metadata_partial", Some(1), Some(false)),
     ] {
-        let header = headers.iter().find(|row| row.get("access_state").and_then(Value::as_str) == Some(state))
+        let header = headers
+            .iter()
+            .find(|row| row.get("access_state").and_then(Value::as_str) == Some(state))
             .expect("all five state labels were checked above");
         let actual_count = header.get("invite_count").and_then(Value::as_i64);
         if actual_count != expected_count
             || header.get("metadata_complete").and_then(Value::as_bool) != expected_complete
         {
             return Err(Error::project(
-                format!("Invitation Watch state '{state}' lost the difference between unknown and measured invite counts"),
+                format!(
+                    "Invitation Watch state '{state}' lost the difference between unknown and measured invite counts"
+                ),
                 "permission and unavailable responses must store NONE, a successful empty list stores zero, and partial metadata remains false",
             ));
         }
@@ -3097,7 +3651,9 @@ async fn verify_invitation_snapshot_job(
         Error::internal(format!("could not query expired Invitation Watch headers: {error}"))
     })?;
     let expired_headers: Vec<Value> = expired_headers.take(0).map_err(|error| {
-        Error::internal(format!("could not decode expired Invitation Watch headers: {error}"))
+        Error::internal(format!(
+            "could not decode expired Invitation Watch headers: {error}"
+        ))
     })?;
     let mut expired_entries = db.query(format!(
         "SELECT VALUE snapshot_id FROM {entry_table} WHERE snapshot_id = 'expired-invite-snapshot' LIMIT 1"
@@ -3107,7 +3663,9 @@ async fn verify_invitation_snapshot_job(
         Error::internal(format!("could not query expired Invitation Watch entries: {error}"))
     })?;
     let expired_entries: Vec<Value> = expired_entries.take(0).map_err(|error| {
-        Error::internal(format!("could not decode expired Invitation Watch entries: {error}"))
+        Error::internal(format!(
+            "could not decode expired Invitation Watch entries: {error}"
+        ))
     })?;
     if !expired_headers.is_empty() || !expired_entries.is_empty() {
         return Err(Error::project(
@@ -3116,20 +3674,37 @@ async fn verify_invitation_snapshot_job(
         ));
     }
 
-    let mut entries = db.query(format!(
-        "SELECT * FROM {entry_table} WHERE guild_id = '{GUILD}' ORDER BY uses DESC"
-    )).await.map_err(|error| {
-        Error::internal(format!("could not read sanitized Invitation Watch snapshot entries: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not inspect sanitized Invitation Watch snapshot entries: {error}"))
-    })?;
+    let mut entries = db
+        .query(format!(
+            "SELECT * FROM {entry_table} WHERE guild_id = '{GUILD}' ORDER BY uses DESC"
+        ))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not read sanitized Invitation Watch snapshot entries: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not inspect sanitized Invitation Watch snapshot entries: {error}"
+            ))
+        })?;
     let entries: Vec<Value> = entries.take(0).map_err(|error| {
-        Error::internal(format!("could not decode sanitized Invitation Watch snapshot entries: {error}"))
+        Error::internal(format!(
+            "could not decode sanitized Invitation Watch snapshot entries: {error}"
+        ))
     })?;
     if entries.len() != 3
-        || !entries.iter().any(|row| row.get("uses").and_then(Value::as_i64) == Some(7))
-        || !entries.iter().any(|row| row.get("uses").and_then(Value::as_i64) == Some(0))
-        || !entries.iter().any(|row| row.get("uses").is_none_or(Value::is_null))
+        || !entries
+            .iter()
+            .any(|row| row.get("uses").and_then(Value::as_i64) == Some(7))
+        || !entries
+            .iter()
+            .any(|row| row.get("uses").and_then(Value::as_i64) == Some(0))
+        || !entries
+            .iter()
+            .any(|row| row.get("uses").is_none_or(Value::is_null))
     {
         return Err(Error::project(
             "Invitation Watch snapshot entries do not preserve known zero uses separately from missing usage metadata",
@@ -3138,7 +3713,13 @@ async fn verify_invitation_snapshot_job(
     }
     for row in &entries {
         let serialized = serde_json::to_string(row).unwrap_or_default();
-        for forbidden in ["raw-invite-code", "discord.gg/", "inviter_id", "username", "user_id"] {
+        for forbidden in [
+            "raw-invite-code",
+            "discord.gg/",
+            "inviter_id",
+            "username",
+            "user_id",
+        ] {
             if serialized.contains(forbidden) {
                 return Err(Error::project(
                     "Invitation Watch snapshot storage contains raw invite or user information",
@@ -3155,12 +3736,17 @@ async fn verify_invitation_watch_view(
     objective: &Objective,
 ) -> Result<()> {
     let name = required_config_string(objective, "name")?;
-    let view = application.routes.views.values().find(|view| view.name == name).ok_or_else(|| {
-        Error::project(
-            format!("the Invitation Watch view '{name}' is not registered"),
-            format!("create views/{name}.surql with a typed view declaration"),
-        )
-    })?;
+    let view = application
+        .routes
+        .views
+        .values()
+        .find(|view| view.name == name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Invitation Watch view '{name}' is not registered"),
+                format!("create views/{name}.surql with a typed view declaration"),
+            )
+        })?;
     if view.is_modal {
         return Err(Error::project(
             "the Invitation Watch evidence display must be a message view, not a modal",
@@ -3207,8 +3793,11 @@ async fn verify_invitation_watch_view(
         format!("the Invitation Watch view could not render its evidence rows: {error}"),
         "render the case-safe snapshot access status, listed count, metadata completeness, observed time, and lifecycle rows",
     ))?;
-    let rendered = serde_json::to_string(&rendered)
-        .map_err(|error| Error::internal(format!("could not inspect rendered Invitation Watch view: {error}")))?;
+    let rendered = serde_json::to_string(&rendered).map_err(|error| {
+        Error::internal(format!(
+            "could not inspect rendered Invitation Watch view: {error}"
+        ))
+    })?;
 
     for required in [
         "24-hour join summary",
@@ -3224,7 +3813,9 @@ async fn verify_invitation_watch_view(
     ] {
         if !rendered.contains(required) {
             return Err(Error::project(
-                format!("the Invitation Watch view does not display required evidence value '{required}'"),
+                format!(
+                    "the Invitation Watch view does not display required evidence value '{required}'"
+                ),
                 "render the summary row and the lifecycle source, channel, and received timestamp",
             ));
         }
@@ -3265,7 +3856,11 @@ async fn verify_invitation_watch_command(
             "use a plain SurrealQL table identifier",
         ));
     }
-    for (label, value) in [("invite table", invite_table), ("join table", join_table), ("snapshot table", snapshot_table)] {
+    for (label, value) in [
+        ("invite table", invite_table),
+        ("join table", join_table),
+        ("snapshot table", snapshot_table),
+    ] {
         if !valid_sql_identifier(value) {
             return Err(Error::project(
                 format!("Invitation Watch has an invalid {label} identifier '{value}'"),
@@ -3274,14 +3869,16 @@ async fn verify_invitation_watch_command(
         }
     }
 
-    let command_payload = application.commands.iter().find(|payload| {
-        payload.get("name").and_then(Value::as_str) == Some(command_name)
-    }).ok_or_else(|| {
-        Error::project(
-            format!("the Discord command '{command_name}' is not registered"),
-            format!("declare the '{command_name}' command in commands/{command_name}.surql"),
-        )
-    })?;
+    let command_payload = application
+        .commands
+        .iter()
+        .find(|payload| payload.get("name").and_then(Value::as_str) == Some(command_name))
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Discord command '{command_name}' is not registered"),
+                format!("declare the '{command_name}' command in commands/{command_name}.surql"),
+            )
+        })?;
     let permission_mask = command_payload
         .get("default_member_permissions")
         .and_then(Value::as_str)
@@ -3294,13 +3891,21 @@ async fn verify_invitation_watch_command(
         ));
     }
 
-    let command = application.api_routes.commands.values().find(|route| route.id == id).ok_or_else(|| {
-        Error::project(
-            format!("the Invitation Watch command with ID '{id}' is not registered"),
-            "declare commands/invitation_watch.surql with ID 'ivw'",
-        )
-    })?;
-    if !matches!(command.middleware.defer, Some(manifest::types::Defer::Ephemeral)) {
+    let command = application
+        .api_routes
+        .commands
+        .values()
+        .find(|route| route.id == id)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Invitation Watch command with ID '{id}' is not registered"),
+                "declare commands/invitation_watch.surql with ID 'ivw'",
+            )
+        })?;
+    if !matches!(
+        command.middleware.defer,
+        Some(manifest::types::Defer::Ephemeral)
+    ) {
         return Err(Error::project(
             "the Invitation Watch command does not defer ephemerally",
             "use fn::distime::build::middleware({ defer: 'ephemeral' }); ephemeral delivery is not an authorization policy",
@@ -3312,18 +3917,27 @@ async fn verify_invitation_watch_command(
             "define API OVERWRITE '/ivw' FOR post PERMISSIONS NONE in commands/invitation_watch.surql",
         )
     })?;
-    let view = application.routes.views.values().find(|view| view.name == view_name).ok_or_else(|| {
-        Error::project(
-            format!("the Invitation Watch command targets missing view '{view_name}'"),
-            format!("create views/{view_name}.surql before verifying the command"),
-        )
-    })?;
+    let view = application
+        .routes
+        .views
+        .values()
+        .find(|view| view.name == view_name)
+        .ok_or_else(|| {
+            Error::project(
+                format!("the Invitation Watch command targets missing view '{view_name}'"),
+                format!("create views/{view_name}.surql before verifying the command"),
+            )
+        })?;
 
     let db = database::connect_memory().await.map_err(|error| {
-        Error::internal(format!("could not start the Invitation Watch command verifier: {error}"))
+        Error::internal(format!(
+            "could not start the Invitation Watch command verifier: {error}"
+        ))
     })?;
     database::stdlib::bootstrap(&db).await.map_err(|error| {
-        Error::internal(format!("could not install the Invitation Watch verifier standard library: {error}"))
+        Error::internal(format!(
+            "could not install the Invitation Watch verifier standard library: {error}"
+        ))
     })?;
     database::apply_project_schema(&db, root).await.map_err(|error| {
         Error::migration(
@@ -3355,17 +3969,28 @@ async fn verify_invitation_watch_command(
             .bind(("guild", GUILD_ID.to_owned()))
             .bind(("channel", channel_id))
             .bind(("fingerprint", format!("never-render-{index}")))
-            .bind(("source", if index % 2 == 0 { "invite_create" } else { "invite_delete" }))
+            .bind((
+                "source",
+                if index % 2 == 0 {
+                    "invite_create"
+                } else {
+                    "invite_delete"
+                },
+            ))
             .await
-            .map_err(|error| Error::project(
-                format!("could not seed Invitation Watch lifecycle evidence: {error}"),
-                "check the invite table fields and their Discord Snowflake types",
-            ))?
+            .map_err(|error| {
+                Error::project(
+                    format!("could not seed Invitation Watch lifecycle evidence: {error}"),
+                    "check the invite table fields and their Discord Snowflake types",
+                )
+            })?
             .check()
-            .map_err(|error| Error::project(
-                format!("could not seed Invitation Watch lifecycle evidence: {error}"),
-                "check the invite table fields and their Discord Snowflake types",
-            ))?;
+            .map_err(|error| {
+                Error::project(
+                    format!("could not seed Invitation Watch lifecycle evidence: {error}"),
+                    "check the invite table fields and their Discord Snowflake types",
+                )
+            })?;
     }
     // Three joins fall inside the window; two deliberately fall outside it.
     for (index, age_seconds) in [10_i64, 20, 30, 90_000, 93_600].into_iter().enumerate() {
@@ -3379,15 +4004,19 @@ async fn verify_invitation_watch_command(
             .bind(("id", delivery_id))
             .bind(("guild", GUILD_ID.to_owned()))
             .await
-            .map_err(|error| Error::project(
-                format!("could not seed aggregate join observations: {error}"),
-                "check the join observation table fields and types",
-            ))?
+            .map_err(|error| {
+                Error::project(
+                    format!("could not seed aggregate join observations: {error}"),
+                    "check the join observation table fields and types",
+                )
+            })?
             .check()
-            .map_err(|error| Error::project(
-                format!("could not seed aggregate join observations: {error}"),
-                "check the join observation table fields and types",
-            ))?;
+            .map_err(|error| {
+                Error::project(
+                    format!("could not seed aggregate join observations: {error}"),
+                    "check the join observation table fields and types",
+                )
+            })?;
     }
 
     // Before the first completed snapshot, the report must say unknown rather
@@ -3406,14 +4035,18 @@ async fn verify_invitation_watch_command(
         &unsampled_interaction,
     );
     let unsampled_tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin unsampled Invitation Watch report: {error}"))
+        Error::internal(format!(
+            "could not begin unsampled Invitation Watch report: {error}"
+        ))
     })?;
     let unsampled_reply = match database::apis::invoke(
         &unsampled_tx,
         api,
         serde_json::json!({ "interaction": unsampled_interaction }),
         unsampled_context,
-    ).await {
+    )
+    .await
+    {
         Ok(reply) => reply,
         Err(error) => {
             let _ = unsampled_tx.cancel().await;
@@ -3424,10 +4057,16 @@ async fn verify_invitation_watch_command(
         }
     };
     let unsampled_outcome = kernel::outcome::decode(unsampled_reply).map_err(|error| {
-        Error::internal(format!("unsampled Invitation Watch report returned an invalid response: {error}"))
+        Error::internal(format!(
+            "unsampled Invitation Watch report returned an invalid response: {error}"
+        ))
     })?;
     let unsampled_rows = match unsampled_outcome.response {
-        kernel::outcome::Response::Render { view: returned_view, rows, .. } if returned_view == view_name => rows,
+        kernel::outcome::Response::Render {
+            view: returned_view,
+            rows,
+            ..
+        } if returned_view == view_name => rows,
         _ => {
             let _ = unsampled_tx.cancel().await;
             return Err(Error::project(
@@ -3437,14 +4076,28 @@ async fn verify_invitation_watch_command(
         }
     };
     unsampled_tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish the unsampled Invitation Watch report: {error}"))
+        Error::internal(format!(
+            "could not finish the unsampled Invitation Watch report: {error}"
+        ))
     })?;
     let unsampled_summary = unsampled_rows.as_array().and_then(|rows| rows.first());
     if unsampled_outcome.verdict != kernel::outcome::Verdict::Commit
-        || unsampled_summary.and_then(|row| row.get("snapshot_access_state")).and_then(Value::as_str) != Some("not sampled yet")
-        || unsampled_summary.and_then(|row| row.get("snapshot_freshness")).and_then(Value::as_str) != Some("not sampled yet")
-        || unsampled_summary.and_then(|row| row.get("snapshot_invite_count")).and_then(Value::as_str) != Some("unknown")
-        || unsampled_summary.and_then(|row| row.get("snapshot_metadata_status")).and_then(Value::as_str) != Some("unknown")
+        || unsampled_summary
+            .and_then(|row| row.get("snapshot_access_state"))
+            .and_then(Value::as_str)
+            != Some("not sampled yet")
+        || unsampled_summary
+            .and_then(|row| row.get("snapshot_freshness"))
+            .and_then(Value::as_str)
+            != Some("not sampled yet")
+        || unsampled_summary
+            .and_then(|row| row.get("snapshot_invite_count"))
+            .and_then(Value::as_str)
+            != Some("unknown")
+        || unsampled_summary
+            .and_then(|row| row.get("snapshot_metadata_status"))
+            .and_then(Value::as_str)
+            != Some("unknown")
     {
         return Err(Error::project(
             "Invitation Watch treats a missing snapshot as a measured empty list",
@@ -3482,18 +4135,29 @@ async fn verify_invitation_watch_command(
         &interaction,
     );
     let tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin Invitation Watch command verification: {error}"))
+        Error::internal(format!(
+            "could not begin Invitation Watch command verification: {error}"
+        ))
     })?;
     let reply = database::apis::invoke(
-        &tx, api, serde_json::json!({ "interaction": interaction }), context,
-    ).await.map_err(|error| Error::project(
-        format!("the Invitation Watch command handler failed: {error}"),
-        "query the bounded invite list and 24-hour join count, then render invitation_watch",
-    ))?;
-    let outcome = kernel::outcome::decode(reply).map_err(|error| Error::project(
-        format!("the Invitation Watch command returned an invalid Distime response: {error}"),
-        "return fn::distime::render('invitation_watch', $rows) from the command API",
-    ))?;
+        &tx,
+        api,
+        serde_json::json!({ "interaction": interaction }),
+        context,
+    )
+    .await
+    .map_err(|error| {
+        Error::project(
+            format!("the Invitation Watch command handler failed: {error}"),
+            "query the bounded invite list and 24-hour join count, then render invitation_watch",
+        )
+    })?;
+    let outcome = kernel::outcome::decode(reply).map_err(|error| {
+        Error::project(
+            format!("the Invitation Watch command returned an invalid Distime response: {error}"),
+            "return fn::distime::render('invitation_watch', $rows) from the command API",
+        )
+    })?;
     if outcome.verdict != kernel::outcome::Verdict::Commit {
         let _ = tx.cancel().await;
         return Err(Error::project(
@@ -3502,11 +4166,20 @@ async fn verify_invitation_watch_command(
         ));
     }
     let rows = match outcome.response {
-        kernel::outcome::Response::Render { view: returned_view, rows, .. } if returned_view == view_name => rows,
-        kernel::outcome::Response::Render { view: returned_view, .. } => {
+        kernel::outcome::Response::Render {
+            view: returned_view,
+            rows,
+            ..
+        } if returned_view == view_name => rows,
+        kernel::outcome::Response::Render {
+            view: returned_view,
+            ..
+        } => {
             let _ = tx.cancel().await;
             return Err(Error::project(
-                format!("the Invitation Watch command renders '{returned_view}' instead of '{view_name}'"),
+                format!(
+                    "the Invitation Watch command renders '{returned_view}' instead of '{view_name}'"
+                ),
                 format!("return fn::distime::render('{view_name}', $rows)"),
             ));
         }
@@ -3519,16 +4192,23 @@ async fn verify_invitation_watch_command(
         }
     };
     tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish Invitation Watch command verification: {error}"))
+        Error::internal(format!(
+            "could not finish Invitation Watch command verification: {error}"
+        ))
     })?;
 
-    let rows = rows.as_array().ok_or_else(|| Error::project(
-        "the Invitation Watch command returned a non-array row set",
-        "return the summary row and lifecycle rows as one array",
-    ))?;
+    let rows = rows.as_array().ok_or_else(|| {
+        Error::project(
+            "the Invitation Watch command returned a non-array row set",
+            "return the summary row and lifecycle rows as one array",
+        )
+    })?;
     if rows.len() != 11 {
         return Err(Error::project(
-            format!("the Invitation Watch command returned {} rows; expected one summary plus ten lifecycle observations", rows.len()),
+            format!(
+                "the Invitation Watch command returned {} rows; expected one summary plus ten lifecycle observations",
+                rows.len()
+            ),
             "keep the lifecycle list bounded to ten rows and always prepend one aggregate summary row",
         ));
     }
@@ -3536,9 +4216,15 @@ async fn verify_invitation_watch_command(
         || rows[0].get("joins_24h").and_then(Value::as_i64) != Some(3)
         || rows[0].get("snapshot_access_state").and_then(Value::as_str) != Some("metadata_partial")
         || rows[0].get("snapshot_invite_count").and_then(Value::as_str) != Some("2")
-        || rows[0].get("snapshot_metadata_status").and_then(Value::as_str) != Some("partial — MANAGE_GUILD includes Invite Metadata")
+        || rows[0]
+            .get("snapshot_metadata_status")
+            .and_then(Value::as_str)
+            != Some("partial — MANAGE_GUILD includes Invite Metadata")
         || rows[0].get("snapshot_freshness").and_then(Value::as_str) != Some("recent")
-        || rows[0].get("snapshot_observed_at").and_then(Value::as_str).is_none()
+        || rows[0]
+            .get("snapshot_observed_at")
+            .and_then(Value::as_str)
+            .is_none()
     {
         return Err(Error::project(
             "the Invitation Watch summary row does not report the correct 24-hour join count",
@@ -3546,9 +4232,15 @@ async fn verify_invitation_watch_command(
         ));
     }
     let allowed_fields = [
-        "source_event", "channel_id", "received_at", "joins_24h",
-        "snapshot_access_state", "snapshot_invite_count",
-        "snapshot_metadata_status", "snapshot_freshness", "snapshot_observed_at",
+        "source_event",
+        "channel_id",
+        "received_at",
+        "joins_24h",
+        "snapshot_access_state",
+        "snapshot_invite_count",
+        "snapshot_metadata_status",
+        "snapshot_freshness",
+        "snapshot_observed_at",
     ];
     for (index, row) in rows.iter().enumerate() {
         let Some(object) = row.as_object() else {
@@ -3557,7 +4249,10 @@ async fn verify_invitation_watch_command(
                 "project the summary snapshot status plus source_event, channel_id, received_at, and joins_24h",
             ));
         };
-        if object.keys().any(|field| !allowed_fields.contains(&field.as_str())) {
+        if object
+            .keys()
+            .any(|field| !allowed_fields.contains(&field.as_str()))
+        {
             return Err(Error::project(
                 "the Invitation Watch command returns internal or private fields",
                 "project only summary snapshot status and the bounded lifecycle fields; never expose fingerprints, receipt IDs, guild IDs, or member identity",
@@ -3572,7 +4267,10 @@ async fn verify_invitation_watch_command(
             "order invite_observation by received_at DESC and limit the result to ten",
         ));
     }
-    if rows[1..].iter().any(|row| row.get("joins_24h").and_then(Value::as_i64) != Some(3)) {
+    if rows[1..]
+        .iter()
+        .any(|row| row.get("joins_24h").and_then(Value::as_i64) != Some(3))
+    {
         return Err(Error::project(
             "the Invitation Watch lifecycle rows do not carry the 24-hour aggregate",
             "include joins_24h in the safe projection used by the view",
@@ -3580,13 +4278,23 @@ async fn verify_invitation_watch_command(
     }
 
     let (rendered, _) = runtime::render::render_message(
-        &application.name, view, rows, &application.api_routes,
-    ).await.map_err(|error| Error::project(
-        format!("the Invitation Watch command rows could not render: {error}"),
-        "make the invitation_watch view render the command's summary and lifecycle rows",
-    ))?;
-    let rendered = serde_json::to_string(&rendered)
-        .map_err(|error| Error::internal(format!("could not inspect rendered Invitation Watch command: {error}")))?;
+        &application.name,
+        view,
+        rows,
+        &application.api_routes,
+    )
+    .await
+    .map_err(|error| {
+        Error::project(
+            format!("the Invitation Watch command rows could not render: {error}"),
+            "make the invitation_watch view render the command's summary and lifecycle rows",
+        )
+    })?;
+    let rendered = serde_json::to_string(&rendered).map_err(|error| {
+        Error::internal(format!(
+            "could not inspect rendered Invitation Watch command: {error}"
+        ))
+    })?;
     if rendered.contains("never-render-")
         || rendered.contains("10000000000000093")
         || rendered.contains("code_fingerprint")
@@ -3618,14 +4326,18 @@ async fn verify_invitation_watch_command(
         &stale_interaction,
     );
     let stale_tx = db.clone().begin().await.map_err(|error| {
-        Error::internal(format!("could not begin stale Invitation Watch report verification: {error}"))
+        Error::internal(format!(
+            "could not begin stale Invitation Watch report verification: {error}"
+        ))
     })?;
     let stale_reply = match database::apis::invoke(
         &stale_tx,
         api,
         serde_json::json!({ "interaction": stale_interaction }),
         stale_context,
-    ).await {
+    )
+    .await
+    {
         Ok(reply) => reply,
         Err(error) => {
             let _ = stale_tx.cancel().await;
@@ -3636,10 +4348,16 @@ async fn verify_invitation_watch_command(
         }
     };
     let stale_outcome = kernel::outcome::decode(stale_reply).map_err(|error| {
-        Error::internal(format!("stale Invitation Watch report returned an invalid response: {error}"))
+        Error::internal(format!(
+            "stale Invitation Watch report returned an invalid response: {error}"
+        ))
     })?;
     let stale_rows = match stale_outcome.response {
-        kernel::outcome::Response::Render { view: returned_view, rows, .. } if returned_view == view_name => rows,
+        kernel::outcome::Response::Render {
+            view: returned_view,
+            rows,
+            ..
+        } if returned_view == view_name => rows,
         _ => {
             let _ = stale_tx.cancel().await;
             return Err(Error::project(
@@ -3649,13 +4367,17 @@ async fn verify_invitation_watch_command(
         }
     };
     stale_tx.commit().await.map_err(|error| {
-        Error::internal(format!("could not finish stale Invitation Watch report: {error}"))
+        Error::internal(format!(
+            "could not finish stale Invitation Watch report: {error}"
+        ))
     })?;
     if stale_outcome.verdict != kernel::outcome::Verdict::Commit
-        || stale_rows.as_array()
+        || stale_rows
+            .as_array()
             .and_then(|rows| rows.first())
             .and_then(|row| row.get("snapshot_freshness"))
-            .and_then(Value::as_str) != Some("stale")
+            .and_then(Value::as_str)
+            != Some("stale")
     {
         return Err(Error::project(
             "Invitation Watch does not mark a snapshot older than thirty minutes as stale",
@@ -3759,12 +4481,20 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         }
         "incident_ledger_schema" => verify_incident_ledger_schema(root, objective).await,
         "incident_ledger_view" => verify_incident_ledger_view(application, objective).await,
-        "incident_ledger_command" => verify_incident_ledger_command(root, application, objective).await,
-        "watchtower_operational_view" => verify_watchtower_operational_view(root, application, objective).await,
+        "incident_ledger_command" => {
+            verify_incident_ledger_command(root, application, objective).await
+        }
+        "watchtower_operational_view" => {
+            verify_watchtower_operational_view(root, application, objective).await
+        }
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
-        "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
-        "invitation_snapshot_job" => verify_invitation_snapshot_job(root, application, objective).await,
+        "observer_invites" => {
+            verify_invitation_observer_contract(root, application, objective).await
+        }
+        "invitation_snapshot_job" => {
+            verify_invitation_snapshot_job(root, application, objective).await
+        }
         "invitation_watch_command" => {
             verify_invitation_watch_command(root, application, objective).await
         }
@@ -3863,10 +4593,7 @@ pub(super) mod tests {
 
     #[test]
     fn objective_outcomes_distinguish_project_work_from_blocked_verification() {
-        assert!(matches!(
-            classify(Ok(())),
-            ObjectiveOutcome::Verified
-        ));
+        assert!(matches!(classify(Ok(())), ObjectiveOutcome::Verified));
         assert!(matches!(
             classify(Err(Error::project("missing field", "define the field"))),
             ObjectiveOutcome::NeedsWork(_)
@@ -4315,7 +5042,12 @@ RETURN fn::distime::declare::job({
 });"#
     }
 
-    fn invitation_event_source(event_name: &str, api_path: &str, id: &str, persist: bool) -> String {
+    fn invitation_event_source(
+        event_name: &str,
+        api_path: &str,
+        id: &str,
+        persist: bool,
+    ) -> String {
         let handler = if !persist {
             "RETURN fn::distime::none();"
         } else {
@@ -4444,7 +5176,11 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         } else {
             "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count }"
         };
-        let permissions = if permission_restricted { "\"32\"" } else { "null" };
+        let permissions = if permission_restricted {
+            "\"32\""
+        } else {
+            "null"
+        };
         format!(
             r#"DEFINE API OVERWRITE "/ivw" FOR post PERMISSIONS NONE THEN {{
     IF !$request.context.guild_id THEN
@@ -4506,11 +5242,13 @@ RETURN fn::distime::declare::command({{
         fs::write(
             root.join("migrations/V7__invitation_snapshots.surql"),
             invitation_snapshot_migration_source(),
-        ).expect("Invitation Watch snapshot migration should be written");
+        )
+        .expect("Invitation Watch snapshot migration should be written");
         fs::write(
             root.join("jobs/invitation_watch_snapshot.surql"),
             invitation_snapshot_job_source(),
-        ).expect("Invitation Watch snapshot job should be written");
+        )
+        .expect("Invitation Watch snapshot job should be written");
         for (event, api, id) in [
             ("invite_create", "/inc", "inc"),
             ("invite_delete", "/ind", "ind"),
@@ -4574,7 +5312,8 @@ RETURN fn::distime::declare::command({{
     }
 
     #[tokio::test]
-    async fn invitation_watch_command_executes_aggregate_bounded_projection_and_ephemeral_contract() {
+    async fn invitation_watch_command_executes_aggregate_bounded_projection_and_ephemeral_contract()
+    {
         let root = temporary_root();
         write_invitation_watch_project(&root, "ephemeral", false, true);
         let objective = project_objective(
@@ -4607,7 +5346,9 @@ RETURN fn::distime::declare::command({{
             .await
             .expect_err("an unrestricted operator command must not verify");
         assert!(
-            error.to_string().contains("no explicit Discord operator permission restriction"),
+            error
+                .to_string()
+                .contains("no explicit Discord operator permission restriction"),
             "unexpected unrestricted-command error: {error}"
         );
 
@@ -4705,7 +5446,8 @@ RETURN fn::distime::declare::command({
     description: "Verify the project",
     options: []
 });"#,
-        ).expect("project probe command should be written");
+        )
+        .expect("project probe command should be written");
         let migration_path = migrations.join("V5__incident_ledger.surql");
         fs::write(&migration_path, incident_ledger_migration())
             .expect("Incident Ledger migration should be written");
@@ -4725,7 +5467,9 @@ RETURN fn::distime::declare::command({
             .await
             .expect_err("duplicate source links must not be allowed");
         assert!(
-            error.to_string().contains("missing unique index 'incident_evidence_source_unique'"),
+            error
+                .to_string()
+                .contains("missing unique index 'incident_evidence_source_unique'"),
             "unexpected missing-index error: {error}"
         );
 
@@ -4749,11 +5493,13 @@ RETURN fn::distime::declare::command({
     description: "Verify the project",
     options: []
 });"#,
-        ).expect("project probe command should be written");
+        )
+        .expect("project probe command should be written");
         fs::write(
             root.join("views/incident_ledger.surql"),
             incident_ledger_feature_view_source(),
-        ).expect("Incident Ledger view should be written");
+        )
+        .expect("Incident Ledger view should be written");
 
         let objective = project_objective(
             "incident-ledger-view",
@@ -4773,12 +5519,15 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "{code_fingerprint}", each: true }
     ]
 });"#,
-        ).expect("unsafe Incident Ledger view should be written");
+        )
+        .expect("unsafe Incident Ledger view should be written");
         let error = check(&root, &objective)
             .await
             .expect_err("the Incident Ledger view must not render fingerprints");
         assert!(
-            error.to_string().contains("observer payload or member identity"),
+            error
+                .to_string()
+                .contains("observer payload or member identity"),
             "unexpected unsafe view error: {error}"
         );
         fs::remove_dir_all(root).expect("temporary project should be removed");
@@ -5063,19 +5812,23 @@ DEFINE INDEX OVERWRITE invite_observation_delivery ON invite_observation FIELDS 
         fs::write(
             root.join("migrations/V1__observer_source_fixtures.surql"),
             incident_ledger_source_fixture_migration(),
-        ).expect("observer fixture migration should be written");
+        )
+        .expect("observer fixture migration should be written");
         fs::write(
             root.join("migrations/V5__incident_ledger.surql"),
             incident_ledger_migration(),
-        ).expect("Incident Ledger migration should be written");
+        )
+        .expect("Incident Ledger migration should be written");
         fs::write(
             root.join("commands/incident.surql"),
             incident_ledger_feature_command_source(),
-        ).expect("Incident Ledger command feature should be written");
+        )
+        .expect("Incident Ledger command feature should be written");
         fs::write(
             root.join("views/incident_ledger.surql"),
             incident_ledger_feature_view_source(),
-        ).expect("Incident Ledger view feature should be written");
+        )
+        .expect("Incident Ledger view feature should be written");
 
         let objective = project_objective(
             "incident-ledger-operator-workflow",
@@ -5262,36 +6015,44 @@ RETURN fn::distime::declare::command({
         fs::write(
             root.join("migrations/V2__audit_chronicle.surql"),
             audit_migration(),
-        ).expect("Audit Chronicle migration should be written");
+        )
+        .expect("Audit Chronicle migration should be written");
         fs::write(
             root.join("migrations/V3__automod_observatory.surql"),
             automod_migration(),
-        ).expect("AutoMod Observatory migration should be written");
+        )
+        .expect("AutoMod Observatory migration should be written");
         fs::write(
             root.join("migrations/V4__invitation_watch.surql"),
             invitation_migration(),
-        ).expect("Invitation Watch migration should be written");
+        )
+        .expect("Invitation Watch migration should be written");
         fs::write(
             root.join("migrations/V5__incident_ledger.surql"),
             incident_ledger_migration(),
-        ).expect("Incident Ledger migration should be written");
+        )
+        .expect("Incident Ledger migration should be written");
         fs::write(
             root.join("migrations/V6__watchtower.surql"),
             watchtower_migration_source(),
-        ).expect("Watchtower migration should be written");
+        )
+        .expect("Watchtower migration should be written");
         fs::write(
             root.join("migrations/V7__invitation_snapshots.surql"),
             invitation_snapshot_migration_source(),
-        ).expect("Invitation Watch snapshot migration should be written");
+        )
+        .expect("Invitation Watch snapshot migration should be written");
 
         fs::write(
             root.join("events/guild_audit_log_entry_create.surql"),
             audit_event_source(true),
-        ).expect("Audit Chronicle event should be written");
+        )
+        .expect("Audit Chronicle event should be written");
         fs::write(
             root.join("events/auto_moderation_action_execution.surql"),
             automod_event_source(true),
-        ).expect("AutoMod event should be written");
+        )
+        .expect("AutoMod event should be written");
         for (event, api, id) in [
             ("invite_create", "/inc", "inc"),
             ("invite_delete", "/ind", "ind"),
@@ -5300,7 +6061,8 @@ RETURN fn::distime::declare::command({
             fs::write(
                 root.join(format!("events/{event}.surql")),
                 invitation_event_source(event, api, id, true),
-            ).expect("Invitation Watch event should be written");
+            )
+            .expect("Invitation Watch event should be written");
         }
 
         fs::write(
@@ -5325,7 +6087,8 @@ RETURN fn::distime::declare::command({
     options: [],
     middleware: fn::distime::build::middleware({ defer: "ephemeral" })
 });"#,
-        ).expect("Audit Chronicle command should be written");
+        )
+        .expect("Audit Chronicle command should be written");
         fs::write(
             root.join("commands/automod.surql"),
             r#"DEFINE API OVERWRITE "/amc" FOR post PERMISSIONS NONE THEN {
@@ -5351,19 +6114,23 @@ RETURN fn::distime::declare::command({
     options: [],
     middleware: fn::distime::build::middleware({ defer: "ephemeral" })
 });"#,
-        ).expect("AutoMod Observatory command should be written");
+        )
+        .expect("AutoMod Observatory command should be written");
         fs::write(
             root.join("commands/invitation_watch.surql"),
             invitation_watch_command_source("ephemeral", false, true),
-        ).expect("Invitation Watch command should be written");
+        )
+        .expect("Invitation Watch command should be written");
         fs::write(
             root.join("commands/incident.surql"),
             incident_ledger_feature_command_source(),
-        ).expect("Incident Ledger command should be written");
+        )
+        .expect("Incident Ledger command should be written");
         fs::write(
             root.join("commands/watchtower.surql"),
             watchtower_command_source(),
-        ).expect("Watchtower command should be written");
+        )
+        .expect("Watchtower command should be written");
 
         fs::write(
             root.join("views/audit_chronicle.surql"),
@@ -5392,23 +6159,28 @@ RETURN fn::distime::declare::command({
         fs::write(
             root.join("views/invitation_watch.surql"),
             invitation_watch_view_source(),
-        ).expect("Invitation Watch view should be written");
+        )
+        .expect("Invitation Watch view should be written");
         fs::write(
             root.join("views/incident_ledger.surql"),
             incident_ledger_feature_view_source(),
-        ).expect("Incident Ledger view should be written");
+        )
+        .expect("Incident Ledger view should be written");
         fs::write(
             root.join("views/watchtower.surql"),
             watchtower_view_source(),
-        ).expect("Watchtower view should be written");
+        )
+        .expect("Watchtower view should be written");
         fs::write(
             root.join("jobs/watchtower_snapshot.surql"),
             watchtower_job_source(),
-        ).expect("Watchtower snapshot job should be written");
+        )
+        .expect("Watchtower snapshot job should be written");
         fs::write(
             root.join("jobs/invitation_watch_snapshot.surql"),
             invitation_snapshot_job_source(),
-        ).expect("Invitation Watch snapshot job should be written");
+        )
+        .expect("Invitation Watch snapshot job should be written");
     }
 
     #[tokio::test]
@@ -5421,19 +6193,23 @@ RETURN fn::distime::declare::command({
         fs::write(
             root.join("migrations/V6__watchtower.surql"),
             watchtower_migration_source(),
-        ).expect("Watchtower migration should be written");
+        )
+        .expect("Watchtower migration should be written");
         fs::write(
             root.join("jobs/watchtower_snapshot.surql"),
             watchtower_job_source(),
-        ).expect("Watchtower snapshot job should be written");
+        )
+        .expect("Watchtower snapshot job should be written");
         fs::write(
             root.join("views/watchtower.surql"),
             watchtower_view_source(),
-        ).expect("Watchtower view should be written");
+        )
+        .expect("Watchtower view should be written");
         fs::write(
             root.join("commands/watchtower.surql"),
             watchtower_command_source(),
-        ).expect("Watchtower command should be written");
+        )
+        .expect("Watchtower command should be written");
 
         let objective = project_objective(
             "build-watchtower",
@@ -5459,12 +6235,15 @@ RETURN fn::distime::declare::command({
         fs::write(
             root.join("migrations/V6__watchtower.surql"),
             unsafe_migration,
-        ).expect("unsafe Watchtower migration should be written");
+        )
+        .expect("unsafe Watchtower migration should be written");
         let error = check(&root, &objective)
             .await
             .expect_err("the Watchtower schema must not store error strings");
         assert!(
-            error.to_string().contains("stores forbidden field 'last_error'"),
+            error
+                .to_string()
+                .contains("stores forbidden field 'last_error'"),
             "unexpected unsafe Watchtower schema error: {error}"
         );
         fs::remove_dir_all(root).expect("temporary project should be removed");

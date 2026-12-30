@@ -647,14 +647,12 @@ mod durable_event_tests {
         )
         .await
         .expect("event should persist");
-        db.query(
-            "UPDATE type::record('distime_event_deliveries', $id) SET state = 'running'",
-        )
-        .bind(("id", id.clone()))
-        .await
-        .expect("delivery should enter running state")
-        .check()
-        .expect("running state should persist");
+        db.query("UPDATE type::record('distime_event_deliveries', $id) SET state = 'running'")
+            .bind(("id", id.clone()))
+            .await
+            .expect("delivery should enter running state")
+            .check()
+            .expect("running state should persist");
 
         super::complete_skipped(&db, &id)
             .await
@@ -714,5 +712,4 @@ mod durable_event_tests {
         assert_eq!(rows[0]["state"], "dead");
         assert_eq!(rows[0]["payload"], json!({}));
     }
-
 }

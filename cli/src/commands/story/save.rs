@@ -313,10 +313,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("completed_objectives");
-        serialized
-            .as_object_mut()
-            .unwrap()
-            .remove("revealed_hints");
+        serialized.as_object_mut().unwrap().remove("revealed_hints");
 
         let restored: StoryState =
             serde_json::from_value(serialized).expect("legacy save should remain readable");
@@ -355,7 +352,9 @@ mod tests {
         let root = temporary_root("old-revision-replay");
         fs::create_dir(&root).expect("temporary project root should be created");
         let store = StoryStore::new(root.clone());
-        let story = store.load_story().expect("current bundled story should load");
+        let story = store
+            .load_story()
+            .expect("current bundled story should load");
         let mut previous = story.new_state("Ada");
         previous.story_version = story.version.saturating_sub(1);
 
@@ -488,7 +487,9 @@ mod tests {
         let store = StoryStore::new(root.clone());
         let story = store.load_story().expect("story should load");
         let mut state = story.new_state("Ada");
-        store.save(&state, &story).expect("initial state should save");
+        store
+            .save(&state, &story)
+            .expect("initial state should save");
 
         state.visited_scenes.insert("the-watchtower-ready".into());
         let error = store

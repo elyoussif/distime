@@ -209,7 +209,9 @@ pub fn parse_job_meta(
                     file,
                     src,
                     span,
-                    format!("job '{name}' requests unsupported host capability '{capability_name}'"),
+                    format!(
+                        "job '{name}' requests unsupported host capability '{capability_name}'"
+                    ),
                     "only explicitly documented first-party capabilities are accepted; arbitrary HTTP access is not available",
                 ));
             };
@@ -218,7 +220,10 @@ pub fn parse_job_meta(
                     file,
                     src,
                     span,
-                    format!("job '{name}' declares host capability '{}' more than once", capability.as_str()),
+                    format!(
+                        "job '{name}' declares host capability '{}' more than once",
+                        capability.as_str()
+                    ),
                     "declare each host capability once",
                 ));
             }
@@ -311,7 +316,9 @@ mod api_job_meta_tests {
 
     #[test]
     fn invite_snapshot_capability_is_explicitly_parsed() {
-        let meta = metadata(r#"{ "cron": "*/5 * * * *", "capabilities": ["discord.guild_invites.read"] }"#);
+        let meta = metadata(
+            r#"{ "cron": "*/5 * * * *", "capabilities": ["discord.guild_invites.read"] }"#,
+        );
         let (schedule, capabilities) = parse_job_meta(
             "invitation_watch_snapshot",
             &meta,
@@ -342,7 +349,8 @@ mod api_job_meta_tests {
                     std::path::Path::new("jobs/invitation_watch_snapshot.surql"),
                     "RETURN fn::distime::build::job({ id: 'ivs' });",
                     (0, 1),
-                ).is_err(),
+                )
+                .is_err(),
                 "invalid capability declaration should be rejected: {source}"
             );
         }

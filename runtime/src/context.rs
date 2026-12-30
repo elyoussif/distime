@@ -203,7 +203,11 @@ mod tests {
             context["discord"]["guild_invites"]["invites"][0]["code_fingerprint"],
             "hmac-sha256-v1:private"
         );
-        assert!(context["discord"]["guild_invites"]["invites"][0].get("code").is_none());
+        assert!(
+            context["discord"]["guild_invites"]["invites"][0]
+                .get("code")
+                .is_none()
+        );
         assert_eq!(context["guild_id"], "12345678901234567");
     }
 

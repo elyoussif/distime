@@ -208,7 +208,10 @@ async fn run_job(
         "job": job_name,
         "fired_at": chrono::Utc::now().to_rfc3339(),
     });
-    if route.capabilities.contains(&manifest::types::JobCapability::DiscordGuildInvitesRead) {
+    if route
+        .capabilities
+        .contains(&manifest::types::JobCapability::DiscordGuildInvitesRead)
+    {
         let snapshot = system
             .services
             .client
@@ -221,12 +224,7 @@ async fn run_job(
             "guild_invites": snapshot
         });
     }
-    let context = crate::context::job(
-        job_metadata,
-        &system.name,
-        &api,
-        &system.services.guild_id,
-    );
+    let context = crate::context::job(job_metadata, &system.name, &api, &system.services.guild_id);
     // The API transaction is the job's unit of work. It may already be
     // committed when a convenience response is sent, so a Discord HTTP error
     // must never cause the API handler to run a second time. Durable actions

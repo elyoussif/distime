@@ -328,10 +328,7 @@ impl DiscordClient {
     /// response omits Invite Metadata (for example, VIEW_AUDIT_LOG without
     /// MANAGE_GUILD), each missing field remains absent and the status is
     /// metadata_partial rather than silently treating it as zero.
-    pub async fn guild_invites_snapshot(
-        &self,
-        guild_id: &str,
-    ) -> Result<Value, DiscordError> {
+    pub async fn guild_invites_snapshot(&self, guild_id: &str) -> Result<Value, DiscordError> {
         if !(17..=20).contains(&guild_id.len())
             || !guild_id.bytes().all(|byte| byte.is_ascii_digit())
         {
@@ -350,7 +347,7 @@ impl DiscordClient {
                     }
                 }
                 return Err(error);
-            },
+            }
         };
         sanitize_guild_invites(self, guild_id, response)
     }
@@ -489,7 +486,6 @@ impl DiscordClient {
     }
 }
 
-
 fn guild_invites_access_error_snapshot(status: u16) -> Option<Value> {
     let access_state = match status {
         403 => "permission_missing",
@@ -518,7 +514,11 @@ fn sanitize_guild_invites(
     let mut safe_invites = Vec::with_capacity(invites.len());
     let mut complete_metadata = true;
     for invite in invites {
-        let Some(code) = invite.get("code").and_then(Value::as_str).filter(|code| !code.is_empty()) else {
+        let Some(code) = invite
+            .get("code")
+            .and_then(Value::as_str)
+            .filter(|code| !code.is_empty())
+        else {
             return Err(DiscordError::Transport(
                 "Discord returned a guild invite without a code".into(),
             ));
@@ -658,7 +658,8 @@ mod guild_invite_snapshot_tests {
         DiscordClient::with_base(
             "test-bot-token".to_owned(),
             "https://discord.invalid/api/v10".to_owned(),
-        ).expect("test client should construct")
+        )
+        .expect("test client should construct")
     }
 
     #[test]
@@ -678,7 +679,8 @@ mod guild_invite_snapshot_tests {
                 "created_at": "2026-12-30T00:00:00Z",
                 "expires_at": "2026-12-30T01:00:00Z"
             }]),
-        ).expect("well-formed guild invite response should sanitize");
+        )
+        .expect("well-formed guild invite response should sanitize");
 
         assert_eq!(snapshot["access_state"], "available");
         assert_eq!(snapshot["invite_count"], 1);
@@ -687,10 +689,20 @@ mod guild_invite_snapshot_tests {
         assert_eq!(snapshot["invites"][0]["max_uses"], 25);
         assert_eq!(snapshot["invites"][0]["channel_id"], "10000000000000002");
         let serialized = serde_json::to_string(&snapshot).unwrap();
-        for private in ["raw-invite-code", "private-user", "10000000000000003", "discord.gg/"] {
+        for private in [
+            "raw-invite-code",
+            "private-user",
+            "10000000000000003",
+            "discord.gg/",
+        ] {
             assert!(!serialized.contains(private), "snapshot leaked {private}");
         }
-        assert!(snapshot["invites"][0]["code_fingerprint"].as_str().unwrap().starts_with("hmac-sha256-v1:"));
+        assert!(
+            snapshot["invites"][0]["code_fingerprint"]
+                .as_str()
+                .unwrap()
+                .starts_with("hmac-sha256-v1:")
+        );
     }
 
     #[test]
@@ -702,7 +714,8 @@ mod guild_invite_snapshot_tests {
                 "code": "limited-metadata-code",
                 "channel": { "id": "10000000000000002" }
             }]),
-        ).expect("limited invite response should still be reportable");
+        )
+        .expect("limited invite response should still be reportable");
         assert_eq!(snapshot["access_state"], "metadata_partial");
         assert_eq!(snapshot["metadata_complete"], false);
         assert!(snapshot["invites"][0].get("uses").is_none());
@@ -711,11 +724,8 @@ mod guild_invite_snapshot_tests {
 
     #[test]
     fn empty_invite_list_does_not_claim_metadata_permissions() {
-        let snapshot = sanitize_guild_invites(
-            &client(),
-            "10000000000000001",
-            json!([]),
-        ).expect("an empty invite list is a valid response");
+        let snapshot = sanitize_guild_invites(&client(), "10000000000000001", json!([]))
+            .expect("an empty invite list is a valid response");
         assert_eq!(snapshot["access_state"], "empty");
         assert_eq!(snapshot["invite_count"], 0);
         assert!(snapshot["metadata_complete"].is_null());
@@ -740,8 +750,12 @@ mod guild_invite_snapshot_tests {
 
     #[test]
     fn malformed_invite_response_is_rejected_without_exposing_raw_data() {
-        assert!(sanitize_guild_invites(&client(), "10000000000000001", json!({"code":"x"})).is_err());
-        assert!(sanitize_guild_invites(&client(), "10000000000000001", json!([{"uses": 1}])).is_err());
+        assert!(
+            sanitize_guild_invites(&client(), "10000000000000001", json!({"code":"x"})).is_err()
+        );
+        assert!(
+            sanitize_guild_invites(&client(), "10000000000000001", json!([{"uses": 1}])).is_err()
+        );
     }
 }
 

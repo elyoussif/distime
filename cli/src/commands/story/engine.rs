@@ -739,9 +739,9 @@ impl Story {
                 ));
             }
 
-            let scene = self
-                .scene(&current_scene)
-                .ok_or_else(|| format!("the recorded path reaches unknown scene '{current_scene}'"))?;
+            let scene = self.scene(&current_scene).ok_or_else(|| {
+                format!("the recorded path reaches unknown scene '{current_scene}'")
+            })?;
             if scene.ending {
                 return Err(format!(
                     "the save's recorded path continues beyond ending scene '{}'",
@@ -810,16 +810,25 @@ impl Story {
         }
 
         if decisions != state.decisions {
-            return Err("the save contains decisions that do not belong to its recorded route".into());
+            return Err(
+                "the save contains decisions that do not belong to its recorded route".into(),
+            );
         }
         if visited_scenes != state.visited_scenes {
-            return Err("the save's visited-scene history does not match its recorded route".into());
+            return Err(
+                "the save's visited-scene history does not match its recorded route".into(),
+            );
         }
         if flags != state.flags {
-            return Err("the save's story flags do not match the effects of its recorded choices".into());
+            return Err(
+                "the save's story flags do not match the effects of its recorded choices".into(),
+            );
         }
         if completed_objectives != state.completed_objectives {
-            return Err("the save's completed objectives do not match the objectives on its recorded route".into());
+            return Err(
+                "the save's completed objectives do not match the objectives on its recorded route"
+                    .into(),
+            );
         }
 
         Ok(())
@@ -854,12 +863,18 @@ impl Story {
             .map(|objective| objective.id.clone())
             .ok_or_else(|| "the current scene has no project objective".to_owned())?;
         if state.completed_objectives.contains(&objective_id) {
-            return Err(format!("objective '{objective_id}' has already been verified"));
+            return Err(format!(
+                "objective '{objective_id}' has already been verified"
+            ));
         }
         let objective = self
             .objective(&objective_id)
             .ok_or_else(|| format!("objective '{objective_id}' no longer exists"))?;
-        let revealed_count = state.revealed_hints.get(&objective_id).copied().unwrap_or(0);
+        let revealed_count = state
+            .revealed_hints
+            .get(&objective_id)
+            .copied()
+            .unwrap_or(0);
         let Some(hint) = objective.hints.get(revealed_count as usize).cloned() else {
             return Ok(None);
         };
@@ -1021,11 +1036,9 @@ Finish.
 The path ends.
 :::
 "#;
-        let story = super::content::parse_chapter_sources(
-            &[("cyclic-story.md", source)],
-            Vec::new(),
-        )
-        .expect("the Markdown syntax should parse before graph validation");
+        let story =
+            super::content::parse_chapter_sources(&[("cyclic-story.md", source)], Vec::new())
+                .expect("the Markdown syntax should parse before graph validation");
         let error = story
             .validate_structure()
             .expect_err("a route must not revisit a scene");
@@ -1066,13 +1079,22 @@ The path ends.
         ));
 
         let finale = story.scene("the-ledger-keeps-its-margins").unwrap();
-        assert!(!finale.ending, "the case design must continue into the operator desk");
         assert!(
-            finale.choices.iter().any(|choice| choice.target == "the-incident-desk"),
+            !finale.ending,
+            "the case design must continue into the operator desk"
+        );
+        assert!(
+            finale
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-incident-desk"),
             "the case design should lead to the private incident desk"
         );
         assert!(
-            finale.beats.iter().any(|beat| beat.markdown().contains("case")),
+            finale
+                .beats
+                .iter()
+                .any(|beat| beat.markdown().contains("case")),
             "the Incident Ledger should describe the open case-file boundary"
         );
     }
@@ -1115,7 +1137,10 @@ The path ends.
             "the-many-lamps-ending",
         ] {
             assert!(
-                council.choices.iter().any(|choice| choice.target == ending_id),
+                council
+                    .choices
+                    .iter()
+                    .any(|choice| choice.target == ending_id),
                 "the final council should offer the '{ending_id}' resolution"
             );
             assert!(
@@ -1123,7 +1148,9 @@ The path ends.
                 "'{ending_id}' should be a completed campaign ending"
             );
         }
-        story.validate().expect("the complete story graph should be reachable");
+        story
+            .validate()
+            .expect("the complete story graph should be reachable");
     }
 
     #[test]
@@ -1159,7 +1186,11 @@ The path ends.
     fn final_archive_choices_preserve_the_promised_story_themes() {
         let story = bundled();
         let council = story.scene("the-valley-remembers").unwrap();
-        let targets: Vec<_> = council.choices.iter().map(|choice| choice.target.as_str()).collect();
+        let targets: Vec<_> = council
+            .choices
+            .iter()
+            .map(|choice| choice.target.as_str())
+            .collect();
         assert_eq!(
             targets,
             [
@@ -1172,9 +1203,24 @@ The path ends.
         let public_ending = story.scene("the-open-chronicle-ending").unwrap();
         let private_ending = story.scene("the-quiet-archive-ending").unwrap();
         let shared_ending = story.scene("the-many-lamps-ending").unwrap();
-        assert!(public_ending.beats.iter().any(|beat| beat.markdown().contains("challenge")));
-        assert!(private_ending.beats.iter().any(|beat| beat.markdown().contains("entrusted")));
-        assert!(shared_ending.beats.iter().any(|beat| beat.markdown().contains("many lights")));
+        assert!(
+            public_ending
+                .beats
+                .iter()
+                .any(|beat| beat.markdown().contains("challenge"))
+        );
+        assert!(
+            private_ending
+                .beats
+                .iter()
+                .any(|beat| beat.markdown().contains("entrusted"))
+        );
+        assert!(
+            shared_ending
+                .beats
+                .iter()
+                .any(|beat| beat.markdown().contains("many lights"))
+        );
     }
 
     #[test]
@@ -1222,7 +1268,9 @@ The path ends.
             .expect("the later investigation should remember the privacy-first route");
 
         let mut public_state = story.new_state("Ada");
-        public_state.flags.insert("began_with_public_trail".into(), true);
+        public_state
+            .flags
+            .insert("began_with_public_trail".into(), true);
         assert!(public_passage.visible(&public_state));
         assert!(!privacy_passage.visible(&public_state));
 
@@ -1268,8 +1316,8 @@ The path ends.
 
     #[test]
     fn successful_festival_routes_continue_but_rushing_remains_an_earned_ending() {
-        let (story, report) = Story::bundled_with_simulation()
-            .expect("the story and its simulation should be valid");
+        let (story, report) =
+            Story::bundled_with_simulation().expect("the story and its simulation should be valid");
         let witness = report
             .scenes
             .iter()
@@ -1442,9 +1490,15 @@ The path ends.
                 .any(|choice| choice.target == "the-observatory-ready")
         );
         let ready = story.scene("the-observatory-ready").unwrap();
-        assert!(!ready.ending, "the Observatory is an act transition, not a campaign ending");
         assert!(
-            ready.choices.iter().any(|choice| choice.target == "the-unmarked-invitation"),
+            !ready.ending,
+            "the Observatory is an act transition, not a campaign ending"
+        );
+        assert!(
+            ready
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-unmarked-invitation"),
             "the Observatory should continue into Invitation Watch"
         );
     }
@@ -1590,8 +1644,12 @@ The path ends.
         story.choose(&mut state, "keep-a-chronicle").unwrap();
         story.choose(&mut state, "begin-guild-ledger").unwrap();
 
-        state.completed_objectives.insert("create-guild-ledger".into());
-        state.decisions.insert("the-guild-ledger".into(), "share-balance-openly".into());
+        state
+            .completed_objectives
+            .insert("create-guild-ledger".into());
+        state
+            .decisions
+            .insert("the-guild-ledger".into(), "share-balance-openly".into());
         state.visited_scenes.insert("the-first-requests".into());
 
         // The recorded route is still valid up to the objective scene, but the

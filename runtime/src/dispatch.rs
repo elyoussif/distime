@@ -360,12 +360,8 @@ async fn dispatch_event_with_session(
     seq: Option<i64>,
     session_id: Option<&str>,
 ) -> bool {
-    let projected_payload = project_gateway_payload(
-        event_name,
-        payload,
-        client.map(Arc::as_ref),
-        home_guild,
-    );
+    let projected_payload =
+        project_gateway_payload(event_name, payload, client.map(Arc::as_ref), home_guild);
     let payload = projected_payload.as_ref();
     dedupe.observe_session(session_id);
 
@@ -624,9 +620,7 @@ async fn dispatch_event_with_session(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Dedupe, dispatch_event_with_session, project_gateway_payload, reject_interaction,
-    };
+    use super::{Dedupe, dispatch_event_with_session, project_gateway_payload, reject_interaction};
     use kernel::registry::{Lane, SystemHandle, SystemState, SystemsRegistry};
     use manifest::{
         resolve::{CommandRoute, RouteTable},
@@ -957,13 +951,18 @@ mod tests {
             Some(fingerprint)
         );
 
-        let without_secret = project_gateway_payload("invite_create", &create, None, "10000000000000001");
+        let without_secret =
+            project_gateway_payload("invite_create", &create, None, "10000000000000001");
         assert!(without_secret.get("code").is_none());
         assert!(without_secret.get("code_fingerprint").is_none());
         assert_eq!(without_secret["guild_id"], "10000000000000001");
 
-        let ordinary = project_gateway_payload("message_create", &create, Some(&client), "10000000000000001");
+        let ordinary = project_gateway_payload(
+            "message_create",
+            &create,
+            Some(&client),
+            "10000000000000001",
+        );
         assert_eq!(ordinary.as_ref(), &create);
     }
-
 }

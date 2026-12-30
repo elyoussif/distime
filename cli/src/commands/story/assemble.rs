@@ -107,18 +107,16 @@ payloads.
 ///
 /// Only the fixed first-party file list is copied. The target must be a simple
 /// new child directory; existing projects are never overwritten or merged.
-pub async fn run(
-    root: &Path,
-    store: &StoryStore,
-    story: &Story,
-    destination: &Path,
-) -> Result<()> {
+pub async fn run(root: &Path, store: &StoryStore, story: &Story, destination: &Path) -> Result<()> {
     let name = validate_destination(destination)?;
     let destination_root = root.join(name);
     match fs::symlink_metadata(&destination_root) {
         Ok(_) => {
             return Err(Error::project(
-                format!("destination '{}' already exists", destination_root.display()),
+                format!(
+                    "destination '{}' already exists",
+                    destination_root.display()
+                ),
                 "choose a new directory; Lantern Watch assembly never overwrites or merges an existing project",
             ));
         }
@@ -131,17 +129,20 @@ pub async fn run(
         }
     }
 
-    let state = store.load_active(story).map_err(|error| {
-        Error::project(
-            format!("could not load the completed Lantern Guild run: {error}"),
-            "resume the story and verify the active save before assembling Lantern Watch",
-        )
-    })?.ok_or_else(|| {
-        Error::project(
-            "there is no active Lantern Guild playthrough to assemble",
-            "complete the story first, then run distime story assemble <new-directory>",
-        )
-    })?;
+    let state = store
+        .load_active(story)
+        .map_err(|error| {
+            Error::project(
+                format!("could not load the completed Lantern Guild run: {error}"),
+                "resume the story and verify the active save before assembling Lantern Watch",
+            )
+        })?
+        .ok_or_else(|| {
+            Error::project(
+                "there is no active Lantern Guild playthrough to assemble",
+                "complete the story first, then run distime story assemble <new-directory>",
+            )
+        })?;
     if !state.completed {
         return Err(Error::project(
             "Lantern Watch can only be assembled from a completed Lantern Guild playthrough",
@@ -240,7 +241,9 @@ fn validate_watch_source(root: &Path, relative: &str) -> Result<()> {
         current.push(component.as_os_str());
         let metadata = fs::symlink_metadata(&current).map_err(|error| {
             Error::project(
-                format!("required Lantern Watch source '{relative}' is missing or unreadable: {error}"),
+                format!(
+                    "required Lantern Watch source '{relative}' is missing or unreadable: {error}"
+                ),
                 format!("complete the corresponding Watch objective and create '{relative}'"),
             )
         })?;
@@ -251,7 +254,11 @@ fn validate_watch_source(root: &Path, relative: &str) -> Result<()> {
             metadata.file_type().is_dir()
         };
         if !valid_kind {
-            let expected = if is_final { "regular file" } else { "ordinary directory" };
+            let expected = if is_final {
+                "regular file"
+            } else {
+                "ordinary directory"
+            };
             return Err(Error::project(
                 format!(
                     "required Lantern Watch source '{relative}' contains a symlink or non-{expected} path component"
@@ -293,7 +300,9 @@ fn validate_destination(destination: &Path) -> Result<&str> {
         });
     if !valid {
         return Err(Error::project(
-            format!("assembly destination '{name}' must use 1–32 lowercase letters, digits, '_' or '-'"),
+            format!(
+                "assembly destination '{name}' must use 1–32 lowercase letters, digits, '_' or '-'"
+            ),
             "choose a simple lowercase directory name such as 'lantern-watch'",
         ));
     }
@@ -311,7 +320,9 @@ async fn build_project(source_root: &Path, destination_root: &Path) -> Result<()
         "tests/commands",
     ] {
         fs::create_dir_all(destination_root.join(directory)).map_err(|error| {
-            Error::internal(format!("could not create assembled {directory}/ directory: {error}"))
+            Error::internal(format!(
+                "could not create assembled {directory}/ directory: {error}"
+            ))
         })?;
     }
 
@@ -322,8 +333,9 @@ async fn build_project(source_root: &Path, destination_root: &Path) -> Result<()
             ..Default::default()
         },
     )?;
-    fs::write(destination_root.join(".gitignore"), ".distime/\ndata/\n")
-        .map_err(|error| Error::internal(format!("could not write assembled .gitignore: {error}")))?;
+    fs::write(destination_root.join(".gitignore"), ".distime/\ndata/\n").map_err(|error| {
+        Error::internal(format!("could not write assembled .gitignore: {error}"))
+    })?;
 
     for relative in WATCH_FILES {
         let source = source_root.join(relative);
@@ -334,7 +346,9 @@ async fn build_project(source_root: &Path, destination_root: &Path) -> Result<()
             })?;
         }
         fs::copy(&source, &target).map_err(|error| {
-            Error::internal(format!("could not copy Lantern Watch source '{relative}': {error}"))
+            Error::internal(format!(
+                "could not copy Lantern Watch source '{relative}': {error}"
+            ))
         })?;
     }
     fs::write(destination_root.join("README.md"), README)
@@ -377,7 +391,9 @@ async fn build_project(source_root: &Path, destination_root: &Path) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{run, validate_completed_path, validate_destination, REQUIRED_OBJECTIVES, WATCH_FILES};
+    use super::{
+        REQUIRED_OBJECTIVES, WATCH_FILES, run, validate_completed_path, validate_destination,
+    };
     use crate::commands::story::{engine::Story, save::StoryStore};
     use std::{
         fs,
@@ -408,20 +424,27 @@ mod tests {
     fn completed_path_reconstructs_and_rejects_a_forged_story_flag() {
         let (story, report) = Story::bundled_with_simulation()
             .expect("bundled story and deterministic simulation should load");
-        let ending = report.endings.iter()
+        let ending = report
+            .endings
+            .iter()
             .find(|ending| ending.scene_id == "the-open-chronicle-ending")
             .expect("simulation should find the successful public-chronicle ending");
-        let steps = report.witness_steps(&ending.witness)
+        let steps = report
+            .witness_steps(&ending.witness)
             .expect("the successful ending should have a valid witness");
         let mut state = story.new_state("Ada");
         for step in steps {
             if let Some(objective) = story.current_objective(&state) {
                 state.completed_objectives.insert(objective.id.clone());
             }
-            story.choose(&mut state, &step.choice_id)
+            story
+                .choose(&mut state, &step.choice_id)
                 .expect("the simulation witness should be a valid route");
         }
-        assert!(state.completed, "the witness should reach the successful Lantern Guild ending");
+        assert!(
+            state.completed,
+            "the witness should reach the successful Lantern Guild ending"
+        );
         for objective in REQUIRED_OBJECTIVES {
             assert!(
                 state.completed_objectives.contains(*objective),
@@ -446,8 +469,8 @@ mod tests {
 
     #[test]
     fn every_successful_finale_has_a_complete_replayable_watch_route() {
-        let (story, report) = Story::bundled_with_simulation()
-            .expect("bundled story and simulation should load");
+        let (story, report) =
+            Story::bundled_with_simulation().expect("bundled story and simulation should load");
         for ending_id in [
             "the-open-chronicle-ending",
             "the-quiet-archive-ending",
@@ -470,7 +493,10 @@ mod tests {
                     .choose(&mut state, &step.choice_id)
                     .expect("each final route should be legal");
             }
-            assert!(state.completed, "'{ending_id}' should complete the playthrough");
+            assert!(
+                state.completed,
+                "'{ending_id}' should complete the playthrough"
+            );
             for objective_id in REQUIRED_OBJECTIVES {
                 assert!(
                     state.completed_objectives.contains(*objective_id),
@@ -493,13 +519,14 @@ mod tests {
         fs::create_dir_all(&outside).expect("outside directory should be created");
         fs::write(outside.join("event.surql"), "RETURN fn::distime::none();")
             .expect("outside feature should be written");
-        symlink(&outside, root.join("events"))
-            .expect("source event directory should be symlinked");
+        symlink(&outside, root.join("events")).expect("source event directory should be symlinked");
 
         let error = super::validate_watch_source(&root, "events/event.surql")
             .expect_err("the allowlist must reject a symlinked parent directory");
         assert!(
-            error.to_string().contains("symlink or non-ordinary directory"),
+            error
+                .to_string()
+                .contains("symlink or non-ordinary directory"),
             "unexpected symlink validation error: {error}"
         );
 
@@ -509,7 +536,10 @@ mod tests {
 
     #[test]
     fn assembly_accepts_only_one_simple_relative_directory() {
-        assert_eq!(validate_destination(Path::new("lantern-watch")).unwrap(), "lantern-watch");
+        assert_eq!(
+            validate_destination(Path::new("lantern-watch")).unwrap(),
+            "lantern-watch"
+        );
         assert!(validate_destination(Path::new("../other")).is_err());
         assert!(validate_destination(Path::new("/tmp/watch")).is_err());
         assert!(validate_destination(Path::new("nested/watch")).is_err());
@@ -524,35 +554,47 @@ mod tests {
         super::super::verify::tests::write_complete_watch_project(&root);
 
         fs::create_dir_all(root.join("data")).expect("source data directory should be created");
-        fs::create_dir_all(root.join(".distime")).expect("source Distime config directory should be created");
+        fs::create_dir_all(root.join(".distime"))
+            .expect("source Distime config directory should be created");
         fs::create_dir_all(root.join("notes")).expect("source notes directory should be created");
         fs::write(root.join(".env"), "DISCORD_TOKEN=source-token-secret\n")
             .expect("source environment file should be written");
         fs::write(
             root.join(".distime/config.json"),
             r#"{"token":"source-config-token-secret","database":"data"}"#,
-        ).expect("source configuration should be written");
+        )
+        .expect("source configuration should be written");
         fs::write(root.join("data/source.db"), "source-database-sentinel")
             .expect("source database sentinel should be written");
-        fs::write(root.join("notes/unrelated.txt"), "unrelated-project-sentinel")
-            .expect("unrelated project note should be written");
+        fs::write(
+            root.join("notes/unrelated.txt"),
+            "unrelated-project-sentinel",
+        )
+        .expect("unrelated project note should be written");
 
-        let (story, report) = Story::bundled_with_simulation()
-            .expect("bundled story and simulation should load");
-        let ending = report.endings.iter()
+        let (story, report) =
+            Story::bundled_with_simulation().expect("bundled story and simulation should load");
+        let ending = report
+            .endings
+            .iter()
             .find(|ending| ending.scene_id == "the-open-chronicle-ending")
             .expect("the simulator should find the successful public-chronicle ending");
-        let steps = report.witness_steps(&ending.witness)
+        let steps = report
+            .witness_steps(&ending.witness)
             .expect("the Watchtower witness should be reconstructable");
         let mut state = story.new_state("Ada");
         for step in steps {
             if let Some(objective) = story.current_objective(&state) {
                 state.completed_objectives.insert(objective.id.clone());
             }
-            story.choose(&mut state, &step.choice_id)
+            story
+                .choose(&mut state, &step.choice_id)
                 .expect("the deterministic witness should be a legal route");
         }
-        assert!(state.completed, "the route should reach the successful Lantern Guild ending");
+        assert!(
+            state.completed,
+            "the route should reach the successful Lantern Guild ending"
+        );
         for objective_id in REQUIRED_OBJECTIVES {
             assert!(
                 state.completed_objectives.contains(*objective_id),
@@ -561,7 +603,8 @@ mod tests {
         }
 
         let store = StoryStore::new(root.clone());
-        store.save(&state, &story)
+        store
+            .save(&state, &story)
             .expect("the completed story run should be persisted");
         run(&root, &store, &story, Path::new("lantern-watch"))
             .await
@@ -671,10 +714,14 @@ mod tests {
     async fn incomplete_story_cannot_assemble_a_watch_or_create_a_destination() {
         let root = temporary_root("incomplete");
         fs::create_dir_all(&root).expect("source project root should be created");
-        let story = Story::bundled_with_simulation().expect("bundled story should load").0;
+        let story = Story::bundled_with_simulation()
+            .expect("bundled story should load")
+            .0;
         let store = StoryStore::new(root.clone());
         let state = story.new_state("Ada");
-        store.save(&state, &story).expect("active incomplete run should save");
+        store
+            .save(&state, &story)
+            .expect("active incomplete run should save");
 
         let error = run(&root, &store, &story, Path::new("lantern-watch"))
             .await
@@ -694,7 +741,9 @@ mod tests {
             .expect("existing destination should be created");
         fs::write(root.join("lantern-watch/keep.txt"), "keep")
             .expect("existing sentinel should be written");
-        let story = Story::bundled_with_simulation().expect("bundled story should load").0;
+        let story = Story::bundled_with_simulation()
+            .expect("bundled story should load")
+            .0;
         let store = StoryStore::new(root.clone());
 
         let error = run(&root, &store, &story, Path::new("lantern-watch"))
