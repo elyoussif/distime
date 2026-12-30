@@ -1,23 +1,13 @@
-name: Actions runner allocation probe
+name: Runner allocation probe
 
 on:
   push:
     branches:
       - diagnostics/actions-runner-probe
 
-permissions: {}
-
 jobs:
-  ubuntu-latest:
-    name: Bare ubuntu-latest runner
+  probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Confirm runner allocation
-        run: echo "runner-assigned: ubuntu-latest"
-
-  ubuntu-24-04:
-    name: Bare ubuntu-24.04 runner
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Confirm runner allocation
-        run: echo "runner-assigned: ubuntu-24.04"
+      - name: Confirm hosted runner allocation
+        run: echo "runner-assigned"
