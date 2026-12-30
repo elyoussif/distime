@@ -12,7 +12,7 @@ If the lamp is dark, is the road quiet? Or did we simply stop seeing the road?
 
 The Watch has learned how to preserve an event and how to keep a case file. It has not yet learned to explain whether its own observers are delayed, exhausted, or missing a signal altogether. Mira asks for a panel that makes those differences visible without turning internal errors into another public archive.
 
-:::dialogue speaker=sera mood=focused
+:::dialogue speaker=captain mood=focused
 
 Show the work that is waiting, the work that failed, and the time of the last successful sample. If we cannot see a thing, say so. Do not write a zero where we have no measurement.
 
@@ -134,7 +134,7 @@ The Watchtower now shows how much work waits at the gate, how much is being retr
 
 Sera asks whether the panel can prove that every signal arrived. Orin answers that it cannot. The bot's current Gateway connection and the permissions that control which events Discord sends are outside this database view. Recurring scheduler next-run and completion state are also not fully persisted. The Watchtower names those gaps instead of hiding them behind a reassuring green light.
 
-:::dialogue speaker=sera mood=steady
+:::dialogue speaker=captain mood=steady
 
 We can see the work we have recorded. We can see where it is waiting. We can see when our own sample went quiet. That is enough to ask a better question, not enough to declare every road safe.
 
