@@ -805,7 +805,7 @@ async fn verify_incident_ledger_command(
     const GUILD: &str = "10000000000000001";
     const OTHER_GUILD: &str = "10000000000000004";
     let seed = format!(
-        "CREATE type::record('guild_audit_entry', 'audit-seed') SET discord_id = '10000000000000011', guild_id = '{GUILD}', action_type = 1, source_event = 'guild_audit_log_entry_create', received_at = time::now() - 20m; \
+        "CREATE type::record('guild_audit_entry', 'audit-seed') SET discord_id = '10000000000000011', guild_id = '{GUILD}', action_type = 1, payload = {{}}, source_event = 'guild_audit_log_entry_create', received_at = time::now() - 20m; \
          CREATE type::record('automod_execution', 'automod-seed') SET delivery_id = 'automod-seed', guild_id = '{GUILD}', user_id = '10000000000000012', rule_id = '10000000000000013', rule_trigger_type = 1, action_type = 1, source_event = 'auto_moderation_action_execution', received_at = time::now() - 15m; \
          CREATE type::record('invite_observation', 'invite-seed') SET delivery_id = 'invite-seed', guild_id = '{GUILD}', channel_id = '10000000000000014', code_fingerprint = 'private-fingerprint-sentinel', source_event = 'invite_create', received_at = time::now() - 10m; \
          CREATE type::record('invite_observation', 'foreign-invite-seed') SET delivery_id = 'foreign-invite-seed', guild_id = '{OTHER_GUILD}', channel_id = '10000000000000014', code_fingerprint = 'foreign-private-fingerprint', source_event = 'invite_create', received_at = time::now() - 5m"
