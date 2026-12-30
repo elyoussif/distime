@@ -81,8 +81,8 @@ change AutoMod rules, or replace Discord's native moderation controls.
 4. Run distime run.
 
 Invitation Watch snapshots run every 15 minutes and retain 30 days. Its
-private report shows the latest access state; snapshots older than 30 minutes
-are marked stale. Discord requires MANAGE_GUILD or VIEW_AUDIT_LOG to
+private report shows the latest access state; snapshots older than 30 minutes are marked stale.
+Discord requires MANAGE_GUILD or VIEW_AUDIT_LOG to
 list guild invites; MANAGE_GUILD includes Invite Metadata such as usage
 counters. With list access alone, those counters remain unknown rather than
 zero.
