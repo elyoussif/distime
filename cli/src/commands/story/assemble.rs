@@ -64,7 +64,7 @@ completed Lantern Guild story playthrough.
 
 - Audit Chronicle: durable Discord audit-log observations.
 - AutoMod Observatory: metadata-only AutoMod execution observations.
-- Invitation Watch: invite lifecycle observations and aggregate joins.
+- Invitation Watch: invite lifecycle observations, aggregate joins, and permission-aware invite snapshots.
 - Incident Ledger: guild-scoped case files that reference source records.
 - Watchtower: periodic durable inbox, outbox, and one-shot schedule summaries.
 
