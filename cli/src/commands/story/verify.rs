@@ -650,7 +650,9 @@ async fn verify_incident_ledger_view(
         if !rendered.contains(required) {
             let preview = rendered.chars().take(1_200).collect::<String>();
             return Err(Error::project(
-                format!("the Incident Ledger view does not display '{required}'; rendered payload: {preview}"),
+                format!(
+                    "the Incident Ledger view does not display '{required}'; rendered payload: {preview}"
+                ),
                 "render the case heading and provenance-backed source-link fields",
             ));
         }
@@ -857,13 +859,22 @@ async fn verify_incident_ledger_command(
             "create a guild-scoped watch_incident record and acknowledge it with fn::distime::reply",
         ));
     }
-    let mut case_response = db.query(format!(
-        "SELECT * FROM {case_table} WHERE guild_id = '{GUILD}' ORDER BY created_at DESC LIMIT 1"
-    )).await.map_err(|error| {
-        Error::internal(format!("could not read the new Incident Ledger case: {error}"))
-    })?.check().map_err(|error| {
-        Error::internal(format!("could not read the new Incident Ledger case: {error}"))
-    })?;
+    let mut case_response = db
+        .query(format!(
+            "SELECT * FROM {case_table} WHERE guild_id = '{GUILD}' ORDER BY created_at DESC LIMIT 1"
+        ))
+        .await
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not read the new Incident Ledger case: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not read the new Incident Ledger case: {error}"
+            ))
+        })?;
     let cases: Vec<Value> = case_response.take(0).map_err(|error| {
         Error::internal(format!(
             "could not decode the new Incident Ledger case: {error}"
@@ -890,7 +901,9 @@ async fn verify_incident_ledger_command(
         return Err(Error::project(
             format!(
                 "the Incident Ledger stored an unexpected case title: '{}'",
-                case.get("title").and_then(Value::as_str).unwrap_or("<missing>")
+                case.get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("<missing>")
             ),
             "decode typed string route parameters before storing the user-authored case title",
         ));
