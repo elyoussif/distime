@@ -5240,43 +5240,43 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     LET $snapshots = SELECT * FROM invite_snapshot
         WHERE guild_id = $guild_id ORDER BY observed_at DESC LIMIT 1;
     LET $latest = $snapshots[0] ?? NONE;
-    LET $snapshot_access_state = IF !$latest {
+    LET $snapshot_access_state = IF !$latest {{
         "not sampled yet"
-    } ELSE {
+    }} ELSE {{
         $latest.access_state
-    };
-    LET $snapshot_invite_count = IF !$latest OR $latest.invite_count = NONE {
+    }};
+    LET $snapshot_invite_count = IF !$latest OR $latest.invite_count = NONE {{
         "unknown"
-    } ELSE {
+    }} ELSE {{
         <string>$latest.invite_count
-    };
-    LET $snapshot_metadata_status = IF !$latest {
+    }};
+    LET $snapshot_metadata_status = IF !$latest {{
         "unknown"
-    } ELSE IF $latest.access_state = "permission_missing" {
+    }} ELSE IF $latest.access_state = "permission_missing" {{
         "permission missing — grant MANAGE_GUILD or VIEW_AUDIT_LOG"
-    } ELSE IF $latest.access_state = "guild_unavailable" {
+    }} ELSE IF $latest.access_state = "guild_unavailable" {{
         "guild unavailable — check the configured guild"
-    } ELSE IF $latest.access_state = "metadata_partial" {
+    }} ELSE IF $latest.access_state = "metadata_partial" {{
         "partial — MANAGE_GUILD includes Invite Metadata"
-    } ELSE IF $latest.access_state = "empty" {
+    }} ELSE IF $latest.access_state = "empty" {{
         "empty list — permission tier unknown"
-    } ELSE IF $latest.metadata_complete = true {
+    }} ELSE IF $latest.metadata_complete = true {{
         "complete"
-    } ELSE {
+    }} ELSE {{
         "partial — MANAGE_GUILD includes Invite Metadata"
-    };
-    LET $snapshot_freshness = IF !$latest {
+    }};
+    LET $snapshot_freshness = IF !$latest {{
         "not sampled yet"
-    } ELSE IF $latest.observed_at < time::now() - 30m {
+    }} ELSE IF $latest.observed_at < time::now() - 30m {{
         "stale"
-    } ELSE {
+    }} ELSE {{
         "recent"
-    };
-    LET $snapshot_observed_at = IF !$latest {
+    }};
+    LET $snapshot_observed_at = IF !$latest {{
         "not observed"
-    } ELSE {
+    }} ELSE {{
         <string>$latest.observed_at
-    };
+    }};
     LET $events = SELECT VALUE {projection} FROM invite_observation
         WHERE guild_id = $guild_id ORDER BY received_at DESC LIMIT 10;
     LET $summary = [{{
