@@ -438,12 +438,16 @@ async fn invoke_incident_api(
         Error::internal(format!("Incident Ledger API returned an invalid Distime response: {error}"))
     })?;
     match outcome.verdict {
-        kernel::outcome::Verdict::Commit => tx.commit().await.map_err(|error| {
-            Error::internal(format!("could not commit Incident Ledger API '{path}': {error}"))
-        })?,
-        kernel::outcome::Verdict::Rollback => tx.cancel().await.map_err(|error| {
-            Error::internal(format!("could not roll back Incident Ledger API '{path}': {error}"))
-        })?,
+        kernel::outcome::Verdict::Commit => {
+            tx.commit().await.map_err(|error| {
+                Error::internal(format!("could not commit Incident Ledger API '{path}': {error}"))
+            })?;
+        }
+        kernel::outcome::Verdict::Rollback => {
+            tx.cancel().await.map_err(|error| {
+                Error::internal(format!("could not roll back Incident Ledger API '{path}': {error}"))
+            })?;
+        }
     }
     Ok(outcome)
 }
@@ -1078,7 +1082,7 @@ async fn verify_watchtower_operational_view(
             "create jobs/watchtower_snapshot.surql with a typed five-minute job declaration",
         )
     })?;
-    if job.id != job_id || job.cron.is_none() {
+    if job.api != format!("/{job_id}") || job.cron.is_none() {
         return Err(Error::project(
             "the Watchtower snapshot job is missing its stable ID or recurring cron schedule",
             "use ID wts and a five-minute cron schedule",
@@ -4419,7 +4423,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     }
 
     fn invitation_watch_view_source() -> &'static str {
-        r#"RETURN fn::distime::declare::view({
+        r##"RETURN fn::distime::declare::view({
     id: "iv1",
     type: "container",
     components: [
@@ -4427,7 +4431,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         { type: "text_display", content: "{source_event} · {channel_id} · {received_at}", each: true }
     ],
     empty: "No invite lifecycle observations have been recorded yet."
-});"#
+});"##
     }
 
     fn invitation_watch_command_source(
@@ -5363,7 +5367,7 @@ RETURN fn::distime::declare::command({
 
         fs::write(
             root.join("views/audit_chronicle.surql"),
-            r#"RETURN fn::distime::declare::view({
+            r##"RETURN fn::distime::declare::view({
     id: "acv",
     type: "container",
     components: [
@@ -5371,11 +5375,11 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "**Action {action_type}** · {source_event}\nActor: {actor_id} · Target: {target_id}\n{reason}\nObserved: {received_at}", each: true }
     ],
     empty: "No audit entries have been observed yet."
-});"#,
+});"##,
         ).expect("Audit Chronicle view should be written");
         fs::write(
             root.join("views/automod_observatory.surql"),
-            r#"RETURN fn::distime::declare::view({
+            r##"RETURN fn::distime::declare::view({
     id: "amv",
     type: "container",
     components: [
@@ -5383,7 +5387,7 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "**Rule {rule_id}** · trigger {rule_trigger_type} · action {action_type}\nMember: {user_id} · Channel: {channel_id}\nSource: {source_event} · Observed: {received_at}", each: true }
     ],
     empty: "No AutoMod executions have been observed yet."
-});"#,
+});"##,
         ).expect("AutoMod Observatory view should be written");
         fs::write(
             root.join("views/invitation_watch.surql"),
