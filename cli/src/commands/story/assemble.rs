@@ -80,9 +80,9 @@ change AutoMod rules, or replace Discord's native moderation controls.
    authorization.
 4. Run distime run.
 
-The Watchtower reports only durable work stored by this application. It cannot
-prove live Gateway connectivity, Discord intent/permission delivery, or the
-complete in-memory recurring scheduler state. A missing or stale sample is
+The Watchtower reports only durable work stored by this application. It labels snapshots older than 30 minutes as stale. It cannot prove live
+Gateway connectivity, Discord intent/permission delivery, or the complete
+in-memory recurring scheduler state. A missing or stale sample is
 reported as a coverage gap, not as evidence that everything is healthy.
 
 ## Data and privacy
