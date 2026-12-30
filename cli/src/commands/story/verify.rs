@@ -3085,17 +3085,27 @@ async fn verify_invitation_snapshot_job(
         }
     }
 
-    let mut expired = db.query(format!(
-        "SELECT VALUE snapshot_id FROM {snapshot_table} WHERE snapshot_id = 'expired-invite-snapshot' UNION SELECT VALUE snapshot_id FROM {entry_table} WHERE snapshot_id = 'expired-invite-snapshot'"
+    let mut expired_headers = db.query(format!(
+        "SELECT VALUE snapshot_id FROM {snapshot_table} WHERE snapshot_id = 'expired-invite-snapshot' LIMIT 1"
     )).await.map_err(|error| {
-        Error::internal(format!("could not inspect Invitation Watch retention: {error}"))
+        Error::internal(format!("could not inspect expired Invitation Watch headers: {error}"))
     })?.check().map_err(|error| {
-        Error::internal(format!("could not inspect Invitation Watch retention: {error}"))
+        Error::internal(format!("could not query expired Invitation Watch headers: {error}"))
     })?;
-    let expired: Vec<Value> = expired.take(0).map_err(|error| {
-        Error::internal(format!("could not decode Invitation Watch retention result: {error}"))
+    let expired_headers: Vec<Value> = expired_headers.take(0).map_err(|error| {
+        Error::internal(format!("could not decode expired Invitation Watch headers: {error}"))
     })?;
-    if !expired.is_empty() {
+    let mut expired_entries = db.query(format!(
+        "SELECT VALUE snapshot_id FROM {entry_table} WHERE snapshot_id = 'expired-invite-snapshot' LIMIT 1"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not inspect expired Invitation Watch entries: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not query expired Invitation Watch entries: {error}"))
+    })?;
+    let expired_entries: Vec<Value> = expired_entries.take(0).map_err(|error| {
+        Error::internal(format!("could not decode expired Invitation Watch entries: {error}"))
+    })?;
+    if !expired_headers.is_empty() || !expired_entries.is_empty() {
         return Err(Error::project(
             "Invitation Watch retained a snapshot or entry older than thirty days",
             "prune invite snapshot headers and entries older than thirty days in the snapshot job",
