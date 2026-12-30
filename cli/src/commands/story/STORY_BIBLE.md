@@ -285,6 +285,10 @@ The story uses a deliberate narrative-consequence model rather than route-specif
 
 | Choice or state | Later memory |
 | --- | --- |
+| `met_mira` or `met_orin` | The first-light scene remembers whether the player first entered the hall or climbed the tower. |
+| `joined_watch` or `visited_market` | The first shared record acknowledges whether the player began with the Watch or listened to the market. |
+| `marketplace_open` | The Town Watch remembers that the new public board is available when it plans its observer work. |
+| `opened_carefully` | The post-festival road journey remembers that the Guild checked what it could before opening the gates. |
 | `trusted_mira` or `helped_orin` | The final council recognises the early bond through a best-friend callback. |
 | `preserved_morrowfen_testimony`, `preserved_bellharbor_cargo`, and the Kestrel song choices | The final council remembers consent, redaction, and local ownership of testimony. |
 | `began_with_public_trail` or `began_with_privacy_boundary` | Chapter 13 acknowledges how the Invitation Watch investigation began. |
@@ -386,6 +390,6 @@ The Lantern Watch remains the capstone and the practical reward. Every successfu
 
 A story objective has three outcomes and no hidden fourth state: `Verified` advances; `NeedsWork` means the player's project needs a correction; `Blocked` means the test could not be fairly performed and must be retried without narrative penalty. Never turn environmental uncertainty into a judgment about the player.
 
-For the current PR, the baseline draft is fourteen Markdown chapters and fifty-eight scenes at story content revision 11. Those counts describe the current implementation snapshot, not a quota or a substitute for quality. Once the campaign, route matrix, assembled Watch, replay, and exact-head checks satisfy the completion gate in `PLAN.md`, put story expansion into a stable maintenance period. Reopen it for bugs, unfair objectives, broken paths, or meaningful quality defects—not because the story must grow forever before the rest of Distime can progress.
+For the current PR, the baseline draft is fourteen Markdown chapters and fifty-eight scenes at story content revision 12. Those counts describe the current implementation snapshot, not a quota or a substitute for quality. Once the campaign, route matrix, assembled Watch, replay, and exact-head checks satisfy the completion gate in `PLAN.md`, put story expansion into a stable maintenance period. Reopen it for bugs, unfair objectives, broken paths, or meaningful quality defects—not because the story must grow forever before the rest of Distime can progress.
 
 Keep Lantern Guild as the single bundled official story. Do not introduce campaign selection, multi-campaign infrastructure, third-party campaign loading, or a generic story-sharing platform.

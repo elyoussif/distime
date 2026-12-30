@@ -1127,6 +1127,35 @@ The path ends.
     }
 
     #[test]
+    fn early_guild_choices_are_remembered_after_branches_reconverge() {
+        let story = bundled();
+        for (scene_id, flag) in [
+            ("the-first-light", "met_mira"),
+            ("the-first-light", "met_orin"),
+            ("the-first-record", "joined_watch"),
+            ("the-first-record", "visited_market"),
+            ("the-town-watch", "marketplace_open"),
+            ("after-the-festival", "opened_carefully"),
+        ] {
+            let scene = story.scene(scene_id).unwrap();
+            let passage = scene
+                .beats
+                .iter()
+                .find(|beat| {
+                    beat.condition()
+                        .is_some_and(|condition| condition.flag == flag)
+                })
+                .unwrap_or_else(|| panic!("{scene_id} must remember '{flag}' after reconvergence"));
+            let mut state = story.new_state("Ada");
+            state.flags.insert(flag.to_owned(), true);
+            assert!(
+                passage.visible(&state),
+                "the '{flag}' consequence should be visible in '{scene_id}'"
+            );
+        }
+    }
+
+    #[test]
     fn final_archive_choices_preserve_the_promised_story_themes() {
         let story = bundled();
         let council = story.scene("the-valley-remembers").unwrap();
