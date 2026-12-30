@@ -128,7 +128,7 @@ Review the Watchtower with Sera, Tamsin, and Orin.
 
 :::
 
-:::scene id=the-watchtower-ready title="A Lamp That Shows Its Edges" ending=true
+:::scene id=the-watchtower-ready title="A Lamp That Shows Its Edges"
 
 The Watchtower now shows how much work waits at the gate, how much is being retried, how much has reached a dead letter, and when the Watch last sampled its durable queues. A stale sample is visible as stale. A missing sample is visible as missing. The private command gives the operator a bounded report without exposing the original payloads or internal error strings.
 
@@ -148,4 +148,133 @@ Then the lamp is doing its job. It does not pretend the dark is empty. It shows 
 
 The Lantern Watch now has its four observer and investigation surfaces and an operational tower. It can preserve records, connect them without declaring guilt, and explain the parts of its own work that remain unmeasured. The Guild has learned not only to watch the road, but to watch the limits of its own sight.
 
+The Guild has finished the application it promised to build. What remains is not another feature. Mira brings the oldest copy of the Lantern Compact into the hall. It promises that roads stay open, warnings stay honest, and records remain open to challenge. It says nothing about restoring a crown.
+
+:::choice id=hold-the-last-council target=the-valley-remembers
+
+Gather the Guild and its neighbours. Decide what the valley should remember together, and what it should leave in the care of the people who lived it.
+
 :::
+
+:::
+
+:::scene id=the-valley-remembers title="What We Keep Together"
+
+The hall is crowded, but nobody stands at the head of the table. Morrowfen has sent Anwen. Bellharbor has sent a clerk with the public toll books. Maelin and Neri have come from Kestrel March. Sella sets the old Compact in the centre, beside the new Watchtower report.
+
+The Watch can preserve what Discord sends and show what it cannot know. It cannot decide who owns a memory, whether a song should be published, or whether the valley should rebuild the old relay network. Those are promises the people must make to one another.
+
+Mira and Orin stand on opposite sides of the table. For years they mistook disagreement for betrayal: Mira feared that caution would leave people alone, while Orin feared that urgency would turn uncertainty into an order. They look at the same ledger now and recognise that neither was wrong to ask the other to slow down.
+
+:::dialogue speaker=mira mood=quiet
+
+We have built a place that can keep a promise. That does not mean we get to decide every promise for everyone else.
+
+:::
+
+:::dialogue speaker=orin mood=warm
+
+A tower can carry a signal. It cannot make the people at the other end trust it. That part has to be chosen again, every time.
+
+:::
+
+:::when flag=trusted_mira value=true
+
+Mira remembers the first day you offered to help her with the Guild's records. She tells you that somewhere between the first ledger and this crowded hall, you became her best friend. She does not say it as a reward. She says it because she trusts you to disagree with her and stay.
+
+:::
+
+:::when flag=helped_orin value=true
+
+Orin places the old brass cabinet key in your hand. He remembers how you helped repair the tower without asking him to pretend its records were certain. He calls you his best friend, not because you always agree, but because he no longer has to guard every uncertainty alone.
+
+:::
+
+:::when flag=published_provisional_timeline value=true
+
+The provisional timeline has already travelled beyond Hearthvale. The replies from Bellharbor and Morrowfen corrected dates but did not settle the cause of the old retreat. The Guild can publish a careful next edition, or let the record rest while the neighbours decide what more they are willing to share.
+
+:::
+
+:::when flag=heard_kestrel_song value=true
+
+Maelin has brought both verses of the signal-keeper song. She will let the Guild preserve them as testimony with their source and place attached, but not turn either verse into an official timestamp.
+
+:::
+
+:::when flag=kept_kestrel_song_local value=true
+
+Maelin has not brought the song. Kestrel's choice to keep it local remains part of the record. The Guild can say that another account exists without claiming the right to repeat it.
+
+:::
+
+:::when flag=preserved_morrowfen_testimony value=true
+
+Anwen confirms that the family testimony remains anonymised where people requested it. She will not let a public chronology restore names from another book.
+
+:::
+
+:::when flag=preserved_bellharbor_cargo value=true
+
+The redacted cargo comparison is available for the chronology, but the private merchant names remain in Bellharbor's own ledger.
+
+:::
+
+Sella asks the final question: should the Guild make one shared public account, keep sensitive testimony with the communities that entrusted it, or rebuild the roads as a compact of many independent lights? None of those choices can restore the old kingdom. Each can decide what replaces it.
+
+:::choice id=publish-the-open-chronicle target=the-open-chronicle-ending
+
+Publish a shared provisional chronicle. Show the sources, disagreements, corrections, and gaps where everyone can challenge them.
+
+:::
+
+:::choice id=keep-the-quiet-archive target=the-quiet-archive-ending
+
+Keep the archive in the care of its communities. Share only what each keeper has agreed to place in common.
+
+:::
+
+:::choice id=build-the-many-lamps target=the-many-lamps-ending
+
+Reopen the roads as a compact of many lights. Let every settlement keep its own tower and challenge the shared signal record.
+
+:::
+
+:::
+
+:::scene id=the-open-chronicle-ending title="Many Hands on One Page" ending=true
+
+The Guild publishes the valley's chronology with every source named and every uncertainty visible. The Crown Chronicle remains in the record, but no longer stands alone. Morrowfen's figures sit beside Bellharbor's tolls. Kestrel's song appears only where Maelin agreed to share it. Contradictions are not erased to make the page look complete.
+
+The first corrections arrive before the ink has dried. One ferry date is changed. A shipment total gains a note from Anwen. Ilyan leaves space for the next account rather than closing the book.
+
+Mira and Orin carry the chronicle to the old gate together. For the first time, the Guild's public record does not ask people to accept its authority. It invites them to question it.
+
+The village does not become the old kingdom again. It becomes a community whose history can be read, challenged, and continued by the people who live there. The Lantern Watch remains at the hall: useful, careful, and honest about what it cannot know.
+
+:::
+
+:::scene id=the-quiet-archive-ending title="The Pages We Keep" ending=true
+
+The Guild keeps a shared index of the sources, but not every source becomes public. Morrowfen retains its family testimony. Kestrel keeps the song with the people who still sing it. Bellharbor decides which cargo summaries can travel beyond its own books. The public chronicle explains where evidence exists and why some pages remain closed.
+
+Ilyan is disappointed that the archive will not be complete. Joren reminds him that a record can be honest without being available to everyone. Maelin leaves a copy of the song's title, not its verses, and asks that the Guild remember who has the right to tell it.
+
+Mira and Orin agree that trust cannot be demanded in the name of history. The neighbours may share more later, or they may not. The Guild has kept the promise that mattered most: no one will have their story taken merely because the tower can preserve it.
+
+The old kingdom's archive once gathered every road beneath one seal. The new archive leaves room for the people at the end of each road to decide what is theirs to share. The Lantern Watch remains a tool for the Guild, not an authority over its neighbours.
+
+:::
+
+:::scene id=the-many-lamps-ending title="The Compact of Many Lights" ending=true
+
+The settlements agree to repair the relay stations, but no single tower becomes their master. Hearthvale keeps one lamp, Morrowfen another, Bellharbor a third, and Kestrel keeps the right to decide which of its songs travel along the road. Each station records what it sends and what it receives. A disagreement stays visible until the people involved can resolve it.
+
+Orin gives Mira the old tower key. She returns it to him, then asks him to stand beside her when the first signal is sent. Their friendship does not erase the years they disagreed; it gives them a reason to keep disagreeing honestly.
+
+Neri carries the compact between the settlements. Anwen sends the granary's public totals. Bellharbor contributes the toll schedule. Maelin decides which parts of the signal song can be shared and which remain local.
+
+The valley does not restore the Crown's network. It builds a new one: slower, answerable to the people who maintain it, and able to admit when a message has not arrived. The Lantern Watch remains the Guild's local observer, while the roads belong to everyone who keeps them open.
+
+:::
+

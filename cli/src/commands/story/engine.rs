@@ -995,7 +995,7 @@ mod tests {
         let story = bundled();
         story.validate().expect("story graph should be valid");
         assert_eq!(story.chapters.len(), 14);
-        assert_eq!(story.scenes.len(), 54);
+        assert_eq!(story.scenes.len(), 58);
         assert!(story.characters.len() >= 8);
     }
 
@@ -1078,7 +1078,7 @@ The path ends.
     }
 
     #[test]
-    fn observer_campaign_transitions_reach_the_watchtower_capstone() {
+    fn observer_campaign_transitions_reach_the_three_ending_finale() {
         let story = bundled();
         for (from, to) in [
             ("the-observatory-ready", "the-unmarked-invitation"),
@@ -1095,11 +1095,57 @@ The path ends.
                 "{from} must continue to {to}"
             );
         }
+        let watchtower = story.scene("the-watchtower-ready").unwrap();
         assert!(
-            story.scene("the-watchtower-ready").unwrap().ending,
-            "the Watchtower should remain the successful campaign capstone"
+            !watchtower.ending,
+            "the Watchtower completes the application before the narrative finale"
         );
+        assert!(
+            watchtower
+                .choices
+                .iter()
+                .any(|choice| choice.target == "the-valley-remembers"),
+            "the Watchtower should lead into the Guild's final council"
+        );
+
+        let council = story.scene("the-valley-remembers").unwrap();
+        for ending_id in [
+            "the-open-chronicle-ending",
+            "the-quiet-archive-ending",
+            "the-many-lamps-ending",
+        ] {
+            assert!(
+                council.choices.iter().any(|choice| choice.target == ending_id),
+                "the final council should offer the '{ending_id}' resolution"
+            );
+            assert!(
+                story.scene(ending_id).unwrap().ending,
+                "'{ending_id}' should be a completed campaign ending"
+            );
+        }
         story.validate().expect("the complete story graph should be reachable");
+    }
+
+    #[test]
+    fn final_archive_choices_preserve_the_promised_story_themes() {
+        let story = bundled();
+        let council = story.scene("the-valley-remembers").unwrap();
+        let targets: Vec<_> = council.choices.iter().map(|choice| choice.target.as_str()).collect();
+        assert_eq!(
+            targets,
+            [
+                "the-open-chronicle-ending",
+                "the-quiet-archive-ending",
+                "the-many-lamps-ending"
+            ]
+        );
+
+        let public_ending = story.scene("the-open-chronicle-ending").unwrap();
+        let private_ending = story.scene("the-quiet-archive-ending").unwrap();
+        let shared_ending = story.scene("the-many-lamps-ending").unwrap();
+        assert!(public_ending.beats.iter().any(|beat| beat.markdown().contains("challenged")));
+        assert!(private_ending.beats.iter().any(|beat| beat.markdown().contains("entrusted")));
+        assert!(shared_ending.beats.iter().any(|beat| beat.markdown().contains("many lights")));
     }
 
     #[test]

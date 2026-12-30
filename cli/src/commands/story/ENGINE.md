@@ -55,7 +55,7 @@ The deterministic breadth-first simulator explores scene and active-flag states.
 
 The default state limit is 100,000. Exceeding it fails explicitly rather than returning a partial report. A structurally parseable story with a reachable dead end or unreachable scene can still be simulated so the report can explain the problem; `distime story validate` rejects those issues.
 
-Project objectives are not considered complete just because a player selected a choice. The simulator can model objective gates as potentially passable, but `distime story verify` runs the actual project adapter at the current objective scene.
+Project objectives are not considered complete just because a player selected a choice. The simulator can model objective gates as potentially passable, but `distime story verify` runs the actual project adapter at the current objective scene. The Watchtower is the completed application capstone; the campaign then presents three successful narrative resolutions about public history, community-held testimony, and a distributed compact of signal lights. All three retain the same required Watch objectives.
 
 ## Save and replay invariants
 
@@ -115,7 +115,7 @@ The engine's structural tools and the campaign's product acceptance answer diffe
 - `distime story validate` checks the bundled content grammar, typed references, and graph invariants.
 - `distime story simulate` explores reachable scene/flag states and reports graph coverage, witness paths, dead ends, and unreachable content.
 - `distime story verify` runs the current project's actual objective adapter. Only `Verified` advances; `NeedsWork` remains actionable; `Blocked` remains retryable and never becomes a player failure.
-- A route-by-route campaign playthrough checks narrative quality, conditional visibility, consequences, endings, and actual player-facing TUI behavior. None of the static tools replaces this.
+- A route-by-route campaign playthrough checks narrative quality, conditional visibility, consequences, all three successful finale choices, earned failure endings, and actual player-facing TUI behavior. None of the static tools replaces this.
 - The assembly integration and fresh-project acceptance checks prove that the completed Watch can leave the story project and stand on its own.
 
 Before closing the story initiative:

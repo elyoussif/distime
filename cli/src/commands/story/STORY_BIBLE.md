@@ -177,7 +177,7 @@ Maelin keeps the oral histories and songs of Kestrel March. She knows several ve
 
 ## Relationship threads
 
-These relationships should develop through shared events and decisions. They are not affinity scores and should not become romance routes.
+These relationships should develop through shared events and decisions. They are not affinity scores and should not become romance routes. There is no romance path in the Lantern Guild. The highest player-character relationship is best friendship, earned through trust, shared responsibility, and the ability to disagree without abandoning one another.
 
 - **Mira and Orin:** old friends whose disagreement about uncertain warnings became personal. Each sees the other's strength and fears its excess: Mira fears paralysis; Orin fears reckless certainty.
 - **Mira and Sella:** a mentor-like bond. Sella supports Mira while reminding her that leadership is not the same as carrying every task.
@@ -311,9 +311,9 @@ Bring the characters' arcs, the kingdom's history, the player's decisions, and t
 
 The campaign's capstone is a real, useful first-party observer application. Every successful playthrough must produce a respectable baseline Watch; replay can add curated optional modules and presentation variations, but must not withhold reliable intake, idempotency, recovery, provenance, or truthful health reporting.
 
-The official `distime story assemble <directory>` command is the only supported story assembly path. It creates one new child directory and never merges into or overwrites an existing project. It exports an explicit 23-file allowlist: six Watch migrations, five event handlers, five commands, five views, and two snapshot jobs; it does not copy the source project's token, `.env`, database, or unrelated project files. Assembly requires the Watchtower ending, reconstructs the saved choice path against the bundled graph, requires every core Watch objective, and re-runs the real objective verifiers against the source project. It then runs the normal manifest/migration/API resolution pipeline on the new project. This remains a curated first-party assembly flow, not a generic project exporter.
+The official `distime story assemble <directory>` command is the only supported story assembly path. It creates one new child directory and never merges into or overwrites an existing project. It exports an explicit 23-file allowlist: six Watch migrations, five event handlers, five commands, five views, and two snapshot jobs; it does not copy the source project's token, `.env`, database, or unrelated project files. Assembly requires a successful final ending after the Watchtower, reconstructs the saved choice path against the bundled graph, requires every core Watch objective, and re-runs the real objective verifiers against the source project. It then runs the normal manifest/migration/API resolution pipeline on the new project. Each successful narrative ending yields the same reliable baseline Watch; the final choice changes the Guild's legacy, not the application's safety guarantees. This remains a curated first-party assembly flow, not a generic project exporter.
 
-The festival in the current chapter structure is an act finale and turning point, **not** the successful end of the main campaign. A rushed opening that ignores clearly established readiness concerns may remain an earned failure ending. Successful festival outcomes must continue into the wider investigation and toward the complete Lantern Watch. Do not make a seemingly successful early choice end the story before its defining capstone.
+The festival in the current chapter structure is an act finale and turning point, **not** the successful end of the main campaign. A rushed opening that ignores clearly established readiness concerns may remain an earned failure ending. Successful festival outcomes must continue into the wider investigation and toward the complete Lantern Watch. The Watchtower completes the application, but not the emotional story: the player must then decide how the valley will preserve, share, and govern its history. Do not make a seemingly successful early choice end the story before its defining capstone and final community decision.
 
 ## Journal and codex
 
@@ -338,7 +338,7 @@ Only Verified advances an objective. Needs Work can be a meaningful challenge wh
 
 ## Long-form story shape
 
-The current fourteen chapter files and 54 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
+The current fourteen chapter files and 58 scenes are the growing playable foundation, not a limit on the eventual scene count. The story should grow through deeper choices, return visits, recurring character consequences, and discoveries that reframe earlier evidence—not through chapter count or lore volume alone. The capstone should leave the player with a useful observer application and a community that feels changed by the route they took.
 
 
 The first Invitation Watch slice is implemented as three distinct evidence sources: invite create, invite delete, and aggregate member joins. Distime removes the raw invite code before the event enters the durable inbox and replaces it with a guild-scoped HMAC-SHA256 fingerprint keyed by the bot token. The raw code is not delivered to project handlers. The fingerprint is internal correlation metadata only and must not appear in public output; rotating the bot token changes the fingerprint namespace.
@@ -373,6 +373,6 @@ The Lantern Watch remains the capstone and the practical reward. Every successfu
 
 A story objective has three outcomes and no hidden fourth state: `Verified` advances; `NeedsWork` means the player's project needs a correction; `Blocked` means the test could not be fairly performed and must be retried without narrative penalty. Never turn environmental uncertainty into a judgment about the player.
 
-For the current PR, the baseline draft is fourteen Markdown chapters and forty-eight scenes at story content revision 10. Those counts describe the current implementation snapshot, not a quota or a substitute for quality. Once the campaign, route matrix, assembled Watch, replay, and exact-head checks satisfy the completion gate in `PLAN.md`, put story expansion into a stable maintenance period. Reopen it for bugs, unfair objectives, broken paths, or meaningful quality defects—not because the story must grow forever before the rest of Distime can progress.
+For the current PR, the baseline draft is fourteen Markdown chapters and forty-eight scenes at story content revision 11. Those counts describe the current implementation snapshot, not a quota or a substitute for quality. Once the campaign, route matrix, assembled Watch, replay, and exact-head checks satisfy the completion gate in `PLAN.md`, put story expansion into a stable maintenance period. Reopen it for bugs, unfair objectives, broken paths, or meaningful quality defects—not because the story must grow forever before the rest of Distime can progress.
 
 Keep Lantern Guild as the single bundled official story. Do not introduce campaign selection, multi-campaign infrastructure, third-party campaign loading, or a generic story-sharing platform.

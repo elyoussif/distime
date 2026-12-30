@@ -145,7 +145,7 @@ pub async fn run(
     if !state.completed {
         return Err(Error::project(
             "Lantern Watch can only be assembled from a completed Lantern Guild playthrough",
-            "finish the Watchtower chapter and reach its ending before assembling the application",
+            "complete the Watchtower, then reach a successful Lantern Guild ending before assembling the application",
         ));
     }
     validate_completed_path(story, &state)?;
@@ -217,7 +217,7 @@ fn validate_completed_path(story: &Story, saved: &StoryState) -> Result<()> {
     story.validate_state(saved).map_err(|error| {
         Error::project(
             format!("the completed story save is not a valid route: {error}"),
-            "replay the story from its beginning and reach the Watchtower ending without editing the save",
+            "replay the story from its beginning and reach a successful ending after the Watchtower without editing the save",
         )
     })
 }
@@ -409,10 +409,10 @@ mod tests {
         let (story, report) = Story::bundled_with_simulation()
             .expect("bundled story and deterministic simulation should load");
         let ending = report.endings.iter()
-            .find(|ending| ending.scene_id == "the-watchtower-ready")
-            .expect("simulation should find the completed Watchtower ending");
+            .find(|ending| ending.scene_id == "the-open-chronicle-ending")
+            .expect("simulation should find the successful public-chronicle ending");
         let steps = report.witness_steps(&ending.witness)
-            .expect("the Watchtower ending should have a valid witness");
+            .expect("the successful ending should have a valid witness");
         let mut state = story.new_state("Ada");
         for step in steps {
             if let Some(objective) = story.current_objective(&state) {
@@ -421,7 +421,7 @@ mod tests {
             story.choose(&mut state, &step.choice_id)
                 .expect("the simulation witness should be a valid route");
         }
-        assert!(state.completed, "the witness should reach the Watchtower ending");
+        assert!(state.completed, "the witness should reach the successful Lantern Guild ending");
         for objective in REQUIRED_OBJECTIVES {
             assert!(
                 state.completed_objectives.contains(*objective),
@@ -442,6 +442,44 @@ mod tests {
             validate_completed_path(&story, &forged).is_err(),
             "a save with a route flag not produced by its choices must not assemble"
         );
+    }
+
+    #[test]
+    fn every_successful_finale_has_a_complete_replayable_watch_route() {
+        let (story, report) = Story::bundled_with_simulation()
+            .expect("bundled story and simulation should load");
+        for ending_id in [
+            "the-open-chronicle-ending",
+            "the-quiet-archive-ending",
+            "the-many-lamps-ending",
+        ] {
+            let ending = report
+                .endings
+                .iter()
+                .find(|ending| ending.scene_id == ending_id)
+                .expect("each successful finale should have a simulator witness");
+            let steps = report
+                .witness_steps(&ending.witness)
+                .expect("each successful finale should have a valid witness");
+            let mut state = story.new_state("Ada");
+            for step in steps {
+                if let Some(objective) = story.current_objective(&state) {
+                    state.completed_objectives.insert(objective.id.clone());
+                }
+                story
+                    .choose(&mut state, &step.choice_id)
+                    .expect("each final route should be legal");
+            }
+            assert!(state.completed, "'{ending_id}' should complete the playthrough");
+            for objective_id in REQUIRED_OBJECTIVES {
+                assert!(
+                    state.completed_objectives.contains(*objective_id),
+                    "'{ending_id}' should contain required objective '{objective_id}'"
+                );
+            }
+            validate_completed_path(&story, &state)
+                .expect("each successful ending should pass canonical route validation");
+        }
     }
 
     #[cfg(unix)]
@@ -502,8 +540,8 @@ mod tests {
         let (story, report) = Story::bundled_with_simulation()
             .expect("bundled story and simulation should load");
         let ending = report.endings.iter()
-            .find(|ending| ending.scene_id == "the-watchtower-ready")
-            .expect("the simulator should find the successful Watchtower ending");
+            .find(|ending| ending.scene_id == "the-open-chronicle-ending")
+            .expect("the simulator should find the successful public-chronicle ending");
         let steps = report.witness_steps(&ending.witness)
             .expect("the Watchtower witness should be reconstructable");
         let mut state = story.new_state("Ada");
@@ -514,7 +552,7 @@ mod tests {
             story.choose(&mut state, &step.choice_id)
                 .expect("the deterministic witness should be a legal route");
         }
-        assert!(state.completed, "the route should reach the Watchtower ending");
+        assert!(state.completed, "the route should reach the successful Lantern Guild ending");
         for objective_id in REQUIRED_OBJECTIVES {
             assert!(
                 state.completed_objectives.contains(*objective_id),

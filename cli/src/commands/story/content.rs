@@ -121,7 +121,7 @@ pub(super) struct Story {
     pub scenes: Vec<Scene>,
 }
 
-pub(super) const STORY_CONTENT_VERSION: u32 = 10;
+pub(super) const STORY_CONTENT_VERSION: u32 = 11;
 
 const CHARACTER_SOURCE: &str = include_str!("characters.md");
 const CHAPTER_SOURCES: &[(&str, &str)] = &[
@@ -928,7 +928,7 @@ mod tests {
     fn bundled_chapters_compile_into_one_story_with_typed_dialogue() {
         let story = load_bundled_story().expect("bundled Lantern Guild story should compile");
         assert_eq!(story.chapters.len(), 14);
-        assert_eq!(story.scenes.len(), 54);
+        assert_eq!(story.scenes.len(), 58);
         assert!(story.characters.len() >= 8);
         assert!(
             story
