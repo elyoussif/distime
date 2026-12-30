@@ -20,13 +20,13 @@ Then we start with what the Watch can actually receive. No names to satisfy a ru
 
 Mira asks whether the Guild should begin with the public trail or with the rules that will govern its own records.
 
-:::choice id=compare-the-ferry-postings target=the-ferry-postings
+:::choice id=compare-the-ferry-postings target=the-ferry-postings effect=set_flag:began_with_public_trail:true
 
 Ask Tavi to compare the public posting reports and the harbour's written account.
 
 :::
 
-:::choice id=review-the-privacy-ledger target=the-privacy-ledger
+:::choice id=review-the-privacy-ledger target=the-privacy-ledger effect=set_flag:began_with_privacy_boundary:true
 
 Ask Joren to write down what the Watch must never collect just to make a pattern look complete.
 

@@ -1015,6 +1015,63 @@ mod tests {
     }
 
     #[test]
+    fn invitation_investigation_remembers_its_first_approach() {
+        let story = bundled();
+        let opening = story.scene("the-unmarked-invitation").unwrap();
+        let public_choice = opening
+            .choices
+            .iter()
+            .find(|choice| choice.id == "compare-the-ferry-postings")
+            .unwrap();
+        assert!(matches!(
+            &public_choice.effect,
+            Some(super::Effect::SetFlag { flag, value: true })
+                if flag == "began_with_public_trail"
+        ));
+
+        let privacy_choice = opening
+            .choices
+            .iter()
+            .find(|choice| choice.id == "review-the-privacy-ledger")
+            .unwrap();
+        assert!(matches!(
+            &privacy_choice.effect,
+            Some(super::Effect::SetFlag { flag, value: true })
+                if flag == "began_with_privacy_boundary"
+        ));
+
+        let incident_opening = story.scene("the-bellharbor-case").unwrap();
+        let public_passage = incident_opening
+            .beats
+            .iter()
+            .find(|beat| {
+                beat.condition()
+                    .is_some_and(|condition| condition.flag == "began_with_public_trail")
+            })
+            .expect("the later investigation should remember the public-evidence route");
+        let privacy_passage = incident_opening
+            .beats
+            .iter()
+            .find(|beat| {
+                beat.condition()
+                    .is_some_and(|condition| condition.flag == "began_with_privacy_boundary")
+            })
+            .expect("the later investigation should remember the privacy-first route");
+
+        let mut public_state = story.new_state("Ada");
+        public_state.flags.insert("began_with_public_trail".into(), true);
+        assert!(public_passage.visible(&public_state));
+        assert!(!privacy_passage.visible(&public_state));
+
+        let mut privacy_state = story.new_state("Ada");
+        privacy_state
+            .flags
+            .insert("began_with_privacy_boundary".into(), true);
+        assert!(privacy_passage.visible(&privacy_state));
+        assert!(!public_passage.visible(&privacy_state));
+    }
+
+    #[test]
     fn opening_routes_reconverge_with_distinct_character_history() {
         let story = bundled();
         let mut hall = story.new_state("Ada");

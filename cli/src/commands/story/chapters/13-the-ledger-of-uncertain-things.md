@@ -22,6 +22,18 @@ A shared file is not a shared cause. We need to remember which record came from 
 
 Sera asks how the Guild should begin. Edda offers to start with the source records and their timestamps. Ilyan would rather write down the question the investigation is trying to answer before the first page is attached.
 
+:::when flag=began_with_public_trail value=true
+
+Tavi places the harbour's posting record beside the Discord observations. It gives the Guild context for the report, but it still cannot identify who used an invitation or connect a newcomer to a particular code.
+
+:::
+
+:::when flag=began_with_privacy_boundary value=true
+
+Joren opens the privacy ledger before anyone links a source. The rules the Guild agreed to are written beside the case file: no copied member identities, no redeemable codes, and no guess presented as a record.
+
+:::
+
 :::choice id=begin-with-source-records target=follow-the-provenance
 
 Begin with what each observer actually recorded.

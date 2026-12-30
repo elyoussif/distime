@@ -121,7 +121,7 @@ pub(super) struct Story {
     pub scenes: Vec<Scene>,
 }
 
-pub(super) const STORY_CONTENT_VERSION: u32 = 9;
+pub(super) const STORY_CONTENT_VERSION: u32 = 10;
 
 const CHARACTER_SOURCE: &str = include_str!("characters.md");
 const CHAPTER_SOURCES: &[(&str, &str)] = &[
