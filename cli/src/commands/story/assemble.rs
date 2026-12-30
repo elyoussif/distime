@@ -64,7 +64,7 @@ completed Lantern Guild story playthrough.
 
 - Audit Chronicle: durable Discord audit-log observations.
 - AutoMod Observatory: metadata-only AutoMod execution observations.
-- Invitation Watch: invite lifecycle observations, aggregate joins, and permission-aware invite snapshots.
+- Invitation Watch: invite lifecycle observations, aggregate joins, and permission-aware point-in-time invite snapshots.
 - Incident Ledger: guild-scoped case files that reference source records.
 - Watchtower: periodic durable inbox, outbox, and one-shot schedule summaries.
 
@@ -79,6 +79,16 @@ change AutoMod rules, or replace Discord's native moderation controls.
    Manage Server as their default permission; private responses do not grant
    authorization.
 4. Run distime run.
+
+Invitation snapshots run every 15 minutes and retain 30 days. Their access state
+is visible in the private operator report, and a sample older than 30 minutes
+is marked stale. Discord requires MANAGE_GUILD or VIEW_AUDIT_LOG to list
+guild invites; MANAGE_GUILD includes Invite Metadata such as usage counters.
+With only list access, those counters remain unknown rather than zero.
+
+The Watchtower labels its own samples older than 15 minutes as stale. It cannot
+prove live Gateway connectivity, Discord intent/permission delivery, or the
+complete in-memory recurring scheduler state.
 
 The Watchtower reports only durable work stored by this application. It labels snapshots older than 30 minutes as stale. It cannot prove live
 Gateway connectivity, Discord intent/permission delivery, or the complete
