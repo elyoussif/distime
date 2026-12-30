@@ -48,6 +48,7 @@ The story validator checks:
 - globally unique choice IDs and valid effect/condition flags;
 - valid scene targets and objective references;
 - every non-ending scene having choices and every ending having none;
+- an acyclic scene graph, because a run records one decision per scene and cannot represent revisiting a scene;
 - at least one ending, and structurally reachable content.
 
 The deterministic breadth-first simulator explores scene and active-flag states. It records scene/choice/ending coverage, reachable dead ends, and shortest witness paths. States are marked discovered when enqueued, so converging branches are expanded only once. Shared predecessor nodes keep the report bounded by explored states and authored choices rather than the sum of every path length.
@@ -63,8 +64,10 @@ Project objectives are not considered complete just because a player selected a 
 - save schema and story content revision;
 - run identity, player name, and timestamps;
 - current and visited scene references;
-- recorded decisions and destination history;
-- known flags, completed objective references, and bounded hint progress for visited objective scenes;
+- recorded decisions and destination history reconstructed from the start scene through the actual graph;
+- choice-condition availability, objective gates, and effects replayed in route order;
+- exact agreement between the reconstructed route and saved visited scenes, decisions, flags, and completed objectives;
+- bounded hint progress for visited objective scenes;
 - ending state and completion timestamp consistency.
 
 The save layer stores only playthrough state:
@@ -95,7 +98,7 @@ The current verifier classifies internal/runtime/Discord errors (including those
 ## Tests to preserve
 
 - Markdown parser grammar, source diagnostics, fenced-code handling, unknown attributes, and malformed nesting.
-- Story content integrity, unique IDs, known characters, chapter/scene membership, conditions, effects, objectives, and graph continuity.
+- Story content integrity, unique IDs, known characters, chapter/scene membership, conditions, effects, objectives, graph continuity, and cycle rejection.
 - Branch-specific state and conditional passage visibility.
 - Simulation coverage, deterministic witnesses, conditional dead ends, convergence, and state limits.
 - Save compatibility, objective gating, progressive hint reveal and bounds, corrupt-state rejection, atomic writes, replay preservation, and symlink/special-file rejection.
@@ -127,6 +130,6 @@ Before closing the story initiative:
 
 The assembler's filesystem guarantee must match its implementation and threat model. Checking path components for symlinks and then opening them later leaves a potential time-of-check/time-of-use window if another process can replace a path between those operations. If the contract must resist a concurrent filesystem actor, use no-follow or descriptor-relative operations; otherwise document the narrower local-project threat model honestly.
 
-Use one canonical graph replay/validation routine for saved decision histories wherever possible. Resume, status, verification, and assembly should not each implement slightly different interpretations of what constitutes a valid completed path. A save that is structurally parseable but does not replay to its claimed current/ending scene must not be accepted as a completed playthrough.
+One canonical graph replay/validation routine now validates saved decision histories. Resume, status, verification, and assembly all rely on the same reconstructed route; no caller should implement a second interpretation of what constitutes a valid completed path. A save that is structurally parseable but does not replay to its claimed current/ending scene must not be accepted as a completed playthrough. Since saves key one choice by scene ID, the graph validator rejects cycles before they can produce an unrepresentable run.
 
 After all acceptance criteria pass and PR #34 is merged by the repository owner, keep the story in a stable maintenance period. Fix defects, corrupt-save handling, fairness problems, and material narrative issues, but do not keep the campaign in an endless state of feature expansion before work can resume on Distime's core.

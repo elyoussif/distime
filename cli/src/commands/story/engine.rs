@@ -5,7 +5,7 @@ pub(super) use super::content::{
 use super::{content, simulation::SimulationReport};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -423,6 +423,60 @@ impl Story {
                     ));
                 }
             }
+        }
+
+        // Saves key one decision by scene ID, so a playable route must be
+        // a simple path. Reject cycles before simulation or save handling.
+        let mut incoming_edges: BTreeMap<&str, usize> = self
+            .scenes
+            .iter()
+            .map(|scene| (scene.id.as_str(), 0))
+            .collect();
+        for scene in &self.scenes {
+            for choice in &scene.choices {
+                *incoming_edges
+                    .get_mut(choice.target.as_str())
+                    .expect("choice targets were validated above") += 1;
+            }
+        }
+
+        let mut ready = VecDeque::new();
+        for scene in &self.scenes {
+            if incoming_edges.get(scene.id.as_str()) == Some(&0) {
+                ready.push_back(scene.id.as_str());
+            }
+        }
+
+        let mut visited_count = 0usize;
+        while let Some(scene_id) = ready.pop_front() {
+            visited_count += 1;
+            let scene = self
+                .scene(scene_id)
+                .expect("queued scene IDs come from the validated scene list");
+            for choice in &scene.choices {
+                let incoming = incoming_edges
+                    .get_mut(choice.target.as_str())
+                    .expect("choice targets were validated above");
+                *incoming -= 1;
+                if *incoming == 0 {
+                    ready.push_back(choice.target.as_str());
+                }
+            }
+        }
+
+        if visited_count != self.scenes.len() {
+            let scene = self
+                .scenes
+                .iter()
+                .find(|scene| incoming_edges.get(scene.id.as_str()).copied().unwrap_or(0) > 0)
+                .expect("a graph with unprocessed nodes contains a cycle");
+            return Err(source_error(
+                &scene.source,
+                format!(
+                    "story graph contains a cycle through scene '{}'; a playthrough cannot visit a scene more than once",
+                    scene.id
+                ),
+            ));
         }
 
         if !self.scenes.iter().any(|scene| scene.ending) {
@@ -943,6 +997,40 @@ mod tests {
         assert_eq!(story.chapters.len(), 14);
         assert_eq!(story.scenes.len(), 54);
         assert!(story.characters.len() >= 8);
+    }
+
+    #[test]
+    fn story_validation_rejects_cycles_that_saves_cannot_represent() {
+        let source = r#"# Chapter 01 — Cyclic Story
+:::scene id=start title="Start"
+The path opens.
+:::choice id=enter target=middle
+Continue.
+:::
+:::
+:::scene id=middle title="Middle"
+The path bends back.
+:::choice id=return target=start
+Return.
+:::
+:::choice id=finish target=ending
+Finish.
+:::
+:::
+:::scene id=ending title="Ending" ending=true
+The path ends.
+:::
+"#;
+        let story = super::content::parse_chapter_sources(
+            &[("cyclic-story.md", source)],
+            Vec::new(),
+        )
+        .expect("the Markdown syntax should parse before graph validation");
+        let error = story
+            .validate_structure()
+            .expect_err("a route must not revisit a scene");
+        assert!(error.contains("story graph contains a cycle"));
+        assert!(error.contains("playthrough cannot visit a scene more than once"));
     }
 
     #[test]
