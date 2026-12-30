@@ -3172,7 +3172,7 @@ async fn verify_invitation_watch_view(
             "joins_24h": 7,
             "snapshot_access_state": "metadata_partial",
             "snapshot_invite_count": "2",
-            "snapshot_metadata_status": "partial / unavailable",
+            "snapshot_metadata_status": "partial — MANAGE_GUILD includes Invite Metadata",
             "snapshot_freshness": "recent",
             "snapshot_observed_at": "2026-12-30T00:20:00Z",
             "code_fingerprint": "sentinel-private-fingerprint",
@@ -3188,7 +3188,7 @@ async fn verify_invitation_watch_view(
             "joins_24h": 7,
             "snapshot_access_state": "metadata_partial",
             "snapshot_invite_count": "2",
-            "snapshot_metadata_status": "partial / unavailable",
+            "snapshot_metadata_status": "partial — MANAGE_GUILD includes Invite Metadata",
             "snapshot_observed_at": "2026-12-30T00:20:00Z",
             "code_fingerprint": "sentinel-private-fingerprint",
             "code": "sentinel-redeemable-code",
@@ -3214,7 +3214,7 @@ async fn verify_invitation_watch_view(
         "7 joins in 24 hours",
         "metadata_partial",
         "2",
-        "partial / unavailable",
+        "partial — MANAGE_GUILD includes Invite Metadata",
         "recent",
         "2026-12-30T00:20:00Z",
     ] {
@@ -3470,7 +3470,7 @@ async fn verify_invitation_watch_command(
         || rows[0].get("joins_24h").and_then(Value::as_i64) != Some(3)
         || rows[0].get("snapshot_access_state").and_then(Value::as_str) != Some("metadata_partial")
         || rows[0].get("snapshot_invite_count").and_then(Value::as_str) != Some("2")
-        || rows[0].get("snapshot_metadata_status").and_then(Value::as_str) != Some("partial / unavailable")
+        || rows[0].get("snapshot_metadata_status").and_then(Value::as_str) != Some("partial — MANAGE_GUILD includes Invite Metadata")
         || rows[0].get("snapshot_freshness").and_then(Value::as_str) != Some("recent")
         || rows[0].get("snapshot_observed_at").and_then(Value::as_str).is_none()
     {
@@ -4393,7 +4393,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     LET $latest = $snapshots[0] ?? NONE;
     LET $snapshot_access_state = IF !$latest THEN "not sampled yet" ELSE $latest.access_state END;
     LET $snapshot_invite_count = IF !$latest THEN "unknown" ELSE IF $latest.invite_count = NONE THEN "unknown" ELSE <string>$latest.invite_count END END;
-    LET $snapshot_metadata_status = IF !$latest THEN "unknown" ELSE IF $latest.access_state = "permission_missing" THEN "permission missing" ELSE IF $latest.access_state = "guild_unavailable" THEN "guild unavailable" ELSE IF $latest.access_state = "metadata_partial" THEN "partial / unavailable" ELSE IF $latest.access_state = "empty" THEN "unknown (empty list)" ELSE IF $latest.metadata_complete = true THEN "complete" ELSE "partial / unavailable" END END END END END END;
+    LET $snapshot_metadata_status = IF !$latest THEN "unknown" ELSE IF $latest.access_state = "permission_missing" THEN "permission missing — grant MANAGE_GUILD or VIEW_AUDIT_LOG" ELSE IF $latest.access_state = "guild_unavailable" THEN "guild unavailable — check the configured guild" ELSE IF $latest.access_state = "metadata_partial" THEN "partial — MANAGE_GUILD includes Invite Metadata" ELSE IF $latest.access_state = "empty" THEN "empty list — permission tier unknown" ELSE IF $latest.metadata_complete = true THEN "complete" ELSE "partial — MANAGE_GUILD includes Invite Metadata" END END END END END END;
     LET $snapshot_freshness = IF !$latest THEN "not sampled yet" ELSE IF $latest.observed_at < time::now() - 30m THEN "stale" ELSE "recent" END END;
     LET $snapshot_observed_at = IF !$latest THEN "not observed" ELSE <string>$latest.observed_at END;
     LET $events = SELECT VALUE {projection} FROM invite_observation
