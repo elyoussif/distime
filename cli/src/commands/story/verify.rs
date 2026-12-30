@@ -1569,9 +1569,7 @@ CREATE type::record('distime_scheduled', 'watchtower-scheduled-done')
         SET system = $system, job = 'daily_report', at = time::now() - 1h, params = {},
             state = 'done', attempts = 1, completed_at = time::now() - 30m;
 
-CREATE type::record('watchtower_sample', 'watchtower-old-sample')
-        SET sample_id = 'watchtower-old-sample', guild_id = '10000000000000001',
-            sampled_at = time::now() - 10d;"#;
+"#;
     db.query(seed)
         .bind(("system", application.name.clone()))
         .await
@@ -1665,6 +1663,20 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
             "show 'Not sampled yet' before displaying any queue counts",
         ));
     }
+
+    // Seed an expired current-guild sample only after proving the report is
+    // initially honest about having no sample. The snapshot job must prune it.
+    db.query(
+        "CREATE type::record('watchtower_sample', 'watchtower-old-sample') SET sample_id = 'watchtower-old-sample', guild_id = '10000000000000001', sampled_at = time::now() - 10d"
+    )
+    .await
+    .map_err(|error| {
+        Error::internal(format!("could not seed expired Watchtower sample: {error}"))
+    })?
+    .check()
+    .map_err(|error| {
+        Error::internal(format!("could not seed expired Watchtower sample: {error}"))
+    })?;
 
     let job_context = runtime::context::job(
         serde_json::json!({ "kind": "job", "job": job_name }),
@@ -5078,7 +5090,7 @@ DEFINE INDEX OVERWRITE invite_use_snapshot_recent ON invite_use_snapshot FIELDS 
         guild_id = $guild_id,
         observed_at = $observed_at,
         access_state = $snapshot.access_state,
-        invite_count = $snapshot.invite_count,
+        invite_count = $snapshot.invite_count ?? NONE,
         metadata_complete = $snapshot.metadata_complete ?? NONE;
     FOR $invite IN $snapshot.invites {
         LET $entry_id = crypto::sha256($snapshot_id + ":" + $invite.code_fingerprint);
