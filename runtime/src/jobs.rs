@@ -203,12 +203,26 @@ async fn run_job(
             "supply the concrete values named by the job's typed API path when scheduling it",
         )
     })?;
+    let mut job_metadata = json!({
+        "kind": "job",
+        "job": job_name,
+        "fired_at": chrono::Utc::now().to_rfc3339(),
+    });
+    if route.capabilities.contains(&manifest::types::JobCapability::DiscordGuildInvitesRead) {
+        let snapshot = system
+            .services
+            .client
+            .guild_invites_snapshot(&system.services.guild_id)
+            .await
+            .map_err(|error| diagnostics::Error::internal(format!(
+                "could not read the permission-aware guild invite snapshot for job '{job_name}': {error}"
+            )))?;
+        job_metadata["discord"] = json!({
+            "guild_invites": snapshot
+        });
+    }
     let context = crate::context::job(
-        json!({
-            "kind": "job",
-            "job": job_name,
-            "fired_at": chrono::Utc::now().to_rfc3339(),
-        }),
+        job_metadata,
         &system.name,
         &api,
         &system.services.guild_id,
