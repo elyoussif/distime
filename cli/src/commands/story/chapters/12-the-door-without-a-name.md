@@ -94,7 +94,7 @@ Keep the source event and the time we received it. Keep the invite fingerprint o
 
 :::
 
-:::objective id=persist-invitation-observations title="Preserve invitation lifecycle and aggregate join evidence" kind=observer_invites config.create_event=invite_create config.delete_event=invite_delete config.join_event=guild_member_add config.migration=V4__invitation_watch.surql config.invite_table=invite_observation config.join_table=join_observation config.delivery_field=delivery_id config.guild_field=guild_id config.channel_field=channel_id config.fingerprint_field=code_fingerprint config.source_field=source_event config.created_field=created_at config.expires_field=expires_at config.max_age_field=max_age config.max_uses_field=max_uses config.temporary_field=temporary config.received_field=received_at config.joined_field=joined_at config.invite_unique_index=invite_observation_delivery config.join_unique_index=join_observation_delivery
+:::objective id=persist-invitation-observations title="Preserve invitation lifecycle and aggregate join evidence" kind=observer_invites config.create_event=invite_create config.delete_event=invite_delete config.join_event=guild_member_add config.migration=V4__invitation_watch.surql config.invite_table=invite_observation config.join_table=join_observation config.snapshot_table=invite_snapshot config.delivery_field=delivery_id config.guild_field=guild_id config.channel_field=channel_id config.fingerprint_field=code_fingerprint config.source_field=source_event config.created_field=created_at config.expires_field=expires_at config.max_age_field=max_age config.max_uses_field=max_uses config.temporary_field=temporary config.received_field=received_at config.joined_field=joined_at config.invite_unique_index=invite_observation_delivery config.join_unique_index=join_observation_delivery
 
 Create migrations/V4__invitation_watch.surql with two SCHEMAFULL tables. invite_observation must store delivery_id, guild_id, channel_id, optional code_fingerprint, source_event, optional created_at, expires_at, max_age, max_uses, temporary, and received_at. join_observation must store delivery_id, guild_id, source_event, optional joined_at, and received_at. Give each table a UNIQUE index on delivery_id. Use distime_snowflake for Discord IDs, datetime for timestamps, option types for fields that Discord may omit, and time::now() for received_at.
 
@@ -104,9 +104,65 @@ Create events/guild_member_add.surql. Store only the receipt, guild, source even
 
 :::
 
+The lifecycle ledger is only the first half of the question. The Guild wants a point-in-time list of currently visible invitations and their usage metadata, but the report must distinguish access from measurement. Orin proposes one specific host capability, not a general HTTP interface.
+
+:::choice id=build-the-invite-snapshot target=the-invite-snapshot
+
+Give Invitation Watch a permission-aware snapshot job.
+
+:::
+
+:::scene id=the-invite-snapshot title="The Difference Between Hidden and Empty"
+
+The Guild's bot can ask Discord for the current invite list through GET /guilds/{guild.id}/invites. Discord allows that list request with MANAGE_GUILD or VIEW_AUDIT_LOG, but the richer Invite Metadata—including usage counts—is only included with MANAGE_GUILD. If the endpoint is forbidden, the report must say permission missing. If the list is empty, it may say zero invites. If the list is visible but metadata is absent, usage remains unknown.
+
+Distime will expose exactly one job capability: discord.guild_invites.read. The host performs the fixed, authenticated request and removes raw codes, inviter identities, URLs, and unrelated payload fields before the job receives anything. The feature language still has no arbitrary HTTP helper.
+
+:::dialogue speaker=orin mood=precise
+
+A locked cabinet and an empty cabinet are different facts. A cabinet with a label but no inventory card is different again. Record which one we saw.
+
+:::
+
+:::objective id=build-invitation-snapshot-job title="Measure invite metadata without inventing certainty" kind=invitation_snapshot_job config.migration=V7__invitation_snapshots.surql config.snapshot_table=invite_snapshot config.entry_table=invite_use_snapshot config.job=invitation_watch_snapshot config.capability=discord.guild_invites.read
+
+Create migrations/V7__invitation_snapshots.surql with SCHEMAFULL snapshot-header and per-invite tables. Keep each snapshot's guild, observation time, access state, invite count, and metadata completeness. Store each visible invite under its per-snapshot HMAC fingerprint with only channel, usage/limit/age/temporary metadata and timestamps. Do not store invite codes, URLs, inviter IDs, member identities, or raw HTTP payloads. Use a fifteen-minute recurring jobs/invitation_watch_snapshot.surql job that declares capabilities: ["discord.guild_invites.read"].
+
+The job reads only $request.context.discord.guild_invites, writes one header for every run (including permission_missing, guild_unavailable, empty, and metadata_partial), and inserts one sanitized entry for each returned invite. Missing use counters stay NONE; a measured uses: 0 stays zero. Retain thirty days of snapshots. It must not request arbitrary URLs or call HTTP itself. Run distime story verify; the objective executes the actual job handler against complete, permission-missing, and partial synthetic host snapshots and checks the stored results.
+
+:::
+
 :::hint level=1
 
-The event names are invite_create, invite_delete, and guild_member_add. All three handlers should use $request.context.delivery_id as their stable record identity; the join handler should never read the user object.
+The runtime supplies a sanitized object at $request.context.discord.guild_invites. It contains access_state, invite_count, metadata_complete, and invites. Only entries in invites may become per-invite snapshot rows.
+
+:::
+
+:::hint level=2
+
+Declare the capability on the typed job. For each run, create one header and insert invite entries with a key derived from snapshot_id plus code_fingerprint. Use ?? NONE for absent metadata; never replace a missing value with numeric zero.
+
+:::
+
+:::choice id=open-the-invitation-watch target=the-invitation-watch-window
+
+Build the private operator window so the Guild can inspect lifecycle evidence and snapshot coverage together.
+
+:::
+
+:::
+
+:::scene id=the-invitation-watch-window title="A Window for the Watch"
+
+The first records are now in the Guild's ledger. Sera wants an operator to inspect the latest lifecycle observations, a rolling count of joins, and the latest invite snapshot without exposing a redeemable invitation or the people who arrived. Joren insists that the result be private, bounded, and governed by Discord's own command availability controls.
+
+:::dialogue speaker=sera mood=focused
+
+A useful report should fit in one glance. It should show the source and the time, and it should admit when the metadata is missing.
+
+:::
+
+ All three handlers should use $request.context.delivery_id as their stable record identity; the join handler should never read the user object.
 
 :::
 
@@ -184,7 +240,7 @@ The Invitation Watch can now preserve when an invitation was created or deleted,
 
 The board still cannot say which invitation brought a particular person into the server. Discord did not send that relationship. The create event's initial uses value is not a history of later uses, and no invite-used Gateway event fills the gap.
 
-A later, permission-aware snapshot service may compare GET /guilds/{guild.id}/invites results over time. That operation needs MANAGE_GUILD or VIEW_AUDIT_LOG, and even snapshots will be point-in-time evidence rather than a perfect history. The Watch does not pretend that capability exists yet.
+The snapshot panel now reports the latest permission-aware response. MANAGE_GUILD can provide Invite Metadata; VIEW_AUDIT_LOG may permit the list without those usage fields. A missing permission is not an empty server, and an absent uses value is not zero. Consecutive snapshots may reveal that a still-visible invite's count changed, but they do not form a complete usage history and cannot attribute any member join to a specific invitation.
 
 :::dialogue speaker=joren mood=relieved
 
@@ -198,6 +254,6 @@ Then keep the question open. The Guild can investigate without deciding the answ
 
 :::
 
-The Lantern Watch now has three observer surfaces: the Audit Chronicle, the AutoMod Observatory, and the Invitation Watch. It still does not punish or moderate. The next challenge is to bring separate records together without making their gaps disappear.
+The Lantern Watch now has three observer surfaces: the Audit Chronicle, the AutoMod Observatory, and the Invitation Watch with a permission-aware, sanitized invite snapshot job. It still does not punish or moderate. The next challenge is to bring separate records together without making their gaps disappear.
 
 :::
