@@ -1026,7 +1026,7 @@ fn from_value(path: &str, def: &Value) -> ApiRef {
 
 #[cfg(test)]
 mod invoke_tests {
-    use super::invoke;
+    use super::{invoke, materialize_api_path};
     use serde_json::json;
     use surrealdb::Surreal;
 
