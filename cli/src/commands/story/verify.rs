@@ -4423,7 +4423,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     }
 
     fn invitation_watch_view_source() -> &'static str {
-        r##"RETURN fn::distime::declare::view({
+        r###"RETURN fn::distime::declare::view({
     id: "iv1",
     type: "container",
     components: [
@@ -4431,7 +4431,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         { type: "text_display", content: "{source_event} · {channel_id} · {received_at}", each: true }
     ],
     empty: "No invite lifecycle observations have been recorded yet."
-});"##
+});"###
     }
 
     fn invitation_watch_command_source(
@@ -5013,7 +5013,7 @@ RETURN fn::distime::declare::command({
     }
 
     fn incident_ledger_feature_view_source() -> &'static str {
-        r##"RETURN fn::distime::declare::view({
+        r###"RETURN fn::distime::declare::view({
     id: "ilv",
     type: "container",
     components: [
@@ -5021,7 +5021,7 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "**{source_kind}** · {source_record_id}\n**Relationship:** {relationship} · **Confidence:** {confidence}\n{note}\nObserved: {source_observed_at} · Linked: {linked_at}", each: true }
     ],
     empty: "No incident cases are available in this server."
-});"##
+});"###
     }
 
     fn incident_ledger_source_fixture_migration() -> &'static str {
@@ -5168,7 +5168,7 @@ RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
     }
 
     fn watchtower_view_source() -> &'static str {
-        r##"RETURN fn::distime::declare::view({
+        r###"RETURN fn::distime::declare::view({
     id: "wtv",
     type: "container",
     components: [
@@ -5176,7 +5176,7 @@ RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
         { type: "text_display", content: "**{report_label}**\n{summary}\nLast activity: {last_activity}\n{note}", each: true }
     ],
     empty: "No Watchtower sample is available yet."
-});"##
+});"###
     }
 
     fn watchtower_command_source() -> &'static str {
@@ -5367,7 +5367,7 @@ RETURN fn::distime::declare::command({
 
         fs::write(
             root.join("views/audit_chronicle.surql"),
-            r##"RETURN fn::distime::declare::view({
+            r###"RETURN fn::distime::declare::view({
     id: "acv",
     type: "container",
     components: [
@@ -5375,11 +5375,11 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "**Action {action_type}** · {source_event}\nActor: {actor_id} · Target: {target_id}\n{reason}\nObserved: {received_at}", each: true }
     ],
     empty: "No audit entries have been observed yet."
-});"##,
+});"###,
         ).expect("Audit Chronicle view should be written");
         fs::write(
             root.join("views/automod_observatory.surql"),
-            r##"RETURN fn::distime::declare::view({
+            r###"RETURN fn::distime::declare::view({
     id: "amv",
     type: "container",
     components: [
@@ -5387,7 +5387,7 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "**Rule {rule_id}** · trigger {rule_trigger_type} · action {action_type}\nMember: {user_id} · Channel: {channel_id}\nSource: {source_event} · Observed: {received_at}", each: true }
     ],
     empty: "No AutoMod executions have been observed yet."
-});"##,
+});"###,
         ).expect("AutoMod Observatory view should be written");
         fs::write(
             root.join("views/invitation_watch.surql"),
