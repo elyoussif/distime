@@ -121,3 +121,32 @@ Run distime story validate to validate the bundled story and distime story simul
 Keep stable scene, choice, character, and objective IDs. Prose, Markdown formatting, and dialogue presentation may change without changing identity. A structural change that makes existing saves unsafe requires an explicit STORY_CONTENT_VERSION bump and a documented replay/compatibility decision.
 
 The Lantern Guild is one substantial story, not a generic campaign registry. Keep the grammar small and typed, let chapters remain pleasant Markdown to write, and keep application verification in the project adapter.
+
+
+## Narrative quality bar
+
+Author scenes as parts of a living story, not as steps in a technical workbook.
+
+- Give each scene a narrative purpose: advance a relationship, reveal or complicate evidence, change the Guild's situation, put a meaningful decision in front of the player, or show a consequence.
+- Give characters their own motives, limitations, voices, and stakes. Do not make dialogue a disguised API reference or a sequence of feature explanations.
+- Introduce technical objectives only when a character or community need makes the work matter. State the in-world reason and the acceptance conditions clearly, then let the player choose an implementation.
+- Make choices reflect competing values, risk, trust, incomplete information, or commitments. Avoid cosmetic branches that promise consequences but never affect later scenes, relationships, discoveries, or the resulting Watch.
+- Reconverge branches when the community needs to move forward, but preserve state that should matter. A later scene should acknowledge important promises, disagreements, records, and relationships.
+- Make failure earned and legible. The player must have had a fair chance to understand the stakes. A `Blocked` verifier result or external failure is never a narrative failure; it is a retryable interruption.
+- Give successful endings emotional and thematic resolution. Completing the technical capstone is necessary, but it is not itself the ending's emotional payoff.
+
+Write for people who enjoy games and interactive stories, including audiences familiar with films, series, manga, anime, and comics. Do not assume the player wants to become a Distime developer. The story can teach by doing without making the player read documentation as dialogue.
+
+## Full-campaign authoring review
+
+Before calling the campaign ready, review every reachable route in context rather than judging chapters independently. Check that:
+
+1. Every scene has a purpose and every choice has understandable stakes.
+2. All conditional passages and state-dependent choices can be reached under a documented route.
+3. Character and settlement consequences persist across chapter boundaries and branch convergence.
+4. The evidence mystery remains understandable while preserving legitimate uncertainty and conflicting accounts.
+5. All successful routes reach a satisfying capstone and yield the promised baseline Lantern Watch.
+6. Failure endings are earned, clearly signposted by prior stakes, safe to replay, and unrelated to blocked technical checks.
+7. The player can understand the ending's emotional meaning even if they are not interested in the Distime implementation details.
+
+Use `distime story validate` and `distime story simulate` for structural checks, but do not treat them as substitutes for actually playing every route and reading the resulting scenes.
