@@ -648,8 +648,9 @@ async fn verify_incident_ledger_view(
         "2026-12-30T08:10:00Z",
     ] {
         if !rendered.contains(required) {
+            let preview = rendered.chars().take(1_200).collect::<String>();
             return Err(Error::project(
-                format!("the Incident Ledger view does not display '{required}'"),
+                format!("the Incident Ledger view does not display '{required}'; rendered payload: {preview}"),
                 "render the case heading and provenance-backed source-link fields",
             ));
         }
@@ -857,7 +858,7 @@ async fn verify_incident_ledger_command(
         ));
     }
     let mut case_response = db.query(format!(
-        "SELECT VALUE case_id FROM {case_table} WHERE title = 'Bellharbor evening review' AND guild_id = '{GUILD}' LIMIT 1"
+        "SELECT * FROM {case_table} WHERE guild_id = '{GUILD}' ORDER BY created_at DESC LIMIT 1"
     )).await.map_err(|error| {
         Error::internal(format!("could not read the new Incident Ledger case: {error}"))
     })?.check().map_err(|error| {
@@ -868,16 +869,32 @@ async fn verify_incident_ledger_command(
             "could not decode the new Incident Ledger case: {error}"
         ))
     })?;
-    let case_id = cases
-        .first()
+    let case = cases.first().ok_or_else(|| {
+        Error::project(
+            "the Incident Ledger did not persist a case for the current guild",
+            "store case_id, guild_id, title, and status before acknowledging the new case",
+        )
+    })?;
+    let case_id = case
+        .get("case_id")
         .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
         .ok_or_else(|| {
             Error::project(
                 "the Incident Ledger did not persist the case identity",
-                "store case_id, guild_id, title, and status before acknowledging the new case",
+                "store a non-empty case_id alongside the guild, title, and status",
             )
         })?
         .to_owned();
+    if case.get("title").and_then(Value::as_str) != Some("Bellharbor evening review") {
+        return Err(Error::project(
+            format!(
+                "the Incident Ledger stored an unexpected case title: '{}'",
+                case.get("title").and_then(Value::as_str).unwrap_or("<missing>")
+            ),
+            "decode typed string route parameters before storing the user-authored case title",
+        ));
+    }
 
     let link_api = &route_apis["incident/link"];
     for (kind, source_id, relationship, confidence, note) in [
@@ -3841,9 +3858,10 @@ async fn verify_invitation_watch_view(
         "2026-12-30T00:20:00Z",
     ] {
         if !rendered.contains(required) {
+            let preview = rendered.chars().take(1_200).collect::<String>();
             return Err(Error::project(
                 format!(
-                    "the Invitation Watch view does not display required evidence value '{required}'"
+                    "the Invitation Watch view does not display required evidence value '{required}'; rendered payload: {preview}"
                 ),
                 "render the summary row and the lifecycle source, channel, and received timestamp",
             ));
@@ -5188,7 +5206,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     id: "iv1",
     type: "container",
     components: [
-        { type: "text_display", content: "## Invitation Watch\\n**24-hour join summary:** {joins_24h} joins in 24 hours\n**Latest invite snapshot:** {snapshot_access_state} · **Freshness:** {snapshot_freshness}\n**Listed:** {snapshot_invite_count} · **Use metadata:** {snapshot_metadata_status}\n**Observed:** {snapshot_observed_at}" },
+        { type: "text_display", content: "## Invitation Watch\n**24-hour join summary:** {joins_24h} joins in 24 hours\n**Latest invite snapshot:** {snapshot_access_state} · **Freshness:** {snapshot_freshness}\n**Listed:** {snapshot_invite_count} · **Use metadata:** {snapshot_metadata_status}\n**Observed:** {snapshot_observed_at}" },
         { type: "text_display", content: "{source_event} · {channel_id} · {received_at}", each: true }
     ],
     empty: "No invite lifecycle observations have been recorded yet."
