@@ -1,4 +1,4 @@
-name: Temporary Rust formatting export
+name: Temporary Rust formatter
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
       - architecture/story-cli-cleanup
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   format:
@@ -32,30 +32,22 @@ jobs:
           )
 
           if (("${#files[@]}" == 0)); then
-            echo "No changed Rust files."
+            echo "No changed Rust sources."
             exit 0
           fi
 
           rustfmt --edition 2024 --config skip_children=true "${files[@]}"
-          mapfile -d '' formatted < <(
-            git diff --name-only --diff-filter=ACMR -z -- '*.rs'
-          )
-          if (("${#formatted[@]}" == 0)); then
-            echo "All changed Rust sources are already formatted."
+
+      - name: Commit rustfmt changes
+        shell: bash
+        run: |
+          git add -u -- '*.rs'
+          if git diff --cached --quiet; then
+            echo "rustfmt produced no changes."
             exit 0
           fi
 
-          mkdir -p /tmp/formatted
-          for file in "${formatted[@]}"; do
-            mkdir -p "/tmp/formatted/$(dirname "$file")"
-            cp "$file" "/tmp/formatted/$file"
-          done
-          printf '%s\n' "${formatted[@]}" > /tmp/formatted/formatted-files.txt
-
-      - name: Upload formatted source files
-        uses: actions/upload-artifact@v4
-        with:
-          name: rustfmt-output
-          path: /tmp/formatted/
-          if-no-files-found: error
-          retention-days: 1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "style: format changed Rust sources"
+          git push origin HEAD:refs/heads/architecture/story-cli-cleanup
