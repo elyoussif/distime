@@ -2912,6 +2912,14 @@ async fn verify_invitation_snapshot_job(
     })?;
 
     const GUILD: &str = "10000000000000001";
+    db.query(format!(
+        "CREATE type::record('{snapshot_table}', 'expired-invite-snapshot') SET snapshot_id = 'expired-invite-snapshot', guild_id = '{GUILD}', observed_at = time::now() - 31d, access_state = 'available', invite_count = 1, metadata_complete = true; CREATE type::record('{entry_table}', 'expired-invite-entry') SET snapshot_id = 'expired-invite-snapshot', guild_id = '{GUILD}', code_fingerprint = 'hmac-sha256-v1:expired', observed_at = time::now() - 31d"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not seed an expired Invitation Watch snapshot: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not seed an expired Invitation Watch snapshot: {error}"))
+    })?;
+
     let scenarios = [
         (
             "available",
@@ -3055,6 +3063,43 @@ async fn verify_invitation_snapshot_job(
                 "keep permission and metadata coverage states visible instead of collapsing them into zero invite counts",
             ));
         }
+    }
+
+    for (state, expected_count, expected_complete) in [
+        ("available", Some(2_i64), Some(true)),
+        ("permission_missing", None, Some(false)),
+        ("guild_unavailable", None, Some(false)),
+        ("empty", Some(0), None),
+        ("metadata_partial", Some(1), Some(false)),
+    ] {
+        let header = headers.iter().find(|row| row.get("access_state").and_then(Value::as_str) == Some(state))
+            .expect("all five state labels were checked above");
+        let actual_count = header.get("invite_count").and_then(Value::as_i64);
+        if actual_count != expected_count
+            || header.get("metadata_complete").and_then(Value::as_bool) != expected_complete
+        {
+            return Err(Error::project(
+                format!("Invitation Watch state '{state}' lost the difference between unknown and measured invite counts"),
+                "permission and unavailable responses must store NONE, a successful empty list stores zero, and partial metadata remains false",
+            ));
+        }
+    }
+
+    let mut expired = db.query(format!(
+        "SELECT VALUE snapshot_id FROM {snapshot_table} WHERE snapshot_id = 'expired-invite-snapshot' UNION SELECT VALUE snapshot_id FROM {entry_table} WHERE snapshot_id = 'expired-invite-snapshot'"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not inspect Invitation Watch retention: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect Invitation Watch retention: {error}"))
+    })?;
+    let expired: Vec<Value> = expired.take(0).map_err(|error| {
+        Error::internal(format!("could not decode Invitation Watch retention result: {error}"))
+    })?;
+    if !expired.is_empty() {
+        return Err(Error::project(
+            "Invitation Watch retained a snapshot or entry older than thirty days",
+            "prune invite snapshot headers and entries older than thirty days in the snapshot job",
+        ));
     }
 
     let mut entries = db.query(format!(
@@ -3335,6 +3380,14 @@ async fn verify_invitation_watch_command(
         Error::internal(format!("could not seed the latest Invitation Watch snapshot: {error}"))
     })?.check().map_err(|error| {
         Error::internal(format!("could not seed the latest Invitation Watch snapshot: {error}"))
+    })?;
+
+    db.query(format!(
+        "CREATE type::record('{snapshot_table}', 'foreign-invitation-watch-latest') SET snapshot_id = 'foreign-invitation-watch-latest', guild_id = '10000000000000004', observed_at = time::now(), access_state = 'available', invite_count = 99, metadata_complete = true"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not seed a foreign-guild Invitation Watch snapshot: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not seed a foreign-guild Invitation Watch snapshot: {error}"))
     })?;
 
     let interaction = serde_json::json!({
