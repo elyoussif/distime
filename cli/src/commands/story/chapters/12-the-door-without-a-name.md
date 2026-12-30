@@ -194,7 +194,7 @@ Connect the evidence display to a private operator command with Discord-native a
 
 The display is ready. Now the Guild needs one bounded command that gathers the current server's invitation evidence and delivers it privately to authorised operators.
 
-:::dialogue speaker=joren mood=careful
+:::dialogue speaker=skeptic mood=careful
 
 The view should not decide who gets to see it. Discord's command availability controls decide that; the private response only keeps the report from becoming public conversation.
 
