@@ -343,23 +343,14 @@ impl DiscordClient {
         let path = format!("/guilds/{guild_id}/invites");
         let response = match self.call(Method::Get, &path, None, true).await {
             Ok(response) => response,
-            Err(DiscordError::Api { status: 403, .. }) => {
-                return Ok(serde_json::json!({
-                    "access_state": "permission_missing",
-                    "invite_count": null,
-                    "metadata_complete": false,
-                    "invites": []
-                }));
-            }
-            Err(DiscordError::Api { status: 404, .. }) => {
-                return Ok(serde_json::json!({
-                    "access_state": "guild_unavailable",
-                    "invite_count": null,
-                    "metadata_complete": false,
-                    "invites": []
-                }));
-            }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if let DiscordError::Api { status, .. } = &error {
+                    if let Some(snapshot) = guild_invites_access_error_snapshot(*status) {
+                        return Ok(snapshot);
+                    }
+                }
+                return Err(error);
+            },
         };
         sanitize_guild_invites(self, guild_id, response)
     }
@@ -498,6 +489,20 @@ impl DiscordClient {
     }
 }
 
+
+fn guild_invites_access_error_snapshot(status: u16) -> Option<Value> {
+    let access_state = match status {
+        403 => "permission_missing",
+        404 => "guild_unavailable",
+        _ => return None,
+    };
+    Some(serde_json::json!({
+        "access_state": access_state,
+        "invite_count": null,
+        "metadata_complete": false,
+        "invites": []
+    }))
+}
 
 fn sanitize_guild_invites(
     client: &DiscordClient,
@@ -714,6 +719,23 @@ mod guild_invite_snapshot_tests {
         assert_eq!(snapshot["access_state"], "empty");
         assert_eq!(snapshot["invite_count"], 0);
         assert!(snapshot["metadata_complete"].is_null());
+    }
+
+    #[test]
+    fn forbidden_and_missing_guild_responses_keep_invite_count_unknown() {
+        let forbidden = super::guild_invites_access_error_snapshot(403)
+            .expect("403 should map to a permission coverage result");
+        assert_eq!(forbidden["access_state"], "permission_missing");
+        assert!(forbidden["invite_count"].is_null());
+        assert_eq!(forbidden["metadata_complete"], false);
+
+        let missing = super::guild_invites_access_error_snapshot(404)
+            .expect("404 should map to an unavailable guild result");
+        assert_eq!(missing["access_state"], "guild_unavailable");
+        assert!(missing["invite_count"].is_null());
+        assert_eq!(missing["metadata_complete"], false);
+
+        assert!(super::guild_invites_access_error_snapshot(500).is_none());
     }
 
     #[test]
