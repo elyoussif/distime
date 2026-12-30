@@ -3989,6 +3989,81 @@ DEFINE FIELD OVERWRITE received_at ON join_observation TYPE datetime DEFAULT tim
 DEFINE INDEX OVERWRITE join_observation_delivery ON join_observation FIELDS delivery_id UNIQUE;"#
     }
 
+    fn invitation_snapshot_migration_source() -> &'static str {
+        r#"DEFINE TABLE OVERWRITE invite_snapshot SCHEMAFULL;
+DEFINE FIELD OVERWRITE snapshot_id ON invite_snapshot TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON invite_snapshot TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE observed_at ON invite_snapshot TYPE datetime DEFAULT time::now();
+DEFINE FIELD OVERWRITE access_state ON invite_snapshot TYPE string ASSERT $value IN ["available", "metadata_partial", "empty", "permission_missing", "guild_unavailable"];
+DEFINE FIELD OVERWRITE invite_count ON invite_snapshot TYPE int;
+DEFINE FIELD OVERWRITE metadata_complete ON invite_snapshot TYPE option<bool>;
+DEFINE INDEX OVERWRITE invite_snapshot_id ON invite_snapshot FIELDS snapshot_id UNIQUE;
+DEFINE INDEX OVERWRITE invite_snapshot_recent ON invite_snapshot FIELDS guild_id, observed_at;
+
+DEFINE TABLE OVERWRITE invite_use_snapshot SCHEMAFULL;
+DEFINE FIELD OVERWRITE snapshot_id ON invite_use_snapshot TYPE string;
+DEFINE FIELD OVERWRITE guild_id ON invite_use_snapshot TYPE distime_snowflake;
+DEFINE FIELD OVERWRITE code_fingerprint ON invite_use_snapshot TYPE string;
+DEFINE FIELD OVERWRITE channel_id ON invite_use_snapshot TYPE option<distime_snowflake>;
+DEFINE FIELD OVERWRITE uses ON invite_use_snapshot TYPE option<int>;
+DEFINE FIELD OVERWRITE max_uses ON invite_use_snapshot TYPE option<int>;
+DEFINE FIELD OVERWRITE max_age ON invite_use_snapshot TYPE option<int>;
+DEFINE FIELD OVERWRITE temporary ON invite_use_snapshot TYPE option<bool>;
+DEFINE FIELD OVERWRITE created_at ON invite_use_snapshot TYPE option<datetime>;
+DEFINE FIELD OVERWRITE expires_at ON invite_use_snapshot TYPE option<datetime>;
+DEFINE FIELD OVERWRITE observed_at ON invite_use_snapshot TYPE datetime DEFAULT time::now();
+DEFINE INDEX OVERWRITE invite_use_snapshot_unique ON invite_use_snapshot FIELDS snapshot_id, code_fingerprint UNIQUE;
+DEFINE INDEX OVERWRITE invite_use_snapshot_recent ON invite_use_snapshot FIELDS guild_id, code_fingerprint, observed_at;"#
+    }
+
+    fn invitation_snapshot_job_source() -> &'static str {
+        r#"DEFINE API OVERWRITE "/ivs" FOR post PERMISSIONS NONE THEN {
+    IF !$request.context.guild_id THEN
+        RETURN fn::distime::deny(403, "Invitation snapshots require a guild context.");
+    END;
+    IF !$request.context.discord.guild_invites THEN
+        RETURN fn::distime::deny(503, "The invite snapshot capability was not supplied.");
+    END;
+    LET $snapshot = $request.context.discord.guild_invites;
+    LET $snapshot_id = <string>rand::uuid::v4();
+    LET $guild_id = $request.context.guild_id;
+    LET $observed_at = time::now();
+    CREATE type::record("invite_snapshot", $snapshot_id) SET
+        snapshot_id = $snapshot_id,
+        guild_id = $guild_id,
+        observed_at = $observed_at,
+        access_state = $snapshot.access_state,
+        invite_count = $snapshot.invite_count,
+        metadata_complete = $snapshot.metadata_complete ?? NONE;
+    FOR $invite IN $snapshot.invites {
+        LET $entry_id = crypto::sha256($snapshot_id + ":" + $invite.code_fingerprint);
+        INSERT IGNORE INTO invite_use_snapshot {
+            id: type::record("invite_use_snapshot", $entry_id),
+            snapshot_id: $snapshot_id,
+            guild_id: $guild_id,
+            code_fingerprint: $invite.code_fingerprint,
+            channel_id: $invite.channel_id ?? NONE,
+            uses: $invite.uses ?? NONE,
+            max_uses: $invite.max_uses ?? NONE,
+            max_age: $invite.max_age ?? NONE,
+            temporary: $invite.temporary ?? NONE,
+            created_at: IF $invite.created_at THEN type::datetime($invite.created_at) ELSE NONE END,
+            expires_at: IF $invite.expires_at THEN type::datetime($invite.expires_at) ELSE NONE END,
+            observed_at: $observed_at
+        };
+    };
+    DELETE invite_use_snapshot WHERE observed_at < time::now() - 30d;
+    DELETE invite_snapshot WHERE observed_at < time::now() - 30d;
+    RETURN fn::distime::none();
+};
+
+RETURN fn::distime::declare::job({
+    id: "ivs",
+    cron: "*/15 * * * *",
+    capabilities: ["discord.guild_invites.read"]
+});"#
+    }
+
     fn invitation_event_source(event_name: &str, api_path: &str, id: &str, persist: bool) -> String {
         let handler = if !persist {
             "RETURN fn::distime::none();"
@@ -4143,7 +4218,7 @@ RETURN fn::distime::declare::command({{
         expose_fingerprint: bool,
         permission_restricted: bool,
     ) {
-        for directory in ["migrations", "events", "views", "commands"] {
+        for directory in ["migrations", "events", "views", "commands", "jobs"] {
             fs::create_dir_all(root.join(directory))
                 .expect("Invitation Watch feature directory should be created");
         }
@@ -4152,6 +4227,14 @@ RETURN fn::distime::declare::command({{
             invitation_migration(),
         )
         .expect("Invitation Watch migration should be written");
+        fs::write(
+            root.join("migrations/V7__invitation_snapshots.surql"),
+            invitation_snapshot_migration_source(),
+        ).expect("Invitation Watch snapshot migration should be written");
+        fs::write(
+            root.join("jobs/invitation_watch_snapshot.surql"),
+            invitation_snapshot_job_source(),
+        ).expect("Invitation Watch snapshot job should be written");
         for (event, api, id) in [
             ("invite_create", "/inc", "inc"),
             ("invite_delete", "/ind", "ind"),
