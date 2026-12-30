@@ -2760,6 +2760,317 @@ async fn verify_invitation_observer_contract(
 /// Render the view through the same component renderer used by live commands.
 /// Synthetic rows deliberately contain private sentinels so accidental
 /// interpolation of internal data is caught before the objective is awarded.
+async fn verify_invitation_snapshot_job(
+    root: &Path,
+    application: &project::SystemUnit,
+    objective: &Objective,
+) -> Result<()> {
+    let migration = required_config_string(objective, "migration")?;
+    let snapshot_table = required_config_string(objective, "snapshot_table")?;
+    let entry_table = required_config_string(objective, "entry_table")?;
+    let job_name = required_config_string(objective, "job")?;
+    let capability_name = required_config_string(objective, "capability")?;
+    for (label, value) in [("snapshot table", snapshot_table), ("entry table", entry_table)] {
+        if !valid_sql_identifier(value) {
+            return Err(Error::project(
+                format!("Invitation Watch has an invalid {label} identifier '{value}'"),
+                "use a plain SurrealQL identifier",
+            ));
+        }
+    }
+    if capability_name != "discord.guild_invites.read" {
+        return Err(Error::project(
+            "Invitation Watch requests an unknown invite snapshot capability",
+            "use only the explicit discord.guild_invites.read job capability",
+        ));
+    }
+    let relative = Path::new(migration);
+    if relative.as_os_str().is_empty()
+        || relative.extension().and_then(|extension| extension.to_str()) != Some("surql")
+        || !relative.components().all(|component| matches!(component, Component::Normal(_)))
+        || !root.join("migrations").join(relative).is_file()
+    {
+        return Err(Error::project(
+            format!("Invitation Watch snapshot migration '{migration}' is missing or unsafe"),
+            "create a relative .surql migration inside migrations/",
+        ));
+    }
+
+    let job = application.api_routes.jobs.get(job_name).ok_or_else(|| {
+        Error::project(
+            format!("Invitation Watch snapshot job '{job_name}' is not registered"),
+            "create jobs/invitation_watch_snapshot.surql with the explicit invite-read capability",
+        )
+    })?;
+    if !job.capabilities.contains(&manifest::types::JobCapability::DiscordGuildInvitesRead)
+        || job.capabilities.len() != 1
+    {
+        return Err(Error::project(
+            "Invitation Watch snapshot job does not declare exactly the supported guild-invite read capability",
+            "declare capabilities: ['discord.guild_invites.read']; do not add generic HTTP capabilities",
+        ));
+    }
+    let schedule = job.cron.as_ref().ok_or_else(|| Error::project(
+        "Invitation Watch snapshot job must run periodically",
+        "use a 15-minute cron schedule so point-in-time invite metadata is refreshed regularly",
+    ))?;
+    let mut upcoming = schedule.upcoming(chrono::Utc);
+    let first = upcoming.next().ok_or_else(|| Error::project(
+        "Invitation Watch snapshot schedule never fires",
+        "use cron: '*/15 * * * *'",
+    ))?;
+    let second = upcoming.next().ok_or_else(|| Error::project(
+        "Invitation Watch snapshot schedule has no next occurrence",
+        "use cron: '*/15 * * * *'",
+    ))?;
+    if (second - first).num_seconds() != 900 {
+        return Err(Error::project(
+            "Invitation Watch snapshot job is not scheduled every fifteen minutes",
+            "use cron: '*/15 * * * *'",
+        ));
+    }
+
+    let db = database::connect_memory().await.map_err(|error| {
+        Error::internal(format!("could not start the Invitation Watch snapshot verifier: {error}"))
+    })?;
+    database::stdlib::bootstrap(&db).await.map_err(|error| {
+        Error::internal(format!("could not install the snapshot verifier standard library: {error}"))
+    })?;
+    database::apply_project_schema(&db, root).await.map_err(|error| {
+        Error::migration(
+            format!("Invitation Watch snapshot migrations failed: {error}"),
+            "fix the snapshot migration and rerun distime story verify",
+        )
+    })?;
+    let schema = database::schema::introspect(&db).await.map_err(|error| {
+        Error::internal(format!("could not inspect Invitation Watch snapshot schema: {error}"))
+    })?;
+    for (table_name, required_fields, unique_index) in [
+        (
+            snapshot_table,
+            vec![
+                ("snapshot_id", "string"),
+                ("guild_id", "distime_snowflake"),
+                ("observed_at", "datetime"),
+                ("access_state", "string"),
+                ("invite_count", "int"),
+                ("metadata_complete", "option<bool>"),
+            ],
+            "invite_snapshot_id",
+        ),
+        (
+            entry_table,
+            vec![
+                ("snapshot_id", "string"),
+                ("guild_id", "distime_snowflake"),
+                ("code_fingerprint", "string"),
+                ("channel_id", "option<distime_snowflake>"),
+                ("uses", "option<int>"),
+                ("max_uses", "option<int>"),
+                ("max_age", "option<int>"),
+                ("temporary", "option<bool>"),
+                ("created_at", "option<datetime>"),
+                ("expires_at", "option<datetime>"),
+                ("observed_at", "datetime"),
+            ],
+            "invite_use_snapshot_unique",
+        ),
+    ] {
+        let table = schema.table(table_name).ok_or_else(|| Error::project(
+            format!("Invitation Watch snapshot migration did not create '{table_name}'"),
+            format!("define the SCHEMAFULL table '{table_name}' in migrations/{migration}"),
+        ))?;
+        for (field, kind) in required_fields {
+            require_schema_field_kind(table_name, table, field, kind)?;
+        }
+        if !table.indexes.iter().any(|index| index == unique_index) {
+            return Err(Error::project(
+                format!("Invitation Watch snapshot table '{table_name}' is missing index '{unique_index}'"),
+                "use unique indexes for snapshot identity and per-snapshot invite fingerprints",
+            ));
+        }
+    }
+    for forbidden in ["code", "invite_code", "invite_url", "url", "inviter_id", "user_id", "username", "payload"] {
+        if schema.table(snapshot_table).is_some_and(|table| table.fields.iter().any(|field| field.name == forbidden))
+            || schema.table(entry_table).is_some_and(|table| table.fields.iter().any(|field| field.name == forbidden))
+        {
+            return Err(Error::project(
+                format!("Invitation Watch snapshot schema stores forbidden field '{forbidden}'"),
+                "store only HMAC fingerprints, invite metadata, guild/channel IDs, and observation times",
+            ));
+        }
+    }
+
+    database::apis::apply_feature_sources(&db, &application.feature_sources).await.map_err(|error| {
+        Error::api_source(
+            format!("Invitation Watch snapshot feature installation failed: {error}"),
+            "check jobs/invitation_watch_snapshot.surql and its matching API route",
+        )
+    })?;
+    let route = application.api_routes.jobs.get(job_name).ok_or_else(|| {
+        Error::internal("Invitation Watch snapshot job disappeared after feature installation")
+    })?;
+
+    const GUILD: &str = "10000000000000001";
+    let scenarios = [
+        (
+            "available",
+            serde_json::json!({
+                "access_state": "available",
+                "invite_count": 2,
+                "metadata_complete": true,
+                "invites": [
+                    {
+                        "code_fingerprint": "hmac-sha256-v1:invite-a",
+                        "channel_id": "10000000000000011",
+                        "uses": 7,
+                        "max_uses": 25,
+                        "max_age": 3600,
+                        "temporary": false,
+                        "created_at": "2026-12-30T00:00:00Z",
+                        "expires_at": "2026-12-30T01:00:00Z"
+                    },
+                    {
+                        "code_fingerprint": "hmac-sha256-v1:invite-b",
+                        "channel_id": "10000000000000012",
+                        "uses": 0,
+                        "max_uses": 0,
+                        "max_age": 0,
+                        "temporary": false,
+                        "created_at": "2026-12-30T00:10:00Z",
+                        "expires_at": "2026-12-30T00:10:00Z"
+                    }
+                ]
+            }),
+        ),
+        (
+            "permission_missing",
+            serde_json::json!({
+                "access_state": "permission_missing",
+                "invite_count": 0,
+                "metadata_complete": false,
+                "invites": []
+            }),
+        ),
+        (
+            "metadata_partial",
+            serde_json::json!({
+                "access_state": "metadata_partial",
+                "invite_count": 1,
+                "metadata_complete": false,
+                "invites": [{
+                    "code_fingerprint": "hmac-sha256-v1:partial",
+                    "channel_id": "10000000000000013"
+                }]
+            }),
+        ),
+    ];
+
+    for (expected_state, snapshot) in scenarios {
+        let mut context = runtime::context::job(
+            serde_json::json!({
+                "kind": "job",
+                "job": job_name,
+                "discord": { "guild_invites": snapshot }
+            }),
+            &route.system,
+            &route.api,
+            GUILD,
+        );
+        // Make the invocation path explicit: the snapshot comes from the
+        // host capability, not from project-supplied request body data.
+        if context.pointer("/discord/guild_invites/access_state").and_then(Value::as_str)
+            != Some(expected_state)
+        {
+            return Err(Error::internal("Invitation Watch verifier lost the host snapshot context"));
+        }
+        let tx = db.clone().begin().await.map_err(|error| {
+            Error::internal(format!("could not begin Invitation Watch snapshot transaction: {error}"))
+        })?;
+        let reply = database::apis::invoke(&tx, &route.api, serde_json::json!({}), context)
+            .await.map_err(|error| {
+                let _ = tx;
+                Error::project(
+                    format!("Invitation Watch snapshot job failed for state '{expected_state}': {error}"),
+                    "read only the sanitized $request.context.discord.guild_invites snapshot and persist its metadata",
+                )
+            })?;
+        let outcome = kernel::outcome::decode(reply).map_err(|error| {
+            Error::internal(format!("Invitation Watch snapshot job returned an invalid response: {error}"))
+        })?;
+        if outcome.verdict != kernel::outcome::Verdict::Commit
+            || !matches!(outcome.response, kernel::outcome::Response::None)
+        {
+            let _ = tx.cancel().await;
+            return Err(Error::project(
+                "Invitation Watch snapshot job does not commit a no-response result",
+                "store the snapshot and return fn::distime::none()",
+            ));
+        }
+        tx.commit().await.map_err(|error| {
+            Error::internal(format!("could not commit Invitation Watch snapshot: {error}"))
+        })?;
+    }
+
+    let mut headers = db.query(format!(
+        "SELECT * FROM {snapshot_table} WHERE guild_id = '{GUILD}' ORDER BY observed_at ASC"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not read Invitation Watch snapshot headers: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect Invitation Watch snapshot headers: {error}"))
+    })?;
+    let headers: Vec<Value> = headers.take(0).map_err(|error| {
+        Error::internal(format!("could not decode Invitation Watch snapshot headers: {error}"))
+    })?;
+    if headers.len() != 3 {
+        return Err(Error::project(
+            format!("Invitation Watch stored {} snapshot headers; expected three coverage states", headers.len()),
+            "persist one header for available, permission_missing, and metadata_partial responses",
+        ));
+    }
+    for state in ["available", "permission_missing", "metadata_partial"] {
+        if !headers.iter().any(|row| row.get("access_state").and_then(Value::as_str) == Some(state)) {
+            return Err(Error::project(
+                format!("Invitation Watch did not preserve snapshot access state '{state}'"),
+                "keep permission and metadata coverage states visible instead of collapsing them into zero invite counts",
+            ));
+        }
+    }
+
+    let mut entries = db.query(format!(
+        "SELECT * FROM {entry_table} WHERE guild_id = '{GUILD}' ORDER BY uses DESC"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not read sanitized Invitation Watch snapshot entries: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not inspect sanitized Invitation Watch snapshot entries: {error}"))
+    })?;
+    let entries: Vec<Value> = entries.take(0).map_err(|error| {
+        Error::internal(format!("could not decode sanitized Invitation Watch snapshot entries: {error}"))
+    })?;
+    if entries.len() != 3
+        || !entries.iter().any(|row| row.get("uses").and_then(Value::as_i64) == Some(7))
+        || !entries.iter().any(|row| row.get("uses").and_then(Value::as_i64) == Some(0))
+        || !entries.iter().any(|row| row.get("uses").is_none_or(Value::is_null))
+    {
+        return Err(Error::project(
+            "Invitation Watch snapshot entries do not preserve known zero uses separately from missing usage metadata",
+            "keep absent usage counters as NONE; zero is a measured value, not a permission fallback",
+        ));
+    }
+    for row in &entries {
+        let serialized = serde_json::to_string(row).unwrap_or_default();
+        for forbidden in ["raw-invite-code", "discord.gg/", "inviter_id", "username", "user_id"] {
+            if serialized.contains(forbidden) {
+                return Err(Error::project(
+                    "Invitation Watch snapshot storage contains raw invite or user information",
+                    "the host capability must strip raw codes and identities before project SQL receives the snapshot",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn verify_invitation_watch_view(
     application: &project::SystemUnit,
     objective: &Objective,
@@ -3200,6 +3511,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
         "observer_event" => verify_observer_event_contract(root, application, objective).await,
         "observer_automod" => verify_automod_observer_contract(root, application, objective).await,
         "observer_invites" => verify_invitation_observer_contract(root, application, objective).await,
+        "invitation_snapshot_job" => verify_invitation_snapshot_job(root, application, objective).await,
         "invitation_watch_command" => {
             verify_invitation_watch_command(root, application, objective).await
         }
