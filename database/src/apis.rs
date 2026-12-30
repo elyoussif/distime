@@ -311,7 +311,13 @@ pub fn materialize_api_path(path: &str, values: &Value) -> Result<String, String
                         .map(|boolean| boolean.to_string())
                         .ok_or_else(|| format!("route value '{}' must be a boolean", param.name))?,
                 };
-                output.push(encode_path_segment(&text));
+                if text.contains('/') {
+                    return Err(format!(
+                        "route value '{}' cannot contain '/'; typed API parameters occupy one path segment",
+                        param.name
+                    ));
+                }
+                output.push(text);
             }
         }
     }
@@ -343,17 +349,9 @@ pub fn extract_api_path_values(path: &str, row: &Value) -> Result<Value, String>
     Ok(values)
 }
 
-fn encode_path_segment(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
+// api::invoke() consumes a database-local path, not an HTTP URL. Keep
+// typed values intact so native $request.params contains the caller's value;
+// a slash is the one character that cannot belong to a single path segment.
 
 /// A self-contained feature source, relative to the application root.
 #[derive(Clone, Debug)]
@@ -828,17 +826,27 @@ mod api_path_template_tests {
     }
 
     #[test]
-    fn materializes_typed_values_and_encodes_each_value_as_one_segment() {
+    fn materializes_typed_values_without_changing_their_native_string_values() {
         let path = materialize_api_path(
             "/cmd/:what<string>/:count<int>/:enabled<bool>",
             &json!({
-                "what": "hello/world",
+                "what": "Bellharbor evening review",
                 "count": 4,
                 "enabled": true
             }),
         )
         .expect("matching route values should materialize");
-        assert_eq!(path, "/cmd/hello%2Fworld/4/true");
+        assert_eq!(path, "/cmd/Bellharbor evening review/4/true");
+    }
+
+    #[test]
+    fn rejects_slashes_inside_a_typed_path_segment() {
+        let error = materialize_api_path(
+            "/cmd/:what<string>",
+            &json!({ "what": "hello/world" }),
+        )
+        .expect_err("a typed path value must remain one route segment");
+        assert!(error.contains("cannot contain '/'"));
     }
 
     #[test]
@@ -1141,6 +1149,61 @@ mod invoke_tests {
     }
 
     #[tokio::test]
+    #[tokio::test]
+    async fn typed_path_parameters_preserve_spaces_and_unicode_through_native_invoke() {
+        let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/test/:title"
+                FOR post
+                PERMISSIONS NONE
+                THEN {
+                    {
+                        status: 200,
+                        body: {
+                            "$distime": "reply",
+                            "tx": "commit",
+                            payload: $request.params.title
+                        }
+                    }
+                };
+            "#,
+        )
+        .await
+        .expect("typed path test API should be defined")
+        .check()
+        .expect("typed path test API should install");
+
+        let path = materialize_api_path(
+            "/test/:title<string>",
+            &json!({ "title": "Bellharbor evening review — café" }),
+        )
+        .expect("the native string value should materialize without URL encoding");
+        assert_eq!(path, "/test/Bellharbor evening review — café");
+
+        let tx = db.clone().begin().await.expect("transaction should begin");
+        let reply = super::invoke(
+            &tx,
+            &path,
+            json!({}),
+            json!({ "system": "test" }),
+        )
+        .await
+        .expect("the local API route should accept spaces and Unicode");
+        assert_eq!(
+            reply.body["payload"],
+            "Bellharbor evening review — café",
+            "native $request.params must expose the original string value"
+        );
+        tx.cancel().await.expect("test transaction should cancel");
+    }
+
     async fn rejects_non_absolute_and_network_paths_before_invocation() {
         let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
             .await
