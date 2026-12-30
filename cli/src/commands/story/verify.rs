@@ -3173,6 +3173,7 @@ async fn verify_invitation_watch_view(
             "snapshot_access_state": "metadata_partial",
             "snapshot_invite_count": "2",
             "snapshot_metadata_status": "partial / unavailable",
+            "snapshot_freshness": "recent",
             "snapshot_observed_at": "2026-12-30T00:20:00Z",
             "code_fingerprint": "sentinel-private-fingerprint",
             "code": "sentinel-redeemable-code",
@@ -3214,6 +3215,7 @@ async fn verify_invitation_watch_view(
         "metadata_partial",
         "2",
         "partial / unavailable",
+        "recent",
         "2026-12-30T00:20:00Z",
     ] {
         if !rendered.contains(required) {
@@ -3469,6 +3471,7 @@ async fn verify_invitation_watch_command(
         || rows[0].get("snapshot_access_state").and_then(Value::as_str) != Some("metadata_partial")
         || rows[0].get("snapshot_invite_count").and_then(Value::as_str) != Some("2")
         || rows[0].get("snapshot_metadata_status").and_then(Value::as_str) != Some("partial / unavailable")
+        || rows[0].get("snapshot_freshness").and_then(Value::as_str) != Some("recent")
         || rows[0].get("snapshot_observed_at").and_then(Value::as_str).is_none()
     {
         return Err(Error::project(
@@ -3479,7 +3482,7 @@ async fn verify_invitation_watch_command(
     let allowed_fields = [
         "source_event", "channel_id", "received_at", "joins_24h",
         "snapshot_access_state", "snapshot_invite_count",
-        "snapshot_metadata_status", "snapshot_observed_at",
+        "snapshot_metadata_status", "snapshot_freshness", "snapshot_observed_at",
     ];
     for (index, row) in rows.iter().enumerate() {
         let Some(object) = row.as_object() else {
@@ -3525,6 +3528,72 @@ async fn verify_invitation_watch_command(
         return Err(Error::project(
             "the rendered Invitation Watch command exposes private invite or member data",
             "keep fingerprints, redeemable codes, receipt metadata, and member identity out of the command projection and view",
+        ));
+    }
+
+    db.query(format!(
+        "UPDATE {snapshot_table} SET observed_at = time::now() - 31m WHERE snapshot_id = 'invitation-watch-latest'"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not age Invitation Watch snapshot for freshness test: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not update Invitation Watch snapshot freshness: {error}"))
+    })?;
+    let stale_interaction = serde_json::json!({
+        "type": 2,
+        "data": { "name": "invitation_watch", "options": [] },
+        "guild_id": GUILD_ID,
+        "channel_id": "10000000000000002",
+        "member": { "user": { "id": "10000000000000093" }, "roles": [], "permissions": "0" }
+    });
+    let stale_context = runtime::context::interaction(
+        serde_json::json!({ "kind": "command" }),
+        &command.system,
+        api,
+        &stale_interaction,
+    );
+    let stale_tx = db.clone().begin().await.map_err(|error| {
+        Error::internal(format!("could not begin stale Invitation Watch report verification: {error}"))
+    })?;
+    let stale_reply = match database::apis::invoke(
+        &stale_tx,
+        api,
+        serde_json::json!({ "interaction": stale_interaction }),
+        stale_context,
+    ).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            let _ = stale_tx.cancel().await;
+            return Err(Error::project(
+                format!("Invitation Watch failed to read an aged snapshot: {error}"),
+                "mark snapshots older than thirty minutes as stale without discarding lifecycle evidence",
+            ));
+        }
+    };
+    let stale_outcome = kernel::outcome::decode(stale_reply).map_err(|error| {
+        Error::internal(format!("stale Invitation Watch report returned an invalid response: {error}"))
+    })?;
+    let stale_rows = match stale_outcome.response {
+        kernel::outcome::Response::Render { view: returned_view, rows, .. } if returned_view == view_name => rows,
+        _ => {
+            let _ = stale_tx.cancel().await;
+            return Err(Error::project(
+                "Invitation Watch does not render its stale snapshot state",
+                "show snapshot_freshness as stale when observed_at is older than thirty minutes",
+            ));
+        }
+    };
+    stale_tx.commit().await.map_err(|error| {
+        Error::internal(format!("could not finish stale Invitation Watch report: {error}"))
+    })?;
+    if stale_outcome.verdict != kernel::outcome::Verdict::Commit
+        || stale_rows.as_array()
+            .and_then(|rows| rows.first())
+            .and_then(|row| row.get("snapshot_freshness"))
+            .and_then(Value::as_str) != Some("stale")
+    {
+        return Err(Error::project(
+            "Invitation Watch does not mark a snapshot older than thirty minutes as stale",
+            "display recent, stale, and not-sampled-yet as separate snapshot freshness states",
         ));
     }
     Ok(())
@@ -4292,7 +4361,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     id: "iv1",
     type: "container",
     components: [
-        { type: "text_display", content: "## Invitation Watch — {joins_24h} joins in 24 hours\n**Latest invite snapshot:** {snapshot_access_state} · **Listed:** {snapshot_invite_count} · **Use metadata:** {snapshot_metadata_status}\n**Observed:** {snapshot_observed_at}" },
+        { type: "text_display", content: "## Invitation Watch — {joins_24h} joins in 24 hours\n**Latest invite snapshot:** {snapshot_access_state} · **Freshness:** {snapshot_freshness}\n**Listed:** {snapshot_invite_count} · **Use metadata:** {snapshot_metadata_status}\n**Observed:** {snapshot_observed_at}" },
         { type: "text_display", content: "{source_event} · {channel_id} · {received_at}", each: true }
     ],
     empty: "No invite lifecycle observations have been recorded yet."
@@ -4325,6 +4394,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     LET $snapshot_access_state = IF !$latest THEN "not sampled yet" ELSE $latest.access_state END;
     LET $snapshot_invite_count = IF !$latest THEN "unknown" ELSE IF $latest.invite_count = NONE THEN "unknown" ELSE <string>$latest.invite_count END END;
     LET $snapshot_metadata_status = IF !$latest THEN "unknown" ELSE IF $latest.access_state = "permission_missing" THEN "permission missing" ELSE IF $latest.access_state = "guild_unavailable" THEN "guild unavailable" ELSE IF $latest.access_state = "metadata_partial" THEN "partial / unavailable" ELSE IF $latest.access_state = "empty" THEN "unknown (empty list)" ELSE IF $latest.metadata_complete = true THEN "complete" ELSE "partial / unavailable" END END END END END END;
+    LET $snapshot_freshness = IF !$latest THEN "not sampled yet" ELSE IF $latest.observed_at < time::now() - 30m THEN "stale" ELSE "recent" END END;
     LET $snapshot_observed_at = IF !$latest THEN "not observed" ELSE <string>$latest.observed_at END;
     LET $events = SELECT VALUE {projection} FROM invite_observation
         WHERE guild_id = $guild_id ORDER BY received_at DESC LIMIT 10;
@@ -4336,6 +4406,7 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         snapshot_access_state: $snapshot_access_state,
         snapshot_invite_count: $snapshot_invite_count,
         snapshot_metadata_status: $snapshot_metadata_status,
+        snapshot_freshness: $snapshot_freshness,
         snapshot_observed_at: $snapshot_observed_at
     }}];
     LET $rows = array::concat($summary, $events);
