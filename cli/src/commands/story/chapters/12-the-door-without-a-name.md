@@ -182,6 +182,24 @@ The summary row keeps the view renderable when no invite lifecycle rows exist. T
 
 :::
 
+:::choice id=wire-the-invitation-watch-command target=the-invitation-watch-command
+
+Connect the evidence display to a private operator command with Discord-native availability controls.
+
+:::
+
+:::
+
+:::scene id=the-invitation-watch-command title="A Private Window"
+
+The display is ready. Now the Guild needs one bounded command that gathers the current server's invitation evidence and delivers it privately to authorised operators.
+
+:::dialogue speaker=joren mood=careful
+
+The view should not decide who gets to see it. Discord's command availability controls decide that; the private response only keeps the report from becoming public conversation.
+
+:::
+
 :::objective id=add-invitation-watch-command title="Let an authorised operator inspect invitation signals" kind=invitation_watch_command config.id=ivw config.command_name=invitation_watch config.view=invitation_watch config.invite_table=invite_observation config.join_table=join_observation config.snapshot_table=invite_snapshot
 
 Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Count current-guild join_observation receipts received in the last 24 hours. Select the latest ten current-guild invite_observation rows, projecting only source_event, channel_id, received_at, and the aggregate as joins_24h. Read the latest current-guild invite_snapshot header and add its access_state, freshness (stale after thirty minutes), invite_count (unknown when permission is missing), metadata completeness, and observed_at to the summary row. Do not turn a missing invite count or usage counter into zero. Create a one-row summary array with source_event set to "24-hour join summary", blank channel_id/received_at, and the aggregate/snapshot status. Combine the selected rows and summary row with array::concat, then return fn::distime::render("invitation_watch", $rows). Set a nonzero default_member_permissions mask so Discord's native command controls restrict this operator report, then defer ephemerally. Ephemeral delivery is not authorisation.
