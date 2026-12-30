@@ -1146,7 +1146,6 @@ mod invoke_tests {
     }
 
     #[tokio::test]
-    #[tokio::test]
     async fn typed_path_parameters_preserve_spaces_and_unicode_through_native_invoke() {
         let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
             .await
@@ -1195,6 +1194,7 @@ mod invoke_tests {
         tx.cancel().await.expect("test transaction should cancel");
     }
 
+    #[tokio::test]
     async fn rejects_non_absolute_and_network_paths_before_invocation() {
         let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
             .await
