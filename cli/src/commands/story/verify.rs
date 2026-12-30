@@ -4260,8 +4260,8 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         WHERE guild_id = $guild_id ORDER BY observed_at DESC LIMIT 1;
     LET $latest = $snapshots[0] ?? NONE;
     LET $snapshot_access_state = IF !$latest THEN "not sampled yet" ELSE $latest.access_state END;
-    LET $snapshot_invite_count = IF !$latest THEN "unknown" ELSE IF $latest.invite_count = NONE THEN "unknown" ELSE <string>$latest.invite_count END;
-    LET $snapshot_metadata_status = IF !$latest THEN "unknown" ELSE IF $latest.access_state = "permission_missing" THEN "permission missing" ELSE IF $latest.access_state = "guild_unavailable" THEN "guild unavailable" ELSE IF $latest.access_state = "metadata_partial" THEN "partial / unavailable" ELSE IF $latest.access_state = "empty" THEN "unknown (empty list)" ELSE IF $latest.metadata_complete = true THEN "complete" ELSE "partial / unavailable" END;
+    LET $snapshot_invite_count = IF !$latest THEN "unknown" ELSE IF $latest.invite_count = NONE THEN "unknown" ELSE <string>$latest.invite_count END END;
+    LET $snapshot_metadata_status = IF !$latest THEN "unknown" ELSE IF $latest.access_state = "permission_missing" THEN "permission missing" ELSE IF $latest.access_state = "guild_unavailable" THEN "guild unavailable" ELSE IF $latest.access_state = "metadata_partial" THEN "partial / unavailable" ELSE IF $latest.access_state = "empty" THEN "unknown (empty list)" ELSE IF $latest.metadata_complete = true THEN "complete" ELSE "partial / unavailable" END END END END END END;
     LET $snapshot_observed_at = IF !$latest THEN "not observed" ELSE <string>$latest.observed_at END;
     LET $events = SELECT VALUE {projection} FROM invite_observation
         WHERE guild_id = $guild_id ORDER BY received_at DESC LIMIT 10;
