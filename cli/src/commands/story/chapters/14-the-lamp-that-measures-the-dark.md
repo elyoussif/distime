@@ -248,7 +248,7 @@ The Guild publishes the valley's chronology with every source named and every un
 
 The first corrections arrive before the ink has dried. One ferry date is changed. A shipment total gains a note from Anwen. Ilyan leaves space for the next account rather than closing the book.
 
-Mira and Orin carry the chronicle to the old gate together. For the first time, the Guild's public record does not ask people to accept its authority. It invites them to question it.
+Mira and Orin carry the chronicle to the old gate together. For the first time, the Guild's public record does not ask people to accept its authority. It invites them to question, challenge, and correct it.
 
 The village does not become the old kingdom again. It becomes a community whose history can be read, challenged, and continued by the people who live there. The Lantern Watch remains at the hall: useful, careful, and honest about what it cannot know.
 
@@ -258,7 +258,7 @@ The village does not become the old kingdom again. It becomes a community whose 
 
 The Guild keeps a shared index of the sources, but not every source becomes public. Morrowfen retains its family testimony. Kestrel keeps the song with the people who still sing it. Bellharbor decides which cargo summaries can travel beyond its own books. The public chronicle explains where evidence exists and why some pages remain closed.
 
-Ilyan is disappointed that the archive will not be complete. Joren reminds him that a record can be honest without being available to everyone. Maelin leaves a copy of the song's title, not its verses, and asks that the Guild remember who has the right to tell it.
+Ilyan is disappointed that the archive will not be complete. Joren reminds him that a record can be honest without being available to everyone. Anwen says the families entrusted their testimony to Morrowfen, not to Hearthvale, and the Guild will preserve that boundary. Maelin leaves a copy of the song's title, not its verses, and asks that the Guild remember who has the right to tell it.
 
 Mira and Orin agree that trust cannot be demanded in the name of history. The neighbours may share more later, or they may not. The Guild has kept the promise that mattered most: no one will have their story taken merely because the tower can preserve it.
 
@@ -274,7 +274,7 @@ Orin gives Mira the old tower key. She returns it to him, then asks him to stand
 
 Neri carries the compact between the settlements. Anwen sends the granary's public totals. Bellharbor contributes the toll schedule. Maelin decides which parts of the signal song can be shared and which remain local.
 
-The valley does not restore the Crown's network. It builds a new one: slower, answerable to the people who maintain it, and able to admit when a message has not arrived. The Lantern Watch remains the Guild's local observer, while the roads belong to everyone who keeps them open.
+The valley does not restore the Crown's network. It builds a new one: slower, answerable to the people who maintain it, and able to admit when a message has not arrived. The many lights share a record, but no lamp can issue orders to its neighbours. The Lantern Watch remains the Guild's local observer, while the roads belong to everyone who keeps them open.
 
 :::
 

@@ -1143,7 +1143,7 @@ The path ends.
         let public_ending = story.scene("the-open-chronicle-ending").unwrap();
         let private_ending = story.scene("the-quiet-archive-ending").unwrap();
         let shared_ending = story.scene("the-many-lamps-ending").unwrap();
-        assert!(public_ending.beats.iter().any(|beat| beat.markdown().contains("challenged")));
+        assert!(public_ending.beats.iter().any(|beat| beat.markdown().contains("challenge")));
         assert!(private_ending.beats.iter().any(|beat| beat.markdown().contains("entrusted")));
         assert!(shared_ending.beats.iter().any(|beat| beat.markdown().contains("many lights")));
     }
