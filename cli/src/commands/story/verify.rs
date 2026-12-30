@@ -4176,9 +4176,10 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
     id: "iv1",
     type: "container",
     components: [
-        { type: "text_display", content: "Invitation Watch — {joins_24h} joins in 24 hours" },
+        { type: "text_display", content: "## Invitation Watch — {joins_24h} joins in 24 hours\n**Latest invite snapshot:** {snapshot_access_state} · **Listed:** {snapshot_invite_count} · **Use metadata:** {snapshot_metadata_status}\n**Observed:** {snapshot_observed_at}" },
         { type: "text_display", content: "{source_event} · {channel_id} · {received_at}", each: true }
-    ]
+    ],
+    empty: "No invite lifecycle observations have been recorded yet."
 });"#
     }
 
@@ -4188,23 +4189,45 @@ RETURN fn::distime::declare::event({{ id: "{id}", ignore_bots: false, channels: 
         permission_restricted: bool,
     ) -> String {
         let projection = if expose_fingerprint {
-            "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count, code_fingerprint: code_fingerprint }"
+            "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count, snapshot_access_state: $snapshot_access_state, snapshot_invite_count: $snapshot_invite_count, snapshot_metadata_status: $snapshot_metadata_status, snapshot_observed_at: $snapshot_observed_at, code_fingerprint: code_fingerprint }"
         } else {
             "{ source_event: source_event, channel_id: channel_id, received_at: received_at, joins_24h: $join_count }"
         };
         let permissions = if permission_restricted { "\"32\"" } else { "null" };
         format!(
             r#"DEFINE API OVERWRITE "/ivw" FOR post PERMISSIONS NONE THEN {{
-    LET $counts = SELECT count() AS count FROM join_observation WHERE received_at >= time::now() - 24h GROUP ALL;
+    IF !$request.context.guild_id THEN
+        RETURN fn::distime::deny(403, "Invitation Watch is available only inside its Discord server.");
+    END;
+    LET $guild_id = $request.context.guild_id;
+    LET $counts = SELECT count() AS count FROM join_observation
+        WHERE guild_id = $guild_id AND received_at >= time::now() - 24h GROUP ALL;
     LET $join_count = $counts[0].count ?? 0;
-    LET $events = SELECT VALUE {projection} FROM invite_observation ORDER BY received_at DESC LIMIT 10;
-    LET $summary = [{{ source_event: "24-hour join summary", channel_id: "", received_at: "", joins_24h: $join_count }}];
+    LET $snapshots = SELECT VALUE * FROM invite_snapshot
+        WHERE guild_id = $guild_id ORDER BY observed_at DESC LIMIT 1;
+    LET $latest = $snapshots[0] ?? NONE;
+    LET $snapshot_access_state = IF !$latest THEN "not sampled yet" ELSE $latest.access_state END;
+    LET $snapshot_invite_count = IF !$latest THEN "unknown" ELSE IF $latest.invite_count = NONE THEN "unknown" ELSE <string>$latest.invite_count END;
+    LET $snapshot_metadata_status = IF !$latest THEN "unknown" ELSE IF $latest.access_state = "permission_missing" THEN "permission missing" ELSE IF $latest.access_state = "guild_unavailable" THEN "guild unavailable" ELSE IF $latest.access_state = "metadata_partial" THEN "partial / unavailable" ELSE IF $latest.access_state = "empty" THEN "unknown (empty list)" ELSE IF $latest.metadata_complete = true THEN "complete" ELSE "partial / unavailable" END;
+    LET $snapshot_observed_at = IF !$latest THEN "not observed" ELSE <string>$latest.observed_at END;
+    LET $events = SELECT VALUE {projection} FROM invite_observation
+        WHERE guild_id = $guild_id ORDER BY received_at DESC LIMIT 10;
+    LET $summary = [{{
+        source_event: "24-hour join summary",
+        channel_id: "",
+        received_at: "",
+        joins_24h: $join_count,
+        snapshot_access_state: $snapshot_access_state,
+        snapshot_invite_count: $snapshot_invite_count,
+        snapshot_metadata_status: $snapshot_metadata_status,
+        snapshot_observed_at: $snapshot_observed_at
+    }}];
     LET $rows = array::concat($summary, $events);
     RETURN fn::distime::render("invitation_watch", $rows);
 }};
 RETURN fn::distime::declare::command({{
     id: "ivw",
-    description: "Inspect invitation signals",
+    description: "Inspect invitation signals and the latest invite snapshot",
     options: [],
     default_member_permissions: {permissions},
     middleware: fn::distime::build::middleware({{ defer: "{defer}" }})
