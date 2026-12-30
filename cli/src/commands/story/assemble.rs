@@ -18,6 +18,7 @@ const REQUIRED_OBJECTIVES: &[&str] = &[
     "build-automod-observatory-view",
     "add-automod-observatory-command",
     "persist-invitation-observations",
+    "build-invitation-snapshot-job",
     "add-invitation-watch-view",
     "add-invitation-watch-command",
     "create-incident-ledger-schema",
@@ -34,6 +35,7 @@ const WATCH_FILES: &[&str] = &[
     "migrations/V4__invitation_watch.surql",
     "migrations/V5__incident_ledger.surql",
     "migrations/V6__watchtower.surql",
+    "migrations/V7__invitation_snapshots.surql",
     "events/guild_audit_log_entry_create.surql",
     "events/auto_moderation_action_execution.surql",
     "events/invite_create.surql",
@@ -50,6 +52,7 @@ const WATCH_FILES: &[&str] = &[
     "views/incident_ledger.surql",
     "views/watchtower.surql",
     "jobs/watchtower_snapshot.surql",
+    "jobs/invitation_watch_snapshot.surql",
 ];
 
 const README: &str = r#"# Lantern Watch
@@ -387,7 +390,7 @@ async fn build_project(source_root: &Path, destination_root: &Path) -> Result<()
     if unit.commands.len() != 5
         || unit.routes.views.len() != 5
         || unit.api_routes.events.len() != 5
-        || unit.api_routes.jobs.len() != 1
+        || unit.api_routes.jobs.len() != 2
         || unit.api_routes.commands.len() != 8
     {
         return Err(Error::internal(format!(
@@ -566,8 +569,8 @@ mod tests {
         }
         assert_eq!(
             WATCH_FILES.len(),
-            21,
-            "the first-party allowlist should remain an explicit 21-file contract"
+            23,
+            "the first-party allowlist should remain an explicit 23-file contract"
         );
         assert!(assembled.join("README.md").is_file());
         assert!(assembled.join(".distime/config.json").is_file());
@@ -625,7 +628,7 @@ mod tests {
         assert_eq!(units[0].commands.len(), 5);
         assert_eq!(units[0].routes.views.len(), 5);
         assert_eq!(units[0].api_routes.events.len(), 5);
-        assert_eq!(units[0].api_routes.jobs.len(), 1);
+        assert_eq!(units[0].api_routes.jobs.len(), 2);
         assert_eq!(units[0].api_routes.commands.len(), 8);
 
         fs::remove_dir_all(root).expect("temporary source project should be removed");
