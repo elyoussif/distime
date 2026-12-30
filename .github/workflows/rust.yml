@@ -58,7 +58,6 @@ jobs:
 
   checks:
     name: Workspace checks
-    needs: format
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
