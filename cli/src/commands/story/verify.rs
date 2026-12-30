@@ -637,6 +637,18 @@ async fn verify_incident_ledger_view(
             "could not inspect rendered Incident Ledger view: {error}"
         ))
     })?;
+    for private in [
+        "fingerprint-secret-sentinel",
+        "member-id-secret-sentinel",
+        "raw_payload_secret",
+    ] {
+        if rendered.contains(private) {
+            return Err(Error::project(
+                "the Incident Ledger view exposes an observer payload or member identity",
+                "render only case metadata and curated source references; do not interpolate raw source fields",
+            ));
+        }
+    }
     for required in [
         "Bellharbor evening review",
         "review",
@@ -654,18 +666,6 @@ async fn verify_incident_ledger_view(
                     "the Incident Ledger view does not display '{required}'; rendered payload: {preview}"
                 ),
                 "render the case heading and provenance-backed source-link fields",
-            ));
-        }
-    }
-    for private in [
-        "fingerprint-secret-sentinel",
-        "member-id-secret-sentinel",
-        "raw_payload_secret",
-    ] {
-        if rendered.contains(private) {
-            return Err(Error::project(
-                "the Incident Ledger view exposes an observer payload or member identity",
-                "render only case metadata and curated source references; do not interpolate raw source fields",
             ));
         }
     }
@@ -1656,8 +1656,12 @@ CREATE type::record('watchtower_sample', 'watchtower-old-sample')
                     .is_some_and(|summary| summary.contains("unknown, not zero"))
         })
     {
+        let preview = serde_json::to_string(&no_sample_rows).unwrap_or_default();
         return Err(Error::project(
-            "Watchtower does not distinguish an unmeasured queue from a measured zero",
+            format!(
+                "Watchtower does not distinguish an unmeasured queue from a measured zero (verdict: {:?}, rows: {preview})",
+                outcome.verdict
+            ),
             "show 'Not sampled yet' before displaying any queue counts",
         ));
     }
@@ -3619,7 +3623,10 @@ async fn verify_invitation_snapshot_job(
         {
             let _ = tx.cancel().await;
             return Err(Error::project(
-                "Invitation Watch snapshot job does not commit a no-response result",
+                format!(
+                    "Invitation Watch snapshot job did not commit a no-response result (verdict: {:?}, response: {:?})",
+                    outcome.verdict, outcome.response
+                ),
                 "store the snapshot and return fn::distime::none()",
             ));
         }
@@ -3858,6 +3865,20 @@ async fn verify_invitation_watch_view(
         ))
     })?;
 
+    for private in [
+        "sentinel-private-fingerprint",
+        "sentinel-redeemable-code",
+        "https://discord.gg/sentinel",
+        "10000000000000091",
+        "sentinel-private-username",
+    ] {
+        if rendered.contains(private) {
+            return Err(Error::project(
+                "the Invitation Watch view exposes a private invite or member value",
+                "never render code_fingerprint, code, invite URLs, member IDs, or usernames",
+            ));
+        }
+    }
     for required in [
         "24-hour join summary",
         "invite_create",
@@ -3877,20 +3898,6 @@ async fn verify_invitation_watch_view(
                     "the Invitation Watch view does not display required evidence value '{required}'; rendered payload: {preview}"
                 ),
                 "render the summary row and the lifecycle source, channel, and received timestamp",
-            ));
-        }
-    }
-    for private in [
-        "sentinel-private-fingerprint",
-        "sentinel-redeemable-code",
-        "https://discord.gg/sentinel",
-        "10000000000000091",
-        "sentinel-private-username",
-    ] {
-        if rendered.contains(private) {
-            return Err(Error::project(
-                "the Invitation Watch view exposes a private invite or member value",
-                "never render code_fingerprint, code, invite URLs, member IDs, or usernames",
             ));
         }
     }
