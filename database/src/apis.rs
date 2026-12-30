@@ -623,8 +623,8 @@ fn feature_declaration(
 /// Install feature sources as one atomic database change.
 ///
 /// Every feature source returns one tagged declaration through its final
-/// RETURN statement. Event filters and job schedules/parameters are part of
-/// their returned declarations; filenames supply public names, not IDs.
+/// RETURN statement. Event filters and job schedules/capabilities are part of
+/// their returned declarations; job inputs come from typed API route segments.
 pub async fn apply_feature_sources(
     db: &Connection,
     sources: &[FeatureSource],
