@@ -78,7 +78,7 @@ Start a careful chronicle before sounding an alarm.
 
 :::
 
-:::choice id=raise-alarm-too-soon target=the-false-alarm effect=set_flag:raised_alarm:true
+:::choice id=raise-alarm-too-soon target=the-false-alarm
 
 Sound the old warning bell before gathering evidence.
 
@@ -118,7 +118,7 @@ Preserve the notices and record the invitation pattern without publishing privat
 
 :::
 
-:::choice id=leave-rumors-unwritten target=the-quiet-ending effect=set_flag:ignored_rumor:true
+:::choice id=leave-rumors-unwritten target=the-quiet-ending
 
 Leave the rumours alone until clearer evidence appears.
 
@@ -129,6 +129,18 @@ Leave the rumours alone until clearer evidence appears.
 :::scene id=the-first-record title="The First Record"
 
 By evening, the Watch has its first reliable record. It is not a list of suspects. It is a small account with sources, timestamps, and a space for later corrections. The record says what was observed, what remains uncertain, and what would make the next report more useful.
+
+:::when flag=joined_watch value=true
+
+Sera remembers that you joined the Watch before the market opened. She asks you to keep the difference between an observation and an accusation visible in every report that follows.
+
+:::
+
+:::when flag=visited_market value=true
+
+Tavi remembers that you began by listening to the people who used the market board. The Guild's record should answer their questions without turning their names into evidence.
+
+:::
 
 :::when flag=kept_chronicle value=true
 

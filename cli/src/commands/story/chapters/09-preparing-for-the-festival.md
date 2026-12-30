@@ -26,7 +26,7 @@ Open the gates with the checks and records you have prepared.
 
 :::
 
-:::choice id=rush-the-festival target=the-festival-with-blind-spots effect=set_flag:rushed_festival:true
+:::choice id=rush-the-festival target=the-festival-with-blind-spots
 
 Open immediately and accept the gaps in the Watch's readiness.
 

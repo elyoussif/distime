@@ -194,6 +194,18 @@ Mark the times as unverified until another station can confirm them.
 
 Morning finds Hearthvale under a pale gold sky. The repaired lantern, if it was repaired, catches the first light. Sella has pinned a fresh notice to the board: several invitations arrived overnight, some bearing the same mark and some bearing none. Tavi Rill has brought a bundle of copies from the market. Nobody agrees on whether the notices are ordinary festival business or something that deserves attention.
 
+:::when flag=met_mira value=true
+
+Mira remembers that your first step into Hearthvale was through the Guild hall. She says the hall felt less like a home before someone arrived willing to lend a hand.
+
+:::
+
+:::when flag=met_orin value=true
+
+Orin remembers that you climbed to the watchtower before you knew anyone in the hall. He says the view looks different once you know the people whose roads meet below it.
+
+:::
+
 :::when flag=trusted_mira value=true
 
 Mira brings you the half-written ledger from the hall. She has left room beside each entry for a source and a correction, something she says she has been meaning to do for months. She looks relieved that the work no longer belongs to her alone.

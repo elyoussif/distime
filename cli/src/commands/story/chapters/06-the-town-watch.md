@@ -6,6 +6,12 @@ A bell rings after midnight. The Town Watch has a trail of administrative activi
 
 Sera lays the report on the table without reading a name aloud. Orin recognises the shape of an audit entry: it says that an action happened, but it does not explain every reason behind it. Joren asks how long the Guild intends to keep the record and who will be allowed to read it.
 
+:::when flag=marketplace_open value=true
+
+The new marketplace board has already given the Watch a place to publish useful notices. Sera wants the audit record to explain administrative events without turning the public board into a list of suspects.
+
+:::
+
 :::dialogue speaker=captain mood=resolute
 
 The Watch records what happened. It does not decide who deserves punishment. We can explain an event without pretending we know the whole story behind it.

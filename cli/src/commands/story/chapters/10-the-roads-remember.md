@@ -6,6 +6,12 @@ The festival is over, but the valley has not gone quiet. The stalls are being pa
 
 Mira has asked the Guild to choose one road to reopen first. Sella reminds her that a road is not only stone: it is the agreement between the people who use it. Orin brings the conflicting tower entries, while Tavi has two local records that may explain what the Crown Chronicle leaves out.
 
+:::when flag=opened_carefully value=true
+
+The Guild remembers that it opened after checking the work it could verify. The Watch's known gaps were named before the gates opened, and the people who arrived knew what the Guild could promise.
+
+:::
+
 :::dialogue speaker=mira mood=determined
 
 We can build a board and call the valley connected. Or we can go and listen to the people who stopped trusting the road. I want us to do the second, even if it takes longer.
