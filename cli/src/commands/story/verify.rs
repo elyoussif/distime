@@ -2987,14 +2987,16 @@ async fn verify_invitation_snapshot_job(
         let tx = db.clone().begin().await.map_err(|error| {
             Error::internal(format!("could not begin Invitation Watch snapshot transaction: {error}"))
         })?;
-        let reply = database::apis::invoke(&tx, &route.api, serde_json::json!({}), context)
-            .await.map_err(|error| {
-                let _ = tx;
-                Error::project(
+        let reply = match database::apis::invoke(&tx, &route.api, serde_json::json!({}), context).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                let _ = tx.cancel().await;
+                return Err(Error::project(
                     format!("Invitation Watch snapshot job failed for state '{expected_state}': {error}"),
                     "read only the sanitized $request.context.discord.guild_invites snapshot and persist its metadata",
-                )
-            })?;
+                ));
+            }
+        };
         let outcome = kernel::outcome::decode(reply).map_err(|error| {
             Error::internal(format!("Invitation Watch snapshot job returned an invalid response: {error}"))
         })?;
