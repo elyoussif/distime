@@ -5001,6 +5001,10 @@ RETURN fn::distime::declare::command({
             root.join("migrations/V6__watchtower.surql"),
             watchtower_migration_source(),
         ).expect("Watchtower migration should be written");
+        fs::write(
+            root.join("migrations/V7__invitation_snapshots.surql"),
+            invitation_snapshot_migration_source(),
+        ).expect("Invitation Watch snapshot migration should be written");
 
         fs::write(
             root.join("events/guild_audit_log_entry_create.surql"),
@@ -5123,6 +5127,10 @@ RETURN fn::distime::declare::command({
             root.join("jobs/watchtower_snapshot.surql"),
             watchtower_job_source(),
         ).expect("Watchtower snapshot job should be written");
+        fs::write(
+            root.join("jobs/invitation_watch_snapshot.surql"),
+            invitation_snapshot_job_source(),
+        ).expect("Invitation Watch snapshot job should be written");
     }
 
     #[tokio::test]
