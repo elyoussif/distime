@@ -178,6 +178,36 @@ mod tests {
     }
 
     #[test]
+    fn job_context_preserves_a_host_owned_discord_invite_snapshot() {
+        let context = job(
+            json!({
+                "kind": "job",
+                "job": "invitation_watch_snapshot",
+                "discord": {
+                    "guild_invites": {
+                        "access_state": "metadata_partial",
+                        "invite_count": 1,
+                        "invites": [{ "code_fingerprint": "hmac-sha256-v1:private" }]
+                    }
+                }
+            }),
+            "app",
+            "/ivs",
+            "12345678901234567",
+        );
+        assert_eq!(
+            context["discord"]["guild_invites"]["access_state"],
+            "metadata_partial"
+        );
+        assert_eq!(
+            context["discord"]["guild_invites"]["invites"][0]["code_fingerprint"],
+            "hmac-sha256-v1:private"
+        );
+        assert!(context["discord"]["guild_invites"]["invites"][0].get("code").is_none());
+        assert_eq!(context["guild_id"], "12345678901234567");
+    }
+
+    #[test]
     fn event_and_job_contexts_share_the_same_base_fields() {
         let event = event(
             json!({ "kind": "event", "event": "message_create" }),
