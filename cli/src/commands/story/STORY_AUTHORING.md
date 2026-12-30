@@ -86,7 +86,7 @@ Only registered effects are accepted. Do not add arbitrary expressions, file acc
 
 Required: id, title, and kind. Additional config.* attributes are collected as string values in the opaque project-check configuration.
 
-The body contains the player-facing objective instructions. Each objective must be assigned to exactly one non-ending scene. The project adapter interprets the check kind and verifies the actual project; the story engine does not infer success from a choice.
+The body contains the player-facing objective instructions. A scene may contain at most one project objective, and each objective must be assigned to exactly one non-ending scene. When a feature needs several pieces of work, use separate connected scenes and explicit choices rather than stacking objectives in one scene. The project adapter interprets the check kind and verifies the actual project; the story engine does not infer success from a choice.
 
 Verification produces one of three outcomes. `Verified` means the actual acceptance conditions passed and the story may advance. `NeedsWork` means the project was checked but does not yet satisfy those conditions; show the relevant diagnostic and keep the objective pending. `Blocked` means the verifier or an external dependency could not fairly perform the check; tell the player this is not their failure and allow retry. Only `Verified` is objective completion.
 
