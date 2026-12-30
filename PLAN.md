@@ -32,6 +32,16 @@ The principle is **technical complexity belongs inside Distime; the experience s
 
 Judge the product by what the community can accomplish and understand, not by how many abstractions Distime exposes. Optimize for server owners who want to make something work, not for maximal abstraction or architectural separation.
 
+Distime has two related audiences. The application toolkit is for the people responsible for running a Discord community: server owners and community managers. The Lantern Guild story should also welcome people who arrive for games and interactive fiction, including readers and viewers drawn to games, films, series, manga, anime, and comics. Someone should be able to care about Hearthvale and finish the campaign without wanting to author a Discord bot. That story accessibility must not be confused with no-code application development: building a custom Distime application still involves programming and SurrealQL.
+
+Simplicity is an experience outcome, not a code-size target. Evaluate it in three dimensions:
+
+- **Authoring simplicity:** how few concepts, files, decisions, and Discord details a developer must manage to build a useful feature.
+- **Operational simplicity:** how much routine work Distime absorbs when the application is deployed, observed, recovered, upgraded, and maintained.
+- **Cognitive simplicity:** whether the project model, diagnostics, documentation, and runtime behavior are understandable without keeping framework internals in the author's head.
+
+A small or elegant internal architecture is not sufficient if the public experience remains confusing. Do not claim that Distime is "as simple as possible" by inspection; keep testing the promise against real tasks a server owner wants to complete. Prefer removing recurring user chores over adding abstractions or optimizing line count.
+
 ## 2. Guiding principles
 
 1. **Reliability before breadth.** Fix lifecycle, concurrency, state, and failure semantics before adding convenience features.
@@ -63,6 +73,22 @@ Judge the product by what the community can accomplish and understand, not by ho
 Newly scaffolded projects should keep Distime-managed runtime state together under `.distime/`, including the default application database at `.distime/data`, private configuration, and story run state. The `DATABASE` environment variable and configured database-path override remain supported.
 
 This is a default for new projects, not an implicit migration. Never silently move an existing project's `data/` directory or reinterpret an explicit database path. New scaffolds should ignore `.distime/`; a separate `data/` ignore entry is unnecessary when the default lives inside it. Implement this as a small, focused project-layout change rather than mixing it into the story work.
+
+Treat `.distime/` as a **directory namespace**, not as one ever-growing JSON document. A possible shape is illustrative, not a requirement to create every directory immediately:
+
+```text
+.distime/
+  data/                 # the application's SurrealDB database
+  story/
+    active.json         # active playthrough pointer/state
+    runs/
+      <run-id>.json     # independent playthrough records
+  cache/                # disposable derived data, if needed
+  logs/                 # Distime-owned diagnostics, if needed
+  tmp/                  # temporary work, if needed
+```
+
+Keep data with different owners and lifecycles separate. Application records belong in the application database; story saves remain independently versioned playthrough state; caches and temporary files must be safely disposable; private configuration and secrets must not be treated as ordinary shareable project data; backups need an explicit, restorable format. Do not create a giant JSON file that couples unrelated subsystems or requires rewriting all project state for one small change. Do not turn `.distime/` into an unstructured junk drawer: every entry should have a documented owner, lifecycle, and backup/cleanup policy. A single project-opening API (for example, an internal `DistimeProject::open(path)`) may hide the layout from callers, but do not add a wrapper solely to mirror the directory tree.
 
 ### Declarations
 
@@ -148,7 +174,15 @@ Do not force a request argument into pure formatting, object-building, or data h
 
 Keep the standard library curated around common, repeated work that application owners would otherwise have to rediscover. Improve existing helpers before adding parallel ones; for example, `fn::distime::page` already exists and should be extended if its pagination behavior needs improvement.
 
-Candidate additions include clear currency formatting (with explicit currency/precision behavior), date and duration formatting, collection helpers, safe Discord text formatting, and useful pagination strategies. Add a utility when its behavior can be specified simply and it is broadly reusable, not just because it is possible.
+Evaluate additions against real features and repeated authoring friction. Useful candidate areas include:
+
+- **Formatting:** currency with explicit currency/precision rules, dates, durations, numbers, and compact summaries.
+- **Discord-facing text:** safe text/mention formatting, Discord timestamps, and common display helpers.
+- **Data:** predictable collection helpers, validation, normalization, and conversions.
+- **Components and interactions:** common component composition, pagination strategies, and small interaction helpers that remove repetitive lifecycle details.
+- **Operations:** clear helpers around scheduling, durable effects, and audit/evidence workflows where the underlying semantics are already stable.
+
+These are a curated backlog, not a promise to add a general utility for every category. Add a helper when real application code repeatedly reinvents the same behavior and the contract can be explained simply. Do not grow a large standard library merely to make it look comprehensive.
 
 ### Interaction lifecycle guarantees
 
@@ -548,7 +582,7 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 - [ ] Replace campaign-specific tests with chapter parser tests, stable-ID/continuity tests, graph simulation tests, save compatibility tests, and full story-content validation.
 - [x] Add a CI smoke test that scaffolds a fresh project, begins and resumes the story through a real POSIX pseudo-terminal, and verifies the persisted run through `distime story status`.
 - [ ] Extend fresh-project end-to-end coverage through project objective verification, replay preservation, lint, and simulator checks.
-- [x] Add a full assembly integration test using the same behavioral fixtures as all five Watch slices. It constructs a completed simulator witness, runs `distime story assemble`, re-verifies every required objective, resolves the fresh output independently, checks all 21 allowlisted files and 5/5/5/1/8 resolved feature/route counts, and proves source secrets, databases, story saves, and unrelated files are not copied.
+- [x] Add a full successful-path assembly integration test using the same behavioral fixtures as the Watch slices. It constructs a completed simulator witness, runs `distime story assemble`, re-verifies every required objective, resolves the fresh output independently, checks the current 23-file allowlist (six migrations, five events, five commands, five views, and two jobs), and proves source secrets, databases, story saves, and unrelated files are not copied. The test being present is not evidence that it has passed: execute it on the exact PR head and reconcile any stale test assertions or documentation counts with the current allowlist before accepting the result.
 - [ ] Run formatter, workspace tests, lint/doctor, and the POSIX TTY smoke flow inside the assembled output. The latest Actions attempts have failed before executing any job step, so this acceptance result is still outstanding.
 - [ ] Add stronger objective adapters for behavior static compilation cannot prove, especially durable-effect idempotency, retry/recovery behavior, and event-processing outcomes.
 - [x] Establish the initial story bible with the kingdom's rise, wars, collapse, surviving history, present-day settlements, character motivations, and unresolved mysteries; keep it updated as the playable story expands.
@@ -584,16 +618,58 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 ### Active development order
 
-The current story initiative follows this order:
+The current initiative is intentionally story-first. Finish the story as a complete product slice before moving the team's attention to general runtime reliability or broad cleanup.
 
-1. Finish the constrained story engine, including objective guidance, explicit verification outcomes, save invariants, parser coverage, and terminal acceptance.
-2. Complete the playable Lantern Guild campaign: deepen character consequences and evidence investigations, restructure the festival as an act finale, and author the remaining Watch story slices.
-3. Complete and test the Lantern Watch capstone, including a useful baseline on every successful route, curated replay variations, and safe assembly into a new inspectable project.
-4. Run route-by-route simulation, fresh-project verification, replay/assembly tests, and real TTY acceptance on the exact PR head.
-5. Merge PR #34 only after the story and capstone are complete and the exact head has green checks, with the repository owner's explicit instruction.
-6. Address unrelated runtime reliability work in separate PRs after the story PR is merged. Do not mix watcher, inbox, outbox, scheduler, retention, or general recovery refactors into the story branch unless a core contract blocks story correctness.
+1. Finish the constrained story engine and its invariants: parser/graph validation, save compatibility, objective gating, replay safety, and a canonical way to validate a saved decision path against the bundled graph.
+2. Complete the playable Lantern Guild campaign. Read and play the chapters as a connected narrative, deepen the evidence investigations and character consequences, and close remaining story-quality gaps rather than expanding the feature list for its own sake.
+3. Complete the Lantern Watch capstone. Every successful route must yield a useful, coherent baseline Watch; optional route differences may enrich it but may never remove core reliability, provenance, idempotency, recovery, or honest health reporting.
+4. Execute the successful assembly integration test. Assemble into a brand-new directory, re-run the real objective verifiers, resolve the output as an independent project, inspect the complete 23-file allowlist and generated README, and run lint/doctor plus the POSIX TTY smoke flow from the assembled project.
+5. Exercise the entire campaign route by route: every reachable scene and choice, conditional branch, successful route, earned failure ending, replay path, and successful Watch variation. Check that earlier choices remain meaningful after branches reconverge.
+6. Close narrative-quality gaps: make sure the story is satisfying for people who came only to play it, that objectives arise naturally from the Guild's needs, that hard decisions communicate their stakes, and that no blocked verifier or external failure is treated as player fault.
+7. Run formatting, Clippy, and the full workspace tests on the exact PR head. A runner/setup failure or skipped workflow is neither a pass nor a code failure; repair the validation path and obtain actual green results.
+8. Keep PR #34 in draft until all story gates are complete. Merge only with the repository owner's explicit instruction.
+9. After the story PR is merged, put the campaign into a stable maintenance period. Do not keep adding chapters or systems as a prerequisite for moving on; revisit story work for defects, fairness, or material quality problems, not an endless expansion loop.
+10. Run a bounded codebase detox in its own change, then proceed to the runtime/operational reliability work in Phase E. Keep both separate from the story PR.
 
-PR #34 (`architecture/story-cli-cleanup`) remains a draft while this work is in progress. A cancelled test run, a skipped workflow job, or a runner failure is not a green result; report precisely which checks actually executed.
+PR #34 (`architecture/story-cli-cleanup`) remains a draft while this work is in progress. The story should not be called finished because the graph validates or because an integration test was added. Completion requires actual route walkthroughs, a real assembled-project acceptance run, and exact-head CI evidence.
+
+### Story completion gate — PR #34
+
+The story is complete enough to merge only when all of the following are true:
+
+- **Narrative completeness:** the full campaign has been played, not just structurally simulated. Every reachable branch, conditional scene, meaningful choice, successful ending, and earned failure ending has been inspected. The story has no placeholder passages, broken transitions, unexplained stakes, or consequences that disappear accidentally after convergence.
+- **Narrative quality:** characters have motives and arcs beyond explaining Distime. Choices involve understandable competing values or incomplete evidence, and later scenes remember consequential decisions. The four-act arc resolves the Guild's immediate story and the wider historical investigation. The player can finish the story without wanting to build a bot and still feel that the experience was worthwhile.
+- **Fair objectives:** each technical task has a clear in-world reason and concrete acceptance conditions. Hints remain optional. `Verified` alone advances; `NeedsWork` gives the player a fixable project result; `Blocked` remains retryable and never becomes a player failure or bad ending.
+- **Route and Watch integrity:** every successful route has a tested route-to-Watch mapping and produces a useful baseline. Replay variations may change optional modules or presentation, but not foundational observer guarantees. The Watch remains observer-first and never grows Distime-owned permissions or autonomous punishment.
+- **Assembly acceptance:** the current 23-file allowlist is copied into a brand-new destination with no overwrite. The output receives fresh project/database boundaries, is independently resolved with normal tooling, and passes the real Watch objective verifiers. Source tokens, `.env`, databases, story saves, and unrelated files are absent. Review the symlink-check/copy boundary against the documented threat model; if the promise is that a concurrent filesystem change can never redirect a copy, use no-follow/descriptor-relative copying rather than relying only on a check followed by a later open.
+- **Operator acceptance:** run lint/doctor and the POSIX TTY flow inside the assembled project, inspect the actual generated README, and resolve any stale or duplicated guidance. In particular, keep Watchtower's 15-minute stale threshold distinct from Invitation Watch's 30-minute snapshot threshold.
+- **Exact-head validation:** formatter, Clippy, workspace tests, assembly integration, route/replay checks, and TTY smoke all pass on the same commit proposed for merge. Report skipped/setup-failed jobs honestly; they do not count as green.
+
+A passing `distime story validate` or `distime story simulate` is necessary but not sufficient: simulation proves graph structure/coverage, not that the story reads well, every route has been understood, objective verifiers pass, or the assembled Watch is usable.
+
+### Post-story codebase detox — separate from PR #34
+
+The codebase deserves a deliberate maintainability pass after the story behavior is complete, but not a mass rewrite and not a line-count exercise.
+
+- Review module responsibility, naming, stale/legacy concepts, duplicated logic, test discoverability, and crate boundaries.
+- Split a large file only when a cohesive responsibility or dependency boundary is clear. Do not split files just because they are long.
+- Start by auditing the story verifier, whose current concentration of objective adapters and tests makes it the clearest candidate for responsibility-based extraction. Review the Markdown content parser and TUI story presentation for cohesion, but do not assume either must be split.
+- Prefer readable control flow and obvious ownership over clever abstractions. Remove obsolete compatibility paths only when their compatibility contract is understood and tested.
+- Keep behavior changes out of a cleanup-only PR wherever possible. Preserve the exact behavior with focused tests before and after extraction.
+- Do not combine this with performance or memory optimization. First make the code easier to understand and safely change; optimize only against measured problems later.
+
+### First-project readiness gate
+
+Distime should feel like a good idea for a real server-owner project when the following are true together:
+
+1. The developer-facing syntax and project model are stable enough to build against: declarations, typed routes, request contracts, diagnostics, migrations, and generated artifacts agree.
+2. The Lantern Guild can be completed and its Watch can be assembled, independently resolved, inspected, and kept as a useful starting application.
+3. Runtime behavior has documented, tested failure semantics for durable inbox processing, transactional outbox effects, scheduling, duplicate delivery, restart, reconnect, shutdown, and recovery. Do not promise exactly-once delivery where an external Discord response can be ambiguous; define honest at-least-once/idempotent behavior.
+4. Operators can tell whether the project is ready and healthy, investigate failures, and safely maintain it. Review the usefulness of doctor/status/preflight plus backup/restore and upgrade/migration guidance rather than assuming command existence equals operational clarity.
+5. Documentation and `distime explain` answer the questions that appear while building and operating an application. Examples should exercise real feature paths instead of introducing a parallel toy model.
+6. The first real personal bot is built and operated through normal development, deployment, restart, and maintenance—not just compiled once in a clean test.
+
+This is a practical readiness gate, not a demand for a giant framework or a promise of production guarantees that Discord cannot provide. The aim is to remove enough avoidable work and uncertainty that a server owner can confidently build and operate one useful guild application.
 
 ### Phase E — Runtime and operational hardening
 
@@ -648,6 +724,8 @@ PR #34 (`architecture/story-cli-cleanup`) remains a draft while this work is in 
 - [ ] Establish a release checklist and a policy for breaking changes while the project is still a prototype.
 
 **Why:** Production readiness is a set of explicit, tested guarantees—not a label applied because the feature list is long.
+
+The first-project readiness gate in Phase D is the practical go/no-go test for beginning and comfortably operating the first real personal bot. Do not use a growing feature list as a substitute for that evidence.
 
 ## 6. Feature ideas backlog
 
