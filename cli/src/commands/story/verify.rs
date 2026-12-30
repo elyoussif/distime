@@ -2853,7 +2853,7 @@ async fn verify_invitation_snapshot_job(
                 ("guild_id", "distime_snowflake"),
                 ("observed_at", "datetime"),
                 ("access_state", "string"),
-                ("invite_count", "int"),
+                ("invite_count", "option<int>"),
                 ("metadata_complete", "option<bool>"),
             ],
             "invite_snapshot_id",
@@ -2947,7 +2947,7 @@ async fn verify_invitation_snapshot_job(
             "permission_missing",
             serde_json::json!({
                 "access_state": "permission_missing",
-                "invite_count": 0,
+                "invite_count": null,
                 "metadata_complete": false,
                 "invites": []
             }),
@@ -3097,6 +3097,10 @@ async fn verify_invitation_watch_view(
             "channel_id": "",
             "received_at": "",
             "joins_24h": 7,
+            "snapshot_access_state": "metadata_partial",
+            "snapshot_invite_count": "2",
+            "snapshot_metadata_status": "partial / unavailable",
+            "snapshot_observed_at": "2026-12-30T00:20:00Z",
             "code_fingerprint": "sentinel-private-fingerprint",
             "code": "sentinel-redeemable-code",
             "url": "https://discord.gg/sentinel",
@@ -3108,6 +3112,10 @@ async fn verify_invitation_watch_view(
             "channel_id": "10000000000000092",
             "received_at": "2026-12-30T00:00:00Z",
             "joins_24h": 7,
+            "snapshot_access_state": "metadata_partial",
+            "snapshot_invite_count": "2",
+            "snapshot_metadata_status": "partial / unavailable",
+            "snapshot_observed_at": "2026-12-30T00:20:00Z",
             "code_fingerprint": "sentinel-private-fingerprint",
             "code": "sentinel-redeemable-code",
             "url": "https://discord.gg/sentinel",
@@ -3130,6 +3138,10 @@ async fn verify_invitation_watch_view(
         "10000000000000092",
         "2026-12-30T00:00:00Z",
         "7 joins in 24 hours",
+        "metadata_partial",
+        "2",
+        "partial / unavailable",
+        "2026-12-30T00:20:00Z",
     ] {
         if !rendered.contains(required) {
             return Err(Error::project(
@@ -3167,7 +3179,8 @@ async fn verify_invitation_watch_command(
     let view_name = required_config_string(objective, "view")?;
     let invite_table = required_config_string(objective, "invite_table")?;
     let join_table = required_config_string(objective, "join_table")?;
-    for (label, value) in [("invite table", invite_table), ("join table", join_table)] {
+    let snapshot_table = required_config_string(objective, "snapshot_table")?;
+    for (label, value) in [("invite table", invite_table), ("join table", join_table), ("snapshot table", snapshot_table)] {
         if !valid_sql_identifier(value) {
             return Err(Error::project(
                 format!("Invitation Watch has an invalid {label} identifier '{value}'"),
@@ -3292,6 +3305,14 @@ async fn verify_invitation_watch_command(
             ))?;
     }
 
+    db.query(format!(
+        "CREATE type::record('{snapshot_table}', 'invitation-watch-latest') SET snapshot_id = 'invitation-watch-latest', guild_id = '{GUILD_ID}', observed_at = time::now() - 2m, access_state = 'metadata_partial', invite_count = 2, metadata_complete = false"
+    )).await.map_err(|error| {
+        Error::internal(format!("could not seed the latest Invitation Watch snapshot: {error}"))
+    })?.check().map_err(|error| {
+        Error::internal(format!("could not seed the latest Invitation Watch snapshot: {error}"))
+    })?;
+
     let interaction = serde_json::json!({
         "type": 2,
         "data": { "name": "invitation_watch", "options": [] },
@@ -3358,13 +3379,21 @@ async fn verify_invitation_watch_command(
     }
     if rows[0].get("source_event").and_then(Value::as_str) != Some("24-hour join summary")
         || rows[0].get("joins_24h").and_then(Value::as_i64) != Some(3)
+        || rows[0].get("snapshot_access_state").and_then(Value::as_str) != Some("metadata_partial")
+        || rows[0].get("snapshot_invite_count").and_then(Value::as_str) != Some("2")
+        || rows[0].get("snapshot_metadata_status").and_then(Value::as_str) != Some("partial / unavailable")
+        || rows[0].get("snapshot_observed_at").and_then(Value::as_str).is_none()
     {
         return Err(Error::project(
             "the Invitation Watch summary row does not report the correct 24-hour join count",
             "count join_observation.received_at within the last 24 hours and prepend the '24-hour join summary' row",
         ));
     }
-    let allowed_fields = ["source_event", "channel_id", "received_at", "joins_24h"];
+    let allowed_fields = [
+        "source_event", "channel_id", "received_at", "joins_24h",
+        "snapshot_access_state", "snapshot_invite_count",
+        "snapshot_metadata_status", "snapshot_observed_at",
+    ];
     for (index, row) in rows.iter().enumerate() {
         let Some(object) = row.as_object() else {
             return Err(Error::project(
@@ -3995,7 +4024,7 @@ DEFINE FIELD OVERWRITE snapshot_id ON invite_snapshot TYPE string;
 DEFINE FIELD OVERWRITE guild_id ON invite_snapshot TYPE distime_snowflake;
 DEFINE FIELD OVERWRITE observed_at ON invite_snapshot TYPE datetime DEFAULT time::now();
 DEFINE FIELD OVERWRITE access_state ON invite_snapshot TYPE string ASSERT $value IN ["available", "metadata_partial", "empty", "permission_missing", "guild_unavailable"];
-DEFINE FIELD OVERWRITE invite_count ON invite_snapshot TYPE int;
+DEFINE FIELD OVERWRITE invite_count ON invite_snapshot TYPE option<int>;
 DEFINE FIELD OVERWRITE metadata_complete ON invite_snapshot TYPE option<bool>;
 DEFINE INDEX OVERWRITE invite_snapshot_id ON invite_snapshot FIELDS snapshot_id UNIQUE;
 DEFINE INDEX OVERWRITE invite_snapshot_recent ON invite_snapshot FIELDS guild_id, observed_at;
@@ -4332,7 +4361,8 @@ RETURN fn::distime::declare::command({{
                 "command_name": "invitation_watch",
                 "view": "invitation_watch",
                 "invite_table": "invite_observation",
-                "join_table": "join_observation"
+                "join_table": "join_observation",
+                "snapshot_table": "invite_snapshot"
             }),
         );
         check(&root, &objective)
@@ -4365,6 +4395,30 @@ RETURN fn::distime::declare::command({{
             error.to_string().contains("internal or private fields"),
             "unexpected unsafe-command error: {error}"
         );
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    fn invitation_snapshot_objective() -> Objective {
+        project_objective(
+            "build-invitation-snapshot-job",
+            "invitation_snapshot_job",
+            serde_json::json!({
+                "migration": "V7__invitation_snapshots.surql",
+                "snapshot_table": "invite_snapshot",
+                "entry_table": "invite_use_snapshot",
+                "job": "invitation_watch_snapshot",
+                "capability": "discord.guild_invites.read"
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn invitation_snapshot_job_preserves_permission_and_metadata_coverage_states() {
+        let root = temporary_root();
+        write_invitation_watch_project(&root, "ephemeral", false, true);
+        check(&root, &invitation_snapshot_objective())
+            .await
+            .expect("the real snapshot job should preserve available, permission, and partial metadata states");
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
