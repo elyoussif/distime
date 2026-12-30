@@ -268,7 +268,7 @@ The current project database does not reveal live Gateway connectivity, prove Di
 6. Technical objectives should solve problems that already matter to the people in the scene. Keep the playable narrative moving around the objective; do not turn every chapter into an instruction page.
 7. Objective verification has three distinct outcomes: **Needs Work** means the player's project does not yet meet the stated acceptance conditions; **Blocked** means Distime, the database, Discord, or another external dependency prevented a fair verification; **Verified** means the actual acceptance conditions passed. Only Verified completes the objective. Needs Work should provide actionable guidance; Blocked is never a player mistake or an earned failure.
 8. A bad ending must follow a clearly explained decision with foreseeable consequences. A failed route remains safe to replay; it must not damage the project or destroy a save.
-9. Do not withhold durable intake, deduplication, idempotency, recovery, provenance, or truthful Watch health as a reward. Routes may alter optional Watch surfaces or their emphasis, never their reliability.
+9. Every successful ending yields the same complete 23-file Lantern Watch. Story choices change remembered relationships, evidence, and the Guild's future; they do not select or remove application modules. Do not withhold durable intake, deduplication, idempotency, recovery, provenance, or truthful Watch health as a reward.
 10. Keep Discord as the control plane. The Watch observes, records, correlates, explains, and notifies; it does not autonomously punish or moderate.
 
 ## The Roads Remember arc
@@ -279,7 +279,20 @@ The first post-festival journey reconnects Hearthvale with Morrowfen, Bellharbor
 - Bellharbor's toll records reveal trade conditions; redacted cargo summaries can be compared without copying private merchant accounts.
 - Kestrel's lamp song is oral testimony whose versions disagree. It must not be promoted into an official timestamped log.
 
-The player can choose which road to visit first, which records to preserve, whether to publish a provisional chronology, and whether Kestrel's song should be shared beyond its community. Routes reconverge at the watchtower, but those choices remain visible in later dialogue. The story does not crown one source as the whole truth.
+The player can choose which road to visit first, which records to preserve, whether to publish a provisional chronology, and whether Kestrel's song should be shared beyond its community. Routes reconverge at the watchtower, but those choices remain visible in later dialogue and the final council. The story does not crown one source as the whole truth.
+
+The story uses a deliberate narrative-consequence model rather than route-specific application composition:
+
+| Choice or state | Later memory |
+| --- | --- |
+| `trusted_mira` or `helped_orin` | The final council recognises the early bond through a best-friend callback. |
+| `preserved_morrowfen_testimony`, `preserved_bellharbor_cargo`, and the Kestrel song choices | The final council remembers consent, redaction, and local ownership of testimony. |
+| `began_with_public_trail` or `began_with_privacy_boundary` | Chapter 13 acknowledges how the Invitation Watch investigation began. |
+| `began_with_provenance` or `began_with_hypothesis` | The Incident Ledger retains the source-first versus question-first approach. |
+| `watchtower_focused_inbox` or `watchtower_focused_outbox` | The Watchtower acknowledges which side of the durable-work story the player followed first. |
+| Final council decision | The ending chooses an open chronicle, a community-held quiet archive, or a compact of many independent lights. |
+
+Every successful ending assembles the same fixed 23-file Watch. Optional route-specific modules, Watch collections, and cross-run project composition are deferred product ideas, not completion requirements for the current campaign.
 
 ## Campaign structure and act promises
 
@@ -309,7 +322,7 @@ The neighboring settlements should influence the mystery, the evidence available
 
 Bring the characters' arcs, the kingdom's history, the player's decisions, and the assembled Lantern Watch together. The Guild must decide what it will preserve, what it will publish, what should remain private, and what authority the Watch must never claim. Deliver satisfying endings that reflect the player's choices and the relationships they built, with meaningful replay that reveals alternate but compatible views of the same history.
 
-The campaign's capstone is a real, useful first-party observer application. Every successful playthrough must produce a respectable baseline Watch; replay can add curated optional modules and presentation variations, but must not withhold reliable intake, idempotency, recovery, provenance, or truthful health reporting.
+The campaign's capstone is one real, useful first-party observer application. Every successful playthrough produces the same complete baseline Watch. Replay lets players explore other narrative routes, memories, and endings, but does not compose route-specific application modules or create a weaker first-run Watch. This keeps the reward dependable and the assembly contract understandable for a server owner.
 
 The official `distime story assemble <directory>` command is the only supported story assembly path. It creates one new child directory and never merges into or overwrites an existing project. It exports an explicit 23-file allowlist: six Watch migrations, five event handlers, five commands, five views, and two snapshot jobs; it does not copy the source project's token, `.env`, database, or unrelated project files. Assembly requires a successful final ending after the Watchtower, reconstructs the saved choice path against the bundled graph, requires every core Watch objective, and re-runs the real objective verifiers against the source project. It then runs the normal manifest/migration/API resolution pipeline on the new project. Each successful narrative ending yields the same reliable baseline Watch; the final choice changes the Guild's legacy, not the application's safety guarantees. This remains a curated first-party assembly flow, not a generic project exporter.
 
