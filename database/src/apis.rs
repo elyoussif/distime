@@ -841,11 +841,8 @@ mod api_path_template_tests {
 
     #[test]
     fn rejects_slashes_inside_a_typed_path_segment() {
-        let error = materialize_api_path(
-            "/cmd/:what<string>",
-            &json!({ "what": "hello/world" }),
-        )
-        .expect_err("a typed path value must remain one route segment");
+        let error = materialize_api_path("/cmd/:what<string>", &json!({ "what": "hello/world" }))
+            .expect_err("a typed path value must remain one route segment");
         assert!(error.contains("cannot contain '/'"));
     }
 
@@ -1188,17 +1185,11 @@ mod invoke_tests {
         assert_eq!(path, "/test/Bellharbor evening review — café");
 
         let tx = db.clone().begin().await.expect("transaction should begin");
-        let reply = super::invoke(
-            &tx,
-            &path,
-            json!({}),
-            json!({ "system": "test" }),
-        )
-        .await
-        .expect("the local API route should accept spaces and Unicode");
+        let reply = super::invoke(&tx, &path, json!({}), json!({ "system": "test" }))
+            .await
+            .expect("the local API route should accept spaces and Unicode");
         assert_eq!(
-            reply.body["payload"],
-            "Bellharbor evening review — café",
+            reply.body["payload"], "Bellharbor evening review — café",
             "native $request.params must expose the original string value"
         );
         tx.cancel().await.expect("test transaction should cancel");
