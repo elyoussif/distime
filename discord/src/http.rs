@@ -346,7 +346,7 @@ impl DiscordClient {
             Err(DiscordError::Api { status: 403, .. }) => {
                 return Ok(serde_json::json!({
                     "access_state": "permission_missing",
-                    "invite_count": 0,
+                    "invite_count": null,
                     "metadata_complete": false,
                     "invites": []
                 }));
@@ -354,7 +354,7 @@ impl DiscordClient {
             Err(DiscordError::Api { status: 404, .. }) => {
                 return Ok(serde_json::json!({
                     "access_state": "guild_unavailable",
-                    "invite_count": 0,
+                    "invite_count": null,
                     "metadata_complete": false,
                     "invites": []
                 }));
