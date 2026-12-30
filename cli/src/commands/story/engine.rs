@@ -1372,11 +1372,12 @@ mod tests {
 
         state.completed_objectives.insert("create-guild-ledger".into());
         state.decisions.insert("the-guild-ledger".into(), "share-balance-openly".into());
+        state.visited_scenes.insert("the-first-requests".into());
 
         // The recorded route is still valid up to the objective scene, but the
         // forged extra decision cannot be part of the current path.
         let error = story.validate_state(&state).unwrap_err();
-        assert!(error.contains("recorded path") || error.contains("decisions"));
+        assert!(error.contains("decisions that do not belong"));
     }
 
     #[test]
