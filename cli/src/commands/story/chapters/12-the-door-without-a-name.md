@@ -94,7 +94,7 @@ Keep the source event and the time we received it. Keep the invite fingerprint o
 
 :::
 
-:::objective id=persist-invitation-observations title="Preserve invitation lifecycle and aggregate join evidence" kind=observer_invites config.create_event=invite_create config.delete_event=invite_delete config.join_event=guild_member_add config.migration=V4__invitation_watch.surql config.invite_table=invite_observation config.join_table=join_observation config.snapshot_table=invite_snapshot config.delivery_field=delivery_id config.guild_field=guild_id config.channel_field=channel_id config.fingerprint_field=code_fingerprint config.source_field=source_event config.created_field=created_at config.expires_field=expires_at config.max_age_field=max_age config.max_uses_field=max_uses config.temporary_field=temporary config.received_field=received_at config.joined_field=joined_at config.invite_unique_index=invite_observation_delivery config.join_unique_index=join_observation_delivery
+:::objective id=persist-invitation-observations title="Preserve invitation lifecycle and aggregate join evidence" kind=observer_invites config.create_event=invite_create config.delete_event=invite_delete config.join_event=guild_member_add config.migration=V4__invitation_watch.surql config.invite_table=invite_observation config.join_table=join_observation config.delivery_field=delivery_id config.guild_field=guild_id config.channel_field=channel_id config.fingerprint_field=code_fingerprint config.source_field=source_event config.created_field=created_at config.expires_field=expires_at config.max_age_field=max_age config.max_uses_field=max_uses config.temporary_field=temporary config.received_field=received_at config.joined_field=joined_at config.invite_unique_index=invite_observation_delivery config.join_unique_index=join_observation_delivery
 
 Create migrations/V4__invitation_watch.surql with two SCHEMAFULL tables. invite_observation must store delivery_id, guild_id, channel_id, optional code_fingerprint, source_event, optional created_at, expires_at, max_age, max_uses, temporary, and received_at. join_observation must store delivery_id, guild_id, source_event, optional joined_at, and received_at. Give each table a UNIQUE index on delivery_id. Use distime_snowflake for Discord IDs, datetime for timestamps, option types for fields that Discord may omit, and time::now() for received_at.
 
@@ -154,34 +154,6 @@ Build the private operator window so the Guild can inspect lifecycle evidence an
 
 :::scene id=the-invitation-watch-window title="A Window for the Watch"
 
-The first records are now in the Guild's ledger. Sera wants an operator to inspect the latest lifecycle observations, a rolling count of joins, and the latest invite snapshot without exposing a redeemable invitation or the people who arrived. Joren insists that the result be private, bounded, and governed by Discord's own command availability controls.
-
-:::dialogue speaker=sera mood=focused
-
-A useful report should fit in one glance. It should show the source and the time, and it should admit when the metadata is missing.
-
-:::
-
- All three handlers should use $request.context.delivery_id as their stable record identity; the join handler should never read the user object.
-
-:::
-
-:::hint level=2
-
-The runtime has already removed the raw invite code and attached code_fingerprint before the project handler runs. Convert optional Discord timestamps with type::datetime, keep optional lifecycle fields optional, and use INSERT IGNORE for replay safety.
-
-:::
-
-:::choice id=open-the-invitation-watch target=the-invitation-watch-window
-
-Build the private operator window so the Guild can inspect its evidence without publishing a redeemable invitation.
-
-:::
-
-:::
-
-:::scene id=the-invitation-watch-window title="A Window for the Watch"
-
 The first records are now in the Guild's ledger. Sera wants an operator to inspect the latest lifecycle observations and a rolling count of joins, without exposing the internal fingerprint or the people who arrived. Joren insists that the result be private, bounded, and governed by Discord's own command availability controls.
 
 :::dialogue speaker=sera mood=focused
@@ -192,7 +164,7 @@ A useful report should fit in one glance. It should show the source and the time
 
 :::objective id=add-invitation-watch-view title="Give the Watch a clear evidence display" kind=invitation_watch_view config.name=invitation_watch
 
-Create views/invitation_watch.surql and return fn::distime::declare::view with ID iv1 and type container. Show a heading and the 24-hour aggregate join count, then repeated rows containing only source_event, channel_id, and received_at. Label the aggregate summary row clearly so it cannot be mistaken for an invite lifecycle event. Never render code_fingerprint, code, or a redeemable URL.
+Create views/invitation_watch.surql and return fn::distime::declare::view with ID iv1 and type container. Show a heading with the 24-hour aggregate join count and a snapshot status line: access state, listed invite count (or unknown), usage-metadata completeness, and the latest snapshot time. Then show repeated lifecycle rows containing only source_event, channel_id, and received_at. The snapshot count is a current point-in-time list, not a usage history. Label the aggregate summary row clearly so it cannot be mistaken for an invite lifecycle event. Never render code_fingerprint, code, inviter details, or a redeemable URL.
 
 :::
 
@@ -208,9 +180,9 @@ The summary row keeps the view renderable when no invite lifecycle rows exist. T
 
 :::
 
-:::objective id=add-invitation-watch-command title="Let an authorised operator inspect invitation signals" kind=invitation_watch_command config.id=ivw config.command_name=invitation_watch config.view=invitation_watch config.invite_table=invite_observation config.join_table=join_observation
+:::objective id=add-invitation-watch-command title="Let an authorised operator inspect invitation signals" kind=invitation_watch_command config.id=ivw config.command_name=invitation_watch config.view=invitation_watch config.invite_table=invite_observation config.join_table=join_observation config.snapshot_table=invite_snapshot
 
-Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Count join_observation receipts received in the last 24 hours. Select the latest ten invite_observation rows, projecting only source_event, channel_id, received_at, and the aggregate as joins_24h. Also create a one-row summary array with source_event set to "24-hour join summary", blank channel_id/received_at, and the aggregate count. Combine the selected rows and summary row with array::concat, then return fn::distime::render("invitation_watch", $rows). Set a nonzero default_member_permissions mask so Discord's native command controls restrict this operator report, then defer ephemerally. Ephemeral delivery is not authorisation.
+Create commands/invitation_watch.surql with API POST /ivw and a typed command declaration using ID ivw. Count current-guild join_observation receipts received in the last 24 hours. Select the latest ten current-guild invite_observation rows, projecting only source_event, channel_id, received_at, and the aggregate as joins_24h. Read the latest current-guild invite_snapshot header and add its access_state, invite_count (unknown when permission is missing), metadata completeness, and observed_at to the summary row. Do not turn a missing invite count or usage counter into zero. Create a one-row summary array with source_event set to "24-hour join summary", blank channel_id/received_at, and the aggregate/snapshot status. Combine the selected rows and summary row with array::concat, then return fn::distime::render("invitation_watch", $rows). Set a nonzero default_member_permissions mask so Discord's native command controls restrict this operator report, then defer ephemerally. Ephemeral delivery is not authorisation.
 
 :::
 
