@@ -3145,7 +3145,7 @@ async fn verify_invitation_watch_view(
         &application.name, view, &rows, &application.api_routes,
     ).await.map_err(|error| Error::project(
         format!("the Invitation Watch view could not render its evidence rows: {error}"),
-        "render source_event, channel_id, received_at, and the joins_24h summary from the supplied rows",
+        "render the case-safe snapshot access status, listed count, metadata completeness, observed time, and lifecycle rows",
     ))?;
     let rendered = serde_json::to_string(&rendered)
         .map_err(|error| Error::internal(format!("could not inspect rendered Invitation Watch view: {error}")))?;
@@ -3198,6 +3198,12 @@ async fn verify_invitation_watch_command(
     let invite_table = required_config_string(objective, "invite_table")?;
     let join_table = required_config_string(objective, "join_table")?;
     let snapshot_table = required_config_string(objective, "snapshot_table")?;
+    if !valid_sql_identifier(snapshot_table) {
+        return Err(Error::project(
+            format!("Invitation Watch has an invalid snapshot table identifier '{snapshot_table}'"),
+            "use a plain SurrealQL table identifier",
+        ));
+    }
     for (label, value) in [("invite table", invite_table), ("join table", join_table), ("snapshot table", snapshot_table)] {
         if !valid_sql_identifier(value) {
             return Err(Error::project(
@@ -3416,13 +3422,13 @@ async fn verify_invitation_watch_command(
         let Some(object) = row.as_object() else {
             return Err(Error::project(
                 format!("Invitation Watch result row {} is not an object", index + 1),
-                "project only source_event, channel_id, received_at, and joins_24h",
+                "project the summary snapshot status plus source_event, channel_id, received_at, and joins_24h",
             ));
         };
         if object.keys().any(|field| !allowed_fields.contains(&field.as_str())) {
             return Err(Error::project(
                 "the Invitation Watch command returns internal or private fields",
-                "project only source_event, channel_id, received_at, and joins_24h; never expose fingerprints, receipt IDs, guild IDs, or member identity",
+                "project only summary snapshot status and the bounded lifecycle fields; never expose fingerprints, receipt IDs, guild IDs, or member identity",
             ));
         }
     }
