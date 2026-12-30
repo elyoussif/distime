@@ -112,6 +112,8 @@ Give Invitation Watch a permission-aware snapshot job.
 
 :::
 
+:::
+
 :::scene id=the-invite-snapshot title="The Difference Between Hidden and Empty"
 
 The Guild's bot can ask Discord for the current invite list through GET /guilds/{guild.id}/invites. Discord allows that list request with MANAGE_GUILD or VIEW_AUDIT_LOG, but the richer Invite Metadata—including usage counts—is only included with MANAGE_GUILD. If the endpoint is forbidden, the report must say permission missing. If the list is empty, it may say zero invites. If the list is visible but metadata is absent, usage remains unknown.
