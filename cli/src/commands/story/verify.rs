@@ -25,6 +25,31 @@ fn required_config_string<'a>(objective: &'a Objective, field: &str) -> Result<&
         })
 }
 
+fn normalized_schema_kind(kind: &str) -> String {
+    kind.chars()
+        .filter(|character| !character.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn schema_kind_matches(actual: &str, expected: &str) -> bool {
+    let actual = normalized_schema_kind(actual);
+    let expected = normalized_schema_kind(expected);
+    if actual == expected {
+        return true;
+    }
+
+    // SurrealDB's schema introspection expands OPTION<T> into its canonical
+    // union representation (NONE | T). Treat those forms as equivalent.
+    let Some(inner) = expected
+        .strip_prefix("option<")
+        .and_then(|kind| kind.strip_suffix('>'))
+    else {
+        return false;
+    };
+    actual == format!("none|{inner}") || actual == format!("{inner}|none")
+}
+
 fn require_schema_field_kind(
     table_name: &str,
     table: &database::schema::Table,
@@ -41,7 +66,11 @@ fn require_schema_field_kind(
                 format!("define '{field_name}' on '{table_name}' as TYPE {expected_kind}"),
             )
         })?;
-    if field.kind.as_deref() != Some(expected_kind) {
+    if !field
+        .kind
+        .as_deref()
+        .is_some_and(|actual| schema_kind_matches(actual, expected_kind))
+    {
         return Err(Error::project(
             format!(
                 "field '{field_name}' on table '{table_name}' has type '{}' instead of '{expected_kind}'",
