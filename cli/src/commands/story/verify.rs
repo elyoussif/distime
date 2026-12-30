@@ -5890,6 +5890,7 @@ DEFINE FIELD OVERWRITE discord_id ON guild_audit_entry TYPE distime_snowflake;
 DEFINE FIELD OVERWRITE guild_id ON guild_audit_entry TYPE distime_snowflake;
 DEFINE FIELD OVERWRITE action_type ON guild_audit_entry TYPE int;
 DEFINE FIELD OVERWRITE source_event ON guild_audit_entry TYPE string;
+DEFINE FIELD OVERWRITE payload ON guild_audit_entry TYPE object FLEXIBLE;
 DEFINE FIELD OVERWRITE received_at ON guild_audit_entry TYPE datetime;
 
 DEFINE TABLE OVERWRITE automod_execution SCHEMAFULL;
