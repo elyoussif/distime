@@ -297,7 +297,7 @@ mod api_job_meta_tests {
     #[test]
     fn recurring_job_metadata_parses_its_schedule_without_input_schema() {
         let meta = metadata(r#"{ "cron": "*/5 * * * *" }"#);
-        let schedule = parse_job_meta(
+        let (schedule, capabilities) = parse_job_meta(
             "schedule_date",
             &meta,
             std::path::Path::new("jobs/schedule_date.surql"),
@@ -306,12 +306,52 @@ mod api_job_meta_tests {
         )
         .expect("valid recurring job metadata should parse");
         assert!(schedule.is_some());
+        assert!(capabilities.is_empty());
+    }
+
+    #[test]
+    fn invite_snapshot_capability_is_explicitly_parsed() {
+        let meta = metadata(r#"{ "cron": "*/5 * * * *", "capabilities": ["discord.guild_invites.read"] }"#);
+        let (schedule, capabilities) = parse_job_meta(
+            "invitation_watch_snapshot",
+            &meta,
+            std::path::Path::new("jobs/invitation_watch_snapshot.surql"),
+            "RETURN fn::distime::build::job({ id: 'ivs', cron: '*/5 * * * *', capabilities: ['discord.guild_invites.read'] });",
+            (0, 1),
+        ).expect("the documented invitation snapshot capability should parse");
+        assert!(schedule.is_some());
+        assert_eq!(
+            capabilities,
+            vec![crate::types::JobCapability::DiscordGuildInvitesRead]
+        );
+    }
+
+    #[test]
+    fn unsupported_duplicate_and_malformed_job_capabilities_are_rejected() {
+        for source in [
+            r#"{ "capabilities": ["http.get"] }"#,
+            r#"{ "capabilities": ["discord.guild_invites.read", "discord.guild_invites.read"] }"#,
+            r#"{ "capabilities": "discord.guild_invites.read" }"#,
+            r#"{ "capabilities": [42] }"#,
+        ] {
+            let meta = metadata(source);
+            assert!(
+                parse_job_meta(
+                    "invitation_watch_snapshot",
+                    &meta,
+                    std::path::Path::new("jobs/invitation_watch_snapshot.surql"),
+                    "RETURN fn::distime::build::job({ id: 'ivs' });",
+                    (0, 1),
+                ).is_err(),
+                "invalid capability declaration should be rejected: {source}"
+            );
+        }
     }
 
     #[test]
     fn one_shot_job_has_no_cron_and_takes_values_when_scheduled() {
         let meta = metadata("{}");
-        let schedule = parse_job_meta(
+        let (schedule, capabilities) = parse_job_meta(
             "schedule_date",
             &meta,
             std::path::Path::new("jobs/schedule_date.surql"),
@@ -320,6 +360,7 @@ mod api_job_meta_tests {
         )
         .expect("one-shot job metadata should parse");
         assert!(schedule.is_none());
+        assert!(capabilities.is_empty());
     }
 
     #[test]
