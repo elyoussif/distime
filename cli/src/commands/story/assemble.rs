@@ -80,20 +80,18 @@ change AutoMod rules, or replace Discord's native moderation controls.
    authorization.
 4. Run distime run.
 
-Invitation snapshots run every 15 minutes and retain 30 days. Their access state
-is visible in the private operator report, and a sample older than 30 minutes
-is marked stale. Discord requires MANAGE_GUILD or VIEW_AUDIT_LOG to list
-guild invites; MANAGE_GUILD includes Invite Metadata such as usage counters.
-With only list access, those counters remain unknown rather than zero.
+Invitation Watch snapshots run every 15 minutes and retain 30 days. Its
+private report shows the latest access state, and snapshots older than 30
+minutes are marked stale. Discord requires MANAGE_GUILD or VIEW_AUDIT_LOG to
+list guild invites; MANAGE_GUILD includes Invite Metadata such as usage
+counters. With list access alone, those counters remain unknown rather than
+zero.
 
-The Watchtower labels its own samples older than 15 minutes as stale. It cannot
-prove live Gateway connectivity, Discord intent/permission delivery, or the
-complete in-memory recurring scheduler state.
-
-The Watchtower reports only durable work stored by this application. It labels snapshots older than 30 minutes as stale. It cannot prove live
-Gateway connectivity, Discord intent/permission delivery, or the complete
-in-memory recurring scheduler state. A missing or stale sample is
-reported as a coverage gap, not as evidence that everything is healthy.
+The Watchtower samples durable inbox, outbox, and one-shot schedule state every
+five minutes. A Watchtower sample older than 15 minutes is marked stale. The
+report cannot prove live Gateway connectivity, Discord intent/permission
+delivery, or the complete in-memory recurring scheduler state. A missing or
+stale sample is a coverage gap, not evidence that everything is healthy.
 
 ## Data and privacy
 
@@ -584,6 +582,31 @@ mod tests {
         );
         assert!(assembled.join("README.md").is_file());
         assert!(assembled.join(".distime/config.json").is_file());
+
+        let assembled_readme = fs::read_to_string(assembled.join("README.md"))
+            .expect("the assembled operator README should be readable");
+        assert!(
+            assembled_readme.contains("Invitation Watch snapshots run every 15 minutes"),
+            "the README should describe Invitation Watch snapshot cadence"
+        );
+        assert!(
+            assembled_readme.contains("snapshots older than 30 minutes are marked stale"),
+            "the README should describe Invitation Watch's thirty-minute stale threshold"
+        );
+        assert!(
+            assembled_readme.contains("A Watchtower sample older than 15 minutes is marked stale"),
+            "the README should describe Watchtower's fifteen-minute stale threshold"
+        );
+        assert_eq!(
+            assembled_readme.matches("older than 15 minutes").count(),
+            1,
+            "the README should explain the Watchtower stale threshold exactly once"
+        );
+        assert_eq!(
+            assembled_readme.matches("older than 30 minutes").count(),
+            1,
+            "the README should explain the Invitation Watch stale threshold exactly once"
+        );
 
         let assembled_config = fs::read_to_string(assembled.join(".distime/config.json"))
             .expect("the new project config should be readable");
