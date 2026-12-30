@@ -377,7 +377,7 @@ async fn build_project(source_root: &Path, destination_root: &Path) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{run, validate_destination};
+    use super::{run, validate_completed_path, validate_destination, REQUIRED_OBJECTIVES, WATCH_FILES};
     use crate::commands::story::{engine::Story, save::StoryStore};
     use std::{
         fs,
