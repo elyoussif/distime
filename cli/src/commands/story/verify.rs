@@ -6072,7 +6072,7 @@ RETURN fn::distime::declare::job({ id: "wts", cron: "*/5 * * * *" });"##
         {
             snapshot_status: $snapshot_status,
             sampled_at: $sampled_at,
-            report_label: "Durable event inbox",
+            report_label: "Event inbox",
             summary: "Pending " + <string>$latest.inbox_pending + " · Running " + <string>$latest.inbox_running + " · Retrying " + <string>$latest.inbox_retrying + " · Dead " + <string>$latest.inbox_dead,
             last_activity: $last_event,
             note: "Dead letters are durable failed receipts. Completed receipts discard their original event payload."
