@@ -295,7 +295,7 @@ mod tests {
 
         assert_eq!(story.version, 13);
         assert_eq!(story.chapters.len(), 14);
-        assert_eq!(story.scenes.len(), 58);
+        assert_eq!(story.scenes.len(), 59);
         assert!(!root.join(".distime/story/campaigns").exists());
         assert!(root.join(".distime/story/runs").is_dir());
 
