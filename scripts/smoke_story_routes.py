@@ -403,8 +403,6 @@ def play_ending(
                 flags[effect["flag"]] = effect["value"]
             current_scene = step["to_scene"]
             visited.add(current_scene)
-            if current_scene != ending_id:
-                reader.wait_ready(scenes[current_scene])
 
         if current_scene != ending_id:
             raise RuntimeError(f"route did not reach expected ending '{ending_id}'")
