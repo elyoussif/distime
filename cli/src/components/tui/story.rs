@@ -119,8 +119,9 @@ impl StoryScenePage {
             .iter()
             .take(self.revealed_beats)
             .map(|beat| match beat {
-                StoryBeat::Narration { markdown }
-                | StoryBeat::Dialogue { markdown, .. } => markdown.as_str(),
+                StoryBeat::Narration { markdown } | StoryBeat::Dialogue { markdown, .. } => {
+                    markdown.as_str()
+                }
             })
             .collect::<Vec<_>>()
             .join(" ")
