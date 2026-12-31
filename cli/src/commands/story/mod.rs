@@ -523,8 +523,7 @@ fn show_creator_epilogue(state: &StoryState, story: &Story) -> Result<()> {
                 total_scenes: story.scenes.len() + 1,
             },
             title,
-            body
-                .split("\n\n")
+            body.split("\n\n")
                 .map(str::trim)
                 .filter(|paragraph| !paragraph.is_empty())
                 .map(|paragraph| tui::StoryBeat::Narration {
