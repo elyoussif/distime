@@ -4660,7 +4660,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::{Error, ObjectiveOutcome, check, classify};
-    use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation, Story};
+    use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
     use std::{
         fs,
         path::{Path, PathBuf},
