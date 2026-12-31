@@ -21,6 +21,10 @@ DEFINE API OVERWRITE "/cmd/:what<string>/:when<string>"
 
 Supported dynamic types are `string`, `int`, `float`, and `bool`. Names are unique, lowercase ASCII identifiers. Route values are validated and materialized before API invocation.
 
+Typed API path segments, their conversion rules, and the native $request object are SurrealDB DEFINE API semantics. Distime does not define a second route language or own $request.params. Distime's additional contract is that the first path segment identifies its three-scalar feature ID and that Discord-facing command/subcommand options are checked against the native route parameters. The manifest/compiler performs those application-level cross-checks; the language service should obtain ordinary route/request intelligence from SurrealDB's SurrealQL tooling.
+
+The native request has body, headers, params, method, query, and context fields. Distime adds runtime context values such as the owning system/route identity and lifecycle metadata. A future typed helper or named SurrealQL object type may project those runtime-provided context values into a statically described object for editor completion and hover; it must not introduce a competing request wrapper.
+
 ## The route is the input schema
 
 Typed route segments are the one source of truth for handler inputs. Do not define a duplicate input schema in command declarations, middleware, job declarations, or component state.
