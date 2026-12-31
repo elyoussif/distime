@@ -1151,6 +1151,48 @@ mod tests {
         fs::remove_dir_all(root).expect("temporary source project should be removed");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn assembler_rejects_symlinked_allowlisted_source_components() {
+        use std::os::unix::fs::symlink;
+
+        let root = temporary_root("symlink-source");
+        fs::create_dir_all(root.join("migrations"))
+            .expect("ordinary allowlisted parent directory should be created");
+        fs::create_dir_all(root.join("outside"))
+            .expect("outside directory should be created");
+        fs::write(root.join("outside/V2__audit_chronicle.surql"), "-- outside sentinel")
+            .expect("outside source sentinel should be written");
+        symlink(
+            root.join("outside/V2__audit_chronicle.surql"),
+            root.join(WATCH_FILES[0]),
+        )
+        .expect("allowlisted file symlink should be created");
+
+        let file_error = super::validate_watch_source(&root, WATCH_FILES[0])
+            .expect_err("an allowlisted source file symlink must be rejected");
+        assert!(
+            file_error.to_string().contains("symlink"),
+            "unexpected file-symlink error: {file_error}"
+        );
+
+        fs::remove_file(root.join(WATCH_FILES[0]))
+            .expect("file symlink should be removed");
+        fs::remove_dir(root.join("migrations"))
+            .expect("ordinary migration directory should be removed");
+        symlink(root.join("outside"), root.join("migrations"))
+            .expect("allowlisted parent directory symlink should be created");
+
+        let directory_error = super::validate_watch_source(&root, WATCH_FILES[0])
+            .expect_err("an allowlisted parent-directory symlink must be rejected");
+        assert!(
+            directory_error.to_string().contains("symlink"),
+            "unexpected directory-symlink error: {directory_error}"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
     #[tokio::test]
     async fn incomplete_story_cannot_assemble_a_watch_or_create_a_destination() {
         let root = temporary_root("incomplete");
