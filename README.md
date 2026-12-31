@@ -60,7 +60,3 @@ Use `--json` on supported commands when a script, editor, or AI assistant needs 
 
 [Mozilla Public License 2.0](LICENSE). Radix-derived palette data is separately attributed under the MIT license in `colors/`.
 
-
-My strongest recommendation is to make `distime explain` and the diagnostic registry part of the compiler from the beginning. A framework that is strict and unforgiving should be exceptionally good at explaining *why* something is wrong.
-
-And that's an identity I really like for Distime: **it doesn't merely give you tools to build an application; it teaches you how the application works, verifies what you've built, and tells you exactly what to fix when you've made a mistake.**
