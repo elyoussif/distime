@@ -394,10 +394,7 @@ mod tests {
     use super::{
         REQUIRED_OBJECTIVES, WATCH_FILES, run, validate_completed_path, validate_destination,
     };
-    use crate::commands::story::{
-        engine::Story,
-        save::StoryStore,
-    };
+    use crate::commands::story::{engine::Story, save::StoryStore};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -609,15 +606,15 @@ mod tests {
             .collect();
         assert_eq!(verified_objectives.len(), 20);
 
-        let mut states_by_scene = BTreeMap::<String, Vec<crate::commands::story::engine::StoryState>>::new();
+        let mut states_by_scene =
+            BTreeMap::<String, Vec<crate::commands::story::engine::StoryState>>::new();
 
         // Replay the deterministic witness for every authored choice through
         // the same state transition and save validation used by the CLI.
         for coverage in &report.choices {
-            let witness = coverage
-                .witness
-                .as_ref()
-                .unwrap_or_else(|| panic!("choice '{}' has no reachable witness", coverage.choice_id));
+            let witness = coverage.witness.as_ref().unwrap_or_else(|| {
+                panic!("choice '{}' has no reachable witness", coverage.choice_id)
+            });
             let steps = report
                 .witness_steps(witness)
                 .unwrap_or_else(|error| panic!("choice witness is invalid: {error}"));
@@ -647,7 +644,10 @@ mod tests {
                     story
                         .mark_current_objective_complete(&mut state)
                         .unwrap_or_else(|error| {
-                            panic!("verified objective '{}' should advance: {error}", objective.id)
+                            panic!(
+                                "verified objective '{}' should advance: {error}",
+                                objective.id
+                            )
                         });
                 }
 
@@ -660,14 +660,12 @@ mod tests {
                         )
                     });
                 assert_eq!(state.current_scene, step.to_scene);
-                story
-                    .validate_state(&state)
-                    .unwrap_or_else(|error| {
-                        panic!(
-                            "save state after '{}' should reconstruct: {error}",
-                            step.choice_id
-                        )
-                    });
+                story.validate_state(&state).unwrap_or_else(|error| {
+                    panic!(
+                        "save state after '{}' should reconstruct: {error}",
+                        step.choice_id
+                    )
+                });
             }
 
             let last = steps.last().unwrap();
@@ -690,7 +688,10 @@ mod tests {
                 }
                 conditional_beats += 1;
                 let states = states_by_scene.get(&scene.id).unwrap_or_else(|| {
-                    panic!("conditional callback in '{}' has no route witness", scene.id)
+                    panic!(
+                        "conditional callback in '{}' has no route witness",
+                        scene.id
+                    )
                 });
                 assert!(
                     states.iter().any(|state| beat.visible(state)),
@@ -704,7 +705,8 @@ mod tests {
                     assert!(
                         !beat.visible(non_matching_state),
                         "conditional callback in '{}' must stay hidden when '{}' does not match",
-                        scene.id, condition.flag
+                        scene.id,
+                        condition.flag
                     );
                 }
             }
@@ -737,17 +739,22 @@ mod tests {
                     assert!(verified_objectives.contains(objective.id.as_str()));
                     story
                         .mark_current_objective_complete(&mut state)
-                        .unwrap_or_else(|error| panic!("objective '{}' should verify: {error}", objective.id));
+                        .unwrap_or_else(|error| {
+                            panic!("objective '{}' should verify: {error}", objective.id)
+                        });
                 }
                 story
                     .choose(&mut state, &step.choice_id)
                     .unwrap_or_else(|error| panic!("ending '{ending_id}' route failed: {error}"));
-                story
-                    .validate_state(&state)
-                    .unwrap_or_else(|error| panic!("ending '{ending_id}' save is invalid: {error}"));
+                story.validate_state(&state).unwrap_or_else(|error| {
+                    panic!("ending '{ending_id}' save is invalid: {error}")
+                });
             }
 
-            assert!(state.completed, "ending '{ending_id}' must complete the run");
+            assert!(
+                state.completed,
+                "ending '{ending_id}' must complete the run"
+            );
             assert_eq!(state.current_scene, ending_id);
             store
                 .save(&state, &story)
@@ -761,8 +768,8 @@ mod tests {
             let previous_path = root
                 .join(".distime/story/runs")
                 .join(format!("{}.json", state.run_id));
-            let previous_bytes = fs::read(&previous_path)
-                .expect("completed run should be present before replay");
+            let previous_bytes =
+                fs::read(&previous_path).expect("completed run should be present before replay");
             let previous = store
                 .load_previous_run()
                 .expect("completed run identity should remain readable")
