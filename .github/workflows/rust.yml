@@ -83,6 +83,38 @@ jobs:
       - name: Build Distime CLI for the story smoke test
         run: cargo build --package cli --bin distime --locked
 
+      - name: Assemble a Lantern Watch project for CLI acceptance
+        env:
+          DISTIME_ASSEMBLY_ARTIFACT_DIR: ${{ runner.temp }}/lantern-watch-acceptance
+        run: |
+          cargo test --package cli completed_watch_assembles_all_first_party_features_without_copying_source_secrets
+
+      - name: Lint the assembled Lantern Watch
+        env:
+          LANTERN_WATCH_PROJECT: ${{ runner.temp }}/lantern-watch-acceptance
+        run: |
+          cd "$LANTERN_WATCH_PROJECT"
+          "$GITHUB_WORKSPACE/target/debug/distime" lint --json
+
+      - name: Run doctor against the assembled Lantern Watch
+        env:
+          LANTERN_WATCH_PROJECT: ${{ runner.temp }}/lantern-watch-acceptance
+          TOKEN: distime-ci-validation-token
+          APP_ID: "10000000000000001"
+          GUILD_ID: "10000000000000002"
+        run: |
+          cd "$LANTERN_WATCH_PROJECT"
+          "$GITHUB_WORKSPACE/target/debug/distime" doctor --json
+
+      - name: Upload the assembled Lantern Watch acceptance output
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-watch-assembled-${{ github.sha }}
+          path: ${{ runner.temp }}/lantern-watch-acceptance/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Exercise a fresh project's interactive story
         run: python3 scripts/smoke_story_tty.py target/debug/distime
 
