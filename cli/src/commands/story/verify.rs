@@ -6412,7 +6412,7 @@ RETURN fn::distime::declare::command({
         .expect("member balance command should be written");
         fs::write(
             root.join("views/marketplace.surql"),
-            r#"RETURN fn::distime::declare::view({
+            r###"RETURN fn::distime::declare::view({
     id: "mkt",
     type: "container",
     components: [
@@ -6420,7 +6420,7 @@ RETURN fn::distime::declare::command({
         { type: "text_display", content: "**{name}** — {price} gold", each: true }
     ],
     empty: "The stalls are quiet today."
-});"#,
+});"###,
         )
         .expect("marketplace view should be written");
         fs::write(
