@@ -274,21 +274,26 @@ class StoryTty:
         self.trace_path.unlink(missing_ok=True)
 
 
-def progress(line: str) -> tuple[int, int, bool]:
-    beats = BEATS_RE.search(line)
-    choices = CHOICES_RE.search(line)
-    if not beats or not choices:
-        raise RuntimeError(f"story reader trace is missing progress fields: {line}")
-    return int(beats.group(1)), int(beats.group(2)), choices.group(1) == "true"
+def progress(reader: StoryTty) -> tuple[int, int, bool]:
+    # Scene titles are authored Markdown strings. A newline in a title splits
+    # the trace record across physical lines, so read the trailing record
+    # fragments together instead of assuming all fields occupy one line.
+    lines = reader._trace_lines()
+    for line in reversed(lines[-8:]):
+        beats = BEATS_RE.search(line)
+        choices = CHOICES_RE.search(line)
+        if beats and choices:
+            return int(beats.group(1)), int(beats.group(2)), choices.group(1) == "true"
+    tail = "\\n".join(lines[-12:])
+    raise RuntimeError(f"story reader trace is missing progress fields; trace tail:\\n{tail}")
 
 
 def reveal_all_beats(reader: StoryTty, scene: dict[str, Any]) -> bool:
     reader.wait_ready(scene)
-    line = reader._trace_lines()[-1]
-    visible, total, choices_revealed = progress(line)
+    visible, total, choices_revealed = progress(reader)
     while visible < total:
-        line = reader.key(b"\r", "Enter")
-        visible, total, choices_revealed = progress(line)
+        reader.key(b"\r", "Enter")
+        visible, total, choices_revealed = progress(reader)
     return choices_revealed
 
 
@@ -468,10 +473,10 @@ def play_ending(
 
         ending = scenes[ending_id]
         reader.wait_ready(ending)
-        visible, total, _ = progress(reader._trace_lines()[-1])
+        visible, total, _ = progress(reader)
         while visible < total:
-            line = reader.key(b"\r", "Enter")
-            visible, total, _ = progress(line)
+            reader.key(b"\r", "Enter")
+            visible, total, _ = progress(reader)
         reader.key(b"\r", "Enter")
         reader.wait_exit(f"ending '{ending_id}' to finish")
 
