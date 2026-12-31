@@ -410,6 +410,7 @@ def play_ending(
             raise RuntimeError(f"route did not reach expected ending '{ending_id}'")
 
         ending = scenes[ending_id]
+        reader.wait_ready(ending)
         visible, total, _ = progress(reader._trace_lines()[-1])
         while visible < total:
             line = reader.key(b"\r", "Enter")
