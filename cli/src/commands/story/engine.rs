@@ -1315,6 +1315,33 @@ The path ends.
     }
 
     #[test]
+    fn sounding_the_alarm_without_evidence_is_an_explicit_earned_failure_ending() {
+        let story = bundled();
+        let mut state = story.new_state("Ada");
+
+        for choice in ["walk-to-the-hall", "offer-mira-help", "join-the-watch"] {
+            story
+                .choose(&mut state, choice)
+                .unwrap_or_else(|error| panic!("opening route choice '{choice}' should be valid: {error}"));
+        }
+        assert_eq!(state.current_scene, "the-watchhouse");
+        assert!(!state.completed);
+
+        story
+            .choose(&mut state, "raise-alarm-too-soon")
+            .expect("the player should be able to deliberately sound the warning bell");
+        assert!(state.completed);
+        assert_eq!(state.current_scene, "the-false-alarm");
+        assert_eq!(
+            state.decisions.get("the-watchhouse").map(String::as_str),
+            Some("raise-alarm-too-soon")
+        );
+        story
+            .validate_state(&state)
+            .expect("the failure ending must be reconstructable from the player's choices");
+    }
+
+    #[test]
     fn successful_festival_routes_continue_but_rushing_remains_an_earned_ending() {
         let (story, report) =
             Story::bundled_with_simulation().expect("the story and its simulation should be valid");
