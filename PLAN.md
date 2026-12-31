@@ -70,7 +70,7 @@ An informal first-exposure check with approximately thirty people showed a usefu
 
 - Feature sources live in the project's commands, views, events, and jobs directories.
 - A feature file is self-contained: it owns its declaration, helpers, and API endpoint(s).
-- Shared database schema and reusable application functions belong in migrations.
+- Shared database schema and reusable application functions belong in migrations. Versioned migrations express one-time database changes; R__ repeatable migrations express reusable SurrealQL modules that are re-applied when their source changes. A module can be shared as ordinary migration source without a separate plugin runtime or marketplace.
 - File names remain human-readable feature names. They are not runtime identity.
 - A feature's declaration supplies its stable execution ID.
 
@@ -158,7 +158,7 @@ Apply the same input model across the application:
 - **Jobs:** use typed route segments for job arguments. Do not create a separate job-input schema.
 - **Events:** use the event payload supplied in $request.body. Do not invent route parameters for event fields or wrap the payload in input.event. Distime may add explicit lifecycle metadata such as ctx.delivery_id when needed; that is not another event-input model.
 
-The native SurrealDB request object is the handler contract: $request.params, $request.body, and $request.context. Do not wrap those values in parallel input.options, input.fields, or input.event hierarchies. Add request-aware helpers such as fn::distime::reply($request, {...}) only when they genuinely need request context; pure builders and data helpers should remain request-independent.
+The native SurrealDB request object is the handler contract: $request.params, $request.body, and $request.context. DEFINE API typed path segments and materialized $request.params values are SurrealDB features, not Distime syntax. Distime's own contract is the convention tying a feature ID and Discord-facing option declaration to that native route. Do not wrap native request values in parallel input.options, input.fields, or input.event hierarchies. Runtime-populated fields in $request.context can be exposed to language tooling through ordinary typed SurrealQL types/functions when that is useful; do not build a custom Distime type system for them.
 
 There is one author-facing middleware concept aligned with SurrealDB's API middleware pipeline. Distime may lower it internally into Discord acknowledgement, database middleware, and component-state lifecycle phases, but authors should not need to learn separate middleware systems. Retire the old middleware params configuration as a parameter-definition mechanism; route segments own handler inputs.
 
@@ -178,7 +178,7 @@ Do not force a request argument into pure formatting, object-building, or data h
 
 ### Standard library
 
-Keep the standard library curated around common, repeated work that application owners would otherwise have to rediscover. Improve existing helpers before adding parallel ones; for example, `fn::distime::page` already exists and should be extended if its pagination behavior needs improvement.
+Keep the standard library curated around common, repeated work that application owners would otherwise have to rediscover. Improve existing helpers before adding parallel ones; for example, fn::distime::page already exists and should be extended if its pagination behavior needs improvement.
 
 Evaluate additions against real features and repeated authoring friction. Useful candidate areas include:
 
@@ -189,6 +189,36 @@ Evaluate additions against real features and repeated authoring friction. Useful
 - **Operations:** clear helpers around scheduling, durable effects, and audit/evidence workflows where the underlying semantics are already stable.
 
 These are a curated backlog, not a promise to add a general utility for every category. Add a helper when real application code repeatedly reinvents the same behavior and the contract can be explained simply. Do not grow a large standard library merely to make it look comprehensive.
+
+### Repeatable migrations as sharable modules
+
+Distime already has a useful module distribution mechanism: top-level R__*.surql files in the project's migrations/ directory are repeatable migrations. The current migration runner sorts regular/versioned migrations first, then repeatable migrations, and sorts each group by filename. A repeatable file is skipped while its recorded SQL matches the source; changing the source causes the file to run again. This means a reusable SurrealQL module can be distributed as one or more ordinary migration files. It does not need a generic plugin loader, executable package format, or marketplace.
+
+Important current semantics and constraints:
+
+- The runner recognises the exact R__ filename prefix and .surql extension in the top-level migrations/ directory.
+- All versioned migrations run before repeatable migrations. Repeatable files run in deterministic lexical filename order.
+- A changed repeatable file is re-executed and its recorded SQL/timestamp is updated. It is not an immutable one-time migration.
+- Removing a function/type/table definition from a repeatable file does not automatically remove the already-installed database object. Retirement must be explicit through the appropriate REMOVE statement or a deliberate cleanup migration.
+- The runner can wrap a normal repeatable file and its ledger update in one transaction. Files that manage their own transaction are a special case: execution and ledger recording are separate operations and need their own failure/recovery scrutiny.
+- Dependencies between repeatable modules must be understandable. Filename ordering is deterministic but should not become a hidden, sprawling package-resolution system.
+
+### Proposed standard-library delivery direction
+
+The preferred direction is to make the default Distime standard library project-owned SurrealQL source rather than a library that is only injected invisibly from the running binary:
+
+1. distime new should generate a stock repeatable migration such as migrations/R__00_distime_std.surql from the first-party standard-library source shipped with that Distime release.
+2. The generated file becomes inspectable, editable, commit-able, replaceable, and distributable like any other project migration. Distime should not silently overwrite a user's local changes.
+3. Users should be able to add their own repeatable modules in separate R__*.surql files. They can extend the standard library, share those files, or replace the stock standard library with a compatible alternative.
+4. Filename ordering should be explicit and documented. A conventional prefix can place the stock module before extension modules and allow intentional later overrides, without adding a second module manifest unless real dependency needs prove it necessary.
+5. Standard-library releases should have an identity/version independent of the Distime CLI release. An explicit update workflow (for example, distime std update) should compare the installed stock source with the new source, safely update an unmodified stock file, and surface a diff/conflict instead of clobbering local edits.
+6. The same project migration source must be used by lint, doctor, simulator setup, and runtime startup. Validation must not silently use a different embedded standard library from the one the project will actually run.
+
+This is a design direction to prototype, not an implemented behavior yet. Today, database/std/*.surql is compiled into the binary through include_str!, and database::stdlib::bootstrap installs those definitions directly. Its installed version is currently tied to CARGO_PKG_VERSION; release builds may skip bootstrap when that version matches, while debug builds reapply it. Moving to migration-owned source therefore requires retiring or carefully isolating the direct bootstrap path. Otherwise, the embedded library could reintroduce functions a project intentionally replaced.
+
+Before supporting replacement standard libraries, define the minimum Distime runtime ABI separately from optional convenience helpers. The manifest/compiler expects specific tagged declaration values from functions such as fn::distime::build::command/view/event/job; any compatible replacement must preserve those required shapes and contracts, or make the incompatibility explicit. Review reserved namespace rules and legacy-project upgrade behavior as part of the migration design. Do not silently break existing projects that currently rely on embedded bootstrap.
+
+The intended outcome is simple: the standard library is ordinary, inspectable SurrealQL; Distime ships a useful default, users can update it independently, and projects can extend or replace it without acquiring a second package system.
 
 ### Interaction lifecycle guarantees
 
@@ -245,14 +275,27 @@ Diagnostic codes are public interfaces. Keep them stable, document them, test th
 
 ### SurrealQL language tooling
 
-Evaluate the SurrealDB-maintained [surrealql-language-server](https://github.com/surrealdb/surrealql-language-server) as the owner of generic SurrealQL language intelligence rather than continuing to recreate a full SQL language service inside Distime.
+The preferred direction is to use SurrealDB's maintained surrealql-language-server crate as the foundation for SurrealQL language intelligence. The important boundary is that typed API routes, DEFINE API, $request.params, $request.body, $request.context, user-defined function signatures, and ordinary SurrealQL declarations are SurrealDB language semantics—not Distime-owned syntax or a parallel Distime request model.
 
-The intended division is:
+SurrealDB's DEFINE API statement natively supports typed dynamic path segments. A segment such as :id<number> is converted to the declared type and made available through $request.params.id. The request object itself is also native and has body, headers, params, method, query, and context fields. Distime should not claim ownership of these constructs merely because it uses them. Its route-as-input-schema decision is built on SurrealDB's existing contract.
 
-- **Upstream SurrealQL tooling:** grammar and syntax diagnostics, built-in functions/signatures, generic completions, schema-aware table/field analysis, hover, navigation, references, rename, and other ordinary language features.
-- **Distime's extension:** typed `$request.params`, `$request.body`, and `$request.context` semantics; feature-folder context; declaration ownership; and cross-checks such as command options against API route parameters.
+The boundaries should be:
 
-This is an integration investigation, not permission to delete Distime's existing LSP implementation immediately. Upstream build integration currently expects a matching `surrealql-tree-sitter` grammar checkout (or an explicit `TREE_SITTER_SURREALQL_DIR`); pin and test that dependency as part of a small spike. First prove library/server-core reuse and preserve Distime's route semantics. If reliable in-process integration is too awkward, prefer running the official server alongside a small Distime-specific LSP over maintaining duplicate generic SQL features. Do not remove current language intelligence until the replacement has passed real project and editor acceptance tests.
+- **Official SurrealQL language core:** grammar, parsing, native DEFINE/DEFINE API semantics, typed route parameters, request-object semantics, user-defined function/type analysis, schema inference, built-in functions/signatures, completions, hover, navigation, references, rename, and the ordinary language-service capabilities it supports.
+- **Distime project/compiler contract:** its convention that the first API path segment identifies a three-scalar feature ID; the relationship between Discord-facing command/subcommand option declarations and the corresponding SurrealDB API route parameters; feature-file ownership; tagged return envelopes consumed by the manifest compiler; and any cross-feature or runtime-registration checks that are not general SurrealQL semantics.
+- **Runtime-provided values:** Distime populates additional values in the native $request.context object. First try to make these understandable to the upstream analyzer through ordinary SurrealQL declarations: named object types and/or small, pure, typed helper functions that accept the runtime context and return a statically described object. This could give authors useful completion and hover without a custom LSP implementation. Prototype it before deciding whether the helper is worth the extra authoring step.
+- **Narrow Distime LSP integration:** only add an adapter or diagnostics for information that genuinely exists outside the SurrealQL source/analyzer, such as project layout or a compiler cross-file contract. Do not re-implement DEFINE API, typed route segments, $request, or user-defined function typing inside Distime.
+
+The integration spike should:
+
+1. Build the official crate against a pinned surrealql-tree-sitter grammar revision and the SurrealDB version Distime actually supports.
+2. Open real Distime feature files and verify diagnostics, completions, hover, and route-parameter inference for DEFINE API and $request.params.
+3. Define a typed projection/helper for the Distime-supplied $request.context fields and test whether upstream function/type analysis provides the expected completions and hover.
+4. Check upstream analysis of the actual fn::distime::build::* helper declarations and their tagged return contracts. Keep compiler validation authoritative; LSP feedback is assistance, not a substitute for distime lint.
+5. Reuse the upstream crate's language core in Distime's existing host where practical. Avoid running two competing language servers over the same documents and avoid keeping a handwritten general SurrealQL parser as a second source of truth.
+6. Keep the current LSP until the replacement passes the real project/editor acceptance suite. Report any genuine upstream gaps with minimal fixtures and prefer fixing or extending the upstream SurrealQL layer over relabelling native SurrealDB semantics as Distime-specific.
+
+This is a compatibility and integration investigation, not permission to delete the current LSP implementation immediately. The upstream project pins a separate grammar checkout and has its own dependency/runtime surface; pinning, SurrealDB-version compatibility, editor launch behavior, startup cost, and build reproducibility are all part of the evaluation.
 
 ### The Lantern Guild story and the Lantern Watch
 
@@ -630,35 +673,41 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 ### Active development order
 
-The current initiative is intentionally story-first. Finish the story as a complete product slice before moving the team's attention to general runtime reliability or broad cleanup.
+**Current initiative: Phase E — runtime and operational reliability.** PR #34 is merged. The Lantern Guild is now in a stable maintenance period; story work is limited to genuine defects, fairness issues, or material quality improvements, not feature expansion as a prerequisite to other work.
 
-1. Finish the constrained story engine and its invariants: parser/graph validation, save compatibility, objective gating, replay safety, and a canonical way to validate a saved decision path against the bundled graph.
-2. Complete the playable Lantern Guild campaign. Read and play the chapters as a connected narrative, deepen the evidence investigations and character consequences, and close remaining story-quality gaps rather than expanding the feature list for its own sake.
-3. Complete the Lantern Watch capstone. Every successful route must yield a useful, coherent baseline Watch; optional route differences may enrich it but may never remove core reliability, provenance, idempotency, recovery, or honest health reporting.
-4. Execute the successful assembly integration test. Assemble into a brand-new directory, re-run the real objective verifiers, resolve the output as an independent project, inspect the complete 23-file allowlist and generated README, and run lint/doctor plus the POSIX TTY smoke flow from the assembled project.
-5. Exercise the entire campaign route by route: every reachable scene and choice, conditional branch, all three successful endings, all earned failure endings, and replay preservation. Check that earlier choices remain meaningful after branches reconverge. Every successful ending must yield the same canonical Watch.
-6. Close narrative-quality gaps: make sure the story is satisfying for people who came only to play it, that objectives arise naturally from the Guild's needs, that hard decisions communicate their stakes, and that no blocked verifier or external failure is treated as player fault.
-7. Run formatting, Clippy, the full workspace tests, assembly/operator acceptance, and the real-TTY route walkthrough on the exact PR head. The route walkthrough must cover every authored choice and all six outcomes through the actual keyboard-driven reader; a graph simulator alone is insufficient. A runner/setup failure or skipped workflow is neither a pass nor a code failure.
-8. Keep PR #34 in draft until all story gates are complete. Merge only with the repository owner's explicit instruction.
-9. After the story PR is merged, put the campaign into a stable maintenance period. Do not keep adding chapters or systems as a prerequisite to moving on; revisit story work for defects, fairness, or material quality problems, not an endless expansion loop. Preserve the shared creator epilogue as part of the intended story experience.
-10. Make runtime/operational reliability the next development initiative after PR #34. The bounded codebase detox remains a separate, behaviour-preserving maintainability pass; do not insert it ahead of the reliability work or combine it with reliability changes.
+1. Investigate durable event inbox lease/claim ownership first. Prove or disprove the queue-delay/reconciliation race described in Phase E before choosing a fix.
+2. Harden outbox idempotency and ambiguous Discord delivery behavior without repeating already-committed application transactions.
+3. Audit scheduled jobs and scheduler recovery: duplicate dispatch, retry state, overlap, missed runs, and shutdown.
+4. Extend interaction lifecycle tests around click claims, cooldown admission, state expiry, transaction rollback, and failed response delivery while preserving the guarantees already established in PRs #28 and #29.
+5. Correct the hot-reload watcher/source-layout mismatch and verify Gateway reconnect/resume, worker supervision, reload during work, and graceful shutdown.
+6. Exercise database disconnect/reconnect, migrations, backup/restore, retention, and process locking in isolated environments.
+7. Add honest operational status and fault-injection coverage for degraded Gateway, database, Discord permission/intent, queue, scheduler, and worker states.
+8. After the critical runtime contracts are established, begin the official SurrealQL LSP integration spike and prototype project-owned R__ standard-library delivery as separate, reviewable work.
+9. Keep the bounded codebase detox as a separate, behavior-preserving maintainability pass after reliability. It is not another architecture rewrite and must not be combined with semantic reliability changes.
 
-PR #34 (`architecture/story-cli-cleanup`) remains a draft while this work is in progress. The story should not be called finished because the graph validates or because an integration test was added. Completion requires actual route walkthroughs, a real assembled-project acceptance run, and exact-head CI evidence.
+The first concrete task is the event inbox claim/lease investigation. Do not start by changing lease duration or moving claims speculatively; establish the failure invariant, reproduce it under a saturated queue and reconciliation, and then choose the smallest safe design.
 
-### Story completion gate — PR #34
+PR #34 was merged into main at merge commit cee94635e77a519c3055f9ff04c7428fd496b267. Its final PR-head commit was 0e2c18fb99ff1c2aa6c89e472711b1d0737faf0d; both PR workflow #1091 and push workflow #1090 passed. The route acceptance exercised all six endings and all 78 authored choices through the real TTY, including the shared creator epilogue. The same exact-head workflow passed formatting, Clippy, workspace tests, Watch assembly, lint, doctor, assembled-project TTY, and fresh-project TTY. Post-merge main CI is tracked separately and must also be allowed to finish.
 
-The story is complete enough to merge only when all of the following are true:
+### Story delivery record — PR #34
 
-- **Narrative completeness:** the full campaign has been played, not just structurally simulated. Every reachable branch, conditional scene, meaningful choice, successful ending, and earned failure ending has been inspected. The story has no placeholder passages, broken transitions, unexplained stakes, or consequences that disappear accidentally after convergence.
-- **Narrative quality:** characters have motives and arcs beyond explaining Distime. Choices involve understandable competing values or incomplete evidence, and later scenes remember consequential decisions. The four-act arc resolves the Guild's immediate story and the wider historical investigation. The campaign attracts people through its world and characters, then teaches through real application work; it is not a separate no-code game or a way to bypass building the Guild's tools.
-- **Learner-respecting epilogue:** every route outcome, including all three earned failure endings, reaches the same direct creator-authored epilogue. It acknowledges the player's effort and learning without treating the narrative ending as a judgment of their ability or worth.
-- **Fair objectives:** each technical task has a clear in-world reason and concrete acceptance conditions. Hints remain optional. `Verified` alone advances; `NeedsWork` gives the player a fixable project result; `Blocked` remains retryable and never becomes a player failure or bad ending.
-- **Route and Watch integrity:** all three successful finale routes are replay-valid and satisfy the same required Watch objectives; the three earned failure endings are safe to replay and never arise from a blocked verifier. Every successful ending yields the same useful 23-file baseline. The Watch remains observer-first and never grows Distime-owned permissions or autonomous punishment.
-- **Assembly acceptance:** each of the three successful-ending saves is assembled separately into its own brand-new destination with no overwrite. Every output receives fresh project/database boundaries, is independently resolved with normal tooling, and passes the real Watch objective verifiers. Compare the 23 allowlisted feature files and generated README/config/project scaffolding byte-for-byte across all three outputs so the ending choice cannot silently alter the promised application baseline. Source tokens, `.env`, databases, story saves, and unrelated files are absent. The assembly threat model is a project tree controlled by the invoking local operator, not a hostile process concurrently mutating that same tree. Every allowlisted path component is checked with symlink metadata before project inspection and export, and static file and directory symlinks are rejected by regression tests. Do not claim race-free protection against a same-user concurrent source-tree mutation; if the threat model is expanded to include that case, add no-follow, descriptor-relative reads and targeted race tests before promising that stronger guarantee.
-- **Operator acceptance:** run lint/doctor and the POSIX TTY flow inside the assembled project, inspect the actual generated README, and resolve any stale or duplicated guidance. In particular, keep Watchtower's 15-minute stale threshold distinct from Invitation Watch's 30-minute snapshot threshold.
-- **Exact-head validation:** formatter, Clippy, workspace tests, assembly integration, route/replay checks, and TTY smoke all pass on the same commit proposed for merge. Report skipped/setup-failed jobs honestly; they do not count as green.
+PR #34 — Build the Lantern Guild story and retire the legacy guide — is merged into main at cee94635e77a519c3055f9ff04c7428fd496b267. The final PR head was 0e2c18fb99ff1c2aa6c89e472711b1d0737faf0d.
 
-A passing `distime story validate` or `distime story simulate` is necessary but not sufficient: simulation proves graph structure/coverage, not that the story reads well, every route has been understood, objective verifiers pass, or the assembled Watch is usable.
+The shipped story contains fourteen Markdown chapters, 59 graph scenes, 78 authored choices, 20 project objectives, and six reachable endings (three successful and three earned failures). A shared creator-authored epilogue appears after every ending. It distinguishes a fully verified Watch from an unfinished failure route and never treats fictional loss as a judgment of the learner.
+
+Exact-head CI passed in both PR workflow #1091 and push workflow #1090. The successful acceptance included:
+
+- Formatting, Clippy, and the full workspace test suite.
+- Real keyboard-driven TTY walkthroughs selecting all six endings and all 78 authored choices.
+- Objective verification, persisted route state, and replay preservation.
+- Fresh Lantern Watch assembly, lint, doctor, and TTY execution inside the assembled project.
+- A fresh-project interactive story TTY smoke test.
+
+See PR #34, PR workflow #1091, and push workflow #1090 in the repository's GitHub history.
+
+Automated route/assembly acceptance is not a substitute for continued human review of prose, fairness, and emotional quality. Those remain maintenance concerns rather than blockers to reopening or expanding the story now. Keep the campaign stable and fix material defects when they are found.
+
+The post-merge push workflow on main (run #1092) is a separate validation of the merge commit. Do not confuse successful PR-head checks with the result of that post-merge run.
 
 ### Post-story codebase detox — separate from PR #34
 
@@ -696,28 +745,71 @@ The current Radix-derived color registry is useful as structured palette data, b
 
 ### Phase E — Runtime and operational hardening
 
-**Goal:** Make long-running behavior understandable and resilient.
+**Goal:** Prove the behavior of the long-running runtime during queue pressure, duplicate work, crashes, network failures, reloads, and maintenance. This is the active development phase and precedes codebase detox or feature expansion.
 
-- [ ] Audit scheduler/job execution for duplicate dispatch, retries, shutdown, and missed-run behavior.
-- [ ] Audit Gateway reconnect and runtime reload behavior, including what state survives and what is intentionally reset.
-- [ ] Verify graceful shutdown ordering: stop new work, drain or cancel in-flight work according to a documented policy, stop workers, and release resources.
-- [ ] Verify runtime health/status metrics reflect actual Gateway, scheduler, queue, and database readiness.
-- [ ] Define and test observer intake, durable persistence, idempotent processing, bounded retry, dead-letter inspection, and recovery behavior.
-- [ ] Fix the hot-reload watcher/source-layout mismatch: runtime watch fingerprints legacy `commands/*.json`, `views/*.json`, and `api/*.surql` paths while feature discovery uses `commands/*.surql`, `views/*.surql`, `events/*.surql`, and `jobs/*.surql`.
-- [ ] Make outbox idempotency keys genuinely idempotent: `fn::distime::emit()` must resolve an existing stable key safely rather than surfacing a unique-index conflict from an unconditional create.
-- [ ] Define retention/cleanup for durable event-delivery, outbox, and scheduled-work records without deleting work that is pending, leased, retryable, or needed for recovery.
-- [ ] Add crash/restart, duplicate-delivery, reconnect, shutdown, worker-health, and recovery tests across the inbox, scheduler, and outbox.
-- [ ] Test Gateway resume and reconnect behavior; record an explicit observation gap when replay is unavailable and reconcile only through supported Discord APIs.
-- [ ] Expose per-signal coverage and capability status so missing intents, Discord permissions, privileged-intent access, rate limits, and unavailable endpoints are not mistaken for an absence of activity.
-- [ ] Exercise database disconnect/reconnect and transient Discord API failures without silently losing internally accepted work or falsely reporting healthy coverage.
-- [ ] Preserve source provenance and distinguish source timestamps, receive times, processing times, correlations, and hypotheses.
-- [ ] Keep observer retention and data collection purpose-limited; avoid collecting or retaining sensitive payloads without a concrete need.
-- [ ] Keep database maintenance safe: explicit migration application, verified ledgers, backup/restore isolation, and process locking.
-- [ ] Document which guarantees are process-local, database-backed, Discord-dependent, or impossible to promise when the external platform does not deliver data.
+#### E1 — Durable event inbox and claim/lease ownership (first task)
 
-**Why:** Correctness during normal operation is not enough. A toolkit needs explicit behavior during restarts, network failures, and maintenance.
+The current implementation has a concrete invariant to investigate before changing it:
 
-### Phase F — Simulation and testing quality
+- queue_delivery atomically changes an eligible inbox row to running and sets a 60-second lease before it attempts to enqueue the work.
+- The Event lane is bounded (capacity 16) and has one sequential worker. The durable reconciler scans every five seconds.
+- A full/closed lane releases the row to pending without spending an attempt. The worker increments attempts and extends the lease only after it starts handling the event.
+- The worker-side start, completion, and failure updates currently identify a claim by delivery ID plus state = running; there is no distinct claim-generation/owner token tying an update to the exact lease that produced that work item.
+
+A delivery can therefore remain queued while its lease ages. Reconciliation may enqueue another copy after the lease expires. The current worker-side state check and sequential lane reduce some duplicate-execution risks, so this is a race hypothesis to reproduce and reason about, not a claim that duplicate handler execution has already been demonstrated. The absence of an ownership token also deserves scrutiny if more than one process can run the same application.
+
+Before fixing it, add focused tests for:
+
+- A delivery waiting behind a saturated Event lane for longer than its lease.
+- Reconciliation while an earlier copy is still queued.
+- Two workers/processes racing to claim or recover one delivery.
+- Worker start, timeout, panic, transaction commit, failure persistence, and process crash at each relevant boundary.
+- A stale worker attempting to extend, complete, or fail a newer claim.
+- Queue backpressure proving that merely waiting or failing to enqueue does not consume an execution attempt.
+
+Define the desired contract explicitly: one current owner per lease generation; attempts count handler starts; stale owners cannot mutate newer work; retries and dead letters are bounded; terminal payload scrubbing remains correct. Evaluate worker-start claiming, a durable claim-generation/token, and in-process queue deduplication as implementation options. Do not choose a lease duration increase as a substitute for ownership semantics.
+
+#### E2 — Transactional outbox and external delivery
+
+- Make fn::distime::emit() idempotent for stable keys. Repeated/concurrent use of one key must resolve safely rather than surfacing a unique-index conflict from an unconditional create.
+- Test outbox worker claims, send failures, rate limits, timeouts, process crashes, and ambiguous Discord acknowledgements.
+- Preserve the boundary that a committed application transaction is not rerun merely because Discord response delivery failed. Durable external effects belong in the outbox.
+- State honestly which guarantees are at-least-once/idempotent and which outcomes remain ambiguous because Discord is external.
+
+#### E3 — Jobs and scheduler
+
+- Audit durable one-shot dispatch, duplicate scheduling, overlap, attempts, retry deadlines, dead letters, missed runs, restart recovery, and scheduler in-flight-key release.
+- Test failures before handler start, during the handler, after transaction commit, and while persisting retry metadata.
+- Specify recurring-job behavior separately from durable one-shot job behavior.
+
+#### E4 — Interaction lifecycle
+
+- Extend tests for component/modal claims, use limits, expiry, duplicate interactions, handler errors, transaction rollback, and failed Discord delivery.
+- Preserve the already-established admission-based cooldown semantics and transaction-based click/use claims from PRs #28 and #29; do not redo or weaken them.
+- Verify acknowledgement/defer deadlines and ensure failed response delivery never makes committed application work executable again.
+
+#### E5 — Gateway, workers, hot reload, and graceful shutdown
+
+- Test Gateway reconnect/resume and identify which in-memory state is restored, reset, or reconciled. Record an explicit observation gap when replay is unavailable; reconcile only through supported Discord APIs.
+- Fix the known hot-reload watcher/source-layout mismatch: the watcher currently fingerprints legacy commands/*.json, views/*.json, and api/*.surql paths while feature discovery uses commands/*.surql, views/*.surql, events/*.surql, and jobs/*.surql.
+- Test worker panic/restart, repeated restart backoff, queue retention during supervisor replacement, and reload while work is queued or executing.
+- Specify shutdown order: stop admission, then drain/cancel accepted work according to its durability contract, stop workers/reconcilers, and release resources. Test each boundary.
+
+#### E6 — Database and operational recovery
+
+- Exercise database disconnect/reconnect, process restarts, migration failures, backup/restore, and maintenance while work is pending or leased.
+- Verify migration ledgers and transaction boundaries. Test process locking and prevent two runtimes from applying unsafe overlapping maintenance.
+- Define retention for event inbox, outbox, and scheduled-work records. Never delete pending, leased, retryable, dead-letter evidence still required for operator action, or records needed for recovery without an explicit retention contract.
+- Keep observer retention purpose-limited and avoid storing raw or sensitive payloads without a concrete need.
+
+#### E7 — Status, coverage, provenance, and guarantees
+
+- Make health/status reflect actual Gateway, worker, scheduler, queue, and database readiness rather than treating process liveness as application health.
+- Expose per-signal coverage/capability so missing intents, Discord permissions, privileged-intent access, rate limits, and unavailable endpoints are not mistaken for an absence of activity.
+- Preserve source provenance and distinguish source timestamps, receive times, processing times, correlations, and hypotheses.
+- Document which guarantees are process-local, database-backed, Discord-dependent, or impossible to promise when the external platform does not deliver data.
+
+### Phase F — Simulation, fault injection, and testing quality
 
 **Goal:** Make application behavior reproducible without requiring a live Discord bot for every test.
 
@@ -728,19 +820,48 @@ The current Radix-derived color registry is useful as structured palette data, b
 - [ ] Exercise observer pipelines with duplicate, delayed, out-of-order, replayed, malformed, and unsupported events; verify evidence and external effects remain idempotent.
 - [ ] Inject Gateway disconnects, failed resumes, database outages, rate limits, transient API failures, missing intents, and insufficient Discord-native access; verify honest gaps and degraded health.
 - [ ] Test that correlations preserve provenance and uncertainty, and that suspected raids, AutoMod bypasses, false positives, or leaked invitations are never presented as proven facts without evidence.
-- [ ] Run end-to-end acceptance for the three successful narrative endings against the same canonical 23-file Watch, plus the earned failure endings and replay preservation.
+- [x] Run end-to-end acceptance for the three successful narrative endings against the same canonical 23-file Watch, plus the earned failure endings and replay preservation. Exact-head PR #34 CI also exercised all six endings and every authored choice through the real TTY.
 - [ ] Keep test receipts and diagnostics useful enough to explain what failed.
 - [ ] Avoid a second simplified implementation of routing or declaration parsing inside the test harness.
 
 **Why:** The test system should prove the behavior users actually run, not a parallel approximation.
 
-### Phase G — Release readiness and documentation
+### Phase G — Official SurrealQL language tooling and migration-delivered modules
+
+**Goal:** Stop maintaining a parallel general SurrealQL language service and make reusable SurrealQL libraries—including the first-party standard library—ordinary, independently updatable project source.
+
+#### G1 — Integrate the official SurrealQL language core
+
+- [ ] Build a small in-process integration spike using the SurrealDB-maintained surrealql-language-server crate.
+- [ ] Pin the official crate revision and its matching surrealql-tree-sitter grammar revision. Record the SurrealDB version compatibility matrix; do not assume an upstream release automatically matches Distime's supported engine.
+- [ ] Test real Distime files for DEFINE API, typed path segments, $request.params, user-defined functions, custom types, and function return-type inference.
+- [ ] Prototype a pure typed projection of Distime's runtime-provided $request.context into a named SurrealQL object type. Keep this helper only if upstream inference provides useful hover/completion without making every handler noisier.
+- [ ] Make the project's actual migration/standard-library/schema definitions available to the upstream analyzer so it analyzes what the runtime will execute.
+- [ ] Keep Distime's existing compiler/manifest validation authoritative for the feature-ID/path convention, Discord command-option-to-route mapping, tagged declaration envelopes, feature ownership, and cross-file application contracts.
+- [ ] Reuse the official crate's language core in Distime's existing host where practical. Do not run two competing language servers over the same documents.
+- [ ] Remove handwritten general SurrealQL parsing only after the official implementation passes the real project/editor acceptance suite. When an upstream feature is missing, produce a minimal reproducer and prefer an upstream fix or a narrow adapter over a second parser.
+
+#### G2 — Distribute the standard library through repeatable migrations
+
+- [ ] Extract a deterministic default standard-library source artifact from the current database/std/*.surql modules.
+- [ ] Have distime new generate the stock source as a repeatable migration (proposed name: migrations/R__00_distime_std.surql).
+- [ ] Add tests proving that a newly scaffolded project installs the exact generated source through the ordinary migration runner and that lint, doctor, simulator, and runtime all use the same project-owned source.
+- [ ] Define independent standard-library release/version metadata and an explicit update workflow. Never silently overwrite locally modified standard-library source.
+- [ ] Support user modules as additional R__*.surql files with deterministic ordering, namespaced functions/types, and ordinary migration validation. Keep sharing source-based; do not introduce a package marketplace or a new executable plugin system.
+- [ ] Define the minimum Distime runtime ABI separately from optional helpers. A replacement standard library must satisfy the required compiler/runtime contracts or fail with a clear compatibility diagnostic.
+- [ ] Design safe replacement and retirement behavior. Removing a repeatable file or omitting a definition does not remove the installed database object; explicit REMOVE/cleanup behavior is required.
+- [ ] Preserve existing-project compatibility while migrating away from direct embedded database::stdlib::bootstrap. The embedded bootstrap must not silently reapply stock definitions over a project that intentionally replaced its standard library.
+- [ ] Test stock installation, user extension, deliberate override, complete compatible replacement, update conflict, rollback, and removal/retirement behavior.
+
+**Why:** SurrealQL already provides the module language and Distime already has repeatable migration semantics. Reuse that existing mechanism instead of building a second package system.
+
+### Phase H — Release readiness and documentation
 
 **Goal:** Decide what Distime can honestly promise before calling it production-ready.
 
 - [ ] Define supported Rust/toolchain and SurrealDB versions.
 - [ ] Document supported Discord interaction/event behavior and known platform limitations.
-- [ ] Define compatibility rules for project format, declaration IDs, database schema, and generated artifacts.
+- [ ] Define compatibility rules for project format, declaration IDs, database schema, migrations, standard-library ABI, and generated artifacts.
 - [ ] Review migration, backup, restore, and rollback procedures.
 - [ ] Add end-to-end example projects that exercise the intended feature model.
 - [ ] Document operational limits and guarantees, including single-guild scope and process-local state.
@@ -820,6 +941,7 @@ For each development milestone:
 | Single-guild product scope for now | Keep configuration, identity, and runtime model focused | Multi-guild becomes an explicit product requirement |
 | distime explain is an authoritative reference | Strict systems need excellent diagnostics and explanations | Not expected; improve the library rather than removing it |
 | Route templates define handler parameter names and types | Avoid repeating one input contract in the API route and a separate Distime schema | A concrete Discord/runtime limitation requires a small additional mapping |
+| Repeatable migrations are the module distribution mechanism | Reuse ordinary SurrealQL source and the existing R__ content-change runner; avoid a second plugin/package system | Real module dependency or distribution needs cannot be expressed clearly through migration files |
 | Native request object is the handler contract | Use $request.params, $request.body, and $request.context; avoid parallel input wrappers | A demonstrated SurrealDB limitation requires a narrow enrichment |
 | No middleware parameter schema | Middleware is not a second definition of handler inputs; typed API paths own those inputs | Not expected; use route segments instead |
 | Persist concrete component route values | Restore the route from actual state at click time; do not persist a duplicate schema | A real state-lifecycle constraint requires a different representation |
@@ -828,7 +950,7 @@ For each development milestone:
 | One canonical Lantern Guild story, authored as Markdown chapters | Make the game memorable and pleasant to author; avoid a generic campaign platform and keep `:::` directives constrained to typed story controls | The product explicitly needs more than one official story |
 | Server-owner-first product experience | Put framework complexity behind batteries-included defaults, clear diagnostics, and useful community outcomes; do not optimize for abstraction for its own sake | The default audience or one-guild product scope changes |
 | New projects store generated database state under `.distime/data` | Keep Distime-managed state together while preserving `DATABASE` and config overrides; never silently migrate existing explicit paths | A concrete deployment or storage constraint justifies another default |
-| Official SurrealQL language tooling plus a Distime semantic layer | Delegate generic SQL grammar/schema intelligence upstream while keeping route/request/feature semantics in Distime | A pinned grammar and integration spike proves a different boundary materially simpler |
+| Official SurrealQL language core with only a narrow Distime project adapter | SurrealDB owns DEFINE API, typed route segments, $request.params/body/context, SurrealQL declarations, functions, and ordinary language semantics; Distime owns its feature-ID convention, Discord-to-route cross-checks, tagged application ABI, and project-level contracts | A pinned upstream integration spike proves a genuinely unsupported contract needs a narrow extension |
 | Objective verification has NeedsWork, Blocked, and Verified outcomes | Do not punish players for Distime defects, external dependencies, or infrastructure failures; only a verified acceptance check advances the story | Verification semantics or objective contracts change |
 | Invitation Watch treats lifecycle events, REST snapshots, and joins as separate evidence | Do not invent an invite-used Gateway event or attribute a join to a specific invite without evidence; snapshot access needs narrow first-party REST support | Discord adds a documented invite attribution signal or Distime gains a permission-aware snapshot capability |
 | Invitation Watch operator output is behaviourally verified | Do not award the operator objectives for declarations alone; execute the command and real renderer against private sentinel data | The command is proven private, bounded, correctly aggregated, and ephemerally deferred |
