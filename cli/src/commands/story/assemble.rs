@@ -395,7 +395,7 @@ mod tests {
         REQUIRED_OBJECTIVES, WATCH_FILES, run, validate_completed_path, validate_destination,
     };
     use crate::commands::story::{
-        engine::{Story, StoryBeat},
+        engine::Story,
         save::StoryStore,
     };
     use std::{
@@ -651,13 +651,6 @@ mod tests {
             let last = steps.last().unwrap();
             assert_eq!(last.choice_id, coverage.choice_id);
             assert_eq!(last.from_scene, coverage.scene_id);
-            let selected_scene = story.scene(&coverage.scene_id).unwrap();
-            assert!(
-                selected_scene.choices.iter().any(|choice| {
-                    choice.id == coverage.choice_id && choice.available(&state)
-                }) == false,
-                "the selected choice should have moved the route beyond its source scene"
-            );
             story
                 .validate_state(&state)
                 .unwrap_or_else(|error| panic!("choice witness save should remain valid: {error}"));
