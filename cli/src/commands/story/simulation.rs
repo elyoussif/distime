@@ -343,6 +343,16 @@ mod tests {
         assert!(report.dead_ends.is_empty());
         assert!(!report.endings.is_empty());
         assert!(report.explored_states > 0);
+        let unavailable: Vec<_> = report
+            .choices
+            .iter()
+            .filter(|choice| choice.available_states == 0)
+            .map(|choice| format!("{}:{}", choice.scene_id, choice.choice_id))
+            .collect();
+        assert!(
+            unavailable.is_empty(),
+            "every authored choice should have a reachable witness; unavailable: {unavailable:?}"
+        );
         assert!(
             report.explored_transitions
                 >= report
@@ -363,6 +373,60 @@ mod tests {
             .expect("choice witness should reconstruct");
         assert_eq!(first_steps[0].choice_id, "walk-to-the-hall");
         assert_eq!(story.simulate().unwrap(), report);
+    }
+
+    #[test]
+    fn validation_rejects_a_choice_locked_in_every_reachable_state() {
+        let story = parse_test_story(
+            r#"# Chapter 01 — An Unreachable Choice
+
+:::scene id=start title="Start"
+There are two roads.
+:::choice id=enter-middle target=middle
+Take the road through the hall.
+:::
+:::choice id=finish-early target=ending effect=set_flag:ready:true
+Take the road straight to the ending.
+:::
+:::
+
+:::scene id=middle title="Middle"
+The hall has one open door.
+:::choice id=continue target=ending
+Continue through the open door.
+:::
+:::choice id=never-open target=ending when=ready:true
+Open the door that is never ready.
+:::
+:::
+
+:::scene id=ending title="Ending" ending=true
+The end.
+:::
+"#,
+        );
+
+        let report = story
+            .simulate()
+            .expect("the structurally valid graph should be simulatable");
+        let locked = report
+            .choices
+            .iter()
+            .find(|choice| choice.choice_id == "never-open")
+            .expect("the authored conditional choice should be reported");
+        assert_eq!(locked.available_states, 0);
+        assert_eq!(locked.locked_states, 1);
+
+        let error = story
+            .validate()
+            .expect_err("a permanently inaccessible choice must fail validation");
+        assert!(error.starts_with("simulation-test.md:"));
+        assert!(
+            error.contains(
+                "choice 'never-open' in scene 'middle' is never available in any reachable story state"
+            ),
+            "unexpected validation diagnostic: {error}"
+        );
     }
 
     #[test]
