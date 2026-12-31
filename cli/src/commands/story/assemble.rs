@@ -394,7 +394,10 @@ mod tests {
     use super::{
         REQUIRED_OBJECTIVES, WATCH_FILES, run, validate_completed_path, validate_destination,
     };
-    use crate::commands::story::{engine::Story, save::StoryStore};
+    use crate::commands::story::{
+        engine::{Story, StoryBeat},
+        save::StoryStore,
+    };
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -547,6 +550,217 @@ mod tests {
             }
             validate_completed_path(&story, &state)
                 .expect("each successful ending should pass canonical route validation");
+        }
+    }
+
+    #[tokio::test]
+    async fn every_choice_and_all_six_endings_replay_with_verified_objectives_and_callbacks() {
+        use std::collections::BTreeMap;
+
+        let root = temporary_root("route-walkthrough");
+        let _cleanup = RemoveTreeOnDrop(root.clone());
+        fs::create_dir_all(&root).expect("source project root should be created");
+        super::super::verify::tests::write_complete_story_project(&root);
+
+        let (story, report) =
+            Story::bundled_with_simulation().expect("bundled story and simulation should load");
+        assert_eq!(story.objectives.len(), 20);
+        assert_eq!(report.choices.len(), 78);
+        assert_eq!(report.endings.len(), 6);
+
+        // A route checkpoint is only treated as verified after the exact same
+        // project has passed every real story objective verifier.
+        for objective in &story.objectives {
+            super::super::verify::check(&root, objective)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "objective '{}' ({}) failed on the complete reference project: {error:#?}",
+                        objective.id, objective.check.kind
+                    )
+                });
+        }
+        let verified_objectives: BTreeSet<_> = story
+            .objectives
+            .iter()
+            .map(|objective| objective.id.as_str())
+            .collect();
+        assert_eq!(verified_objectives.len(), 20);
+
+        let mut states_by_scene = BTreeMap::<String, Vec<crate::commands::story::engine::StoryState>>::new();
+
+        // Replay the deterministic witness for every authored choice through
+        // the same state transition and save validation used by the CLI.
+        for coverage in &report.choices {
+            let witness = coverage
+                .witness
+                .as_ref()
+                .unwrap_or_else(|| panic!("choice '{}' has no reachable witness", coverage.choice_id));
+            let steps = report
+                .witness_steps(witness)
+                .unwrap_or_else(|error| panic!("choice witness is invalid: {error}"));
+            assert!(
+                !steps.is_empty(),
+                "an authored choice witness must include its selected transition"
+            );
+
+            let mut state = story.new_state("Ada");
+            for step in &steps {
+                assert_eq!(
+                    state.current_scene, step.from_scene,
+                    "witness for '{}' must follow the current scene",
+                    coverage.choice_id
+                );
+                states_by_scene
+                    .entry(state.current_scene.clone())
+                    .or_default()
+                    .push(state.clone());
+
+                if let Some(objective) = story.current_objective(&state) {
+                    assert!(
+                        verified_objectives.contains(objective.id.as_str()),
+                        "route cannot cross unverified objective '{}'",
+                        objective.id
+                    );
+                    story
+                        .mark_current_objective_complete(&mut state)
+                        .unwrap_or_else(|error| {
+                            panic!("verified objective '{}' should advance: {error}", objective.id)
+                        });
+                }
+
+                story
+                    .choose(&mut state, &step.choice_id)
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "choice '{}' on witness for '{}' should be selectable: {error}",
+                            step.choice_id, coverage.choice_id
+                        )
+                    });
+                assert_eq!(state.current_scene, step.to_scene);
+                story
+                    .validate_state(&state)
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "save state after '{}' should reconstruct: {error}",
+                            step.choice_id
+                        )
+                    });
+            }
+
+            let last = steps.last().unwrap();
+            assert_eq!(last.choice_id, coverage.choice_id);
+            assert_eq!(last.from_scene, coverage.scene_id);
+            let selected_scene = story.scene(&coverage.scene_id).unwrap();
+            assert!(
+                selected_scene.choices.iter().any(|choice| {
+                    choice.id == coverage.choice_id && choice.available(&state)
+                }) == false,
+                "the selected choice should have moved the route beyond its source scene"
+            );
+            story
+                .validate_state(&state)
+                .unwrap_or_else(|error| panic!("choice witness save should remain valid: {error}"));
+        }
+
+        // Every conditional dialogue/narration callback must be visible on at
+        // least one reachable route through its scene, and hidden on a route
+        // where its condition does not hold. This catches erased callbacks
+        // after narrative branches reconverge.
+        let mut conditional_beats = 0usize;
+        for scene in &story.scenes {
+            for beat in &scene.beats {
+                if beat.condition().is_none() {
+                    continue;
+                }
+                conditional_beats += 1;
+                let states = states_by_scene.get(&scene.id).unwrap_or_else(|| {
+                    panic!("conditional callback in '{}' has no route witness", scene.id)
+                });
+                assert!(
+                    states.iter().any(|state| beat.visible(state)),
+                    "conditional callback in '{}' should appear on a reachable route",
+                    scene.id
+                );
+                assert!(
+                    states.iter().any(|state| !beat.visible(state)),
+                    "conditional callback in '{}' should remain absent when its condition is false",
+                    scene.id
+                );
+            }
+        }
+        assert!(conditional_beats > 0);
+
+        // Finally persist and replay every ending, including the three earned
+        // failures. Prior runs must remain byte-for-byte present after replay.
+        let store = StoryStore::new(root.clone());
+        let ending_ids = [
+            "the-false-alarm",
+            "the-quiet-ending",
+            "the-festival-with-blind-spots",
+            "the-open-chronicle-ending",
+            "the-quiet-archive-ending",
+            "the-many-lamps-ending",
+        ];
+        for ending_id in ending_ids {
+            let ending = report
+                .endings
+                .iter()
+                .find(|ending| ending.scene_id == ending_id)
+                .unwrap_or_else(|| panic!("ending '{ending_id}' must be reachable"));
+            let steps = report
+                .witness_steps(&ending.witness)
+                .unwrap_or_else(|error| panic!("ending '{ending_id}' witness is invalid: {error}"));
+            let mut state = story.new_state("Ada");
+            for step in &steps {
+                if let Some(objective) = story.current_objective(&state) {
+                    assert!(verified_objectives.contains(objective.id.as_str()));
+                    story
+                        .mark_current_objective_complete(&mut state)
+                        .unwrap_or_else(|error| panic!("objective '{}' should verify: {error}", objective.id));
+                }
+                story
+                    .choose(&mut state, &step.choice_id)
+                    .unwrap_or_else(|error| panic!("ending '{ending_id}' route failed: {error}"));
+                story
+                    .validate_state(&state)
+                    .unwrap_or_else(|error| panic!("ending '{ending_id}' save is invalid: {error}"));
+            }
+
+            assert!(state.completed, "ending '{ending_id}' must complete the run");
+            assert_eq!(state.current_scene, ending_id);
+            store
+                .save(&state, &story)
+                .unwrap_or_else(|error| panic!("ending '{ending_id}' should save: {error}"));
+            assert_eq!(
+                store.load_active(&story).unwrap(),
+                Some(state.clone()),
+                "the CLI save store should reload ending '{ending_id}'"
+            );
+
+            let previous_path = root
+                .join(".distime/story/runs")
+                .join(format!("{}.json", state.run_id));
+            let previous_bytes = fs::read(&previous_path)
+                .expect("completed run should be present before replay");
+            let previous = store
+                .load_previous_run()
+                .expect("completed run identity should remain readable")
+                .expect("the active completed run should be available for replay");
+            assert_eq!(previous.run_id, state.run_id);
+            assert_eq!(previous.player_name, "Ada");
+
+            let replay = story.new_state(&previous.player_name);
+            store
+                .save(&replay, &story)
+                .expect("replay should create a fresh run");
+            assert_ne!(replay.run_id, previous.run_id);
+            assert_eq!(store.load_active(&story).unwrap(), Some(replay));
+            assert_eq!(
+                fs::read(&previous_path).expect("previous completed run should remain present"),
+                previous_bytes,
+                "replay must not rewrite or delete the completed run for '{ending_id}'"
+            );
         }
     }
 
