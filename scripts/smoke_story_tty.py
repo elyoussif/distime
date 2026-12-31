@@ -151,6 +151,8 @@ def run_story_in_tty(
         os.chdir(project)
         environment = os.environ.copy()
         environment.setdefault("TERM", "xterm-256color")
+        if advance_first_choice:
+            environment["DISTIME_TTY_TRACE"] = "1"
         os.execve(str(binary), [str(binary), *arguments], environment)
 
     transcript = bytearray()
