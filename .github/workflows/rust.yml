@@ -114,6 +114,7 @@ jobs:
           path: ${{ runner.temp }}/lantern-watch-acceptance/
           if-no-files-found: error
           retention-days: 7
+          include-hidden-files: true
 
       - name: Exercise a fresh project's interactive story
         run: python3 scripts/smoke_story_tty.py target/debug/distime
