@@ -81,7 +81,9 @@ def wait_for_tty_update(
         transcript.extend(chunk)
 
 
-def advance_first_story_choice(master_fd: int, transcript: bytearray, deadline: float) -> None:
+def advance_first_story_choice(
+    master_fd: int, transcript: bytearray, deadline: float
+) -> None:
     """Advance the opening beats, confirm the first choice, and wait for scene two."""
     reveal_choices = b"Enter reveal choices"
     confirm_choice = b"Enter confirm"
@@ -89,12 +91,12 @@ def advance_first_story_choice(master_fd: int, transcript: bytearray, deadline: 
 
     while reveal_choices not in transcript:
         previous_length = len(transcript)
-        os.write(master_fd, b"\\r")
+        os.write(master_fd, b"\r")
         wait_for_tty_update(master_fd, transcript, previous_length, deadline)
 
-    os.write(master_fd, b"\\r")
+    os.write(master_fd, b"\r")
     wait_for_tty_marker(master_fd, transcript, confirm_choice, deadline)
-    os.write(master_fd, b"\\r")
+    os.write(master_fd, b"\r")
     wait_for_tty_marker(master_fd, transcript, next_scene, deadline)
     os.write(master_fd, b"q")
 
@@ -152,14 +154,14 @@ def run_story_in_tty(
             preview = transcript.decode("utf-8", errors="replace")[-4000:]
             raise RuntimeError(
                 "the story did not render its first scene in a TTY; "
-                f"captured output:\\n{preview}"
+                f"captured output:\n{preview}"
             )
         if not sent_quit:
             raise RuntimeError("the TTY smoke test did not send the quit key")
         if return_code != 0:
             preview = transcript.decode("utf-8", errors="replace")[-4000:]
             raise RuntimeError(
-                f"the interactive story exited with {return_code}; output:\\n{preview}"
+                f"the interactive story exited with {return_code}; output:\n{preview}"
             )
         return transcript.decode("utf-8", errors="replace")
     finally:
