@@ -1083,7 +1083,7 @@ mod click_claim_database_tests {
                         .expect("mock Discord server should read the request");
                     assert_ne!(read, 0, "callback request ended before its body arrived");
                     request.extend_from_slice(&buffer[..read]);
-    
+
                     if let Some(header_end) =
                         request.windows(4).position(|window| window == b"\r\n\r\n")
                     {
@@ -1103,7 +1103,7 @@ mod click_claim_database_tests {
                         }
                     }
                 };
-    
+
                 let callback: Value =
                     serde_json::from_slice(&request[body_start..body_start + body_length])
                         .expect("callback request should contain JSON");
@@ -1123,7 +1123,7 @@ mod click_claim_database_tests {
                     .write_all(response.as_bytes())
                     .await
                     .expect("mock Discord server should reply");
-    
+
                 callback
             })
             .await
