@@ -371,6 +371,10 @@ The Lantern Guild is a first-class interactive story, not a tutorial wrapped in 
 
 The story's technical tasks must grow out of actual needs in the Guild. The player should be helping people, preserving evidence, rebuilding trust, and making decisions with consequences; Distime concepts are the means by which those needs are addressed. Characters are not feature-documentation devices, and the narrative should not stop every time an objective appears. Story accessibility does not imply that Distime's separate application-authoring experience is no-code.
 
+Lantern Guild is intentionally **learning by building**, not a standalone game disconnected from Distime. Its narrative is the invitation: the player becomes invested in a community, encounters a problem the Guild genuinely needs to solve, and gradually builds the real application that addresses it. The story should be welcoming to someone who has never thought of themselves as a programmer, but it should not disguise the work or offer a parallel route that bypasses application-building. The player should discover their capability through doing the work, with concepts introduced at the moment they become useful.
+
+The authoring philosophy is to believe in the learner. Do not assume that unfamiliarity means inability. Give people clear instructions, patient diagnostics, understandable examples, safe opportunities to experiment, and encouragement when they get stuck. Avoid condescension, shame, and arbitrary gotchas. An informal first-exposure check with approximately thirty people found that newcomers could understand substantial portions of the current syntax—including its declaration model and explicit feature IDs—without prior Distime instruction; DEFINE API was the principal unfamiliar concept. This is an encouraging early signal, not a controlled usability study. The design response is to explain the genuinely unfamiliar concept in story and reference material, not to remove a coherent feature model because a newcomer has not seen it before.
+
 Protect these narrative standards:
 
 - **A living cast:** every major character has a personal stake, a recognizable voice, independent motives, and the ability to disagree with the player. Relationships change through actions and remembered decisions, not arbitrary affinity points.
@@ -380,7 +384,17 @@ Protect these narrative standards:
 - **Earned failure and satisfying success:** failure endings are valid when the player had a fair chance to understand the stakes. They must remain replayable and must never be triggered by a blocked verifier, infrastructure problem, unavailable Discord signal, or Distime defect. Successful endings should resolve the emotional and historical arcs, not merely announce that all features were built.
 - **Pacing and readability:** balance dialogue, exploration, decisions, quiet character moments, and project objectives. Do not equate more chapters or more lore with a better story; each scene should move a character, relationship, mystery, decision, or place forward.
 
-The story should stand on its own as entertainment while still teaching Distime through meaningful application work. Its success is measured by whether players care about the Guild and understand why their choices mattered—not by how quickly they can finish a feature checklist.
+The story should be compelling enough that someone might install Distime because they want to experience the Lantern Guild. Its success is measured by whether players care about the Guild, understand why their choices mattered, and learn by building something real—not by how quickly they can finish a feature checklist. The campaign is not intended to be a no-code game or a separate experience in which the player can avoid creating the Guild's application.
+
+## Shared creator epilogue
+
+Every route outcome must lead to one shared closing chapter or coda, including all three successful resolutions and all three earned failure endings. Once the Guild's fictional outcome has been shown, the story should briefly turn toward the real person playing.
+
+The creator speaks directly to the learner in a sincere, personal voice. Acknowledge the work they completed, the problems they worked through, and the fact that they now understand and have built a real system they may once have thought was beyond them. The message should offer encouragement without sounding like generic gamified praise or pretending that every implementation was perfect.
+
+The epilogue is **not** a reward reserved for successful routes. A failure ending describes a fictional consequence inside Hearthvale; it does not measure the player's intelligence, potential, or worth. Every player who reached the end of a route should receive the same basic respect, gratitude, and encouragement. The message may include small callbacks to the journey, but it must never imply that someone who reached a failure ending has let the creator or the Guild down.
+
+This coda is the emotional handoff from the guided experience to the player's own work: the Guild's application is built, the learner has practiced the core model, and the next project can be theirs.
 
 ## Story completion and maintenance standard
 
