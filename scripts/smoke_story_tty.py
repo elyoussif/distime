@@ -39,29 +39,6 @@ def run_cli(binary: Path, cwd: Path, *arguments: str) -> str:
     return result.stdout
 
 
-def wait_for_tty_marker(
-    master_fd: int, transcript: bytearray, marker: bytes, deadline: float
-) -> None:
-    while marker not in transcript:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError(
-                f"the story did not render expected TTY marker {marker!r}"
-            )
-        readable, _, _ = select.select([master_fd], [], [], min(0.1, remaining))
-        if not readable:
-            continue
-        try:
-            chunk = os.read(master_fd, 65536)
-        except OSError:
-            chunk = b""
-        if not chunk:
-            raise RuntimeError(
-                f"the TTY closed before rendering expected marker {marker!r}"
-            )
-        transcript.extend(chunk)
-
-
 TTY_QUIET_SECONDS = 0.15
 
 
@@ -85,60 +62,73 @@ def drain_tty_until_quiet(master_fd: int, transcript: bytearray, deadline: float
         transcript.extend(chunk)
 
 
-def wait_for_tty_update(
-    master_fd: int, transcript: bytearray, previous_length: int, deadline: float
-) -> None:
-    received_update = False
+def read_story_trace(trace_file: Path) -> list[str]:
+    try:
+        return trace_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def wait_for_trace_ready(
+    trace_file: Path, start_line: int, scene: str, deadline: float
+) -> int:
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            if received_update:
-                return
-            preview = transcript[-2400:].decode("utf-8", errors="replace")
+        lines = read_story_trace(trace_file)
+        for index in range(start_line, len(lines)):
+            line = lines[index]
+            if line.startswith("ready:") and f"scene={scene};" in line:
+                return index + 1
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the TTY story did not open scene {scene!r}")
+        time.sleep(0.01)
+
+
+def wait_for_trace_after_enter(
+    trace_file: Path, start_line: int, deadline: float
+) -> tuple[int, str]:
+    while True:
+        lines = read_story_trace(trace_file)
+        for index in range(start_line, len(lines)):
+            line = lines[index]
+            if line.startswith("after: key=Enter;"):
+                return index + 1, line
+        if time.monotonic() >= deadline:
+            trace = "\\n".join(lines[-30:])
             raise RuntimeError(
-                "the story did not redraw after a key press; "
-                f"latest terminal output:\\n{preview}"
+                "the story did not process the Enter key through its TTY reader; "
+                f"state trace:\\n{trace}"
             )
-        timeout = min(
-            TTY_QUIET_SECONDS if received_update else 0.1,
-            remaining,
-        )
-        readable, _, _ = select.select([master_fd], [], [], timeout)
-        if not readable:
-            if received_update:
-                return
-            continue
-        try:
-            chunk = os.read(master_fd, 65536)
-        except OSError:
-            chunk = b""
-        if not chunk:
-            raise RuntimeError("the TTY closed while advancing the story")
-        transcript.extend(chunk)
-        received_update = len(transcript) > previous_length
+        time.sleep(0.01)
 
 
 def advance_first_story_choice(
-    master_fd: int, transcript: bytearray, deadline: float
+    master_fd: int, transcript: bytearray, deadline: float, trace_file: Path
 ) -> None:
-    """Advance the opening beats, confirm the first choice, and wait for scene two."""
-    reveal_choices = b"Enter reveal choices"
-    confirm_choice = b"Enter confirm"
-    next_scene = b"Scene 2/"
+    """Use real PTY keys, synchronized to story state rather than screen text."""
+    opening_scene = "The Road Beneath the Lantern"
+    next_scene = "A Place to Gather"
 
-    # Seeing the chapter heading does not guarantee that Ratatui has finished
-    # flushing its initial frame. Drain it before the first synthetic key.
+    # The page must be constructed and the initial frame flushed before input.
+    line_count = wait_for_trace_ready(trace_file, 0, opening_scene, deadline)
     drain_tty_until_quiet(master_fd, transcript, deadline)
 
-    while reveal_choices not in transcript:
-        previous_length = len(transcript)
-        os.write(master_fd, b"\r")
-        wait_for_tty_update(master_fd, transcript, previous_length, deadline)
+    # Reveal all opening beats and the choices, one actual Enter event at a time.
+    while True:
+        os.write(master_fd, b"\\r")
+        line_count, state = wait_for_trace_after_enter(trace_file, line_count, deadline)
+        if f"scene={opening_scene};" not in state:
+            raise RuntimeError(f"the first Enter was handled by an unexpected scene: {state}")
+        if "choices_revealed=true" in state:
+            break
 
-    os.write(master_fd, b"\r")
-    wait_for_tty_marker(master_fd, transcript, confirm_choice, deadline)
-    os.write(master_fd, b"\r")
-    wait_for_tty_marker(master_fd, transcript, next_scene, deadline)
+    # Confirm the first choice and wait until the next scene is ready.
+    os.write(master_fd, b"\\r")
+    line_count, state = wait_for_trace_after_enter(trace_file, line_count, deadline)
+    if "confirmed=walk-to-the-hall" not in state:
+        raise RuntimeError(
+            "the opening TTY choice was not confirmed as 'walk-to-the-hall': " + state
+        )
+    wait_for_trace_ready(trace_file, line_count, next_scene, deadline)
     os.write(master_fd, b"q")
 
 
@@ -175,7 +165,9 @@ def run_story_in_tty(
                     transcript.extend(chunk)
                     if not sent_quit and SCENE_MARKER in transcript:
                         if advance_first_choice:
-                            advance_first_story_choice(master_fd, transcript, deadline)
+                            advance_first_story_choice(
+                                master_fd, transcript, deadline, trace_file
+                            )
                         else:
                             os.write(master_fd, b"q")
                         sent_quit = True
@@ -212,7 +204,7 @@ def run_story_in_tty(
     except RuntimeError as error:
         if advance_first_choice and trace_file.is_file():
             trace = trace_file.read_text(encoding="utf-8", errors="replace")
-            raise RuntimeError(f"{error}\\nStory page state trace:\\n{trace}") from error
+            raise RuntimeError(f"{error}\nStory page state trace:\n{trace}") from error
         raise
     finally:
         if child_status is None:
