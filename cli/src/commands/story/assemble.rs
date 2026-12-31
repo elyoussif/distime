@@ -555,7 +555,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_choice_and_all_six_endings_replay_with_verified_objectives_and_callbacks() {
-        use std::collections::BTreeMap;
+        use std::collections::{BTreeMap, BTreeSet};
 
         let root = temporary_root("route-walkthrough");
         let _cleanup = RemoveTreeOnDrop(root.clone());
