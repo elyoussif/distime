@@ -79,9 +79,6 @@ fn event_loop(terminal: &mut DefaultTerminal, page: &mut impl Page) -> io::Resul
     loop {
         terminal.draw(|frame| page.render(frame))?;
         let event = event::read()?;
-        if std::env::var_os("DISTIME_TTY_TRACE").is_some() {
-            eprintln!("DISTIME_TTY_EVENT={event:?}");
-        }
         if page.handle_event(event) {
             break;
         }
