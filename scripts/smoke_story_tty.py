@@ -165,6 +165,15 @@ def run_story_in_tty(
             )
         return transcript.decode("utf-8", errors="replace")
     finally:
+        if child_status is None:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                os.waitpid(child_pid, 0)
+            except ChildProcessError:
+                pass
         os.close(master_fd)
 
 
