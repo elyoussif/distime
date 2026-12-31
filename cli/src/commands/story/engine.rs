@@ -1322,7 +1322,9 @@ The path ends.
         for choice in ["walk-to-the-hall", "offer-mira-help", "join-the-watch"] {
             story
                 .choose(&mut state, choice)
-                .unwrap_or_else(|error| panic!("opening route choice '{choice}' should be valid: {error}"));
+                .unwrap_or_else(|error| {
+                    panic!("opening route choice '{choice}' should be valid: {error}")
+                });
         }
         assert_eq!(state.current_scene, "the-watchhouse");
         assert!(!state.completed);
