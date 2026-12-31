@@ -4660,7 +4660,7 @@ pub async fn check(root: &Path, objective: &Objective) -> Result<()> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::{Error, ObjectiveOutcome, check, classify};
-    use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation};
+    use crate::commands::story::engine::{Objective, ObjectiveCheck, SourceLocation, Story};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -6373,6 +6373,89 @@ RETURN fn::distime::declare::command({
             },
             source: SourceLocation::new("<objective verifier>", 1),
         }
+    }
+
+    /// Build one complete reference project that satisfies every bundled story
+    /// objective, combining the early Guild features with the finished Watch.
+    pub(crate) fn write_complete_story_project(root: &Path) {
+        write_complete_watch_project(root);
+
+        fs::write(
+            root.join("migrations/V1__guild_ledger.surql"),
+            "DEFINE TABLE OVERWRITE guild_member SCHEMAFULL;\nDEFINE FIELD OVERWRITE user_id ON guild_member TYPE distime_user_id;\nDEFINE FIELD OVERWRITE gold ON guild_member TYPE int DEFAULT 0;\nDEFINE FIELD OVERWRITE joined_at ON guild_member TYPE datetime DEFAULT time::now();\nDEFINE INDEX OVERWRITE guild_member_user ON guild_member FIELDS user_id UNIQUE;",
+        )
+        .expect("Guild ledger migration should be written");
+        fs::write(
+            root.join("migrations/R__functions.surql"),
+            r#"DEFINE FUNCTION OVERWRITE fn::guild::balance($user_id: distime_user_id) -> int {
+    LET $member = (SELECT gold FROM guild_member WHERE user_id = $user_id)[0];
+    RETURN $member.gold ?? 0;
+};"#,
+        )
+        .expect("shared balance function migration should be written");
+        fs::write(
+            root.join("commands/balance.surql"),
+            r#"DEFINE API OVERWRITE "/bal" FOR post PERMISSIONS NONE THEN {
+    LET $member = (SELECT gold FROM guild_member WHERE user_id = $request.context.user_id)[0];
+    LET $gold = $member.gold ?? 0;
+    RETURN fn::distime::reply({
+        content: "Your guild balance is " + <string>$gold + " gold.",
+        ephemeral: true
+    });
+};
+RETURN fn::distime::declare::command({
+    id: "bal",
+    description: "Show the invoking member's guild balance",
+    options: []
+});"#,
+        )
+        .expect("member balance command should be written");
+        fs::write(
+            root.join("views/marketplace.surql"),
+            r#"RETURN fn::distime::declare::view({
+    id: "mkt",
+    type: "container",
+    components: [
+        { type: "text_display", content: "## The Lantern Guild Marketplace" },
+        { type: "text_display", content: "**{name}** — {price} gold", each: true }
+    ],
+    empty: "The stalls are quiet today."
+});"#,
+        )
+        .expect("marketplace view should be written");
+        fs::write(
+            root.join("jobs/daily-report.surql"),
+            r#"DEFINE API OVERWRITE "/job" FOR post PERMISSIONS NONE THEN {
+    RETURN fn::distime::none();
+};
+RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *" });"#,
+        )
+        .expect("quartermaster report job should be written");
+    }
+
+    #[tokio::test]
+    async fn every_bundled_story_objective_verifies_against_one_complete_reference_project() {
+        let root = temporary_root();
+        write_complete_story_project(&root);
+
+        let (story, _) =
+            Story::bundled_with_simulation().expect("the bundled story should compile");
+        assert_eq!(
+            story.objectives.len(),
+            20,
+            "the reference project must account for every bundled objective"
+        );
+
+        for objective in &story.objectives {
+            check(&root, objective).await.unwrap_or_else(|error| {
+                panic!(
+                    "bundled objective '{}' ({}) should verify against the complete reference project: {error:#?}",
+                    objective.id, objective.check.kind
+                )
+            });
+        }
+
+        fs::remove_dir_all(root).expect("complete reference project should be removed");
     }
 
     #[tokio::test]
