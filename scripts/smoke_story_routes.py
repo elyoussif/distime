@@ -483,11 +483,14 @@ def play_ending(
         # epilogue. Exercise its actual TTY page on every ending and replay.
         epilogue = {"title": "A Note Before You Go"}
         reveal_all_beats(reader, epilogue)
+        reader.wait_trace(
+            lambda line: line.startswith("render:")
+            and "scene=A Note Before You Go;" in line
+            and "proud of you" in line.lower(),
+            f"the creator's encouragement to reach the TUI render path after '{ending_id}'",
+        )
         reader.key(b"\r", "Enter")
         reader.wait_exit(f"the creator epilogue after '{ending_id}' to finish")
-        transcript = reader.transcript.decode("utf-8", errors="replace").lower()
-        if "proud of you" not in transcript:
-            raise RuntimeError(f"the shared creator epilogue was not rendered after '{ending_id}'")
 
         final_status = status(binary, project)
         compare_status(
