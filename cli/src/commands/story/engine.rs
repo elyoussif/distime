@@ -541,6 +541,39 @@ impl Story {
                 unreachable.scene_id
             ));
         }
+        if let Some(unavailable) = report
+            .choices
+            .iter()
+            .find(|choice| choice.available_states == 0)
+        {
+            if let Some(scene) = self.scene(&unavailable.scene_id) {
+                if let Some(choice) = scene
+                    .choices
+                    .iter()
+                    .find(|choice| choice.id == unavailable.choice_id)
+                {
+                    return Err(source_error(
+                        &choice.source,
+                        format!(
+                            "choice '{}' in scene '{}' is never available in any reachable story state",
+                            choice.id, scene.id
+                        ),
+                    ));
+                }
+                return Err(source_error(
+                    &scene.source,
+                    format!(
+                        "simulation report references unknown choice '{}' in scene '{}'",
+                        unavailable.choice_id, scene.id
+                    ),
+                ));
+            }
+            return Err(format!(
+                "simulation report references unknown scene '{}' for choice '{}'",
+                unavailable.scene_id, unavailable.choice_id
+            ));
+        }
+
         if report.endings.is_empty() {
             if let Some(start) = self.scene(&self.start_scene) {
                 return Err(source_error(
