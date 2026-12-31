@@ -78,10 +78,18 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
 
       - name: Test workspace
+        env:
+          DISTIME_STORY_ROUTE_PROJECT_DIR: ${{ runner.temp }}/lantern-guild-route-project
         run: cargo test --workspace --all-targets --locked
 
       - name: Build Distime CLI for the story smoke test
         run: cargo build --package cli --bin distime --locked
+
+      - name: Walk all six Lantern Guild endings through the real TTY
+        env:
+          LANTERN_GUILD_ROUTE_PROJECT: ${{ runner.temp }}/lantern-guild-route-project
+        run: |
+          python3 scripts/smoke_story_routes.py target/debug/distime "$LANTERN_GUILD_ROUTE_PROJECT" "$GITHUB_WORKSPACE/cli/src/commands/story/chapters"
 
       - name: Assemble a Lantern Watch project for CLI acceptance
         env:
