@@ -68,7 +68,11 @@ def wait_for_tty_update(
     while len(transcript) <= previous_length:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError("the story did not redraw after a key press")
+            preview = transcript[-2400:].decode("utf-8", errors="replace")
+            raise RuntimeError(
+                "the story did not redraw after a key press; "
+                f"latest terminal output:\\n{preview}"
+            )
         readable, _, _ = select.select([master_fd], [], [], min(0.1, remaining))
         if not readable:
             continue
