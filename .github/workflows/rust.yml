@@ -85,7 +85,7 @@ jobs:
       - name: Build Distime CLI for the story smoke test
         run: cargo build --package cli --bin distime --locked
 
-      - name: Walk all six Lantern Guild endings through the real TTY
+      - name: Walk every Lantern Guild choice and all six endings through the real TTY
         env:
           LANTERN_GUILD_ROUTE_PROJECT: ${{ runner.temp }}/lantern-guild-route-project
         run: |
