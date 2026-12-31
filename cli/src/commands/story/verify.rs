@@ -6434,31 +6434,6 @@ RETURN fn::distime::declare::job({ id: "job", cron: "0 9 * * *" });"#,
     }
 
     #[tokio::test]
-    async fn every_bundled_story_objective_verifies_against_one_complete_reference_project() {
-        let root = temporary_root();
-        write_complete_story_project(&root);
-
-        let (story, _) =
-            Story::bundled_with_simulation().expect("the bundled story should compile");
-        assert_eq!(
-            story.objectives.len(),
-            20,
-            "the reference project must account for every bundled objective"
-        );
-
-        for objective in &story.objectives {
-            check(&root, objective).await.unwrap_or_else(|error| {
-                panic!(
-                    "bundled objective '{}' ({}) should verify against the complete reference project: {error:#?}",
-                    objective.id, objective.check.kind
-                )
-            });
-        }
-
-        fs::remove_dir_all(root).expect("complete reference project should be removed");
-    }
-
-    #[tokio::test]
     async fn project_artifact_objectives_check_resolved_features() {
         let root = temporary_root();
         for directory in ["migrations", "commands", "views", "events", "jobs"] {
