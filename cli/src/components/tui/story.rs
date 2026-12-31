@@ -99,6 +99,30 @@ impl StoryScenePage {
         self.completed_ending
     }
 
+    fn trace_progress(&self, stage: &str, key: &str) {
+        let Some(path) = std::env::var_os("DISTIME_TTY_TRACE_FILE") else {
+            return;
+        };
+        let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        else {
+            return;
+        };
+        use std::io::Write;
+        let confirmed = self.confirmed_choice().unwrap_or("-");
+        let _ = writeln!(
+            file,
+            "{stage}: key={key}; scene={}; beats={}/{}; choices_revealed={}; selected={}; confirmed={confirmed}",
+            self.title,
+            self.revealed_beats,
+            self.beats.len(),
+            self.choices_revealed,
+            self.selected,
+        );
+    }
+
     fn choices_are_interactive(&self) -> bool {
         self.choices_revealed && !self.choices.is_empty() && self.objective.is_none()
     }
@@ -445,6 +469,7 @@ impl Page for StoryScenePage {
         if key.kind != KeyEventKind::Press {
             return false;
         }
+        self.trace_progress("before", &format!("{:?}", key.code));
         if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
             || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
         {
@@ -477,6 +502,7 @@ impl Page for StoryScenePage {
             KeyCode::Enter if !self.choices_revealed => {
                 if self.ending && self.objective.is_none() && self.choices.is_empty() {
                     self.completed_ending = true;
+                    self.trace_progress("after", &format!("{:?}", key.code));
                     return true;
                 }
                 self.choices_revealed = true;
@@ -484,14 +510,17 @@ impl Page for StoryScenePage {
             }
             KeyCode::Enter if self.choices_are_interactive() => {
                 self.confirmed = Some(self.selected);
+                self.trace_progress("after", &format!("{:?}", key.code));
                 return true;
             }
             KeyCode::Enter if self.ending && self.objective.is_none() => {
                 self.completed_ending = true;
+                self.trace_progress("after", &format!("{:?}", key.code));
                 return true;
             }
             _ => {}
         }
+        self.trace_progress("after", &format!("{:?}", key.code));
         false
     }
 }
