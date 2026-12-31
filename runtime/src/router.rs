@@ -993,9 +993,9 @@ mod click_claim_database_tests {
         let db = database::connect_memory()
             .await
             .expect("in-memory database should start");
-        database::stdlib::bootstrap(&db)
-            .await
-            .expect("Distime's standard schema should install");
+        // These handlers use native api::invoke and plain SQL; installing the
+        // full Distime stdlib here would repeat ten unrelated module bootstraps
+        // for every test.
         db.query("DEFINE TABLE component_state SCHEMALESS; DEFINE TABLE click_effect SCHEMALESS;")
             .await
             .expect("test tables should be defined")
@@ -1069,7 +1069,8 @@ mod click_claim_database_tests {
             .expect("mock Discord server should have an address");
 
         let task = tokio::spawn(async move {
-            let (mut stream, _) = listener
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let (mut stream, _) = listener
                 .accept()
                 .await
                 .expect("Discord callback should connect");
@@ -1122,7 +1123,10 @@ mod click_claim_database_tests {
                 .write_all(response.as_bytes())
                 .await
                 .expect("mock Discord server should reply");
-            callback
+                callback
+            })
+            .await
+            .expect("mock Discord callback should arrive within five seconds")
         });
 
         let client = Arc::new(
