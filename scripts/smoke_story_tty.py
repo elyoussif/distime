@@ -146,13 +146,15 @@ def run_story_in_tty(
     binary: Path, project: Path, *arguments: str, advance_first_choice: bool = False
 ) -> str:
     """Run the story in a PTY, optionally making the opening choice before leaving."""
+    trace_file = project / ".story-tty-trace.log"
+    trace_file.unlink(missing_ok=True)
     child_pid, master_fd = pty.fork()
     if child_pid == 0:
         os.chdir(project)
         environment = os.environ.copy()
         environment.setdefault("TERM", "xterm-256color")
         if advance_first_choice:
-            environment["DISTIME_TTY_TRACE"] = "1"
+            environment["DISTIME_TTY_TRACE_FILE"] = str(trace_file)
         os.execve(str(binary), [str(binary), *arguments], environment)
 
     transcript = bytearray()
@@ -207,6 +209,11 @@ def run_story_in_tty(
                 f"the interactive story exited with {return_code}; output:\n{preview}"
             )
         return transcript.decode("utf-8", errors="replace")
+    except RuntimeError as error:
+        if advance_first_choice and trace_file.is_file():
+            trace = trace_file.read_text(encoding="utf-8", errors="replace")
+            raise RuntimeError(f"{error}\\nStory page state trace:\\n{trace}") from error
+        raise
     finally:
         if child_status is None:
             try:
