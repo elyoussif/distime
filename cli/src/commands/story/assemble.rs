@@ -630,11 +630,6 @@ mod tests {
                     "witness for '{}' must follow the current scene",
                     coverage.choice_id
                 );
-                states_by_scene
-                    .entry(state.current_scene.clone())
-                    .or_default()
-                    .push(state.clone());
-
                 if let Some(objective) = story.current_objective(&state) {
                     assert!(
                         verified_objectives.contains(objective.id.as_str()),
@@ -676,37 +671,71 @@ mod tests {
                 .unwrap_or_else(|error| panic!("choice witness save should remain valid: {error}"));
         }
 
-        // Every conditional dialogue/narration callback must be visible on at
-        // least one reachable route through its scene, and hidden on a route
-        // where its condition does not hold. This catches erased callbacks
-        // after narrative branches reconverge.
+        // The simulator keeps every unique scene/flag state in test builds.
+        // Use that exhaustive set rather than the single deterministic witness
+        // per choice; converging scenes can have more flag combinations than
+        // those selected witnesses happen to demonstrate.
         let mut conditional_beats = 0usize;
         for scene in &story.scenes {
+            let reachable_flags: Vec<_> = report
+                .scene_flag_states
+                .iter()
+                .filter(|(scene_id, _)| scene_id == &scene.id)
+                .map(|(_, flags)| flags)
+                .collect();
+            let expected_states = report
+                .scenes
+                .iter()
+                .find(|coverage| coverage.scene_id == scene.id)
+                .map(|coverage| coverage.reachable_states)
+                .unwrap_or_default();
+            assert_eq!(
+                reachable_flags.len(),
+                expected_states,
+                "test flag coverage should include every reachable state for '{}'",
+                scene.id
+            );
+
             for beat in &scene.beats {
-                if beat.condition().is_none() {
+                let Some(condition) = beat.condition() else {
                     continue;
-                }
+                };
                 conditional_beats += 1;
-                let states = states_by_scene.get(&scene.id).unwrap_or_else(|| {
-                    panic!(
-                        "conditional callback in '{}' has no route witness",
-                        scene.id
-                    )
-                });
+                let matching_flags = reachable_flags
+                    .iter()
+                    .find(|flags| flags.contains(&condition.flag) == condition.value)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "conditional callback in '{}' has no reachable state with {}={}",
+                            scene.id, condition.flag, condition.value
+                        )
+                    });
+                let mut visible_state = story.new_state("Ada");
+                visible_state.current_scene = scene.id.clone();
+                visible_state.flags = matching_flags
+                    .iter()
+                    .map(|flag| (flag.clone(), true))
+                    .collect();
                 assert!(
-                    states.iter().any(|state| beat.visible(state)),
-                    "conditional callback in '{}' should appear on a reachable route",
-                    scene.id
+                    beat.visible(&visible_state),
+                    "conditional callback in '{}' should render when '{}' matches",
+                    scene.id, condition.flag
                 );
-                let condition = beat.condition().expect("conditional beat has a condition");
-                if let Some(non_matching_state) = states.iter().find(|state| {
-                    state.flags.get(&condition.flag).copied().unwrap_or(false) != condition.value
-                }) {
+
+                if let Some(non_matching_flags) = reachable_flags
+                    .iter()
+                    .find(|flags| flags.contains(&condition.flag) != condition.value)
+                {
+                    let mut hidden_state = story.new_state("Ada");
+                    hidden_state.current_scene = scene.id.clone();
+                    hidden_state.flags = non_matching_flags
+                        .iter()
+                        .map(|flag| (flag.clone(), true))
+                        .collect();
                     assert!(
-                        !beat.visible(non_matching_state),
+                        !beat.visible(&hidden_state),
                         "conditional callback in '{}' must stay hidden when '{}' does not match",
-                        scene.id,
-                        condition.flag
+                        scene.id, condition.flag
                     );
                 }
             }
