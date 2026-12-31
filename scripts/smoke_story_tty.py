@@ -39,8 +39,70 @@ def run_cli(binary: Path, cwd: Path, *arguments: str) -> str:
     return result.stdout
 
 
-def run_story_in_tty(binary: Path, project: Path, *arguments: str) -> str:
-    """Run the story in a PTY, wait for its first rendered page, then leave with q."""
+def wait_for_tty_marker(
+    master_fd: int, transcript: bytearray, marker: bytes, deadline: float
+) -> None:
+    while marker not in transcript:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"the story did not render expected TTY marker {marker!r}"
+            )
+        readable, _, _ = select.select([master_fd], [], [], min(0.1, remaining))
+        if not readable:
+            continue
+        try:
+            chunk = os.read(master_fd, 65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            raise RuntimeError(
+                f"the TTY closed before rendering expected marker {marker!r}"
+            )
+        transcript.extend(chunk)
+
+
+def wait_for_tty_update(
+    master_fd: int, transcript: bytearray, previous_length: int, deadline: float
+) -> None:
+    while len(transcript) <= previous_length:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("the story did not redraw after a key press")
+        readable, _, _ = select.select([master_fd], [], [], min(0.1, remaining))
+        if not readable:
+            continue
+        try:
+            chunk = os.read(master_fd, 65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            raise RuntimeError("the TTY closed while advancing the story")
+        transcript.extend(chunk)
+
+
+def advance_first_story_choice(master_fd: int, transcript: bytearray, deadline: float) -> None:
+    """Advance the opening beats, confirm the first choice, and wait for scene two."""
+    reveal_choices = b"Enter reveal choices"
+    confirm_choice = b"Enter confirm"
+    next_scene = b"Scene 2/"
+
+    while reveal_choices not in transcript:
+        previous_length = len(transcript)
+        os.write(master_fd, b"\\r")
+        wait_for_tty_update(master_fd, transcript, previous_length, deadline)
+
+    os.write(master_fd, b"\\r")
+    wait_for_tty_marker(master_fd, transcript, confirm_choice, deadline)
+    os.write(master_fd, b"\\r")
+    wait_for_tty_marker(master_fd, transcript, next_scene, deadline)
+    os.write(master_fd, b"q")
+
+
+def run_story_in_tty(
+    binary: Path, project: Path, *arguments: str, advance_first_choice: bool = False
+) -> str:
+    """Run the story in a PTY, optionally making the opening choice before leaving."""
     child_pid, master_fd = pty.fork()
     if child_pid == 0:
         os.chdir(project)
@@ -65,9 +127,10 @@ def run_story_in_tty(binary: Path, project: Path, *arguments: str) -> str:
                 if chunk:
                     transcript.extend(chunk)
                     if not sent_quit and SCENE_MARKER in transcript:
-                        # The rendered marker proves TTY detection and the first draw
-                        # completed. q now exercises the real crossterm key-event path.
-                        os.write(master_fd, b"q")
+                        if advance_first_choice:
+                            advance_first_story_choice(master_fd, transcript, deadline)
+                        else:
+                            os.write(master_fd, b"q")
                         sent_quit = True
 
             waited_pid, status = os.waitpid(child_pid, os.WNOHANG)
@@ -89,14 +152,14 @@ def run_story_in_tty(binary: Path, project: Path, *arguments: str) -> str:
             preview = transcript.decode("utf-8", errors="replace")[-4000:]
             raise RuntimeError(
                 "the story did not render its first scene in a TTY; "
-                f"captured output:\n{preview}"
+                f"captured output:\\n{preview}"
             )
         if not sent_quit:
             raise RuntimeError("the TTY smoke test did not send the quit key")
         if return_code != 0:
             preview = transcript.decode("utf-8", errors="replace")[-4000:]
             raise RuntimeError(
-                f"the interactive story exited with {return_code}; output:\n{preview}"
+                f"the interactive story exited with {return_code}; output:\\n{preview}"
             )
         return transcript.decode("utf-8", errors="replace")
     finally:
@@ -117,7 +180,7 @@ def main() -> int:
         if not (project / "commands/hello.surql").is_file():
             raise RuntimeError("distime new did not produce the expected fresh project")
 
-        run_story_in_tty(binary, project, "story", "begin", "--name", "Ada")
+        run_story_in_tty(\n            binary, project, "story", "begin", "--name", "Ada", advance_first_choice=True\n        )
 
         story_dir = project / ".distime" / "story"
         active_pointer_path = story_dir / "active.json"
@@ -134,6 +197,12 @@ def main() -> int:
         saved_state = json.loads(save_path.read_text(encoding="utf-8"))
         if saved_state.get("player_name") != "Ada":
             raise RuntimeError("the persisted story save lost the supplied player name")
+        if saved_state.get("current_scene") != "the-guild-hall":
+            raise RuntimeError("the opening TTY choice did not advance to the Guild hall")
+        if saved_state.get("decisions", {}).get("the-old-road") != "walk-to-the-hall":
+            raise RuntimeError("the opening TTY choice was not recorded in the story save")
+        if saved_state.get("flags", {}).get("met_mira") is not True:
+            raise RuntimeError("the opening choice effect was not persisted")
 
         status_output = run_cli(binary, project, "story", "status", "--json")
         status = json.loads(status_output)
