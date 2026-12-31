@@ -351,10 +351,13 @@ def play_ending(
                     f"witness for '{ending_id}' jumps from '{current_scene}' to '{step['from_scene']}'"
                 )
             scene = scenes[current_scene]
+            # The first status request must wait until `story begin` has
+            # created the active run. Waiting for the rendered scene is also
+            # the same synchronization point used for every later scene.
+            choices_revealed = reveal_all_beats(reader, scene)
             current = status(binary, project)
             compare_status(current, current_scene, flags, decisions, visited, completed_objectives)
 
-            choices_revealed = reveal_all_beats(reader, scene)
             objective_id = scene["objective"]
             if objective_id and objective_id not in completed_objectives:
                 if not choices_revealed:
