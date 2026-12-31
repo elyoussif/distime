@@ -114,9 +114,21 @@ impl StoryScenePage {
         };
         use std::io::Write;
         let confirmed = self.confirmed_choice().unwrap_or("-");
+        let visible_content = self
+            .beats
+            .iter()
+            .take(self.revealed_beats)
+            .map(|beat| match beat {
+                StoryBeat::Narration { markdown }
+                | StoryBeat::Dialogue { markdown, .. } => markdown.as_str(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace('\n', " ")
+            .replace('\r', " ");
         let _ = writeln!(
             file,
-            "{stage}: key={key}; scene={}; beats={}/{}; choices_revealed={}; selected={}; confirmed={confirmed}",
+            "{stage}: key={key}; scene={}; beats={}/{}; choices_revealed={}; selected={}; confirmed={confirmed}; content={visible_content}",
             self.title,
             self.revealed_beats,
             self.beats.len(),
@@ -455,6 +467,9 @@ impl Page for StoryScenePage {
             .body_scroll
             .min(max_scroll.min(u16::MAX as usize) as u16);
         frame.render_widget(story.scroll((self.body_scroll, 0)), chunks[1]);
+        // The route-acceptance harness uses this trace to verify that the
+        // currently revealed story text reached the actual Ratatui render path.
+        self.trace_progress("render", "-");
 
         self.render_action_panel(frame, chunks[2]);
         frame.render_widget(
