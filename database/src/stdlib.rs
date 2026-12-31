@@ -12,6 +12,8 @@ pub const MODULES: &[(&str, &str)] = &[
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
+    ("build", include_str!("../std/build.surql")),
+    ("transform", include_str!("../std/transform.surql")),
 ];
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -134,6 +136,120 @@ mod bootstrap_tests {
     }
 
     #[tokio::test]
+    async fn build_and_transform_helpers_return_compiler_ready_objects() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        let mut response = db
+            .query(
+                r#"
+                RETURN fn::distime::build::command({
+                    id: "cmd",
+                    description: "A command",
+                    options: []
+                });
+                RETURN fn::distime::build::view({
+                    id: "vie",
+                    components: []
+                });
+                RETURN fn::distime::build::event({
+                    id: "evt",
+                    ignore_bots: true
+                });
+                RETURN fn::distime::build::job({
+                    id: "job",
+                    cron: "0 8 * * *"
+                });
+                RETURN fn::distime::build::middleware({
+                    defer: "ephemeral"
+                });
+                RETURN fn::distime::build::text("Hello");
+                RETURN fn::distime::build::buttons([
+                    { type: "button", style: "primary", id: "yes", label: "Yes" },
+                    { type: "button", style: "secondary", id: "noo", label: "No" }
+                ]);
+                RETURN fn::distime::build::select({
+                    type: "string_select",
+                    id: "sel",
+                    options: []
+                });
+                RETURN fn::distime::build::raw({ type: "separator", divider: true });
+                RETURN fn::distime::transform::each({
+                    type: "button",
+                    id: "nxt",
+                    label: "Next"
+                });
+                "#,
+            )
+            .await
+            .expect("builder functions should execute")
+            .check()
+            .expect("builder functions should return compiler-ready values");
+
+        let mut values = Vec::new();
+        for index in 0..response.num_statements() {
+            let value: Value = response
+                .take::<surrealdb::types::Value>(index)
+                .expect("builder result should decode")
+                .into_json_value();
+            values.push(value);
+        }
+
+        assert_eq!(values[0]["$distime"], "declaration");
+        assert_eq!(values[0]["kind"], "command");
+        assert_eq!(values[1]["kind"], "view");
+        assert_eq!(values[2]["kind"], "event");
+        assert_eq!(values[3]["kind"], "job");
+        assert_eq!(values[4]["$distime"], "middleware");
+        assert_eq!(values[4]["spec"]["defer"], "ephemeral");
+        assert_eq!(
+            values[5],
+            serde_json::json!({
+                "type": "text_display",
+                "content": "Hello"
+            })
+        );
+        assert_eq!(
+            values[6],
+            serde_json::json!({
+                "type": "row",
+                "components": [
+                    { "type": "button", "style": "primary", "id": "yes", "label": "Yes" },
+                    { "type": "button", "style": "secondary", "id": "noo", "label": "No" }
+                ]
+            })
+        );
+        assert_eq!(
+            values[7],
+            serde_json::json!({
+                "type": "row",
+                "components": [{
+                    "type": "string_select",
+                    "id": "sel",
+                    "options": []
+                }]
+            })
+        );
+        assert_eq!(
+            values[8],
+            serde_json::json!({
+                "type": "separator",
+                "divider": true
+            })
+        );
+        assert_eq!(values[9]["each"], true);
+        assert_eq!(values[9]["id"], "nxt");
+    }
+
+    #[tokio::test]
     async fn bootstrap_installs_typed_event_and_job_declaration_helpers() {
         let db = Surreal::new::<Mem>(Config::default())
             .await
@@ -156,10 +272,7 @@ mod bootstrap_tests {
                 });
                 RETURN fn::distime::declare::job({
                     id: "job",
-                    cron: "*/5 * * * *",
-                    params: {
-                        market: { type: "string", default: "general" }
-                    }
+                    cron: "*/5 * * * *"
                 });
                 "#,
             )
@@ -186,7 +299,7 @@ mod bootstrap_tests {
         assert_eq!(job["id"], "job");
         assert_eq!(job["spec"]["id"], "job");
         assert_eq!(job["spec"]["cron"], "*/5 * * * *");
-        assert_eq!(job["spec"]["params"]["market"]["type"], "string");
+        assert!(job["spec"].get("params").is_none());
 
         let invalid = db
             .query(
@@ -208,8 +321,7 @@ mod bootstrap_tests {
                 r#"
                 RETURN fn::distime::declare::job({
                     id: "job",
-                    cron: "",
-                    params: {}
+                    cron: ""
                 });
                 "#,
             )
@@ -219,6 +331,23 @@ mod bootstrap_tests {
         assert!(
             invalid_cron.is_err(),
             "empty cron expressions must be rejected"
+        );
+
+        let legacy_job_params = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::job({
+                    id: "job",
+                    params: { market: { type: "string" } }
+                });
+                "#,
+            )
+            .await
+            .expect("legacy job params should reach typed validation")
+            .check();
+        assert!(
+            legacy_job_params.is_err(),
+            "job inputs must be declared by typed API route segments"
         );
     }
 
@@ -242,10 +371,7 @@ mod bootstrap_tests {
                     defer: "ephemeral",
                     cooldown: { mode: "user", time: 15 },
                     limit: 2,
-                    ttl: 3600,
-                    params: {
-                        page: { type: "integer", default: 1, min: 1 }
-                    }
+                    ttl: 3600
                 });
                 "#,
             )
@@ -264,7 +390,23 @@ mod bootstrap_tests {
         assert_eq!(middleware["spec"]["cooldown"]["time"], 15);
         assert_eq!(middleware["spec"]["limit"], 2);
         assert_eq!(middleware["spec"]["ttl"], 3600);
-        assert_eq!(middleware["spec"]["params"]["page"]["default"], 1);
+        assert!(middleware["spec"].get("params").is_none());
+
+        let legacy_middleware_params = db
+            .query(
+                r#"
+                RETURN fn::distime::declare::middleware({
+                    params: { page: { type: "integer", default: 1 } }
+                });
+                "#,
+            )
+            .await
+            .expect("legacy middleware params should reach typed validation")
+            .check();
+        assert!(
+            legacy_middleware_params.is_err(),
+            "middleware must not define a duplicate handler input schema"
+        );
 
         let invalid_defer = db
             .query(
@@ -494,19 +636,18 @@ mod bootstrap_tests {
         .check()
         .expect("audit test API definitions should succeed");
 
-        let request = serde_json::json!({
-            "ctx": {
-                "route": "/test/audit_commit",
-                "request_id": null,
-                "user_id": null
-            }
+        let body = serde_json::json!({});
+        let context = serde_json::json!({
+            "route": "/test/audit_commit",
+            "request_id": null,
+            "user_id": null
         });
         let transaction = db
             .clone()
             .begin()
             .await
             .expect("audit commit transaction should begin");
-        let reply = crate::apis::invoke(&transaction, "/test/audit_commit", request)
+        let reply = crate::apis::invoke(&transaction, "/test/audit_commit", body, context)
             .await
             .expect("audit middleware should accept absent optional IDs");
         assert_eq!(reply.status, 200);
@@ -515,19 +656,18 @@ mod bootstrap_tests {
             .await
             .expect("audit row should commit with the handler transaction");
 
-        let request = serde_json::json!({
-            "ctx": {
-                "route": "/test/audit_rollback",
-                "request_id": null,
-                "user_id": null
-            }
+        let body = serde_json::json!({});
+        let context = serde_json::json!({
+            "route": "/test/audit_rollback",
+            "request_id": null,
+            "user_id": null
         });
         let transaction = db
             .clone()
             .begin()
             .await
             .expect("audit rollback transaction should begin");
-        let reply = crate::apis::invoke(&transaction, "/test/audit_rollback", request)
+        let reply = crate::apis::invoke(&transaction, "/test/audit_rollback", body, context)
             .await
             .expect("rollback audit middleware should execute");
         assert_eq!(reply.status, 409);
@@ -545,5 +685,97 @@ mod bootstrap_tests {
         let rows: Vec<Value> = response.take(0).expect("audit records should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["route"], "/test/audit_commit");
+    }
+
+    #[tokio::test]
+    async fn durable_cooldown_reads_native_request_context_and_isolates_users() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/test/cooldown"
+                FOR post
+                MIDDLEWARE fn::distime::rate::cooldown("user", 1s)
+                PERMISSIONS NONE
+                THEN {
+                    { status: 200, body: { "$distime": "none", "tx": "commit" } };
+                };
+            "#,
+        )
+        .await
+        .expect("cooldown test API should be defined")
+        .check()
+        .expect("cooldown API definition should succeed");
+
+        let body = serde_json::json!({});
+        let first_context = serde_json::json!({
+            "route": "/test/cooldown",
+            "user_id": "11111111111111111",
+            "guild_id": "22222222222222222",
+            "channel_id": "33333333333333333"
+        });
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("first cooldown transaction should begin");
+        let first = crate::apis::invoke(
+            &transaction,
+            "/test/cooldown",
+            body.clone(),
+            first_context.clone(),
+        )
+        .await
+        .expect("the first user invocation should be admitted");
+        assert_eq!(first.status, 200);
+        transaction
+            .commit()
+            .await
+            .expect("the first cooldown bucket should commit");
+
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("repeated cooldown transaction should begin");
+        let repeated =
+            crate::apis::invoke(&transaction, "/test/cooldown", body.clone(), first_context)
+                .await
+                .expect("a repeated user invocation should return a cooldown response");
+        assert_eq!(repeated.status, 429);
+        transaction
+            .commit()
+            .await
+            .expect("the cooldown response should complete normally");
+
+        let other_user_context = serde_json::json!({
+            "route": "/test/cooldown",
+            "user_id": "44444444444444444",
+            "guild_id": "22222222222222222",
+            "channel_id": "33333333333333333"
+        });
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("independent cooldown transaction should begin");
+        let other_user =
+            crate::apis::invoke(&transaction, "/test/cooldown", body, other_user_context)
+                .await
+                .expect("a different user should have an independent cooldown bucket");
+        assert_eq!(other_user.status, 200);
+        transaction
+            .commit()
+            .await
+            .expect("the independent cooldown bucket should commit");
     }
 }

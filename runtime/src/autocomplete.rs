@@ -35,7 +35,8 @@ pub async fn run_autocomplete(
         services,
         Lane::Autocomplete,
         api_path,
-        json!({ "ctx": context, "interaction": interaction }),
+        json!({ "interaction": interaction }),
+        context,
     )
     .await?;
 

@@ -21,7 +21,7 @@ DEFINE API OVERWRITE "/aud"
         fn::distime::none();
     };
 
-RETURN fn::distime::declare::event({
+RETURN fn::distime::build::event({
     id: "aud",
     ignore_bots: false,
     channels: []

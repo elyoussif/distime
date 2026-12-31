@@ -1,6 +1,5 @@
 use diagnostics::{Error, Result};
 use manifest::{
-    params::bind_declared_params,
     resolve::{CommandRoute, RouteTable},
     types::TransformedView,
 };
@@ -20,7 +19,7 @@ pub const DEFAULT_TOKEN_TTL_SECS: i64 = 30 * 86_400;
 pub struct PendingState {
     pub system: String,
     pub token: String,
-    pub params: Value,
+    pub route_values: Value,
     pub limit: Option<u64>,
     pub ttl_secs: Option<i64>,
 }
@@ -220,14 +219,23 @@ fn create_pending(
             ),
         )
     })?;
-    let params = bind_declared_params("render", &route.middleware.params, row)?;
+    let route_values =
+        database::apis::extract_api_path_values(route.api.as_deref().unwrap_or_default(), row)
+            .map_err(|error| {
+                Error::render(
+                    "render",
+                    "interactive component",
+                    format!("component '{route_id}' could not capture its route values: {error}"),
+                    "make the view row contain the fields named by the component API path",
+                )
+            })?;
     let limit = route.middleware.limit;
     let ttl_secs = route.middleware.ttl_secs;
     obj.insert("custom_id".into(), json!(format!("{route_id}:{token}")));
     pending.push(PendingState {
         system: system.to_owned(),
         token,
-        params,
+        route_values,
         limit,
         ttl_secs,
     });
@@ -295,13 +303,13 @@ pub async fn commit_states(
             .unwrap_or_else(|| "NONE".into());
         let ttl = state.ttl_secs.unwrap_or(DEFAULT_TOKEN_TTL_SECS);
         sql.push_str(&format!(
-            "CREATE type::record('component_state', $t{i}) SET system = $s{i}, params = $p{i}, owner = $owner, \
+            "CREATE type::record('component_state', $t{i}) SET system = $s{i}, route_values = $p{i}, owner = $owner, \
              clicks = 0, limit = {limit}, \
              created_at = time::now(), expires_at = time::now() + {ttl}s;\n"
         ));
         binds.push((format!("t{i}"), json!(state.token)));
         binds.push((format!("s{i}"), json!(state.system)));
-        binds.push((format!("p{i}"), state.params.clone()));
+        binds.push((format!("p{i}"), state.route_values.clone()));
     }
     let mut query = db.query(&sql);
     for (k, v) in binds {

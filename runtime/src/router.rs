@@ -5,7 +5,7 @@ use kernel::{
     outcome::{Outcome, Response, Verdict},
     registry::Lane,
 };
-use manifest::{params::bind_declared_params, types::CooldownMode};
+use manifest::types::CooldownMode;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -25,9 +25,9 @@ pub async fn route(system: &System, payload: &Value) -> Result<()> {
 
     match interaction_type {
         2 => route_command(system, &core, payload, data).await,
-        3 => route_component(system, &core, payload, data).await,
+        3 => route_component(system, &core, payload).await,
         4 => route_autocomplete(system, &core, payload, data).await,
-        5 => route_modal(system, &core, payload, data).await,
+        5 => route_modal(system, &core, payload).await,
         _ => Ok(()),
     }
 }
@@ -64,18 +64,36 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     }
 
     let (options, _) = convert_options_json(&resolved_options);
+    let option_values = Value::Object(options);
     let context = json!({
         "kind": "command",
         "user_id": payload.pointer("/member/user/id")
             .or_else(|| payload.pointer("/user/id")),
         "guild_id": payload.get("guild_id"),
         "channel_id": payload.get("channel_id"),
-        "options": Value::Object(options),
         "resolved": resolved_of(payload),
     });
 
     let outcome = match route.api.as_deref() {
-        Some(api) => invoke_api(system, Lane::Interaction, api, &context, payload).await?,
+        Some(template) => {
+            let parsed = database::apis::parse_api_path(template).map_err(|error| {
+                Error::internal(format!(
+                    "resolved command API path '{template}' is invalid: {error}"
+                ))
+            })?;
+            let concrete = if parsed.params.is_empty() {
+                template.to_owned()
+            } else {
+                database::apis::materialize_api_path(template, &option_values).map_err(|error| {
+                    Error::outbound(
+                        system.name.clone(),
+                        "command route parameters",
+                        format!("command '{path}' could not materialize its API route: {error}"),
+                    )
+                })?
+            };
+            invoke_api(system, Lane::Interaction, &concrete, &context, payload).await?
+        }
         // A render-only command is a first-class declaration: no DB request
         // is invented merely to supply empty view rows.
         None => Outcome {
@@ -88,24 +106,12 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     respond_api(system, core, route.render.as_deref(), outcome, payload).await
 }
 
-async fn route_component(
-    system: &System,
-    core: &Core,
-    payload: &Value,
-    data: &Value,
-) -> Result<()> {
-    route_stateful_interaction(
-        system,
-        core,
-        payload,
-        data,
-        StatefulInteractionKind::Component,
-    )
-    .await
+async fn route_component(system: &System, core: &Core, payload: &Value) -> Result<()> {
+    route_stateful_interaction(system, core, payload, StatefulInteractionKind::Component).await
 }
 
-async fn route_modal(system: &System, core: &Core, payload: &Value, data: &Value) -> Result<()> {
-    route_stateful_interaction(system, core, payload, data, StatefulInteractionKind::Modal).await
+async fn route_modal(system: &System, core: &Core, payload: &Value) -> Result<()> {
+    route_stateful_interaction(system, core, payload, StatefulInteractionKind::Modal).await
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +142,20 @@ impl StatefulInteractionKind {
         }
     }
 
+    fn input_field(self) -> &'static str {
+        match self {
+            Self::Component => "values",
+            Self::Modal => "fields",
+        }
+    }
+
+    fn input_value(self, data: &Value) -> Value {
+        match self {
+            Self::Component => data.get("values").cloned().unwrap_or_else(|| json!([])),
+            Self::Modal => modal_fields(data),
+        }
+    }
+
     fn context_kind(self) -> &'static str {
         match self {
             Self::Component => "component",
@@ -154,20 +174,6 @@ impl StatefulInteractionKind {
         }
     }
 
-    fn input_field(self) -> &'static str {
-        match self {
-            Self::Component => "values",
-            Self::Modal => "fields",
-        }
-    }
-
-    fn input_value(self, data: &Value) -> Value {
-        match self {
-            Self::Component => data.get("values").cloned().unwrap_or_else(|| json!([])),
-            Self::Modal => modal_fields(data),
-        }
-    }
-
     fn route_label(self) -> &'static str {
         match self {
             Self::Component => "component",
@@ -183,9 +189,9 @@ async fn route_stateful_interaction(
     system: &System,
     core: &Core,
     payload: &Value,
-    data: &Value,
     kind: StatefulInteractionKind,
 ) -> Result<()> {
+    let data = &payload["data"];
     let custom_id = data["custom_id"].as_str().unwrap_or_default();
     let Some((id, token)) = custom_id.split_once(':') else {
         state_reply(core, &system.name, kind.stale_message()).await?;
@@ -227,28 +233,32 @@ async fn route_stateful_interaction(
     }
 
     let result: Result<Outcome> = async {
-        let stored = state.get("params").cloned().unwrap_or(json!({}));
-        let params = bind_declared_params(&system.name, &route.middleware.params, &stored)?;
+        let stored = state
+            .get("route_values")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let template = route.api.as_deref().ok_or_else(|| {
+            Error::internal(format!(
+                "{} route '{id}' has no API endpoint",
+                kind.route_label()
+            ))
+        })?;
+        let api = database::apis::materialize_api_path(template, &stored).map_err(|error| {
+            Error::project(
+                format!("stored route values for '{id}' are invalid: {error}"),
+                "the component state may be stale; re-render the view to create fresh state",
+            )
+        })?;
         let mut context = json!({
             "kind": kind.context_kind(),
             "user_id": payload.pointer("/member/user/id")
                 .or_else(|| payload.pointer("/user/id")),
             "guild_id": payload.get("guild_id"),
             "channel_id": payload.get("channel_id"),
-            "params": params,
             "resolved": resolved_of(payload),
         });
-        context
-            .as_object_mut()
-            .expect("interaction context is always an object")
-            .insert(kind.input_field().to_owned(), kind.input_value(data));
-        let api = route.api.as_deref().ok_or_else(|| {
-            Error::internal(format!(
-                "{} route '{id}' has no API endpoint",
-                kind.route_label()
-            ))
-        })?;
-        invoke_api(system, Lane::Interaction, api, &context, payload).await
+        context[kind.input_field()] = kind.input_value(data);
+        invoke_api(system, Lane::Interaction, &api, &context, payload).await
     }
     .await;
 
@@ -367,11 +377,14 @@ async fn invoke_api(
     interaction: &Value,
 ) -> Result<Outcome> {
     let context = crate::context::interaction(context.clone(), &system.name, path, interaction);
-    let request = json!({
-        "ctx": context,
-        "interaction": interaction,
-    });
-    crate::invoke::run(&system.services, lane, path, request).await
+    crate::invoke::run(
+        &system.services,
+        lane,
+        path,
+        json!({ "interaction": interaction }),
+        context,
+    )
+    .await
 }
 
 fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String>) {
@@ -980,9 +993,9 @@ mod click_claim_database_tests {
         let db = database::connect_memory()
             .await
             .expect("in-memory database should start");
-        database::stdlib::bootstrap(&db)
-            .await
-            .expect("Distime's standard schema should install");
+        // These handlers use native api::invoke and plain SQL; installing the
+        // full Distime stdlib here would repeat ten unrelated module bootstraps
+        // for every test.
         db.query("DEFINE TABLE component_state SCHEMALESS; DEFINE TABLE click_effect SCHEMALESS;")
             .await
             .expect("test tables should be defined")
@@ -993,7 +1006,7 @@ mod click_claim_database_tests {
             &[PendingState {
                 system: "app".into(),
                 token: TOKEN.into(),
-                params: json!({}),
+                route_values: json!({}),
                 limit: Some(limit),
                 ttl_secs: Some(3600),
             }],
@@ -1036,7 +1049,7 @@ mod click_claim_database_tests {
 
     async fn define_click_api(db: &Connection, body: &str) {
         let query = format!(
-            "DEFINE API OVERWRITE \"/test/click\" FOR post PERMISSIONS NONE THEN {{\n{body}\n}};"
+            "DEFINE API OVERWRITE \"/tst/clc\" FOR post PERMISSIONS NONE THEN {{\n{body}\n}};"
         );
         db.query(query)
             .await
@@ -1056,60 +1069,65 @@ mod click_claim_database_tests {
             .expect("mock Discord server should have an address");
 
         let task = tokio::spawn(async move {
-            let (mut stream, _) = listener
-                .accept()
-                .await
-                .expect("Discord callback should connect");
-            let mut request = Vec::new();
-            let (body_start, body_length) = loop {
-                let mut buffer = [0u8; 4096];
-                let read = stream
-                    .read(&mut buffer)
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let (mut stream, _) = listener
+                    .accept()
                     .await
-                    .expect("mock Discord server should read the request");
-                assert_ne!(read, 0, "callback request ended before its body arrived");
-                request.extend_from_slice(&buffer[..read]);
+                    .expect("Discord callback should connect");
+                let mut request = Vec::new();
+                let (body_start, body_length) = loop {
+                    let mut buffer = [0u8; 4096];
+                    let read = stream
+                        .read(&mut buffer)
+                        .await
+                        .expect("mock Discord server should read the request");
+                    assert_ne!(read, 0, "callback request ended before its body arrived");
+                    request.extend_from_slice(&buffer[..read]);
 
-                if let Some(header_end) =
-                    request.windows(4).position(|window| window == b"\r\n\r\n")
-                {
-                    let headers = String::from_utf8_lossy(&request[..header_end]);
-                    let length = headers
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            name.eq_ignore_ascii_case("content-length")
-                                .then(|| value.trim().parse::<usize>().ok())
-                                .flatten()
-                        })
-                        .expect("callback request should include Content-Length");
-                    let body_start = header_end + 4;
-                    if request.len() >= body_start + length {
-                        break (body_start, length);
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .expect("callback request should include Content-Length");
+                        let body_start = header_end + 4;
+                        if request.len() >= body_start + length {
+                            break (body_start, length);
+                        }
                     }
-                }
-            };
+                };
 
-            let callback: Value =
-                serde_json::from_slice(&request[body_start..body_start + body_length])
-                    .expect("callback request should contain JSON");
-            let (reason, response_body) = match response_status {
-                204 => ("No Content", ""),
-                500 => (
-                    "Internal Server Error",
-                    r#"{"message":"temporary failure"}"#,
-                ),
-                _ => ("Test Response", ""),
-            };
-            let response = format!(
-                "HTTP/1.1 {response_status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
-                response_body.len()
-            );
-            stream
-                .write_all(response.as_bytes())
-                .await
-                .expect("mock Discord server should reply");
-            callback
+                let callback: Value =
+                    serde_json::from_slice(&request[body_start..body_start + body_length])
+                        .expect("callback request should contain JSON");
+                let (reason, response_body) = match response_status {
+                    204 => ("No Content", ""),
+                    500 => (
+                        "Internal Server Error",
+                        r#"{"message":"temporary failure"}"#,
+                    ),
+                    _ => ("Test Response", ""),
+                };
+                let response = format!(
+                    "HTTP/1.1 {response_status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                    response_body.len()
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("mock Discord server should reply");
+
+                callback
+            })
+            .await
+            .expect("mock Discord callback should arrive within five seconds")
         });
 
         let client = Arc::new(
@@ -1126,7 +1144,7 @@ mod click_claim_database_tests {
         let route = CommandRoute {
             system: "app".into(),
             id: "btn".into(),
-            api: Some("/test/click".into()),
+            api: Some("/tst/clc".into()),
             render: None,
             pinned: Default::default(),
             middleware: RouteMiddleware::default(),
@@ -1179,14 +1197,8 @@ mod click_claim_database_tests {
         let payload = component_payload();
         let core = Core::new(system.services.client.clone(), &payload)
             .expect("component interaction should construct");
-        route_stateful_interaction(
-            system,
-            &core,
-            &payload,
-            &payload["data"],
-            StatefulInteractionKind::Component,
-        )
-        .await
+        route_stateful_interaction(system, &core, &payload, StatefulInteractionKind::Component)
+            .await
     }
 
     fn unavailable_client() -> Arc<discord::http::DiscordClient> {

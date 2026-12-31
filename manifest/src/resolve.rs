@@ -1,9 +1,9 @@
 //! The API resolver: declarations + database inventory → one route table.
 //! This is the symbol table every other subsystem reads.
 
-use crate::types::{ParamSchema, RouteMiddleware};
+use crate::types::RouteMiddleware;
 use database::{Connection, apis::ApiRef};
-use diagnostics::{Error, Result};
+use diagnostics::Error;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, path::Path};
 
@@ -34,7 +34,7 @@ pub struct JobRoute {
     pub name: String,
     pub api: String,
     pub cron: Option<cron::Schedule>,
-    pub params: HashMap<String, ParamSchema>,
+    pub capabilities: Vec<crate::types::JobCapability>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -96,11 +96,139 @@ fn validate_invocation_contract_source(
             source,
             span,
             format!("API '{path}' COMMENT cannot contain machine-readable policy metadata"),
-            "API COMMENT is human documentation only; move defer, cooldown, state limits, TTL, and params into fn::distime::declare::middleware({ ... }) on the owning command, subcommand, component, or modal",
+            "API COMMENT is human documentation only; move route behavior into fn::distime::build::middleware({ ... }) on the owning command, subcommand, component, or modal. Handler inputs belong in typed API path segments.",
         ));
         return false;
     }
     true
+}
+
+fn command_leaf_options<'a>(
+    spec: &'a Value,
+    feature_name: &str,
+    route: &str,
+) -> std::result::Result<&'a [Value], String> {
+    let segments: Vec<&str> = route.split('/').collect();
+    if segments.first().copied() != Some(feature_name) {
+        return Err(format!(
+            "command route '{route}' does not belong to feature '{feature_name}'"
+        ));
+    }
+
+    let mut options = spec
+        .get("options")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+
+    for segment in segments.iter().skip(1) {
+        let selected = options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(segment))
+            .ok_or_else(|| {
+                format!("command route '{route}' is missing option group '{segment}'")
+            })?;
+        match selected.get("type").and_then(Value::as_str) {
+            Some("subcommand") | Some("subcommand_group") => {
+                options = selected
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+            }
+            Some(kind) => {
+                return Err(format!(
+                    "command route '{route}' continues through non-group option '{segment}' of type '{kind}'"
+                ));
+            }
+            None => return Err(format!("command option '{segment}' has no declared type")),
+        }
+    }
+
+    Ok(options)
+}
+
+fn validate_command_inputs(
+    spec: &Value,
+    feature_name: &str,
+    route: &str,
+    template: &database::apis::ApiPathTemplate,
+) -> std::result::Result<(), String> {
+    let options = command_leaf_options(spec, feature_name, route)?;
+    if options.len() != template.params.len() {
+        return Err(format!(
+            "command route '{route}' declares {} Discord option(s), but API path '{}' requires {} value(s)",
+            options.len(),
+            template.id,
+            template.params.len()
+        ));
+    }
+
+    for parameter in &template.params {
+        let option = options
+            .iter()
+            .find(|option| option.get("name").and_then(Value::as_str) == Some(&parameter.name))
+            .ok_or_else(|| {
+                format!(
+                    "API route parameter '{}' has no matching Discord option on '{route}'",
+                    parameter.name
+                )
+            })?;
+        if option.get("required").and_then(Value::as_bool) != Some(true) {
+            return Err(format!(
+                "Discord option '{}' must be required because API route '{}' needs its value",
+                parameter.name, template.id
+            ));
+        }
+
+        let option_type = option
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let compatible = matches!(
+            (option_type, parameter.kind),
+            ("string", database::apis::ApiPathParamType::String)
+                | ("integer", database::apis::ApiPathParamType::Int)
+                | ("number", database::apis::ApiPathParamType::Float)
+                | ("boolean", database::apis::ApiPathParamType::Bool)
+                | ("user", database::apis::ApiPathParamType::String)
+                | ("channel", database::apis::ApiPathParamType::String)
+                | ("role", database::apis::ApiPathParamType::String)
+                | ("mentionable", database::apis::ApiPathParamType::String)
+                | ("attachment", database::apis::ApiPathParamType::String)
+        );
+        if !compatible {
+            return Err(format!(
+                "Discord option '{}' has type '{}' but API route parameter '{}' has an incompatible type",
+                parameter.name, option_type, parameter.name
+            ));
+        }
+    }
+
+    for option in options {
+        let name = option
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !template
+            .params
+            .iter()
+            .any(|parameter| parameter.name == name)
+        {
+            return Err(format!(
+                "Discord option '{name}' on '{route}' has no matching typed API route segment"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn feature_name_for_source(path: &std::path::Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn parse_event_options(spec: &Value) -> std::result::Result<(bool, Vec<String>), String> {
@@ -148,6 +276,16 @@ fn is_snowflake_id(value: &str) -> bool {
     (17..=20).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+fn validate_event_route(
+    template: &database::apis::ApiPathTemplate,
+) -> std::result::Result<(), String> {
+    if template.params.is_empty() {
+        Ok(())
+    } else {
+        Err("Gateway event routes cannot require typed path values".into())
+    }
+}
+
 fn declaration_source_error(
     file: &Path,
     source: &str,
@@ -183,9 +321,107 @@ fn api_resolution_for_feature(
 }
 
 #[cfg(test)]
+mod command_route_input_tests {
+    use super::validate_command_inputs;
+    use database::apis::parse_api_path;
+    use serde_json::json;
+
+    #[test]
+    fn command_option_names_and_types_must_match_the_typed_api_path() {
+        let spec = json!({
+            "options": [
+                {
+                    "name": "target",
+                    "type": "string",
+                    "required": true
+                },
+                {
+                    "name": "days",
+                    "type": "integer",
+                    "required": true
+                }
+            ]
+        });
+        let template =
+            parse_api_path("/ban/:target<string>/:days<int>").expect("API route should parse");
+        assert!(validate_command_inputs(&spec, "ban", "ban", &template).is_ok());
+    }
+
+    #[test]
+    fn command_route_rejects_missing_optional_extra_and_wrong_typed_options() {
+        let template =
+            parse_api_path("/ban/:target<string>/:days<int>").expect("API route should parse");
+        let missing = json!({"options":[{"name":"target","type":"string","required":true}]});
+        assert!(validate_command_inputs(&missing, "ban", "ban", &template).is_err());
+
+        let optional = json!({"options":[
+            {"name":"target","type":"string","required":true},
+            {"name":"days","type":"integer","required":false}
+        ]});
+        assert!(validate_command_inputs(&optional, "ban", "ban", &template).is_err());
+
+        let wrong_type = json!({"options":[
+            {"name":"target","type":"string","required":true},
+            {"name":"days","type":"string","required":true}
+        ]});
+        assert!(validate_command_inputs(&wrong_type, "ban", "ban", &template).is_err());
+
+        let extra = json!({"options":[
+            {"name":"target","type":"string","required":true},
+            {"name":"days","type":"integer","required":true},
+            {"name":"reason","type":"string","required":false}
+        ]});
+        assert!(validate_command_inputs(&extra, "ban", "ban", &template).is_err());
+    }
+
+    #[test]
+    fn command_options_cannot_bypass_the_typed_route_schema() {
+        let no_params = parse_api_path("/ban").expect("API route should parse");
+        let empty = json!({"options":[]});
+        assert!(validate_command_inputs(&empty, "ban", "ban", &no_params).is_ok());
+
+        let undeclared_input = json!({
+            "options": [{
+                "name": "target",
+                "type": "string",
+                "required": true
+            }]
+        });
+        let error = validate_command_inputs(&undeclared_input, "ban", "ban", &no_params)
+            .expect_err("a Discord option must have a matching typed API route parameter");
+        assert!(error.contains("declares 1 Discord option(s)"));
+    }
+
+    #[test]
+    fn command_subcommand_routes_use_the_leaf_option_list() {
+        let spec = json!({
+            "options": [{
+                "name": "moderation",
+                "type": "subcommand_group",
+                "options": [{
+                    "name": "ban",
+                    "type": "subcommand",
+                    "options": [{
+                        "name": "target",
+                        "type": "user",
+                        "required": true
+                    }]
+                }]
+            }]
+        });
+        let template = parse_api_path("/b01/:target<string>").expect("API route should parse");
+        assert!(
+            validate_command_inputs(&spec, "moderate", "moderate/moderation/ban", &template)
+                .is_ok()
+        );
+    }
+}
+
+#[cfg(test)]
 mod event_option_tests {
-    use super::{declaration_source_error, parse_event_options};
+    use super::{declaration_source_error, parse_event_options, validate_event_route};
     use database::apis::FeatureDeclaration;
+    use database::apis::parse_api_path;
     use diagnostics::Error;
     use serde_json::{Value, json};
     use std::path::Path;
@@ -211,6 +447,22 @@ mod event_option_tests {
             Error::Manifest(source_error) => assert_eq!(source_error.span.offset(), 7),
             other => panic!("expected a source-backed event diagnostic, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn event_routes_are_static_because_payload_fields_live_in_the_body() {
+        let static_path = parse_api_path("/evt").expect("static event route should parse");
+        assert!(validate_event_route(&static_path).is_ok());
+
+        let static_suffix =
+            parse_api_path("/evt/observe").expect("static event suffix should parse");
+        assert!(validate_event_route(&static_suffix).is_ok());
+
+        let dynamic_path =
+            parse_api_path("/evt/:channel<string>").expect("typed event route should parse");
+        let error = validate_event_route(&dynamic_path)
+            .expect_err("Gateway event routes cannot require route values");
+        assert!(error.contains("cannot require typed path values"));
     }
 
     #[test]
@@ -256,10 +508,7 @@ mod event_option_tests {
                 .expect_err("malformed Discord snowflakes must be rejected");
             assert!(error.contains("17–20 digit"), "unexpected error: {error}");
         }
-    }
 
-    #[test]
-    fn rejects_unknown_event_metadata_fields() {
         let error = parse_event_options(&json!({
             "ignore_bots": false,
             "channels": null,
@@ -293,16 +542,26 @@ pub async fn resolve_feature_sources(
     };
 
     let mut locations: HashMap<String, (usize, (usize, usize))> = HashMap::new();
+    let mut api_paths_by_id: HashMap<String, String> = HashMap::new();
     for (index, source) in sources.iter().enumerate() {
         for definition in &source.api_definitions {
             locations.insert(definition.path.clone(), (index, definition.span));
+            match database::apis::parse_api_path(&definition.path) {
+                Ok(template) => {
+                    api_paths_by_id.insert(template.id, definition.path.clone());
+                }
+                Err(message) => errors.push(Error::api_resolution(
+                    format!("invalid API route '{}': {message}", definition.path),
+                    "start the API path with its three-scalar Distime ID and use supported typed route segments",
+                )),
+            }
         }
     }
     let mut used_apis = std::collections::HashSet::new();
 
     for (route, metadata) in &declarations.commands {
-        let expected = convention(crate::project::APPLICATION_NAME, "commands", &metadata.id);
-        let Some(api) = apis.get(&expected) else {
+        let expected = api_paths_by_id.get(&metadata.id).cloned();
+        let Some(expected) = expected else {
             if metadata.render.is_some() {
                 let inserted = insert_declared(
                     &mut table,
@@ -319,7 +578,7 @@ pub async fn resolve_feature_sources(
                 );
                 if !inserted {
                     errors.push(Error::project(
-                        format!("duplicate command route '{expected}'"),
+                        format!("duplicate command route '{route}'"),
                         "Discord command and subcommand routes must be unique",
                     ));
                 }
@@ -329,10 +588,18 @@ pub async fn resolve_feature_sources(
                 declarations.locations.commands.get(route),
                 sources,
                 project_root,
-                format!("no API handler is defined at '{expected}'"),
+                format!("no API handler is defined for command ID '{}'", metadata.id),
                 format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same commands feature source."
+                    "Define API OVERWRITE \"/{}\" or a typed route template beginning with that ID in the same commands feature source.",
+                    metadata.id
                 ),
+            ));
+            continue;
+        };
+        let Some(api) = apis.get(&expected) else {
+            errors.push(Error::api_resolution(
+                format!("API inventory does not contain the declared route '{expected}'"),
+                "check that the DEFINE API path was installed with the same typed template",
             ));
             continue;
         };
@@ -347,6 +614,49 @@ pub async fn resolve_feature_sources(
             continue;
         };
         let source = &sources[source_index];
+        if declarations
+            .locations
+            .commands
+            .get(route)
+            .is_some_and(|location| location.path != source.path)
+        {
+            errors.push(api_resolution_for_feature(
+                declarations.locations.commands.get(route),
+                sources,
+                project_root,
+                format!("API '{expected}' is not in the command's owning feature source"),
+                "keep the API definition beside the command declaration that owns its Distime ID",
+            ));
+            continue;
+        }
+        let template = match database::apis::parse_api_path(&expected) {
+            Ok(template) => template,
+            Err(message) => {
+                errors.push(Error::source(
+                    &project_root.join(&source.path),
+                    &source.source,
+                    span,
+                    format!("invalid command API route '{expected}': {message}"),
+                    "use the owning three-scalar ID followed by typed path segments",
+                ));
+                continue;
+            }
+        };
+        if let Err(message) = validate_command_inputs(
+            &source.declaration.spec,
+            &feature_name_for_source(&source.path),
+            route,
+            &template,
+        ) {
+            errors.push(Error::source(
+                &project_root.join(&source.path),
+                &source.source,
+                span,
+                message,
+                "make every typed API path segment match one required Discord option by name and type",
+            ));
+            continue;
+        }
         let file = project_root.join(&source.path);
         if !validate_invocation_contract_source(
             &expected,
@@ -380,9 +690,18 @@ pub async fn resolve_feature_sources(
     }
 
     for (id, metadata) in &declarations.components {
-        let expected = convention(crate::project::APPLICATION_NAME, "components", id);
+        let Some(expected) = api_paths_by_id.get(id) else {
+            errors.push(api_resolution_for_feature(
+                declarations.locations.components.get(id),
+                sources,
+                project_root,
+                format!("no API handler is defined for component ID '{id}'"),
+                format!("define API OVERWRITE \"/{id}\" or a typed route template beginning with that ID in the owning view source"),
+            ));
+            continue;
+        };
         resolve_interaction_route(
-            &expected,
+            expected,
             "components",
             id,
             &metadata.middleware,
@@ -397,9 +716,18 @@ pub async fn resolve_feature_sources(
         );
     }
     for (id, metadata) in &declarations.modals {
-        let expected = convention(crate::project::APPLICATION_NAME, "modals", id);
+        let Some(expected) = api_paths_by_id.get(id) else {
+            errors.push(api_resolution_for_feature(
+                declarations.locations.modals.get(id),
+                sources,
+                project_root,
+                format!("no API handler is defined for modal ID '{id}'"),
+                format!("define API OVERWRITE \"/{id}\" or a typed route template beginning with that ID in the owning view source"),
+            ));
+            continue;
+        };
         resolve_interaction_route(
-            &expected,
+            expected,
             "modals",
             id,
             &metadata.middleware,
@@ -474,7 +802,19 @@ pub async fn resolve_feature_sources(
             "job" => "jobs",
             _ => continue,
         };
-        let expected = convention(crate::project::APPLICATION_NAME, kind, &declaration.id);
+        let Some(expected) = api_paths_by_id.get(&declaration.id).cloned() else {
+            errors.push(Error::source(
+                &project_root.join(&source.path),
+                &source.source,
+                declaration.span,
+                format!("no API handler is defined for {kind} ID '{}'", declaration.id),
+                format!(
+                    "define API OVERWRITE \"/{}\" or a typed route template beginning with that ID in this feature source",
+                    declaration.id
+                ),
+            ));
+            continue;
+        };
         let source_location = crate::types::FeatureLocation {
             path: source.path.clone(),
             span: declaration.span,
@@ -489,10 +829,8 @@ pub async fn resolve_feature_sources(
                 Some(&source_location),
                 sources,
                 project_root,
-                format!("no API handler is defined at '{expected}'"),
-                format!(
-                    "Define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in the same {kind} feature source."
-                ),
+                format!("API inventory does not contain declared route '{expected}'"),
+                "check that the feature's DEFINE API route was installed",
             ));
             continue;
         };
@@ -523,6 +861,30 @@ pub async fn resolve_feature_sources(
         }
 
         if kind == "events" {
+            let template = match database::apis::parse_api_path(&expected) {
+                Ok(template) => template,
+                Err(message) => {
+                    errors.push(declaration_source_error(
+                        &file,
+                        &source.source,
+                        declaration,
+                        format!("event API route '{expected}' is invalid: {message}"),
+                        "use the event's three-scalar ID with a static path; Gateway data is supplied in $request.body.event",
+                    ));
+                    continue;
+                }
+            };
+            if let Err(message) = validate_event_route(&template) {
+                errors.push(declaration_source_error(
+                    &file,
+                    &source.source,
+                    declaration,
+                    format!("event API route '{expected}' is invalid: {message}"),
+                    "use a static event API path; read event fields from $request.body.event and runtime metadata from $request.context",
+                ));
+                continue;
+            }
+
             let Some(bits) = crate::intents::event_intents(feature_name) else {
                 errors.push(declaration_source_error(
                     &file,
@@ -565,7 +927,30 @@ pub async fn resolve_feature_sources(
                 &source.source,
                 declaration.span,
             ) {
-                Ok((cron, params)) => {
+                Ok((cron, capabilities)) => {
+                    let template = match database::apis::parse_api_path(&expected) {
+                        Ok(template) => template,
+                        Err(message) => {
+                            errors.push(declaration_source_error(
+                                &file,
+                                &source.source,
+                                declaration,
+                                format!("job API route '{expected}' is invalid: {message}"),
+                                "use the job's three-scalar ID followed by typed route segments",
+                            ));
+                            continue;
+                        }
+                    };
+                    if cron.is_some() && !template.params.is_empty() {
+                        errors.push(declaration_source_error(
+                            &file,
+                            &source.source,
+                            declaration,
+                            format!("recurring job '{feature_name}' cannot require route values"),
+                            "recurring jobs have no invocation payload; use a static API route or make the job one-shot and supply values when scheduling it",
+                        ));
+                        continue;
+                    }
                     if table.jobs.contains_key(feature_name) {
                         errors.push(Error::project(
                             format!("duplicate job declaration '{feature_name}'"),
@@ -580,7 +965,7 @@ pub async fn resolve_feature_sources(
                             name: feature_name.to_owned(),
                             api: expected.clone(),
                             cron,
-                            params,
+                            capabilities,
                         },
                     );
                 }
@@ -626,8 +1011,8 @@ fn resolve_interaction_route(
             source_location,
             sources,
             project_root,
-            format!("no API handler is defined at '{expected}'"),
-            format!("define API OVERWRITE \"{expected}\" FOR post PERMISSIONS NONE in its owning view source"),
+            format!("API inventory does not contain declared route '{expected}'"),
+            "check that the owning view feature installed its API route template",
         ));
         return;
     };

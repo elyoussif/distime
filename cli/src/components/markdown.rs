@@ -1,12 +1,9 @@
 //! Markdown-to-terminal renderer backed by pulldown-cmark.
 //!
-//! The renderer deliberately owns presentation rather than Markdown syntax:
-//! guide, explain, and spec can share the same document vocabulary while the
-//! UI layer owns spacing, width, color, and accessibility fallbacks.
+//! The renderer owns terminal presentation while the UI layer owns spacing,
+//! width, color, and accessibility fallbacks.
 
-use pulldown_cmark::{
-    CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
-};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::components::ui;
 
@@ -205,10 +202,7 @@ pub fn markdown(src: &str) {
                     item_index.pop();
                     ui::blank();
                 }
-                TagEnd::Emphasis
-                | TagEnd::Strong
-                | TagEnd::Strikethrough
-                | TagEnd::Image => {
+                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Image => {
                     styles.pop();
                     if styles.is_empty() {
                         styles.push(InlineStyle::Plain);
@@ -251,7 +245,8 @@ pub fn markdown(src: &str) {
                 } else if heading_level.is_some() {
                     heading_text.push_str(&safe);
                 } else if in_table {
-                    table_cell.push_str(&paint(*styles.last().unwrap_or(&InlineStyle::Plain), &safe));
+                    table_cell
+                        .push_str(&paint(*styles.last().unwrap_or(&InlineStyle::Plain), &safe));
                 } else {
                     inline.push_str(&paint(*styles.last().unwrap_or(&InlineStyle::Plain), &safe));
                 }
@@ -269,13 +264,25 @@ pub fn markdown(src: &str) {
             }
             Event::TaskListMarker(checked) => {
                 let marker = if checked { "[✓] " } else { "[ ] " };
-                if in_table { table_cell.push_str(marker); } else { inline.push_str(marker); }
+                if in_table {
+                    table_cell.push_str(marker);
+                } else {
+                    inline.push_str(marker);
+                }
             }
             Event::SoftBreak => {
-                if in_table { table_cell.push(' '); } else { inline.push(' '); }
+                if in_table {
+                    table_cell.push(' ');
+                } else {
+                    inline.push(' ');
+                }
             }
             Event::HardBreak => {
-                if in_table { table_cell.push(' '); } else { flush_inline(&mut inline, quote_depth, list_depth); }
+                if in_table {
+                    table_cell.push(' ');
+                } else {
+                    flush_inline(&mut inline, quote_depth, list_depth);
+                }
             }
             Event::Rule => {
                 flush_inline(&mut inline, quote_depth, list_depth);
@@ -284,12 +291,20 @@ pub fn markdown(src: &str) {
             }
             Event::FootnoteReference(label) => {
                 let reference = format!("[^{}]", terminal_safe(&label));
-                if in_table { table_cell.push_str(&reference); } else { inline.push_str(&reference); }
+                if in_table {
+                    table_cell.push_str(&reference);
+                } else {
+                    inline.push_str(&reference);
+                }
             }
             Event::Html(_) | Event::InlineHtml(_) => {}
             Event::InlineMath(math) | Event::DisplayMath(math) => {
                 let rendered = paint(InlineStyle::Code, &terminal_safe(&math));
-                if in_table { table_cell.push_str(&rendered); } else { inline.push_str(&rendered); }
+                if in_table {
+                    table_cell.push_str(&rendered);
+                } else {
+                    inline.push_str(&rendered);
+                }
             }
         }
     }
@@ -310,6 +325,9 @@ mod tests {
     #[test]
     fn strips_terminal_escape_sequences_but_keeps_code_newlines() {
         assert_eq!(terminal_safe("a\x1b[31mred\x1b[0m\nb"), "ared\nb");
-        assert_eq!(terminal_safe("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"), "link");
+        assert_eq!(
+            terminal_safe("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"),
+            "link"
+        );
     }
 }

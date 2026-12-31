@@ -62,15 +62,34 @@ async fn render_view(
                 format!("define its API under api/modals/{id}.surql"),
             )
         })?;
-        let bound =
-            manifest::params::bind_declared_params(&system.name, &route.middleware.params, params)?;
+        let route_values = if params.is_null() {
+            json!({})
+        } else {
+            params.clone()
+        };
+        let api = route.api.as_deref().ok_or_else(|| {
+            Error::render(
+                system.name.clone(),
+                view_name,
+                format!("modal id '{id}' has no API path"),
+                "define the modal's API route with any typed inputs it needs",
+            )
+        })?;
+        database::apis::materialize_api_path(api, &route_values).map_err(|error| {
+            Error::render(
+                system.name.clone(),
+                view_name,
+                format!("modal values do not match its typed API route: {error}"),
+                "supply values matching the modal API path's parameter names and types",
+            )
+        })?;
         let token = render::mint_token();
         commit_states(
             &system.db,
             &[render::PendingState {
                 system: system.name.clone(),
                 token: token.clone(),
-                params: bound,
+                route_values,
                 limit: route.middleware.limit,
                 ttl_secs: route.middleware.ttl_secs,
             }],

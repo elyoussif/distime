@@ -1,152 +1,135 @@
-# Story engine architecture
+# Lantern Guild story engine
 
-This document describes the implementation of `distime story` as it exists in the repository. It is aimed at contributors changing the engine, persistence layer, or project-verification integration.
+This document describes the bundled, first-party Lantern Guild story implementation and the boundaries between its content, graph, persistence, project-verification, simulation, and presentation layers.
 
-For the editable campaign JSON and authoring rules, start with [CAMPAIGN_AUTHORING.md](CAMPAIGN_AUTHORING.md).
+For the authoring grammar and chapter catalogue, see [STORY_AUTHORING.md](STORY_AUTHORING.md).
+
+## Product contract
+
+The Lantern Guild is one canonical story shipped with Distime. It is a story-driven game and the first-party reference application for the toolkit, not a generic campaign platform or a feature tour. Its ultimate application is the Lantern Watch.
+
+The story engine owns stable scene/choice identity, progression state, conditions, registered effects, objective gates, endings, and save invariants. It does not own Discord schemas, Gateway delivery, SurrealDB execution, filesystem operations, or Ratatui presentation.
 
 ## Module boundaries
 
-The story command is currently split into five responsibilities:
-
 | Module | Responsibility | Must not own |
 | --- | --- | --- |
-| `engine.rs` | Campaign data, conditions, choice effects, structural validation, state transitions, save-state invariants | Discord event schemas, Gateway intents, SurrealDB, filesystem I/O, terminal UI |
-| `simulation.rs` | Deterministic state-space exploration, path witnesses, and scene/choice/ending coverage | Project objective interpretation, save-file writes, terminal UI |
-| `verify.rs` | Project-backed objective checks against the real feature-source and route-resolution pipeline | Scene navigation, narrative presentation, save-file writes |
-| `save.rs` | Campaign seeding, active-run pointer, run files, filesystem safety, atomic persistence | Campaign-specific check semantics, choice selection |
-| `mod.rs` | CLI command orchestration, TUI/console presentation, calls between engine, verifier, and store | Duplicating engine invariants or interpreting project check payloads |
+| `content.rs` | Parse bundled Markdown chapters and character catalogue into typed story data; report source path/line diagnostics | Save files, CLI interaction, project resolution |
+| `engine.rs` | Story graph validation, conditions/effects, state transitions, objective gates, save-state invariants | Markdown parsing, Discord events, filesystem I/O, terminal UI |
+| `simulation.rs` | Deterministic state-space exploration, route witnesses, choice/scene/ending coverage | Project objective interpretation, save writes, terminal UI |
+| `verify.rs` | Project-backed checks against the real feature-source and route-resolution pipeline | Scene navigation, narrative presentation, save writes |
+| `save.rs` | Active-run pointer, run files, filesystem safety, atomic persistence | Story authoring, content mutation, graph semantics |
+| `mod.rs` | CLI orchestration and console/TUI presentation | Parsing source directives inside the TUI |
 
-The engine is a domain core. It should remain usable without knowing that the current project integration happens to involve Discord. The project adapter interprets external objective requests; it does not add project-specific knowledge to the engine.
+These are logical boundaries in the existing CLI crate, not a requirement to add more crates.
 
-## Campaign model
+## Typed story model
 
-A campaign currently contains:
+The parser compiles Markdown directly into one in-memory `Story`:
 
-- **Scenes** with stable IDs, titles, ordered paragraphs, optional paragraph conditions, choices, ending markers, and optional objective references.
-- **Choices** with stable IDs, target scene IDs, optional conditions, and optional effects.
-- **Flags** as small persistent booleans used by conditions and conditional text.
-- **Objectives** assigned to exactly one non-ending scene.
-- **Objective checks** represented by a stable `kind` and opaque object-valued `config`.
+- `Chapter` groups ordered scene IDs for narrative organization.
+- `Scene` is a stable graph node and belongs to one chapter.
+- `StoryBeat` is either `Narration` or `Dialogue`. Both retain Markdown source; dialogue additionally references a stable character ID and may carry a mood hint.
+- `Character` provides a stable ID, display name, and authored description.
+- `Choice` has a stable ID, target scene, optional flag condition, and a registered effect.
+- `Objective` provides player-facing instructions, optional progressive `ObjectiveHint` entries, and an engine-neutral project-check descriptor.
+- Hint levels are ordered, optional, and revealed one at a time; revealed progress belongs to the run save.
+- `Condition` and `Effect` are deliberately small typed primitives. Do not turn chapter directives into an arbitrary scripting language.
 
-The current effect is `set_flag`. Keep the effect system explicit and typed as new effect kinds are introduced. A new effect must define how it changes state and how validation explores its possible outcomes.
+Scene and choice IDs are save identities. Preserve them when prose, Markdown formatting, speaker metadata, or choice labels change. Do not repurpose an existing ID for a different decision. The single bundled story has an explicit content revision; bump it when changes make existing saves unsafe to resume.
 
-Campaign and save identities are different. `format_version` selects the campaign document schema understood by the binary. `version` identifies content compatibility for saved runs. Scene and choice IDs are durable references: changing the prose or a label should not require changing an ID, while repurposing an ID for a different decision is unsafe.
+## Graph validation and simulation
 
-## Validation and state-space exploration
+The story validator checks:
 
-`Campaign::validate` performs static checks before exploring the campaign:
+- chapter IDs, chapter-to-scene membership, and unique scene IDs;
+- known character references for dialogue;
+- non-empty narrative beats, titles, objectives, and choice labels;
+- globally unique choice IDs and valid effect/condition flags;
+- valid scene targets and objective references;
+- every non-ending scene having choices and every ending having none;
+- an acyclic scene graph, because a run records one decision per scene and cannot represent revisiting a scene;
+- at least one ending, and structurally reachable content.
 
-- IDs and slugs are valid and unique.
-- Scenes contain non-empty narrative text.
-- Choice targets, conditions, and objective references exist.
-- Each objective is assigned exactly once to a non-ending scene.
-- Every referenced flag has a producer.
-- Ending scenes are terminal, and non-ending scenes have choices.
+The deterministic breadth-first simulator explores scene and active-flag states. It records scene/choice/ending coverage, reachable dead ends, and shortest witness paths. States are marked discovered when enqueued, so converging branches are expanded only once. Shared predecessor nodes keep the report bounded by explored states and authored choices rather than the sum of every path length.
 
-It then explores **reachable states**, represented by a scene ID and the currently true flags. For every reachable non-ending state, the validator evaluates choice conditions, applies each available choice's effect, and explores the resulting destination state. This is stronger than ordinary graph reachability: a scene can have an incoming graph edge and still be impossible to use, or a reachable flag combination can leave the player with no available choice.
+The default state limit is 100,000. Exceeding it fails explicitly rather than returning a partial report. A structurally parseable story with a reachable dead end or unreachable scene can still be simulated so the report can explain the problem; `distime story validate` rejects those issues.
 
-The validator rejects:
-- a reachable non-ending state with no available choices;
-- any scene that cannot be reached under the campaign's actual flag conditions;
-- a campaign with no reachable ending;
-- a state space larger than the fixed 100,000-state safety limit.
+Project objectives are not considered complete just because a player selected a choice. The simulator can model objective gates as potentially passable, but `distime story verify` runs the actual project adapter at the current objective scene. The Watchtower is the completed application capstone; the campaign then presents three successful narrative resolutions about public history, community-held testimony, and a distributed compact of signal lights. All three retain the same required Watch objectives and assemble the same fixed 23-file application. Story choices affect narrative state, not Watch module composition.
 
-The state-space limit bounds validation work for campaigns with many independent flags. Do not silently remove the limit. If the model grows to support richer state, revisit the state representation and its complexity limits as part of that feature.
+## Save and replay invariants
 
-The same traversal is exposed as `Campaign::simulate` and powers `distime story simulate`. The simulation report includes:
-- the number of distinct reachable scene/flag states and available transitions explored;
-- per-scene reachable-state counts and a shortest deterministic witness path to each reachable scene;
-- per-choice counts for the reachable states where it is available or locked, plus a witness path that traverses each available choice;
-- each reachable ending and a witness path to it;
-- reachable dead-end states, including their active flags and the path that reaches them.
+`StoryState` is serialized input and must be treated as untrusted. Before it is resumed, changed, or written, the engine validates:
 
-The traversal is breadth-first and follows authored choice order, so the first witness is deterministic and uses the fewest transitions for that state under the current model. States are marked discovered when enqueued, so converging branches are expanded only once. The simulator stores shared predecessor/path nodes and returns compact witness references; `SimulationReport::witness_steps` reconstructs an individual path on demand. The JSON report therefore grows with explored states and authored choices, not with the sum of every path length. The default state limit is 100,000. If it is exceeded, simulation fails explicitly instead of returning a partial report. `distime story simulate --json` emits the complete structured report. A structurally valid campaign with a reachable dead end or unreachable scene can still be simulated so the report can explain the problem; `distime story validate` continues to reject those campaigns.
+- save schema and story content revision;
+- run identity, player name, and timestamps;
+- current and visited scene references;
+- recorded decisions and destination history reconstructed from the start scene through the actual graph;
+- choice-condition availability, objective gates, and effects replayed in route order;
+- exact agreement between the reconstructed route and saved visited scenes, decisions, flags, and completed objectives;
+- bounded hint progress for visited objective scenes;
+- ending state and completion timestamp consistency.
 
-Objective gates are modeled as eventually verified, matching the structural validator. The simulator does not run project adapters or claim that project objectives have passed.
+The save layer stores only playthrough state:
 
-Project objectives are treated as external gates that may eventually succeed for structural path analysis. This is not evidence that the project check passed. The separate `distime story verify` command performs the live project check when the player reaches that checkpoint.
-
-## Campaign format migrations
-
-The current campaign format is version 2. Version 1 stored objective check fields beside `kind`; version 2 stores them under `config`. `Campaign::parse` performs a read-only in-memory migration of version-1 descriptors by moving the remaining check fields into the opaque config object. It does not interpret Gateway names or other provider-specific values, and it never rewrites the source campaign file.
-
-Keep campaign document format versioning separate from the campaign content `version` used by run saves. A schema-envelope migration that preserves scene identities and objective meaning does not by itself require invalidating a run. A change that alters the meaning of existing choices or objectives may require a content-version bump.
-
-## Objective integration contract
-
-The engine validates that each objective has a valid `check.kind` identifier (lowercase initial, followed by lowercase letters, digits, underscores, or hyphens) and an object-valued `check.config`. It does not validate provider-specific fields.
-
-The project adapter in `verify.rs` owns a registry-by-match of supported checks. The current implementation supports:
-
-```json
-{
-  "kind": "gateway_event",
-  "config": {
-    "event": "guild_audit_log_entry_create"
-  }
-}
+```text
+.distime/story/
+  active.json
+  runs/
+    <run-id>.json
 ```
 
-That adapter inspects the project, runs the shared feature-source resolver, and checks the resolved event route. It can truthfully establish that the declaration exists and satisfies Distime's API invocation contract. It cannot establish that the handler behaves correctly, that the Gateway is connected, or that Discord will deliver an event under the current bot configuration.
+The Markdown chapters and character catalogue are compiled into the Distime binary. They are never copied into the project, seeded as editable JSON, or mutated by a playthrough. Each replay creates a new run while preserving previous runs. Atomic writes and symlink/special-file protections apply to the active pointer and run directory.
 
-When adding another objective kind:
+The save deserializer tolerates the prototype's old `campaign_version` field as an alias for `story_version` and ignores the retired campaign identifier. New saves write only the story content revision. Normal resume/status/verify paths strictly reject saves from another story revision. Replay is the deliberate exception: it may read only the previous run's validated identity (run ID and player name), create a fresh save at the current revision, and preserve the old run file unchanged. This is not permission to resume or mutate an incompatible save. Preserve explicit compatibility behavior when evolving the serialized state.
 
-1. Keep the campaign descriptor generic: a stable kind plus serializable configuration.
-2. Implement interpretation in a project or other integration adapter, not in `engine.rs`.
-3. Validate configuration carefully and return actionable diagnostics for missing or malformed fields.
-4. Add adapter tests for missing, malformed, and successful project states.
-5. Keep the distinction between a successful static/project check and a live runtime guarantee explicit.
+## Project verification
 
-## Save and transition invariants
+Objective descriptors identify a check kind plus opaque configuration. The engine validates the descriptor's shape but does not interpret provider-specific fields. The project adapter interprets the check against actual Distime project sources and the same declaration/route pipeline used by normal tooling.
 
-`StoryState` is serialized input and must be treated as untrusted. `Campaign::validate_state` checks it against the active campaign before it is resumed, changed, or written. It validates the campaign/schema identity, run identity, player name, timestamps, scene references, flag names, decisions, objective completion references, and ending metadata.
+A successful static project check proves only what that adapter actually examines. It must not claim to have verified live Discord delivery, Gateway availability, durable retry behavior, or exactly-once effects unless a dedicated test exercises those behaviors.
 
-A choice transition must:
-- reject an incompatible or malformed save;
-- reject completed runs;
-- reject continuation while the current scene's objective is incomplete;
-- reject choices that do not belong to the current scene or whose conditions are false;
-- apply the selected effect, record the decision, move to the destination, update visit history, and update completion metadata.
+Observer project checks now include `observer_invites`, which installs the player's actual migrations and feature sources in an isolated database, invokes synthetic invite-create, invite-delete, and member-join events, and checks replay-safe minimal evidence. It cannot verify live Gateway delivery or Discord permission state.
 
-Timestamps are kept monotonic relative to the prior saved state so a backwards wall-clock adjustment does not make a later state appear older than its predecessor.
+Objective verification has one typed result contract: `Verified`, `NeedsWork(error)`, or `Blocked(error)`. Only `Verified` marks the objective complete and unlocks its scene. `NeedsWork` means the project was checked and did not meet the stated acceptance conditions; preserve the diagnostic and let the player correct the implementation. `Blocked` means Distime, the verifier, the database, Discord, or another external dependency prevented a fair check; preserve the diagnostic, leave the objective pending, and allow a retry. Never turn a blocked check into a narrative failure.
 
-Persistence is separate from transition logic. The store writes each run under `.distime/story/runs/` and points to the active run using `.distime/story/active.json`. Writes use a temporary file and atomic replacement. A replay creates a new run and keeps earlier run files; it does not overwrite the prior run. Campaign files are seeded once and are never silently replaced after the user edits them.
+The current verifier classifies internal/runtime/Discord errors (including those nested in a batch) as `Blocked`; project/source/contract/migration diagnostics remain `NeedsWork`. This boundary should be refined only with explicit typed error information, not fragile string matching. External failures such as Discord outages, missing intents/access, rate limits, or unavailable APIs are blocked/indeterminate conditions, not player mistakes. Never convert them into narrative failure.
 
-The save schema has its own version, separate from the campaign content version. If a future engine change alters the serialized state shape or its invariants, plan a deliberate save migration or explicit incompatibility behavior. Do not silently reinterpret existing state.
+## Tests to preserve
 
-## Useful commands and tests
+- Markdown parser grammar, source diagnostics, fenced-code handling, unknown attributes, and malformed nesting.
+- Story content integrity, unique IDs, known characters, chapter/scene membership, conditions, effects, objectives, graph continuity, and cycle rejection.
+- Branch-specific state and conditional passage visibility.
+- Simulation coverage, deterministic witnesses, conditional dead ends, convergence, and state limits.
+- Save compatibility, objective gating, progressive hint reveal and bounds, corrupt-state rejection, atomic writes, replay preservation, and symlink/special-file rejection.
+- Project-verification tests against real typed feature sources and route resolution.
+- Fresh-project end-to-end story play, verification, resume, replay, and a real TTY smoke test.
 
-From a Distime application:
+Do not reintroduce campaign selection, an editable story copy, arbitrary script execution, or an alternate authoring/parser path.
 
-```sh
-distime story validate
-distime story simulate
-distime story simulate --json
-distime story status
-distime story status --json
-distime story verify
-distime story resume
-distime story replay
-```
 
-For development from the repository root:
+## Full-campaign acceptance and closeout
 
-```sh
-cargo test -p cli story
-cargo clippy --workspace --all-targets
-cargo fmt --all -- --check
-```
+The engine's structural tools and the campaign's product acceptance answer different questions. Keep the evidence distinct:
 
-The engine tests should cover both accepted and rejected campaigns, branch-specific state, conditional dead ends, unknown objective kinds remaining opaque to the core, malformed saved state, and completed-run behavior. The verifier tests should exercise real typed feature sources, not mock JSON or a retired API directory. Store tests should cover interrupted writes, symlinks/special files, run preservation, corrupt pointers, and schema compatibility.
+- `distime story validate` checks the bundled content grammar, typed references, and graph invariants.
+- `distime story simulate` explores reachable scene/flag states and reports graph coverage, witness paths, dead ends, and unreachable content.
+- `distime story verify` runs the current project's actual objective adapter. Only `Verified` advances; `NeedsWork` remains actionable; `Blocked` remains retryable and never becomes a player failure.
+- A route-by-route campaign playthrough checks narrative quality, conditional visibility, consequences, all three successful finale choices, earned failure endings, and actual player-facing TUI behavior. All successful endings must pass the same Watch objective contract. None of the static tools replaces this.
+- The assembly integration and fresh-project acceptance checks prove that the completed Watch can leave the story project and stand on its own.
 
-## Extension rules
+Before closing the story initiative:
 
-Prefer small, explicit engine primitives over embedding Discord, filesystem, or terminal behavior inside campaign logic. For every new state field or effect, update:
+1. Walk every reachable route, including conditional branches, all successful endings, and earned failure endings. Record witness paths for important branches and verify that branch state remains meaningful after reconvergence.
+2. Complete every objective on the successful route(s) using the real project verifiers. Exercise `NeedsWork` and `Blocked` intentionally so neither can be mistaken for success or punished as a player mistake.
+3. Complete and replay runs while confirming previous run files remain unchanged and the new run begins from the current story revision.
+4. Execute the successful assembly test on the exact candidate commit. The current assembly inventory is 23 files: six migrations, five events, five commands, five views, and two jobs. Reconcile stale 21-file or route-count assertions in tests/docs against the actual resolved project before treating the result as evidence.
+5. Assemble into a genuinely fresh directory, independently resolve it with normal tooling, inspect the generated README and all exported feature files, and verify that secrets, source database files, playthrough saves, and unrelated project files are absent.
+6. Run lint/doctor and the POSIX TTY smoke flow inside the assembled project, not only in the original story project. Confirm the plain-text fallback remains usable.
+7. Obtain actual formatter, Clippy, and workspace test results on the same commit. A workflow setup failure or skipped test job must be reported as unvalidated, not green.
 
-- validation and state transitions;
-- state serialization and compatibility rules;
-- deterministic path simulation;
-- save and campaign tests;
-- authoring documentation and this architecture guide.
+The assembler's filesystem guarantee must match its implementation and threat model. Checking path components for symlinks and then opening them later leaves a potential time-of-check/time-of-use window if another process can replace a path between those operations. If the contract must resist a concurrent filesystem actor, use no-follow or descriptor-relative operations; otherwise document the narrower local-project threat model honestly.
 
-When a feature depends on the actual application, put its checks in an integration adapter and test it against the same project-resolution pipeline used by the CLI. A campaign can explain a task, but it must never mark that task complete simply because the player selected a choice.
+One canonical graph replay/validation routine now validates saved decision histories. Resume, status, verification, and assembly all rely on the same reconstructed route; no caller should implement a second interpretation of what constitutes a valid completed path. A save that is structurally parseable but does not replay to its claimed current/ending scene must not be accepted as a completed playthrough. Since saves key one choice by scene ID, the graph validator rejects cycles before they can produce an unrepresentable run.
+
+After all acceptance criteria pass and PR #34 is merged by the repository owner, keep the story in a stable maintenance period. Fix defects, corrupt-save handling, fairness problems, and material narrative issues, but do not keep the campaign in an endless state of feature expansion before work can resume on Distime's core.

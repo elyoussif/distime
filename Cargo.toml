@@ -24,6 +24,8 @@ cron = "0.17.0"
 dashmap = "6.1.0"
 dotenvy = "0.15.7"
 futures-util = { version = "0.3.34", features = ["sink"] }
+hmac = "0.12.1"
+sha2 = "0.10.9"
 json-spanned-value = "0.2"
 miette = { version = "7.6.0", features = ["fancy"] }
 rand = "0.10.4"

@@ -3,328 +3,92 @@ use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout},
     style::{Modifier, Style},
-    text::{Line, Span},
+    text::{Line, Span, Text},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
 };
 
 use super::{Page, PageMode, Palette, palette};
 
-#[derive(Clone, Debug)]
-enum Beat {
-    Narration(String),
-    Choice(ChoiceObjective),
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StorySceneContext {
+    pub chapter_title: String,
+    pub chapter_number: usize,
+    pub chapter_count: usize,
+    pub scene_number: usize,
+    pub chapter_scene_count: usize,
+    pub visited_scenes: usize,
+    pub total_scenes: usize,
 }
 
-#[derive(Clone, Debug)]
-struct ChoiceObjective {
-    prompt: String,
-    options: Vec<String>,
-    answer: usize,
-    hint: String,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StoryBeat {
+    Narration {
+        markdown: String,
+    },
+    Dialogue {
+        speaker: String,
+        mood: Option<String>,
+        markdown: String,
+    },
 }
 
-pub struct StoryPage {
-    title: String,
-    beats: Vec<Beat>,
-    current: usize,
-    selected: usize,
-    scroll: u16,
-    feedback: Option<bool>,
-    palette: Palette,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoryObjective {
+    pub title: String,
+    pub instructions: String,
+    pub revealed_hints: Vec<String>,
+    pub remaining_hints: usize,
 }
 
-impl StoryPage {
-    pub fn new(title: impl Into<String>, markdown: &str) -> Result<Self, String> {
-        let beats = parse_story(markdown)?;
-        if beats.is_empty() {
-            return Err(
-                "a story chapter must contain at least one narration beat or objective".into(),
-            );
-        }
-        Ok(Self {
-            title: title.into(),
-            beats,
-            current: 0,
-            selected: 0,
-            scroll: 0,
-            feedback: None,
-            palette: palette(),
-        })
-    }
-
-    pub fn validate(markdown: &str) -> Result<(), String> {
-        let beats = parse_story(markdown)?;
-        if beats.is_empty() {
-            return Err(
-                "a story chapter must contain at least one narration beat or objective".into(),
-            );
-        }
-        Ok(())
-    }
-
-    /// A readable fallback for non-interactive terminals. The answer key and
-    /// authoring metadata are intentionally omitted from this representation.
-    pub fn plain_markdown(markdown: &str) -> String {
-        let Ok(beats) = parse_story(markdown) else {
-            return markdown.to_owned();
-        };
-        let mut output = String::new();
-        for beat in beats {
-            if !output.is_empty() {
-                output.push_str("\n\n");
-            }
-            match beat {
-                Beat::Narration(text) => output.push_str(&text),
-                Beat::Choice(objective) => {
-                    output.push_str("Objective: ");
-                    output.push_str(&objective.prompt);
-                    for (index, option) in objective.options.iter().enumerate() {
-                        output.push_str(&format!("\n\n{}. {}", index + 1, option));
-                    }
-                }
-            }
-        }
-        output
-    }
-
-    fn advance(&mut self) {
-        if self.current + 1 < self.beats.len() {
-            self.current += 1;
-            self.selected = 0;
-            self.scroll = 0;
-            self.feedback = None;
-        }
-    }
-
-    fn previous(&mut self) {
-        if self.current > 0 {
-            self.current -= 1;
-            self.selected = 0;
-            self.scroll = 0;
-            self.feedback = None;
-        }
-    }
-}
-
-impl Page for StoryPage {
-    fn mode(&self) -> PageMode {
-        PageMode::Interactive
-    }
-
-    fn render(&mut self, frame: &mut Frame<'_>) {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(3),
-                Constraint::Min(5),
-                Constraint::Length(2),
-            ])
-            .split(frame.area());
-
-        let progress = format!("Beat {} of {}", self.current + 1, self.beats.len());
-        let header = Paragraph::new(Line::from(vec![
-            Span::styled(
-                self.title.clone(),
-                Style::default()
-                    .fg(self.palette.accent)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!("   {progress}"),
-                Style::default().fg(self.palette.muted),
-            ),
-        ]))
-        .block(
-            Block::default()
-                .borders(Borders::BOTTOM)
-                .border_style(self.palette.border),
-        );
-        frame.render_widget(header, chunks[0]);
-
-        match &self.beats[self.current] {
-            Beat::Narration(markdown) => {
-                let content = Paragraph::new(markdown_to_plain_text(markdown))
-                    .block(
-                        Block::default()
-                            .title(" Story ")
-                            .borders(Borders::ALL)
-                            .border_style(self.palette.border),
-                    )
-                    .style(Style::default().fg(self.palette.text))
-                    .wrap(Wrap { trim: true })
-                    .scroll((self.scroll, 0));
-                frame.render_widget(content, chunks[1]);
-            }
-            Beat::Choice(objective) => {
-                let areas = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Length(4),
-                        Constraint::Min(4),
-                        Constraint::Length(3),
-                    ])
-                    .split(chunks[1]);
-
-                let prompt = Paragraph::new(objective.prompt.clone())
-                    .block(
-                        Block::default()
-                            .title(" Your objective ")
-                            .borders(Borders::ALL)
-                            .border_style(self.palette.accent),
-                    )
-                    .style(Style::default().fg(self.palette.text))
-                    .wrap(Wrap { trim: true });
-                frame.render_widget(prompt, areas[0]);
-
-                let items: Vec<ListItem> = objective
-                    .options
-                    .iter()
-                    .enumerate()
-                    .map(|(index, option)| {
-                        ListItem::new(Line::from(vec![
-                            Span::styled(
-                                format!("{}. ", index + 1),
-                                Style::default().fg(self.palette.value),
-                            ),
-                            Span::raw(option.clone()),
-                        ]))
-                    })
-                    .collect();
-                let mut state = ListState::default();
-                state.select(Some(
-                    self.selected.min(objective.options.len().saturating_sub(1)),
-                ));
-                let list = List::new(items)
-                    .block(
-                        Block::default()
-                            .title(" Choose an answer ")
-                            .borders(Borders::ALL)
-                            .border_style(self.palette.border),
-                    )
-                    .highlight_symbol("› ")
-                    .highlight_style(
-                        Style::default()
-                            .fg(self.palette.accent)
-                            .add_modifier(Modifier::BOLD),
-                    );
-                frame.render_stateful_widget(list, areas[1], &mut state);
-
-                let feedback = match self.feedback {
-                    Some(true) => Line::from(Span::styled(
-                        "Correct! Press Enter to continue.",
-                        Style::default().fg(self.palette.success),
-                    )),
-                    Some(false) => Line::from(Span::styled(
-                        format!("Not quite. Hint: {}", objective.hint),
-                        Style::default().fg(self.palette.warning),
-                    )),
-                    None => Line::from(Span::styled(
-                        "Choose an answer, then press Enter to check it.",
-                        Style::default().fg(self.palette.muted),
-                    )),
-                };
-                frame.render_widget(Paragraph::new(feedback).wrap(Wrap { trim: true }), areas[2]);
-            }
-        }
-
-        let footer_text = match &self.beats[self.current] {
-            Beat::Narration(_) => "↑/↓ scroll   Enter/→ next beat   ← previous   q exit",
-            Beat::Choice(_) => "↑/↓ choose   Enter check/continue   ← previous   q exit",
-        };
-        frame.render_widget(
-            Paragraph::new(footer_text).style(Style::default().fg(self.palette.muted)),
-            chunks[2],
-        );
-    }
-
-    fn handle_event(&mut self, event: ratatui::crossterm::event::Event) -> bool {
-        use ratatui::crossterm::event::{KeyCode, KeyEventKind};
-        let ratatui::crossterm::event::Event::Key(key) = event else {
-            return false;
-        };
-        if key.kind != KeyEventKind::Press {
-            return false;
-        }
-        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
-            || (key.code == KeyCode::Char('c')
-                && key
-                    .modifiers
-                    .contains(ratatui::crossterm::event::KeyModifiers::CONTROL))
-        {
-            return true;
-        }
-
-        let current_beat = self.beats[self.current].clone();
-        match current_beat {
-            Beat::Narration(_) => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(2),
-                KeyCode::Down | KeyCode::Char('j') => self.scroll = self.scroll.saturating_add(2),
-                KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(8),
-                KeyCode::PageDown => self.scroll = self.scroll.saturating_add(8),
-                KeyCode::Enter | KeyCode::Right => self.advance(),
-                KeyCode::Left => self.previous(),
-                _ => {}
-            },
-            Beat::Choice(objective) => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => {
-                    self.selected = self.selected.saturating_sub(1);
-                    self.feedback = None;
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    self.selected = (self.selected + 1).min(objective.options.len() - 1);
-                    self.feedback = None;
-                }
-                KeyCode::Enter => {
-                    if self.feedback == Some(true) {
-                        self.advance();
-                    } else if self.selected == objective.answer {
-                        self.feedback = Some(true);
-                    } else {
-                        self.feedback = Some(false);
-                    }
-                }
-                KeyCode::Left => self.previous(),
-                _ => {}
-            },
-        }
-        false
-    }
-}
-
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoryChoice {
     pub id: String,
     pub label: String,
 }
 
-/// One scene in the branching story. The page only presents choices; the
-/// campaign engine owns their meaning and applies the selected transition.
 pub struct StoryScenePage {
+    context: StorySceneContext,
     title: String,
-    body: String,
+    beats: Vec<StoryBeat>,
     choices: Vec<StoryChoice>,
-    waiting_for_objective: bool,
+    objective: Option<StoryObjective>,
+    ending: bool,
+    revealed_beats: usize,
+    choices_revealed: bool,
     selected: usize,
+    body_scroll: u16,
     confirmed: Option<usize>,
+    completed_ending: bool,
     palette: Palette,
 }
 
 impl StoryScenePage {
     pub fn new(
+        context: StorySceneContext,
         title: impl Into<String>,
-        markdown: &str,
+        beats: Vec<StoryBeat>,
         choices: Vec<StoryChoice>,
-        waiting_for_objective: bool,
+        objective: Option<StoryObjective>,
+        ending: bool,
     ) -> Self {
-        Self {
+        let revealed_beats = usize::from(!beats.is_empty());
+        let page = Self {
+            context,
             title: title.into(),
-            body: markdown_to_plain_text(markdown),
+            beats,
             choices,
-            waiting_for_objective,
+            objective,
+            ending,
+            revealed_beats,
+            choices_revealed: false,
             selected: 0,
+            body_scroll: 0,
             confirmed: None,
+            completed_ending: false,
             palette: palette(),
-        }
+        };
+        page.trace_progress("ready", "-");
+        page
     }
 
     pub fn confirmed_choice(&self) -> Option<&str> {
@@ -332,79 +96,154 @@ impl StoryScenePage {
             .and_then(|index| self.choices.get(index))
             .map(|choice| choice.id.as_str())
     }
-}
 
-impl Page for StoryScenePage {
-    fn mode(&self) -> PageMode {
-        PageMode::Interactive
+    pub fn completed_ending(&self) -> bool {
+        self.completed_ending
     }
 
-    fn render(&mut self, frame: &mut Frame<'_>) {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(3),
-                Constraint::Min(8),
-                Constraint::Min(5),
-                Constraint::Length(2),
-            ])
-            .split(frame.area());
-
-        let heading = Paragraph::new(Line::from(vec![
-            Span::styled(
-                self.title.clone(),
-                Style::default()
-                    .fg(self.palette.accent)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                "   The Lantern Guild",
-                Style::default().fg(self.palette.muted),
-            ),
-        ]))
-        .block(
-            Block::default()
-                .borders(Borders::BOTTOM)
-                .border_style(self.palette.border),
+    fn trace_progress(&self, stage: &str, key: &str) {
+        let Some(path) = std::env::var_os("DISTIME_TTY_TRACE_FILE") else {
+            return;
+        };
+        let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        else {
+            return;
+        };
+        use std::io::Write;
+        let confirmed = self.confirmed_choice().unwrap_or("-");
+        let visible_content = self
+            .beats
+            .iter()
+            .take(self.revealed_beats)
+            .map(|beat| match beat {
+                StoryBeat::Narration { markdown } | StoryBeat::Dialogue { markdown, .. } => {
+                    markdown.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace('\n', " ")
+            .replace('\r', " ");
+        let _ = writeln!(
+            file,
+            "{stage}: key={key}; scene={}; beats={}/{}; choices_revealed={}; selected={}; confirmed={confirmed}; content={visible_content}",
+            self.title,
+            self.revealed_beats,
+            self.beats.len(),
+            self.choices_revealed,
+            self.selected,
         );
-        frame.render_widget(heading, chunks[0]);
+    }
 
-        let story = Paragraph::new(self.body.clone())
-            .block(
-                Block::default()
-                    .title(" Story ")
-                    .borders(Borders::ALL)
-                    .border_style(self.palette.border),
-            )
-            .style(Style::default().fg(self.palette.text))
-            .wrap(Wrap { trim: true });
-        frame.render_widget(story, chunks[1]);
+    fn choices_are_interactive(&self) -> bool {
+        self.choices_revealed && !self.choices.is_empty() && self.objective.is_none()
+    }
 
-        if self.choices.is_empty() {
-            let (message, title, color) = if self.waiting_for_objective {
-                (
-                    "Complete the project objective and run 'distime story verify' to unlock the choices.",
-                    " Objective required ",
-                    self.palette.warning,
-                )
-            } else {
-                (
-                    "This scene has reached its ending.",
-                    " The end ",
-                    self.palette.success,
-                )
-            };
-            let empty_state = Paragraph::new(message)
-                .block(
-                    Block::default()
-                        .title(title)
-                        .borders(Borders::ALL)
-                        .border_style(self.palette.accent),
-                )
-                .style(Style::default().fg(color))
-                .wrap(Wrap { trim: true });
-            frame.render_widget(empty_state, chunks[2]);
+    fn visible_story_text(&self) -> Text<'static> {
+        let mut lines = Vec::new();
+
+        for beat in self.beats.iter().take(self.revealed_beats) {
+            match beat {
+                StoryBeat::Narration { markdown } => {
+                    lines.extend(markdown_to_lines(markdown, self.palette));
+                }
+                StoryBeat::Dialogue {
+                    speaker,
+                    mood,
+                    markdown,
+                } => {
+                    let mut heading = vec![Span::styled(
+                        speaker.clone(),
+                        Style::default()
+                            .fg(self.palette.accent)
+                            .add_modifier(Modifier::BOLD),
+                    )];
+                    if let Some(mood) = mood {
+                        heading.push(Span::styled(
+                            format!("  {mood}"),
+                            Style::default()
+                                .fg(self.palette.muted)
+                                .add_modifier(Modifier::ITALIC),
+                        ));
+                    }
+                    lines.push(Line::from(heading));
+                    for line in markdown_to_lines(markdown, self.palette) {
+                        let mut spans = vec![Span::styled(
+                            "  ▏",
+                            Style::default()
+                                .fg(self.palette.value)
+                                .add_modifier(Modifier::BOLD),
+                        )];
+                        spans.extend(line.spans);
+                        lines.push(Line::from(spans));
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+        }
+
+        if self.choices_revealed
+            && let Some(objective) = &self.objective
+            && !objective.revealed_hints.is_empty()
+        {
+            lines.push(Line::from(Span::styled(
+                "Guidance revealed",
+                Style::default()
+                    .fg(self.palette.warning)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            for (index, hint) in objective.revealed_hints.iter().enumerate() {
+                lines.push(Line::from(Span::styled(
+                    format!("Hint {}", index + 1),
+                    Style::default()
+                        .fg(self.palette.warning)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                lines.extend(markdown_to_lines(hint, self.palette));
+                lines.push(Line::default());
+            }
+        }
+
+        while lines
+            .last()
+            .is_some_and(|line: &Line<'static>| line.spans.is_empty())
+        {
+            lines.pop();
+        }
+
+        if lines.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "A quiet moment. Press Enter to continue.",
+                Style::default().fg(self.palette.muted),
+            )));
+        }
+
+        Text::from(lines)
+    }
+
+    fn footer(&self) -> &'static str {
+        if self.revealed_beats < self.beats.len() {
+            "Enter next beat   ↑/↓ scroll   PgUp/PgDn scroll faster   q leave"
+        } else if !self.choices_revealed && !self.ending {
+            "Enter reveal choices   ↑/↓ scroll   PgUp/PgDn scroll faster   q leave"
+        } else if self.objective.is_some() {
+            "Objective pending: distime story hint for guidance · distime story verify when ready   q leave"
+        } else if self.choices_are_interactive() {
+            "↑/↓ choose   Enter confirm   PgUp/PgDn scroll   q leave"
+        } else if self.ending {
+            "Enter finish this story   q leave"
         } else {
+            "No choices are currently available   q leave"
+        }
+    }
+
+    fn render_action_panel(&mut self, frame: &mut Frame<'_>, area: ratatui::layout::Rect) {
+        if self.choices_are_interactive() {
             let items: Vec<ListItem> = self
                 .choices
                 .iter()
@@ -436,18 +275,206 @@ impl Page for StoryScenePage {
                         .fg(self.palette.accent)
                         .add_modifier(Modifier::BOLD),
                 );
-            frame.render_stateful_widget(list, chunks[2], &mut state);
+            frame.render_stateful_widget(list, area, &mut state);
+            return;
         }
 
-        let footer = if self.choices.is_empty() && self.waiting_for_objective {
-            "Complete the objective, then run 'distime story verify'   q leave story"
-        } else if self.choices.is_empty() {
-            "Enter continue   q leave story"
+        if self.choices_revealed {
+            if let Some(objective) = &self.objective {
+                let content = vec![
+                    Line::from(Span::styled(
+                        objective.title.clone(),
+                        Style::default()
+                            .fg(self.palette.warning)
+                            .add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(objective.instructions.clone()),
+                    Line::from(Span::styled(
+                        if objective.remaining_hints > 0 {
+                            format!(
+                                "Hints: {} revealed · {} remaining (distime story hint for the next step)",
+                                objective.revealed_hints.len(),
+                                objective.remaining_hints
+                            )
+                        } else {
+                            format!(
+                                "Hints: {} revealed · no more authored hints",
+                                objective.revealed_hints.len()
+                            )
+                        },
+                        Style::default().fg(self.palette.value),
+                    )),
+                    Line::from(Span::styled(
+                        "Run distime story verify when the objective is ready.",
+                        Style::default().fg(self.palette.muted),
+                    )),
+                ];
+                let panel = Paragraph::new(content)
+                    .block(
+                        Block::default()
+                            .title(" Project objective ")
+                            .borders(Borders::ALL)
+                            .border_style(self.palette.warning),
+                    )
+                    .wrap(Wrap { trim: true });
+                frame.render_widget(panel, area);
+                return;
+            }
+
+            let (title, message, color) = if self.ending {
+                (
+                    " The end ",
+                    "This scene has reached an ending. Press Enter to finish this run.",
+                    self.palette.success,
+                )
+            } else {
+                (
+                    " Awaiting a choice ",
+                    "No choices are currently available in this scene.",
+                    self.palette.muted,
+                )
+            };
+            let panel = Paragraph::new(message)
+                .block(
+                    Block::default()
+                        .title(title)
+                        .borders(Borders::ALL)
+                        .border_style(self.palette.accent),
+                )
+                .style(Style::default().fg(color))
+                .wrap(Wrap { trim: true });
+            frame.render_widget(panel, area);
+            return;
+        }
+
+        let prompt = if self.revealed_beats < self.beats.len() {
+            "The story continues. Press Enter when you are ready for the next beat."
+        } else if self.ending {
+            "You have reached the end of this path. Press Enter to finish."
         } else {
-            "↑/↓ choose   Enter confirm   q leave story"
+            "The scene has unfolded. Press Enter to reveal the choices."
         };
+        let panel = Paragraph::new(prompt)
+            .block(
+                Block::default()
+                    .title(" Continue ")
+                    .borders(Borders::ALL)
+                    .border_style(self.palette.border),
+            )
+            .style(Style::default().fg(self.palette.muted))
+            .wrap(Wrap { trim: true });
+        frame.render_widget(panel, area);
+    }
+}
+
+impl Page for StoryScenePage {
+    fn mode(&self) -> PageMode {
+        PageMode::Interactive
+    }
+
+    fn render(&mut self, frame: &mut Frame<'_>) {
+        let action_height = if self.choices_are_interactive() {
+            6
+        } else if self.choices_revealed && self.objective.is_some() {
+            6
+        } else {
+            3
+        };
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(4),
+                Constraint::Length(action_height),
+                Constraint::Length(1),
+            ])
+            .split(frame.area());
+
+        let progress_slots = 12usize;
+        let filled = if self.context.total_scenes == 0 {
+            0
+        } else {
+            self.context
+                .visited_scenes
+                .saturating_mul(progress_slots)
+                .checked_div(self.context.total_scenes)
+                .unwrap_or(0)
+                .min(progress_slots)
+        };
+        let progress_bar = format!(
+            "{}{}",
+            "━".repeat(filled),
+            "─".repeat(progress_slots.saturating_sub(filled))
+        );
+        let heading = Paragraph::new(vec![
+            Line::from(Span::styled(
+                self.title.clone(),
+                Style::default()
+                    .fg(self.palette.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Line::from(vec![
+                Span::styled(
+                    format!(
+                        "Chapter {:02}/{:02} · {} · Scene {}/{}",
+                        self.context.chapter_number,
+                        self.context.chapter_count,
+                        self.context.chapter_title,
+                        self.context.scene_number,
+                        self.context.chapter_scene_count
+                    ),
+                    Style::default().fg(self.palette.muted),
+                ),
+                Span::raw("   "),
+                Span::styled(
+                    progress_bar,
+                    Style::default()
+                        .fg(self.palette.value)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!(
+                        " {}/{}",
+                        self.context.visited_scenes, self.context.total_scenes
+                    ),
+                    Style::default().fg(self.palette.muted),
+                ),
+            ]),
+        ])
+        .block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .border_style(self.palette.border),
+        );
+        frame.render_widget(heading, chunks[0]);
+
+        let story_block = Block::default()
+            .title(format!(
+                " Story · {}/{} beats ",
+                self.revealed_beats,
+                self.beats.len()
+            ))
+            .borders(Borders::ALL)
+            .border_style(self.palette.border);
+        let story_inner = story_block.inner(chunks[1]);
+        let story_text = self.visible_story_text();
+        let line_count = wrapped_text_height(&story_text, story_inner.width);
+        let story = Paragraph::new(story_text)
+            .block(story_block)
+            .style(Style::default().fg(self.palette.text))
+            .wrap(Wrap { trim: true });
+        let max_scroll = line_count.saturating_sub(story_inner.height as usize);
+        self.body_scroll = self
+            .body_scroll
+            .min(max_scroll.min(u16::MAX as usize) as u16);
+        frame.render_widget(story.scroll((self.body_scroll, 0)), chunks[1]);
+        // The route-acceptance harness uses this trace to verify that the
+        // currently revealed story text reached the actual Ratatui render path.
+        self.trace_progress("render", "-");
+
+        self.render_action_panel(frame, chunks[2]);
         frame.render_widget(
-            Paragraph::new(footer).style(Style::default().fg(self.palette.muted)),
+            Paragraph::new(self.footer()).style(Style::default().fg(self.palette.muted)),
             chunks[3],
         );
     }
@@ -460,211 +487,532 @@ impl Page for StoryScenePage {
         if key.kind != KeyEventKind::Press {
             return false;
         }
+        self.trace_progress("before", &format!("{:?}", key.code));
         if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
             || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
         {
             return true;
         }
-        if self.choices.is_empty() {
-            return !self.waiting_for_objective && key.code == KeyCode::Enter;
-        }
+
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::PageUp => {
+                self.body_scroll = self.body_scroll.saturating_sub(8);
+            }
+            KeyCode::PageDown => {
+                self.body_scroll = self.body_scroll.saturating_add(8);
+            }
+            KeyCode::Up | KeyCode::Char('k') if self.choices_are_interactive() => {
                 self.selected = self.selected.saturating_sub(1);
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(self.choices.len() - 1);
+            KeyCode::Down | KeyCode::Char('j') if self.choices_are_interactive() => {
+                self.selected = (self.selected + 1).min(self.choices.len().saturating_sub(1));
             }
-            KeyCode::Enter => {
+            KeyCode::Up => {
+                self.body_scroll = self.body_scroll.saturating_sub(1);
+            }
+            KeyCode::Down => {
+                self.body_scroll = self.body_scroll.saturating_add(1);
+            }
+            KeyCode::Enter if self.revealed_beats < self.beats.len() => {
+                self.revealed_beats += 1;
+                self.body_scroll = 0;
+            }
+            KeyCode::Enter if !self.choices_revealed => {
+                if self.ending && self.objective.is_none() && self.choices.is_empty() {
+                    self.completed_ending = true;
+                    self.trace_progress("after", &format!("{:?}", key.code));
+                    return true;
+                }
+                self.choices_revealed = true;
+                self.body_scroll = 0;
+            }
+            KeyCode::Enter if self.choices_are_interactive() => {
                 self.confirmed = Some(self.selected);
+                self.trace_progress("after", &format!("{:?}", key.code));
+                return true;
+            }
+            KeyCode::Enter if self.ending && self.objective.is_none() => {
+                self.completed_ending = true;
+                self.trace_progress("after", &format!("{:?}", key.code));
                 return true;
             }
             _ => {}
         }
+        self.trace_progress("after", &format!("{:?}", key.code));
         false
     }
 }
 
-fn parse_story(markdown: &str) -> Result<Vec<Beat>, String> {
-    let mut beats = Vec::new();
-    let mut prose = Vec::new();
-    let mut lines = markdown.lines();
-    let mut code_fence: Option<(u8, usize)> = None;
-
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim_start();
-        let marker = trimmed.as_bytes().first().copied();
-        if matches!(marker, Some(96 | 126)) {
-            let marker = marker.unwrap_or_default();
-            let width = trimmed
-                .as_bytes()
-                .iter()
-                .take_while(|byte| **byte == marker)
-                .count();
-            if width >= 3 {
-                match code_fence {
-                    None => code_fence = Some((marker, width)),
-                    Some((open, minimum)) if open == marker && width >= minimum => {
-                        code_fence = None
-                    }
-                    Some(_) => {}
-                }
-                prose.push(line);
-                continue;
-            }
-        }
-        if code_fence.is_some() || line.trim() != ":::objective" {
-            prose.push(line);
-            continue;
-        }
-
-        let narration = prose.join("\n").trim().to_owned();
-        if !narration.is_empty() {
-            beats.push(Beat::Narration(narration));
-        }
-        prose.clear();
-
-        let mut prompt = None;
-        let mut answer = None;
-        let mut hint = None;
-        let mut options = Vec::new();
-        let mut closed = false;
-
-        for directive_line in lines.by_ref() {
-            if directive_line.trim() == ":::" {
-                closed = true;
-                break;
-            }
-            let Some((key, value)) = directive_line.split_once(':') else {
-                return Err(format!(
-                    "invalid objective line '{directive_line}'; expected key: value"
-                ));
-            };
-            let value = value.trim().trim_matches('"').to_owned();
-            match key.trim() {
-                "prompt" => prompt = Some(value),
-                "answer" => {
-                    answer = Some(value.parse::<usize>().map_err(|_| {
-                        "objective answer must be a one-based option number".to_owned()
-                    })?);
-                }
-                "hint" => hint = Some(value),
-                "option" => options.push(value),
-                unknown => return Err(format!("unknown objective field '{unknown}'")),
-            }
-        }
-
-        if !closed {
-            return Err("objective block is missing its closing ::: line".into());
-        }
-        let prompt = prompt.ok_or_else(|| "objective is missing prompt:".to_owned())?;
-        let answer = answer.ok_or_else(|| "objective is missing answer:".to_owned())?;
-        let hint = hint.unwrap_or_else(|| "Review the surrounding story and try again.".into());
-        if options.len() < 2 {
-            return Err("a choice objective needs at least two option: lines".into());
-        }
-        if answer == 0 || answer > options.len() {
-            return Err(format!(
-                "objective answer {answer} is outside the available option range 1..={}",
-                options.len()
-            ));
-        }
-
-        beats.push(Beat::Choice(ChoiceObjective {
-            prompt,
-            options,
-            answer: answer - 1,
-            hint,
-        }));
-    }
-
-    let narration = prose.join("\n").trim().to_owned();
-    if !narration.is_empty() {
-        beats.push(Beat::Narration(narration));
-    }
-    Ok(beats)
-}
-
-fn markdown_to_plain_text(markdown: &str) -> String {
+fn markdown_to_lines(markdown: &str, palette: Palette) -> Vec<Line<'static>> {
     let parser = Parser::new_ext(
         markdown,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
     );
-    let mut output = String::new();
+    let base = Style::default().fg(palette.text);
+    let mut style_stack = vec![base];
+    let mut lines = Vec::new();
+    let mut current = Vec::new();
+
     for event in parser {
         match event {
-            Event::Text(value) | Event::Code(value) => output.push_str(&value),
-            Event::Start(Tag::Heading { .. }) => output.push_str("\n\n"),
-            Event::End(TagEnd::Heading(_)) => output.push('\n'),
-            Event::End(TagEnd::Paragraph) => output.push_str("\n\n"),
-            Event::Start(Tag::Item) => output.push_str("\n  • "),
-            Event::End(TagEnd::Item) => output.push('\n'),
-            Event::Start(Tag::CodeBlock(_)) => output.push_str("\n"),
-            Event::End(TagEnd::CodeBlock) => output.push_str("\n\n"),
-            Event::SoftBreak => output.push(' '),
-            Event::HardBreak => output.push('\n'),
-            Event::Rule => output.push_str("\n────────────────────────\n"),
+            Event::Start(Tag::Heading { .. }) => {
+                flush_line(&mut lines, &mut current);
+                push_blank(&mut lines);
+                style_stack.push(
+                    Style::default()
+                        .fg(palette.accent)
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                flush_line(&mut lines, &mut current);
+                pop_style(&mut style_stack);
+                push_blank(&mut lines);
+            }
+            Event::Start(Tag::Paragraph) => {
+                flush_line(&mut lines, &mut current);
+            }
+            Event::End(TagEnd::Paragraph) => {
+                flush_line(&mut lines, &mut current);
+                push_blank(&mut lines);
+            }
+            Event::Start(Tag::Emphasis) => {
+                let style = current_style(&style_stack).add_modifier(Modifier::ITALIC);
+                style_stack.push(style);
+            }
+            Event::End(TagEnd::Emphasis) => {
+                pop_style(&mut style_stack);
+            }
+            Event::Start(Tag::Strong) => {
+                let style = current_style(&style_stack).add_modifier(Modifier::BOLD);
+                style_stack.push(style);
+            }
+            Event::End(TagEnd::Strong) => {
+                pop_style(&mut style_stack);
+            }
+            Event::Start(Tag::Strikethrough) => {
+                let style = current_style(&style_stack).add_modifier(Modifier::CROSSED_OUT);
+                style_stack.push(style);
+            }
+            Event::End(TagEnd::Strikethrough) => {
+                pop_style(&mut style_stack);
+            }
+            Event::Start(Tag::Link { .. }) => {
+                let style = current_style(&style_stack)
+                    .fg(palette.value)
+                    .add_modifier(Modifier::UNDERLINED);
+                style_stack.push(style);
+            }
+            Event::End(TagEnd::Link) => {
+                pop_style(&mut style_stack);
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                flush_line(&mut lines, &mut current);
+                push_blank(&mut lines);
+                style_stack.push(
+                    Style::default()
+                        .fg(palette.value)
+                        .add_modifier(Modifier::ITALIC),
+                );
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                flush_line(&mut lines, &mut current);
+                pop_style(&mut style_stack);
+                push_blank(&mut lines);
+            }
+            Event::Start(Tag::Item) => {
+                flush_line(&mut lines, &mut current);
+                current.push(Span::styled(
+                    "  • ",
+                    Style::default()
+                        .fg(palette.value)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+            Event::End(TagEnd::Item) => {
+                flush_line(&mut lines, &mut current);
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                flush_line(&mut lines, &mut current);
+                style_stack.push(
+                    Style::default()
+                        .fg(palette.muted)
+                        .add_modifier(Modifier::ITALIC),
+                );
+                current.push(Span::styled("  │ ", Style::default().fg(palette.value)));
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                flush_line(&mut lines, &mut current);
+                pop_style(&mut style_stack);
+                push_blank(&mut lines);
+            }
+            Event::Text(value) => {
+                current.push(Span::styled(value.to_string(), current_style(&style_stack)))
+            }
+            Event::Code(value) => current.push(Span::styled(
+                value.to_string(),
+                current_style(&style_stack)
+                    .fg(palette.value)
+                    .add_modifier(Modifier::ITALIC),
+            )),
+            Event::TaskListMarker(checked) => current.push(Span::styled(
+                if checked { "☑ " } else { "☐ " },
+                Style::default().fg(palette.value),
+            )),
+            Event::SoftBreak => current.push(Span::raw(" ")),
+            Event::HardBreak => flush_line(&mut lines, &mut current),
+            Event::Rule => {
+                flush_line(&mut lines, &mut current);
+                lines.push(Line::from(Span::styled(
+                    "────────────────────────────────",
+                    Style::default().fg(palette.border),
+                )));
+                push_blank(&mut lines);
+            }
             _ => {}
         }
     }
-    output.trim().to_owned()
+
+    flush_line(&mut lines, &mut current);
+    while lines
+        .last()
+        .is_some_and(|line: &Line<'static>| line.spans.is_empty())
+    {
+        lines.pop();
+    }
+    lines
+}
+
+fn wrapped_text_height(text: &Text<'_>, width: u16) -> usize {
+    let width = usize::from(width.max(1));
+    text.lines
+        .iter()
+        .map(|line| wrapped_line_height(line, width))
+        .sum()
+}
+
+fn wrapped_line_height(line: &Line<'_>, width: usize) -> usize {
+    let mut content = String::new();
+    for span in &line.spans {
+        content.push_str(span.content.as_ref());
+    }
+    if content.trim().is_empty() {
+        return 1;
+    }
+
+    let mut rendered_lines = 1usize;
+    let mut used_width = 0usize;
+    for word in content.split_whitespace() {
+        let word_width = Span::raw(word).width().max(1);
+        if used_width == 0 {
+            if word_width > width {
+                let chunks = word_width.div_ceil(width);
+                rendered_lines += chunks.saturating_sub(1);
+                used_width = word_width % width;
+                if used_width == 0 {
+                    used_width = width;
+                }
+            } else {
+                used_width = word_width;
+            }
+        } else if used_width + 1 + word_width <= width {
+            used_width += 1 + word_width;
+        } else {
+            rendered_lines += 1;
+            if word_width > width {
+                let chunks = word_width.div_ceil(width);
+                rendered_lines += chunks.saturating_sub(1);
+                used_width = word_width % width;
+                if used_width == 0 {
+                    used_width = width;
+                }
+            } else {
+                used_width = word_width;
+            }
+        }
+    }
+    rendered_lines
+}
+
+fn current_style(stack: &[Style]) -> Style {
+    stack.last().copied().unwrap_or_default()
+}
+
+fn pop_style(stack: &mut Vec<Style>) {
+    if stack.len() > 1 {
+        stack.pop();
+    }
+}
+
+fn flush_line(lines: &mut Vec<Line<'static>>, current: &mut Vec<Span<'static>>) {
+    if !current.is_empty() {
+        lines.push(Line::from(std::mem::take(current)));
+    }
+}
+
+fn push_blank(lines: &mut Vec<Line<'static>>) {
+    if lines.last().is_some_and(|line| !line.spans.is_empty()) {
+        lines.push(Line::default());
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Beat, parse_story};
+    use super::{
+        Line, Page, StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage,
+        Text, wrapped_text_height,
+    };
+    use ratatui::{
+        Terminal,
+        backend::TestBackend,
+        crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers},
+    };
 
-    #[test]
-    fn parses_choice_objectives_between_markdown_beats() {
-        let source = "# Chapter\n\nMira opens the ledger.\n\n:::objective\nprompt: What does she need?\nanswer: 2\nhint: Look at the title.\noption: A map\noption: A ledger\n:::\n\nThe steward nods.";
-        let beats = parse_story(source).expect("valid story");
-        assert_eq!(beats.len(), 3);
-        assert!(matches!(&beats[0], Beat::Narration(_)));
-        assert!(matches!(&beats[1], Beat::Choice(_)));
-        assert!(matches!(&beats[2], Beat::Narration(_)));
+    fn context() -> StorySceneContext {
+        StorySceneContext {
+            chapter_title: "A Place to Gather".into(),
+            chapter_number: 1,
+            chapter_count: 9,
+            scene_number: 1,
+            chapter_scene_count: 4,
+            visited_scenes: 1,
+            total_scenes: 19,
+        }
     }
 
     #[test]
-    fn plain_fallback_hides_answer_metadata_and_keeps_choices() {
-        let source = "# Chapter\n\nA story beat.\n\n:::objective\nprompt: Pick one.\nanswer: 2\nhint: Think again.\noption: A\noption: B\n:::";
-        let plain = super::StoryPage::plain_markdown(source);
-        assert!(plain.contains("Objective: Pick one."));
-        assert!(plain.contains("1. A"));
-        assert!(plain.contains("2. B"));
-        assert!(!plain.contains("answer: 2"));
-        assert!(!plain.contains("Think again."));
+    fn wrapped_text_height_accounts_for_words_unicode_and_blank_lines() {
+        let text = Text::from(vec![
+            Line::raw("one two three"),
+            Line::default(),
+            Line::raw("🌙"),
+        ]);
+        assert_eq!(wrapped_text_height(&text, 5), 5);
     }
 
     #[test]
-    fn rejects_choice_answer_outside_options() {
-        let source = ":::objective\nprompt: Pick one.\nanswer: 3\noption: A\noption: B\n:::";
-        assert!(parse_story(source).is_err());
-    }
-}
+    fn renders_choice_and_objective_scenes_at_normal_and_compact_sizes() {
+        let beats = vec![
+            StoryBeat::Narration {
+                markdown: "The Guild hall is warm again.\n\n**Mira** left a note.".into(),
+            },
+            StoryBeat::Dialogue {
+                speaker: "Mira".into(),
+                mood: Some("hopeful".into()),
+                markdown: "We can build something worth remembering.".into(),
+            },
+        ];
+        let choices = vec![StoryChoice {
+            id: "enter".into(),
+            label: "Step into the hall.".into(),
+        }];
+        let objective = StoryObjective {
+            title: "Create the Guild Ledger".into(),
+            instructions: "Add the ledger feature to the project.".into(),
+            revealed_hints: Vec::new(),
+            remaining_hints: 2,
+        };
 
-#[cfg(test)]
-mod objective_checkpoint_tests {
-    use super::{Page, StoryScenePage};
-    use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        for (width, height) in [(100, 32), (40, 14)] {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = Terminal::new(backend).expect("test terminal should initialize");
+
+            let mut choice_page = StoryScenePage::new(
+                context(),
+                "The Guild Hall",
+                beats.clone(),
+                choices.clone(),
+                None,
+                false,
+            );
+            terminal
+                .draw(|frame| choice_page.render(frame))
+                .expect("story reader should render before choices are revealed");
+
+            let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(!choice_page.handle_event(enter()));
+            assert!(!choice_page.handle_event(enter()));
+            terminal
+                .draw(|frame| choice_page.render(frame))
+                .expect("story reader should render its choice panel");
+
+            let mut objective_page = StoryScenePage::new(
+                context(),
+                "The Watchhouse",
+                beats.clone(),
+                Vec::new(),
+                Some(objective.clone()),
+                false,
+            );
+            terminal
+                .draw(|frame| objective_page.render(frame))
+                .expect("story reader should render before its objective appears");
+            assert!(!objective_page.handle_event(enter()));
+            assert!(!objective_page.handle_event(enter()));
+            terminal
+                .draw(|frame| objective_page.render(frame))
+                .expect("story reader should render the project objective panel");
+        }
+    }
 
     #[test]
-    fn objective_checkpoint_does_not_advance_on_enter() {
-        let mut page =
-            StoryScenePage::new("Watchhouse", "Project objective pending.", vec![], true);
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    fn revealed_objective_hints_are_part_of_the_scrollable_story_text() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "Watchhouse",
+            vec![StoryBeat::Narration {
+                markdown: "The ledger waits.".into(),
+            }],
+            Vec::new(),
+            Some(StoryObjective {
+                title: "Create the ledger".into(),
+                instructions: "Add the project feature.".into(),
+                revealed_hints: vec!["Begin with the schema declaration.".into()],
+                remaining_hints: 1,
+            }),
+            false,
+        );
+
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
+        let text = page.visible_story_text();
         assert!(
-            !page.handle_event(enter),
-            "Enter must not close an objective checkpoint as though it were an ending"
+            text.lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.content.contains("Begin with the schema declaration."))
         );
     }
 
     #[test]
-    fn ending_scene_still_accepts_enter() {
-        let mut page = StoryScenePage::new("The End", "The story is complete.", vec![], false);
-        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(
-            page.handle_event(enter),
-            "ending scenes should retain their existing Enter-to-close behavior"
+    fn choices_remain_hidden_until_every_story_beat_has_been_revealed() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "The Guild Hall",
+            vec![
+                StoryBeat::Narration {
+                    markdown: "Mira opens the door.".into(),
+                },
+                StoryBeat::Dialogue {
+                    speaker: "Mira".into(),
+                    mood: Some("earnest".into()),
+                    markdown: "Come in. We have work to do.".into(),
+                },
+            ],
+            vec![StoryChoice {
+                id: "enter".into(),
+                label: "Enter the hall.".into(),
+            }],
+            None,
+            false,
         );
+
+        assert_eq!(page.revealed_beats, 1);
+        assert!(!page.choices_revealed);
+
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
+        assert_eq!(page.revealed_beats, 2);
+        assert!(!page.choices_revealed);
+
+        assert!(!page.handle_event(enter()));
+        assert!(page.choices_revealed);
+        assert!(page.confirmed_choice().is_none());
+    }
+
+    #[test]
+    fn confirming_a_choice_requires_the_reveal_step() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "The Guild Hall",
+            vec![StoryBeat::Narration {
+                markdown: "The hall is quiet.".into(),
+            }],
+            vec![StoryChoice {
+                id: "stay".into(),
+                label: "Stay.".into(),
+            }],
+            None,
+            false,
+        );
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
+        assert!(page.choices_revealed);
+        assert!(page.confirmed_choice().is_none());
+        assert!(page.handle_event(enter()));
+        assert_eq!(page.confirmed_choice(), Some("stay"));
+    }
+
+    #[test]
+    fn objectives_appear_only_after_the_dialogue_has_finished() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "Watchhouse",
+            vec![
+                StoryBeat::Narration {
+                    markdown: "The lantern is dark.".into(),
+                },
+                StoryBeat::Dialogue {
+                    speaker: "Orin".into(),
+                    mood: None,
+                    markdown: "We need a record.".into(),
+                },
+            ],
+            Vec::new(),
+            Some(StoryObjective {
+                title: "Create the ledger".into(),
+                instructions: "Add the project feature.".into(),
+                revealed_hints: Vec::new(),
+                remaining_hints: 2,
+            }),
+            false,
+        );
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
+        assert_eq!(page.revealed_beats, 2);
+        assert!(!page.choices_revealed);
+        assert!(!page.handle_event(enter()));
+        assert!(page.choices_revealed);
+        assert!(page.objective.is_some());
+    }
+
+    #[test]
+    fn ending_scene_finishes_only_after_its_beats_are_read() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "The Quiet Ending",
+            vec![StoryBeat::Narration {
+                markdown: "The lantern is lowered.".into(),
+            }],
+            Vec::new(),
+            None,
+            true,
+        );
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(page.handle_event(enter()));
+        assert!(page.completed_ending());
+    }
+
+    #[test]
+    fn objective_checkpoint_does_not_finish_when_enter_is_pressed() {
+        let mut page = StoryScenePage::new(
+            context(),
+            "Watchhouse",
+            vec![StoryBeat::Narration {
+                markdown: "Project objective pending.".into(),
+            }],
+            Vec::new(),
+            Some(StoryObjective {
+                title: "Create the ledger".into(),
+                instructions: "Add the project feature.".into(),
+                revealed_hints: Vec::new(),
+                remaining_hints: 2,
+            }),
+            false,
+        );
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!page.handle_event(enter()));
+        assert!(page.choices_revealed);
+        assert!(!page.completed_ending());
     }
 }

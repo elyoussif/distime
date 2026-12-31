@@ -12,7 +12,7 @@ DEFINE API OVERWRITE "/abc"
         fn::distime::reply({ content: "The button was pressed." });
     };
 
-RETURN fn::distime::declare::view({
+RETURN fn::distime::build::view({
     id: "vw1",
     type: "container",
     accent_color: "violet.9",
@@ -28,7 +28,7 @@ RETURN fn::distime::declare::view({
 });
 ~~~
 
-The `declare::view` helper returns a typed declaration value. The existing view transformer validates the component tree, turns readable component types/styles into Discord payload values, checks the component IDs, and resolves any `attachment://` assets. A view API path must match an interactive component or modal ID harvested from its returned spec.
+The `build::view` helper returns a typed declaration value. The existing view transformer validates the component tree, turns readable component types/styles into Discord payload values, checks the component IDs, and resolves any `attachment://` assets. A view API path must match an interactive component or modal ID harvested from its returned spec.
 
 An API handler can return the standard render response from a command route:
 
@@ -43,7 +43,7 @@ DEFINE API OVERWRITE "/brd"
         ]);
     };
 
-RETURN fn::distime::declare::command({
+RETURN fn::distime::build::command({
     id: "brd",
     description: "Open the guild board",
     options: []
@@ -52,7 +52,7 @@ RETURN fn::distime::declare::command({
 
 The array returned as rows is available to the view's `each` components. String interpolation reads fields from the current row. Keep row shaping in SurrealQL functions and presentation structure in the view.
 
-Buttons, selects, and modals have their own IDs. Every Distime ID is exactly three Unicode scalar values and IDs are globally unique across commands, subcommands, autocomplete handlers, views, events, jobs, components, and modals. Their API paths are simply `/<id>`. Their stored parameters and expiry policy are checked when a click arrives.
+Buttons, selects, and modals have their own IDs. Every Distime ID is exactly three Unicode scalar values and IDs are globally unique across commands, subcommands, autocomplete handlers, views, events, jobs, components, and modals. Their API paths are simply `/<id>`. Their concrete route values are stored in component state alongside expiry/use policy. On interaction, Distime restores those values to `$request.params`; it does not store a second parameter schema.
 
 A modal is an interaction response; it cannot be posted as an ordinary channel message. View state is persisted before the runtime sends the message so that a button is not exposed before its route state exists.
 

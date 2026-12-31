@@ -7,7 +7,7 @@ DEFINE FIELD OVERWRITE at         ON distime_audit TYPE datetime DEFAULT time::n
 
 DEFINE FUNCTION OVERWRITE fn::distime::audit($req: object, $next: function) -> object {
     LET $res = $next($req);
-    LET $ctx = $req.body.ctx ?? {};
+    LET $ctx = $req.context ?? {};
     CREATE distime_audit SET
         route = $ctx.route,
         status = $res.status,

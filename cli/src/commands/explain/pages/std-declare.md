@@ -1,158 +1,124 @@
-# Declaration values
+# Declarations and builders
 
-Distime's declaration helpers are pure SurrealQL value constructors. They do not write registry rows or install API routes. Each helper takes exactly one object, and the object contains the concept's application-wide ID.
+Distime feature builders are pure SurrealQL value constructors. They do not write registry rows or install API routes. Each feature source owns its helper functions, API definitions, and one final feature declaration. The file name is the human-facing name; the declaration ID is the stable execution identity.
 
-Every feature file returns exactly one declaration as its final statement. The file name is the human-facing name; the declaration ID is the stable execution identity. Those are deliberately different things.
+New feature sources should use `fn::distime::build::*`. The older `fn::distime::declare::*` functions remain compatibility aliases to the same tagged values during this authoring migration; they do not use a second parser or compiler.
 
 ## IDs
 
-Every Distime ID contains exactly three Unicode scalar values (Rust `char` values). It is not a UTF-8 byte count and not a grapheme-cluster count: a combining mark counts separately, and a joined emoji sequence can contain several ID characters.
+Every Distime ID contains exactly three Unicode scalar values (Rust `char` values). It is not a UTF-8 byte count or grapheme-cluster count: a combining mark counts separately, and a joined emoji sequence can contain several ID characters.
 
-IDs are unique across the entire application: commands, views, events, jobs, command subcommands, autocomplete handlers, components, and modals all share the same namespace. A collision is a compiler error.
-
-The route delimiters `/`, `:`, `?`, `#`, `{`, and `}`, plus control characters, are reserved. Slash separates API path segments; colon separates Distime's component token; the other characters are reserved by route syntax.
+IDs are unique across the entire application: commands, views, events, jobs, command subcommands, autocomplete handlers, components, and modals all share the same namespace. A collision is a compiler error. Route delimiters `/`, `:`, `?`, `#`, `{`, and `}`, plus control characters, are reserved.
 
 ## Commands
 
-`commands/buy.surql` registers a Discord command named `buy`. Its ID can be any valid three-scalar value:
+`commands/buy.surql` registers a Discord command named `buy`. The API route owns its handler input schema:
 
-```surql
-DEFINE API OVERWRITE "/🦊a!"
+~~~surql
+DEFINE API OVERWRITE "/buy/:sku<string>"
     FOR post
     PERMISSIONS NONE
     THEN {
-        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+        LET $sku = $request.params.sku;
+        fn::distime::reply({ content: "Purchase request received." });
     };
 
-RETURN fn::distime::declare::command({
-    id: "🦊a!",
-    description: "Buy an item",
-    options: []
-});
-```
-
-The API ID is not derived from the Discord command name. Renaming `buy.surql` changes the public command name; it does not inherently change the execution ID.
-
-For a command with subcommands, each executable subcommand has its own `id` field. An autocomplete-enabled option sets `autocomplete` to its own three-scalar ID rather than `true`; Distime still emits Discord's required boolean marker in the registered payload.
-
-## Route middleware
-
-Route middleware is part of the declaration value, not API COMMENT text. Create it with the typed standard-library helper:
-
-```surql
-RETURN fn::distime::declare::command({
+RETURN fn::distime::build::command({
     id: "buy",
     description: "Buy an item",
-    middleware: fn::distime::declare::middleware({
-        defer: "ephemeral",
-        cooldown: { mode: "user", time: 5 }
-    }),
-    options: []
-});
-```
-
-Commands and executable subcommands support `defer` (`ephemeral` or `public`) and `cooldown` (`user`, `channel`, or `guild` scope with a positive `time` in seconds). They cannot use `defer: "update"`; that acknowledgement is reserved for message-component interactions. A command tree puts middleware on each executable subcommand, not on the command group.
-
-Interactive components can additionally use `defer: "update"`, `limit` (positive click count), `ttl` (positive state lifetime in seconds), and `params` (named schemas bound from the row/state passed to the handler). Modal submissions support `defer` (`ephemeral` or `public`), `limit`, `ttl`, and `params`, but reject `defer: "update"` because they may be opened from command interactions:
-
-```surql
-{
-    type: "button",
-    style: "primary",
-    label: "Next",
-    id: "nxt",
-    middleware: fn::distime::declare::middleware({
-        defer: "update",
-        limit: 1,
-        ttl: 3600,
-        params: {
-            page: { type: "integer", default: 1, min: 1 }
-        }
-    })
-}
-```
-
-Put that object inside the component tree in its owning `views/*.surql` file. A regular view is layout-only and cannot own route middleware itself; a modal can put middleware on its modal declaration. The compiler removes the Distime middleware value before building Discord's payload.
-
-
-## Views
-
-`views/cameras_dashboard.surql` defines a view whose human-facing name is `cameras_dashboard`:
-
-```surql
-RETURN fn::distime::declare::view({
-    id: "vïe",
-    type: "container",
-    components: [
+    options: [
         {
-            type: "button",
-            style: "primary",
-            label: "Refresh",
-            id: "rfr"
+            name: "sku",
+            description: "Item to buy",
+            type: "string",
+            required: true
         }
     ]
 });
-```
+~~~
 
-The view has its own ID, and every interactive component or modal has a separate ID. A component API in this file uses `DEFINE API OVERWRITE "/rfr"`; there are no `/components/` or `/modals/` prefixes.
+The API ID is the first route segment. Each executable leaf option must match one typed route parameter by name, compatible type, and requiredness. Extra options and missing route parameters fail project resolution.
+
+For command trees, each executable subcommand has its own three-scalar `id` and matching API route. A command group cannot own a handler, render target, or route middleware. An autocomplete-enabled option sets `autocomplete` to its own three-scalar ID rather than `true`; Distime emits Discord's required boolean marker in the registration payload.
+
+## Views and components
+
+A view has one feature ID. Every interactive component and modal has its own separate global ID and API route. Component route parameters are captured from the row used to render the view. Distime persists those concrete values in component state and exposes them as native `$request.params` when the user interacts. It does not persist another parameter schema. When opening a modal with `fn::distime::modal(view, values)`, the supplied object contains concrete values for the modal's typed API route. On submission, the route values return as `$request.params`, parsed text-input fields are available in `$request.context.fields`, and the raw Discord interaction is in `$request.body.interaction`.
+
+Use `build::text`, `build::buttons`, and `build::select` for common Discord layouts. They return ordinary Discord component objects. `build::raw(object)` is an unchanged escape hatch; all objects still pass through compiler validation.
+
+~~~surql
+RETURN fn::distime::build::view({
+    id: "vie",
+    type: "container",
+    components: [
+        fn::distime::build::text("Recent activity"),
+        fn::distime::build::buttons([
+            { type: "button", style: "primary", label: "Refresh", id: "rfr" }
+        ])
+    ]
+});
+~~~
+
+`transform::each(component)` marks an existing component for one rendered copy per result row. The compiler only permits `each` on direct children of the root `components` array.
 
 ## Gateway events
 
 `events/message_create.surql` names the Gateway event handler. Its declaration ID is separate:
 
-```surql
+~~~surql
 DEFINE API OVERWRITE "/evt"
     FOR post
     PERMISSIONS NONE
     THEN {
-        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+        LET $event = $request.body.event;
+        -- Durable inbox-managed events also expose $request.context.delivery_id.
+        fn::distime::none();
     };
 
-RETURN fn::distime::declare::event({
+RETURN fn::distime::build::event({
     id: "evt",
     ignore_bots: true,
     channels: ["12345678901234567"]
 });
-```
+~~~
 
-The object is typed as `distime_event_declaration`. Its channel IDs use `distime_snowflake`; the manifest validates the event name from the file name and derives the required Gateway intents.
+The object is typed as `distime_event_declaration`. Channel IDs use `distime_snowflake`. The manifest validates the Gateway event name from the file name and derives the required intents. Event payload fields stay in `$request.body.event`; runtime metadata stays in `$request.context`.
 
 ## Jobs
 
-`jobs/schedule_date.surql` declares the job's public name, while the ID identifies its handler:
+A job declaration contains only an ID and optional five-field UTC cron expression:
 
-```surql
-DEFINE API OVERWRITE "/job"
+~~~surql
+DEFINE API OVERWRITE "/job/:channel<string>"
     FOR post
     PERMISSIONS NONE
     THEN {
-        { status: 200, body: { "$distime": "none", "tx": "commit" } };
+        LET $channel = $request.params.channel;
+        fn::distime::none();
     };
 
-RETURN fn::distime::declare::job({
-    id: "job",
-    cron: "0 8 * * *",
-    params: {
-        channel: { type: "string", default: "general" }
-    }
+RETURN fn::distime::build::job({
+    id: "job"
 });
-```
+~~~
 
-The object is typed as `distime_job_declaration`. It contains an optional five-field UTC cron expression and a named parameter-schema object. The manifest validates cron syntax, parameter kinds, defaults, and the rule that recurring jobs must have defaults for every parameter.
+One-shot scheduling supplies concrete route values, for example `fn::distime::schedule($system, "daily-report", $at, { channel: "general" }, $key)`. That `params` argument is a values object, not a schema. A recurring cron job has no invocation payload and therefore cannot require dynamic route values; use a static route for recurring jobs.
 
-A one-shot job sets `cron: NONE`. Its parameters may require values when the job is scheduled.
+## Middleware
+
+Middleware is one typed route configuration built with `fn::distime::build::middleware({ ... })`. Commands/subcommands support ephemeral/public defer and cooldown. Components additionally support update defer, limit, and TTL. Modals support ephemeral/public defer, cooldown, limit, and TTL, but not update defer. See `distime explain std middleware` for exact combinations and lifecycle guarantees.
 
 ## API path convention
 
-SurrealDB API paths are absolute, so the leading slash remains required. The path after that slash is exactly the Distime ID:
+SurrealDB API paths are absolute, so the leading slash remains required. The first segment is exactly the Distime declaration ID; later segments may be static or typed dynamic values:
 
-- Command handler: `DEFINE API OVERWRITE "/<command-id>"`
-- Subcommand handler: `DEFINE API OVERWRITE "/<subcommand-id>"`
-- Autocomplete handler: `DEFINE API OVERWRITE "/<autocomplete-id>"`
-- Component or modal handler: `DEFINE API OVERWRITE "/<component-or-modal-id>"`
-- Event handler: `DEFINE API OVERWRITE "/<event-id>"`
-- Job handler: `DEFINE API OVERWRITE "/<job-id>"`
+- `/<id>`
+- `/<id>/:name<string>`
+- `/<id>/:page<int>`
+- `/<id>/:ratio<float>`
+- `/<id>/:enabled<bool>`
 
-There are no category prefixes, and the compiler rejects duplicate IDs and APIs that do not belong to the declaration that owns them.
+Every executable Distime API accepts POST and declares `PERMISSIONS NONE`; Distime invokes it internally inside the application database transaction. API `COMMENT` is documentation only, never execution policy.
 
-API definitions stay beside their owning feature and must use `FOR post PERMISSIONS NONE`. API `COMMENT` is human documentation only; JSON policy comments are rejected.
+All route inputs arrive at native `$request.params`; event/input payloads arrive at `$request.body`; runtime identity and lifecycle metadata arrive at `$request.context`. No parallel `input.*` or merged `body.ctx/params/options` wrapper is part of the contract.

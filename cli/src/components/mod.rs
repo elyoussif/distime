@@ -1,6 +1,7 @@
 pub mod boot;
 pub mod config;
 pub mod log;
+pub mod markdown;
 pub mod report;
 pub mod runtime_status;
 pub mod syntax;

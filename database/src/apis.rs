@@ -33,7 +33,7 @@ impl ApiRef {
 pub struct Reply {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
-    pub body: surrealdb::types::Value,
+    pub body: Value,
 }
 
 impl Reply {
@@ -42,7 +42,10 @@ impl Reply {
     pub fn request_id(&self) -> Option<String> {
         self.headers
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("x-request-id"))
+            .find(|(name, _)| {
+                name.eq_ignore_ascii_case("x-request-id")
+                    || name.eq_ignore_ascii_case("x-surreal-request-id")
+            })
             .map(|(_, value)| value.clone())
     }
 }
@@ -55,7 +58,8 @@ impl Reply {
 pub async fn invoke(
     transaction: &Transaction<Db>,
     path: &str,
-    request: Value,
+    body: Value,
+    context: Value,
 ) -> Result<Reply, String> {
     if !path.starts_with('/') || path.starts_with("//") {
         return Err(format!(
@@ -63,16 +67,45 @@ pub async fn invoke(
         ));
     }
 
-    let response = transaction
-        .api()
-        .post(path, request)
+    // Use SurrealDB's native ApiRequest fields. Context is not wrapped into
+    // the body: handlers read $request.body and $request.context, while typed
+    // route segments populate $request.params.
+    let mut response = transaction
+        .query("RETURN api::invoke($path, { method: 'post', body: $body, context: $context })")
+        .bind(("path", path.to_owned()))
+        .bind(("body", body))
+        .bind(("context", context))
         .await
+        .map_err(|error| format!("could not invoke API '{path}': {error}"))?
+        .check()
         .map_err(|error| format!("could not invoke API '{path}': {error}"))?;
 
+    let returned: surrealdb::types::Value = response
+        .take(0)
+        .map_err(|error| format!("could not decode API response for '{path}': {error}"))?;
+    let result = returned.into_json_value();
+    let status = result
+        .get("status")
+        .and_then(Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())
+        .ok_or_else(|| format!("API '{path}' returned a response without a valid status"))?;
+    let headers = result
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|headers| {
+            headers
+                .iter()
+                .filter_map(|(name, value)| {
+                    value.as_str().map(|value| (name.clone(), value.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     Ok(Reply {
-        status: response.status,
-        headers: response.headers,
-        body: response.body,
+        status,
+        headers,
+        body: result.get("body").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -97,6 +130,228 @@ pub fn validate_identifier(id: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The type of one parameter captured from a typed DEFINE API path segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiPathParamType {
+    String,
+    Int,
+    Float,
+    Bool,
+}
+
+/// A named, typed parameter in an API path template.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiPathParam {
+    pub name: String,
+    pub kind: ApiPathParamType,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ApiPathSegment {
+    Static(String),
+    Parameter(ApiPathParam),
+}
+
+/// A parsed Distime API path. The first segment is always the feature's
+/// three-scalar identity; any later typed segments are the handler inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiPathTemplate {
+    pub id: String,
+    pub params: Vec<ApiPathParam>,
+    segments: Vec<ApiPathSegment>,
+}
+
+/// Parse and validate a Distime API route template.
+///
+/// Examples: `/buy`, `/cmd/:what<string>/:when<string>`,
+/// `/job/:page<int>`. Static suffix segments are allowed, but the first
+/// segment is always the globally unique three-scalar Distime ID.
+pub fn parse_api_path(path: &str) -> Result<ApiPathTemplate, String> {
+    let Some(relative) = path.strip_prefix('/') else {
+        return Err("API path must start with '/'".into());
+    };
+    if relative.is_empty()
+        || path.starts_with("//")
+        || path
+            .chars()
+            .any(|character| matches!(character, '?' | '#' | '%'))
+    {
+        return Err("API path must be a non-empty database-local path without query, fragment, or encoded segments".into());
+    }
+
+    let raw_segments: Vec<&str> = relative.split('/').collect();
+    if raw_segments.iter().any(|segment| segment.is_empty()) {
+        return Err("API path cannot contain empty segments".into());
+    }
+
+    let id = raw_segments[0];
+    validate_identifier(id)?;
+
+    let mut params = Vec::new();
+    let mut segments = vec![ApiPathSegment::Static(id.to_owned())];
+    let mut names = std::collections::HashSet::new();
+
+    for raw in raw_segments.iter().skip(1) {
+        if let Some(parameter) = raw.strip_prefix(':') {
+            let Some(open) = parameter.find('<') else {
+                return Err(format!(
+                    "route parameter '{raw}' must include an explicit type such as :what<string>"
+                ));
+            };
+            if !parameter.ends_with('>')
+                || parameter[open + 1..parameter.len() - 1]
+                    .chars()
+                    .any(|character| matches!(character, '<' | '>'))
+            {
+                return Err(format!("route parameter '{raw}' has malformed type syntax"));
+            }
+            let name = &parameter[..open];
+            let type_name = &parameter[open + 1..parameter.len() - 1];
+            let mut chars = name.chars();
+            let valid_name = chars
+                .next()
+                .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+                && chars.all(|character| {
+                    character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+                });
+            if !valid_name {
+                return Err(format!(
+                    "route parameter name '{name}' must use lowercase ASCII letters, digits, and underscores"
+                ));
+            }
+            if !names.insert(name.to_owned()) {
+                return Err(format!(
+                    "route parameter '{name}' is declared more than once"
+                ));
+            }
+            let kind = match type_name {
+                "string" => ApiPathParamType::String,
+                "int" => ApiPathParamType::Int,
+                "float" => ApiPathParamType::Float,
+                "bool" => ApiPathParamType::Bool,
+                _ => {
+                    return Err(format!(
+                        "route parameter '{name}' uses unsupported type '{type_name}'"
+                    ));
+                }
+            };
+            let param = ApiPathParam {
+                name: name.to_owned(),
+                kind,
+            };
+            params.push(param.clone());
+            segments.push(ApiPathSegment::Parameter(param));
+        } else {
+            let valid_static = !raw.is_empty()
+                && raw.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'_' | b'-')
+                });
+            if !valid_static {
+                return Err(format!(
+                    "static API path segment '{raw}' must use lowercase ASCII letters, digits, '_' or '-'"
+                ));
+            }
+            segments.push(ApiPathSegment::Static((*raw).to_owned()));
+        }
+    }
+
+    Ok(ApiPathTemplate {
+        id: id.to_owned(),
+        params,
+        segments,
+    })
+}
+
+/// Turn concrete handler values into the path SurrealDB will match. The
+/// template owns names and types; this function only checks and encodes values.
+pub fn materialize_api_path(path: &str, values: &Value) -> Result<String, String> {
+    let template = parse_api_path(path)?;
+    let Some(values) = values.as_object() else {
+        return Err("route values must be an object".into());
+    };
+    if values.len() != template.params.len() {
+        return Err(format!(
+            "route expects {} value(s), but {} were supplied",
+            template.params.len(),
+            values.len()
+        ));
+    }
+
+    let mut output = Vec::with_capacity(template.segments.len());
+    for segment in &template.segments {
+        match segment {
+            ApiPathSegment::Static(value) => output.push(value.clone()),
+            ApiPathSegment::Parameter(param) => {
+                let value = values
+                    .get(&param.name)
+                    .ok_or_else(|| format!("missing route value '{}'", param.name))?;
+                let text = match param.kind {
+                    ApiPathParamType::String => value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| format!("route value '{}' must be a string", param.name))?,
+                    ApiPathParamType::Int => value
+                        .as_i64()
+                        .map(|number| number.to_string())
+                        .ok_or_else(|| {
+                            format!("route value '{}' must be an integer", param.name)
+                        })?,
+                    ApiPathParamType::Float => value
+                        .as_f64()
+                        .filter(|number| number.is_finite())
+                        .map(|number| number.to_string())
+                        .ok_or_else(|| {
+                            format!("route value '{}' must be a finite number", param.name)
+                        })?,
+                    ApiPathParamType::Bool => value
+                        .as_bool()
+                        .map(|boolean| boolean.to_string())
+                        .ok_or_else(|| format!("route value '{}' must be a boolean", param.name))?,
+                };
+                if text.contains('/') {
+                    return Err(format!(
+                        "route value '{}' cannot contain '/'; typed API parameters occupy one path segment",
+                        param.name
+                    ));
+                }
+                output.push(text);
+            }
+        }
+    }
+
+    Ok(format!("/{}", output.join("/")))
+}
+
+/// Extract only the concrete values named by a route template from a
+/// rendered data row. This is value capture, not a second parameter schema.
+pub fn extract_api_path_values(path: &str, row: &Value) -> Result<Value, String> {
+    let template = parse_api_path(path)?;
+    let Some(object) = row.as_object() else {
+        if template.params.is_empty() {
+            return Ok(Value::Object(serde_json::Map::new()));
+        }
+        return Err("route values must be extracted from an object row".into());
+    };
+
+    let mut values = serde_json::Map::new();
+    for parameter in &template.params {
+        let value = object
+            .get(&parameter.name)
+            .ok_or_else(|| format!("rendered row is missing route value '{}'", parameter.name))?;
+        values.insert(parameter.name.clone(), value.clone());
+    }
+
+    let values = Value::Object(values);
+    materialize_api_path(path, &values)?;
+    Ok(values)
+}
+
+// api::invoke() consumes a database-local path, not an HTTP URL. Keep
+// typed values intact so native $request.params contains the caller's value;
+// a slash is the one character that cannot belong to a single path segment.
 
 /// A self-contained feature source, relative to the application root.
 #[derive(Clone, Debug)]
@@ -152,13 +407,37 @@ fn collect_feature_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Strin
             ));
         }
     };
+    let mut entries = entries
+        .map(|entry| {
+            entry
+                .map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(std::fs::DirEntry::path);
+
     for entry in entries {
-        let entry = entry
-            .map_err(|error| format!("could not read an entry in '{}': {error}", dir.display()))?;
         let path = entry.path();
-        if path.is_dir() {
-            collect_feature_files(&path, out)?;
-        } else if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("could not inspect '{}': {error}", path.display()))?;
+        if file_type.is_dir() {
+            return Err(format!(
+                "feature directory '{}' must be flat; nested directory '{}' is not supported",
+                dir.display(),
+                path.display()
+            ));
+        }
+        if file_type.is_symlink()
+            && path.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        {
+            return Err(format!(
+                "feature source '{}' must be a regular file, not a symbolic link",
+                path.display()
+            ));
+        }
+        if file_type.is_file()
+            && path.extension().and_then(|extension| extension.to_str()) == Some("surql")
+        {
             out.push(path);
         }
     }
@@ -238,11 +517,13 @@ fn feature_identity(path: &Path) -> Result<(&str, &str), String> {
     Ok((folder, name))
 }
 
-fn feature_api_path_allowed(_folder: &str, _name: &str, path: &str) -> bool {
-    let Some(id) = path.strip_prefix('/') else {
+fn feature_api_path_allowed(folder: &str, _name: &str, path: &str) -> bool {
+    let Ok(template) = parse_api_path(path) else {
         return false;
     };
-    !id.contains('/') && validate_identifier(id).is_ok()
+    // Gateway payloads already provide their event data. Event routes stay at
+    // the declaration ID; dynamic paths belong to commands, views, and jobs.
+    folder != "events" || (template.params.is_empty() && path == format!("/{}", template.id))
 }
 
 fn feature_declaration(
@@ -269,7 +550,7 @@ fn feature_declaration(
     };
     if wrapper.get("$distime").and_then(Value::as_str) != Some("declaration") {
         return Err(format!(
-            "feature source '{}' must end with RETURN fn::distime::declare::{expected_kind}({{ id: ..., ... }})",
+            "feature source '{}' must end with RETURN fn::distime::build::{expected_kind}({{ id: ..., ... }})",
             path.display()
         ));
     }
@@ -343,8 +624,8 @@ fn feature_declaration(
 /// Install feature sources as one atomic database change.
 ///
 /// Every feature source returns one tagged declaration through its final
-/// RETURN statement. Event filters and job schedules/parameters are part of
-/// their returned declarations; filenames supply public names, not IDs.
+/// RETURN statement. Event filters and job schedules/capabilities are part of
+/// their returned declarations; job inputs come from typed API route segments.
 pub async fn apply_feature_sources(
     db: &Connection,
     sources: &[FeatureSource],
@@ -354,6 +635,7 @@ pub async fn apply_feature_sources(
 
     let mut prepared = Vec::with_capacity(ordered.len());
     let mut api_paths: HashMap<String, PathBuf> = HashMap::new();
+    let mut api_ids: HashMap<String, (String, PathBuf)> = HashMap::new();
 
     for feature in ordered {
         let (folder, file_name) = feature_identity(&feature.path)?;
@@ -368,7 +650,7 @@ pub async fn apply_feature_sources(
         for definition in &definitions {
             if !feature_api_path_allowed(folder, file_name, &definition.path) {
                 return Err(format!(
-                    "API '{}' in '{}' must use a single-segment path with a valid three-scalar ID",
+                    "API '{}' in '{}' must start with its valid three-scalar ID and use supported typed path segments",
                     definition.path,
                     feature.path.display()
                 ));
@@ -386,6 +668,20 @@ pub async fn apply_feature_sources(
                     "API '{}' is declared in both '{}' and '{}'",
                     definition.path,
                     previous.display(),
+                    feature.path.display()
+                ));
+            }
+            let template = parse_api_path(&definition.path)?;
+            if let Some((previous_path, previous_file)) = api_ids.insert(
+                template.id.clone(),
+                (definition.path.clone(), feature.path.clone()),
+            ) {
+                return Err(format!(
+                    "Distime API ID '{}' is used by both '{}' in '{}' and '{}' in '{}'",
+                    template.id,
+                    previous_path,
+                    previous_file.display(),
+                    definition.path,
                     feature.path.display()
                 ));
             }
@@ -452,15 +748,17 @@ pub async fn apply_feature_sources(
             ));
         }
         if matches!(folder.as_str(), "events" | "jobs") {
-            let expected_path = format!("/{}", declaration.id);
-            if definitions
+            let definition = definitions
                 .first()
-                .map(|definition| definition.path.as_str())
-                != Some(expected_path.as_str())
-            {
+                .expect("event and job feature sources were checked for one API");
+            let template = parse_api_path(&definition.path)?;
+            if template.id != declaration.id {
                 return Err(format!(
-                    "feature source '{}' must define exactly one API at '{expected_path}'",
-                    feature.path.display()
+                    "feature source '{}' must define its API under declaration ID '{}': expected '/{}', got '{}'",
+                    feature.path.display(),
+                    declaration.id,
+                    declaration.id,
+                    definition.path
                 ));
             }
         }
@@ -500,6 +798,118 @@ pub async fn inventory(db: &Connection) -> Result<HashMap<String, ApiRef>, Strin
         _ => {}
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod api_path_template_tests {
+    use super::{ApiPathParamType, materialize_api_path, parse_api_path};
+    use serde_json::json;
+
+    #[test]
+    fn parses_a_typed_route_template_after_the_feature_id() {
+        let path = parse_api_path("/cmd/:what<string>/:when<string>")
+            .expect("a typed API route should parse");
+        assert_eq!(path.id, "cmd");
+        assert_eq!(
+            path.params,
+            vec![
+                super::ApiPathParam {
+                    name: "what".into(),
+                    kind: ApiPathParamType::String,
+                },
+                super::ApiPathParam {
+                    name: "when".into(),
+                    kind: ApiPathParamType::String,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn materializes_typed_values_without_changing_their_native_string_values() {
+        let path = materialize_api_path(
+            "/cmd/:what<string>/:count<int>/:enabled<bool>",
+            &json!({
+                "what": "Bellharbor evening review",
+                "count": 4,
+                "enabled": true
+            }),
+        )
+        .expect("matching route values should materialize");
+        assert_eq!(path, "/cmd/Bellharbor evening review/4/true");
+    }
+
+    #[test]
+    fn rejects_slashes_inside_a_typed_path_segment() {
+        let error = materialize_api_path("/cmd/:what<string>", &json!({ "what": "hello/world" }))
+            .expect_err("a typed path value must remain one route segment");
+        assert!(error.contains("cannot contain '/'"));
+    }
+
+    #[test]
+    fn extracts_only_the_fields_named_by_a_route_template() {
+        let values = super::extract_api_path_values(
+            "/buy/:what<string>/:count<int>",
+            &json!({
+                "what": "lantern",
+                "count": 3,
+                "unrelated": "do not persist"
+            }),
+        )
+        .expect("route values should be extracted");
+        assert_eq!(values, json!({"what": "lantern", "count": 3}));
+    }
+
+    #[test]
+    fn rejects_a_rendered_row_with_missing_or_wrong_typed_route_values() {
+        assert!(
+            super::extract_api_path_values("/buy/:what<string>", &json!({"different": "lantern"}))
+                .is_err()
+        );
+        assert!(
+            super::extract_api_path_values("/buy/:count<int>", &json!({"count": "three"})).is_err()
+        );
+    }
+
+    #[test]
+    fn event_features_reject_any_path_suffix_but_jobs_can_use_typed_inputs() {
+        assert!(!super::feature_api_path_allowed(
+            "events",
+            "message_create",
+            "/evt/:message_id<string>"
+        ));
+        assert!(!super::feature_api_path_allowed(
+            "events",
+            "message_create",
+            "/evt/archive"
+        ));
+        assert!(super::feature_api_path_allowed(
+            "jobs",
+            "refresh_prices",
+            "/job/:market<string>"
+        ));
+    }
+
+    #[test]
+    fn rejects_duplicate_names_unsupported_types_and_malformed_segments() {
+        for path in [
+            "/cmd/:value<string>/:value<int>",
+            "/cmd/:value<decimal>",
+            "/cmd/:value",
+            "/cmd/:value<string",
+            "/cmd//:value<string>",
+            "/:bad/:value<string>",
+        ] {
+            assert!(parse_api_path(path).is_err(), "accepted route {path}");
+        }
+    }
+
+    #[test]
+    fn materialization_requires_exactly_the_declared_values_and_types() {
+        assert!(materialize_api_path("/cmd/:page<int>", &json!({"page": "2"})).is_err());
+        assert!(materialize_api_path("/cmd/:page<int>", &json!({"page": 2, "unused": 3})).is_err());
+        assert!(materialize_api_path("/cmd/:page<int>", &json!({})).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -616,7 +1026,7 @@ fn from_value(path: &str, def: &Value) -> ApiRef {
 
 #[cfg(test)]
 mod invoke_tests {
-    use super::invoke;
+    use super::{invoke, materialize_api_path};
     use serde_json::json;
     use surrealdb::Surreal;
 
@@ -642,6 +1052,7 @@ mod invoke_tests {
                             "$distime": "reply",
                             "tx": "commit",
                             payload: $request.body,
+                            context: $request.context,
                         }
                     }
                 };
@@ -680,18 +1091,24 @@ mod invoke_tests {
         assert!(rollback.permissions_none);
 
         let transaction = db.clone().begin().await.expect("transaction should begin");
-        let reply = invoke(&transaction, "/test/echo", json!({"message": "hello"}))
-            .await
-            .expect("defined API should be invoked");
+        let reply = invoke(
+            &transaction,
+            "/test/echo",
+            json!({"message": "hello"}),
+            json!({"system": "test"}),
+        )
+        .await
+        .expect("defined API should be invoked");
 
         assert_eq!(reply.status, 201);
         assert_eq!(reply.request_id().as_deref(), Some("req-123"));
         assert_eq!(
-            reply.body.into_json_value(),
+            reply.body,
             json!({
                 "$distime": "reply",
                 "tx": "commit",
-                "payload": {"message": "hello"}
+                "payload": {"message": "hello"},
+                "context": {"system": "test"}
             })
         );
 
@@ -705,12 +1122,17 @@ mod invoke_tests {
             .begin()
             .await
             .expect("second transaction should begin");
-        let rejected = invoke(&transaction, "/test/rollback", json!({"attempt": 1}))
-            .await
-            .expect("non-2xx API response should remain an ordinary reply");
+        let rejected = invoke(
+            &transaction,
+            "/test/rollback",
+            json!({"attempt": 1}),
+            json!({"system": "test"}),
+        )
+        .await
+        .expect("non-2xx API response should remain an ordinary reply");
         assert_eq!(rejected.status, 429);
         assert_eq!(
-            rejected.body.into_json_value(),
+            rejected.body,
             json!({
                 "$distime": "deny",
                 "tx": "rollback",
@@ -724,6 +1146,55 @@ mod invoke_tests {
     }
 
     #[tokio::test]
+    async fn typed_path_parameters_preserve_spaces_and_unicode_through_native_invoke() {
+        let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/tst/:title"
+                FOR post
+                PERMISSIONS NONE
+                THEN {
+                    {
+                        status: 200,
+                        body: {
+                            "$distime": "reply",
+                            "tx": "commit",
+                            payload: $request.params.title
+                        }
+                    }
+                };
+            "#,
+        )
+        .await
+        .expect("typed path test API should be defined")
+        .check()
+        .expect("typed path test API should install");
+
+        let path = materialize_api_path(
+            "/tst/:title<string>",
+            &json!({ "title": "Bellharbor evening review — café" }),
+        )
+        .expect("the native string value should materialize without URL encoding");
+        assert_eq!(path, "/tst/Bellharbor evening review — café");
+
+        let tx = db.clone().begin().await.expect("transaction should begin");
+        let reply = super::invoke(&tx, &path, json!({}), json!({ "system": "test" }))
+            .await
+            .expect("the local API route should accept spaces and Unicode");
+        assert_eq!(
+            reply.body["payload"], "Bellharbor evening review — café",
+            "native $request.params must expose the original string value"
+        );
+        tx.cancel().await.expect("test transaction should cancel");
+    }
+
+    #[tokio::test]
     async fn rejects_non_absolute_and_network_paths_before_invocation() {
         let db = Surreal::new::<surrealdb::engine::local::Mem>(surrealdb::opt::Config::default())
             .await
@@ -734,9 +1205,13 @@ mod invoke_tests {
             .expect("test namespace and database should be selected");
         let transaction = db.begin().await.expect("transaction should begin");
 
-        assert!(invoke(&transaction, "test/echo", json!({})).await.is_err());
         assert!(
-            invoke(&transaction, "//other/path", json!({}))
+            invoke(&transaction, "test/echo", json!({}), json!({}))
+                .await
+                .is_err()
+        );
+        assert!(
+            invoke(&transaction, "//other/path", json!({}), json!({}))
                 .await
                 .is_err()
         );
@@ -830,29 +1305,6 @@ mod feature_source_tests {
     }
 
     #[tokio::test]
-    async fn rejects_unknown_fields_in_tagged_declaration_wrappers() {
-        let db = database().await;
-        let forged = FeatureSource {
-            path: PathBuf::from("commands/hello.surql"),
-            source: r#"
-                RETURN {
-                    "$distime": "declaration",
-                    "kind": "command",
-                    "id": "cmd",
-                    "spec": { id: "cmd" },
-                    "extra": true
-                };
-            "#
-            .to_owned(),
-        };
-
-        let error = apply_feature_sources(&db, &[forged])
-            .await
-            .expect_err("declaration wrappers must match the helper's exact shape");
-        assert!(error.contains("unknown wrapper field 'extra'"));
-    }
-
-    #[tokio::test]
     async fn event_and_job_sources_return_typed_declarations_without_comment_metadata() {
         let db = database().await;
         let sources = vec![
@@ -877,7 +1329,7 @@ mod feature_source_tests {
             FeatureSource {
                 path: PathBuf::from("jobs/refresh_prices.surql"),
                 source: r#"
-                    DEFINE API OVERWRITE "/job"
+                    DEFINE API OVERWRITE "/job/:market<string>"
                         FOR post
                         PERMISSIONS NONE
                         THEN {
@@ -886,10 +1338,7 @@ mod feature_source_tests {
 
                     RETURN fn::distime::declare::job({
                         id: "job",
-                        cron: "*/5 * * * *",
-                        params: {
-                            market: { type: "string", default: "general" }
-                        }
+                        cron: "*/5 * * * *"
                     });
                 "#
                 .to_owned(),
@@ -917,13 +1366,36 @@ mod feature_source_tests {
             .expect("job declaration should be retained");
         assert_eq!(job.id, "job");
         assert_eq!(job.spec["cron"], "*/5 * * * *");
-        assert_eq!(job.spec["params"]["market"]["type"], "string");
+        assert!(job.spec.get("params").is_none());
 
         let apis = inventory(&db)
             .await
             .expect("API inventory should be readable");
         assert!(apis.contains_key("/evt"));
-        assert!(apis.contains_key("/job"));
+        assert!(apis.contains_key("/job/:market<string>"));
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_fields_in_tagged_declaration_wrappers() {
+        let db = database().await;
+        let forged = FeatureSource {
+            path: PathBuf::from("commands/hello.surql"),
+            source: r#"
+                RETURN {
+                    "$distime": "declaration",
+                    "kind": "command",
+                    "id": "cmd",
+                    "spec": { id: "cmd" },
+                    "extra": true
+                };
+            "#
+            .to_owned(),
+        };
+
+        let error = apply_feature_sources(&db, &[forged])
+            .await
+            .expect_err("declaration wrappers must match the builder's exact shape");
+        assert!(error.contains("unknown wrapper field 'extra'"));
     }
 
     #[tokio::test]
@@ -950,7 +1422,7 @@ mod feature_source_tests {
             .await
             .expect_err("event must own its conventional route");
         assert!(error.contains("/evt"));
-        assert!(error.contains("exactly one API"));
+        assert!(error.contains("/bad"));
     }
 
     #[tokio::test]
@@ -991,25 +1463,80 @@ mod feature_source_tests {
             .as_nanos();
         let root = std::env::temp_dir().join(format!("distime-features-{nonce}"));
         fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
-        fs::create_dir_all(root.join("views/nested"))
-            .expect("nested views directory should be created");
         fs::write(root.join("commands/z.surql"), "RETURN 2;").expect("z source should be written");
         fs::write(root.join("commands/a.surql"), "RETURN 1;").expect("a source should be written");
-        fs::write(root.join("views/nested/b.surql"), "RETURN 3;")
-            .expect("nested source should be written");
 
-        let sources = collect_feature_sources(&root).expect("sources should be read");
-        assert_eq!(sources.len(), 3);
+        let sources = collect_feature_sources(&root).expect("flat sources should be read");
+        assert_eq!(sources.len(), 2);
         assert_eq!(sources[0].path, PathBuf::from("commands/a.surql"));
         assert_eq!(sources[0].source, "RETURN 1;");
         assert_eq!(sources[1].path, PathBuf::from("commands/z.surql"));
-        assert_eq!(sources[2].path, PathBuf::from("views/nested/b.surql"));
 
-        let db = database().await;
-        let error = apply_feature_sources(&db, &sources)
-            .await
-            .expect_err("nested resource sources are unsupported");
-        assert!(error.contains("direct child"));
+        fs::create_dir_all(root.join("views/nested"))
+            .expect("nested views directory should be created");
+        fs::write(root.join("views/nested/b.surql"), "RETURN 3;")
+            .expect("nested source should be written");
+        let error = collect_feature_sources(&root)
+            .expect_err("nested feature directories must be rejected during discovery");
+        assert!(error.contains("must be flat"));
         fs::remove_dir_all(&root).expect("temporary sources should be removed");
+    }
+
+    #[tokio::test]
+    async fn api_invoke_accepts_native_request_context_without_a_body_wrapper() {
+        let db = database().await;
+        db.query(
+            r#"
+            DEFINE API OVERWRITE "/request-context/:page<int>"
+                FOR post
+                PERMISSIONS NONE
+                THEN {
+                    {
+                        status: 200,
+                        body: {
+                            body: $request.body,
+                            context: $request.context,
+                            params: $request.params
+                        }
+                    }
+                };
+            "#,
+        )
+        .await
+        .expect("native request API should be defined")
+        .check()
+        .expect("native request API definition should succeed");
+
+        let mut response = db
+            .query(
+                r#"
+                RETURN api::invoke(
+                    "/request-context/7",
+                    {
+                        method: "post",
+                        body: { message: "hello" },
+                        context: { system: "lantern", kind: "command" }
+                    }
+                );
+                "#,
+            )
+            .await
+            .expect("native API request should execute")
+            .check()
+            .expect("native API invocation should succeed");
+        let returned: surrealdb::types::Value = response
+            .take(0)
+            .expect("native API response should be returned");
+        let result = returned.into_json_value();
+
+        assert_eq!(
+            result["body"]["body"],
+            serde_json::json!({"message":"hello"})
+        );
+        assert_eq!(
+            result["body"]["context"],
+            serde_json::json!({"system":"lantern","kind":"command"})
+        );
+        assert_eq!(result["body"]["params"]["page"], 7);
     }
 }

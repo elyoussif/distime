@@ -4,9 +4,9 @@ Distime resolves a Discord-facing route to a SurrealDB API endpoint, then invoke
 
 ## Tagged response envelopes
 
-The standard library provides helpers such as fn::distime::reply(payload), fn::distime::render(view, rows), fn::distime::modal(view, params), fn::distime::choices(choices), and fn::distime::none(). The deny(status, message) helper refuses and rolls back; refuse(status, message) refuses but commits refusal-related state.
+The standard library provides helpers such as fn::distime::reply(payload), fn::distime::render(view, rows), fn::distime::modal(view, values), fn::distime::choices(choices), and fn::distime::none(). The deny(status, message) helper refuses and rolls back; refuse(status, message) refuses but commits refusal-related state.
 
-These helpers produce tagged $distime response envelopes. A tagged envelope must include an explicit tx verdict of commit or rollback. An invalid or incomplete tagged envelope is an error and the invocation transaction is cancelled.
+The modal helper's object is concrete route values for the modal API, not a parameter schema. These helpers produce tagged $distime response envelopes. A tagged envelope must include an explicit tx verdict of commit or rollback. An invalid or incomplete tagged envelope is an error and the invocation transaction is cancelled.
 
 ## Business refusal versus exceptional failure
 

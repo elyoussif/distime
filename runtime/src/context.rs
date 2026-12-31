@@ -1,8 +1,8 @@
 //! Runtime-owned common request context.
 //!
-//! Every API route receives the same identity and routing fields in ctx.
-//! Route-specific data (options, params, fields, event payload, etc.) remains
-//! alongside these common fields rather than being flattened into one shape.
+//! Every API route receives the same identity and routing fields in
+//! $request.context. Request bodies and typed route parameters remain in their
+//! native $request.body and $request.params locations.
 
 use serde_json::{Map, Value, json};
 
@@ -74,8 +74,10 @@ pub fn interaction(context: Value, system: &str, route: &str, payload: &Value) -
     )
 }
 
-/// Add the common context for a Gateway event. Event payloads do not have a
-/// single globally unique dispatch ID, so request_id is null by design.
+/// Add the common context for a Gateway event. Discord event payloads do not
+/// provide a single globally unique request ID, so request_id remains null.
+/// Durable inbox-managed events may carry Distime's receipt identity separately
+/// in the context metadata as delivery_id.
 pub fn event(context: Value, system: &str, route: &str, payload: &Value) -> Value {
     let roles = payload
         .pointer("/member/roles")
@@ -127,7 +129,7 @@ mod tests {
     #[test]
     fn interaction_context_preserves_route_data_and_adds_common_identity() {
         let context = interaction(
-            json!({ "kind": "component", "params": { "owner": "123" }, "values": ["yes"] }),
+            json!({ "kind": "component", "values": ["yes"] }),
             "economy",
             "/economy/components/confirm",
             &json!({
@@ -150,14 +152,14 @@ mod tests {
         assert_eq!(context["roles"], json!(["12345678901234570"]));
         assert_eq!(context["permissions"], "8");
         assert_eq!(context["app_permissions"], "2048");
-        assert_eq!(context["params"]["owner"], "123");
+        assert!(context.get("params").is_none());
         assert_eq!(context["values"], json!(["yes"]));
     }
 
     #[test]
     fn direct_messages_receive_safe_empty_role_and_permission_defaults() {
         let context = interaction(
-            json!({ "kind": "command", "options": { "ping": true } }),
+            json!({ "kind": "command" }),
             "general",
             "/general/commands/ping",
             &json!({
@@ -168,10 +170,45 @@ mod tests {
         );
 
         assert_eq!(context["user_id"], "12345678901234567");
+        assert!(context.get("options").is_none());
         assert!(context["guild_id"].is_null());
         assert_eq!(context["roles"], json!([]));
         assert_eq!(context["permissions"], "0");
         assert_eq!(context["app_permissions"], "0");
+    }
+
+    #[test]
+    fn job_context_preserves_a_host_owned_discord_invite_snapshot() {
+        let context = job(
+            json!({
+                "kind": "job",
+                "job": "invitation_watch_snapshot",
+                "discord": {
+                    "guild_invites": {
+                        "access_state": "metadata_partial",
+                        "invite_count": 1,
+                        "invites": [{ "code_fingerprint": "hmac-sha256-v1:private" }]
+                    }
+                }
+            }),
+            "app",
+            "/ivs",
+            "12345678901234567",
+        );
+        assert_eq!(
+            context["discord"]["guild_invites"]["access_state"],
+            "metadata_partial"
+        );
+        assert_eq!(
+            context["discord"]["guild_invites"]["invites"][0]["code_fingerprint"],
+            "hmac-sha256-v1:private"
+        );
+        assert!(
+            context["discord"]["guild_invites"]["invites"][0]
+                .get("code")
+                .is_none()
+        );
+        assert_eq!(context["guild_id"], "12345678901234567");
     }
 
     #[test]

@@ -47,7 +47,6 @@ pub struct RouteMiddleware {
     pub limit: Option<u64>,
     /// Expiration window for component/modal state, in seconds.
     pub ttl_secs: Option<i64>,
-    pub params: HashMap<String, ParamSchema>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +110,28 @@ pub struct EndpointCall {
 /// Bindings the runtime fills from the interaction context.
 pub const CONTEXT_BINDINGS: &[&str] = &["user_id", "guild_id", "channel_id"];
 
+/// Narrow host-owned capabilities a project job may explicitly request.
+/// These are not HTTP methods or arbitrary API access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JobCapability {
+    DiscordGuildInvitesRead,
+}
+
+impl JobCapability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DiscordGuildInvitesRead => "discord.guild_invites.read",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "discord.guild_invites.read" => Some(Self::DiscordGuildInvitesRead),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Asset {
     pub name: String,
@@ -152,25 +173,6 @@ pub struct TransformedView {
     /// The view name (for error messages).
     pub name: String,
     pub required_assets: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ParamKind {
-    String,
-    Integer,
-    Number,
-    Boolean,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ParamSchema {
-    #[serde(alias = "type")]
-    pub kind: ParamKind,
-    pub default: Option<Value>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
 }
 
 pub fn component_type_to_int(t: &str) -> Option<u8> {

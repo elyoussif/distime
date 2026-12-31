@@ -26,10 +26,10 @@ The outbox row commits atomically with the database work that created it. The di
 ## Schedule a job
 
 ~~~surql
-fn::distime::schedule($system: string, $job: string, $at: datetime, $params: object, $key: option<string>) -> record<distime_outbox>
-fn::distime::schedule_in($system: string, $job: string, $delay: duration, $params: object, $key: option<string>) -> record<distime_outbox>
+fn::distime::schedule($system: string, $job: string, $at: datetime, $values: object, $key: option<string>) -> record<distime_outbox>
+fn::distime::schedule_in($system: string, $job: string, $delay: duration, $values: object, $key: option<string>) -> record<distime_outbox>
 ~~~
 
-These helpers enqueue a scheduling effect inside the caller's transaction. They do not execute the job immediately. The named job API must exist in the target system.
+These helpers enqueue a scheduling effect inside the caller's transaction. They do not execute the job immediately. The named job API must exist in the target system. `$values` is a concrete object whose keys and types must match the job API's typed route segments; it is not a parameter schema. Recurring jobs have no invocation payload, so they must use a static API route.
 
 Related: distime explain std discord, distime explain std middleware, and distime explain DTM-7003.

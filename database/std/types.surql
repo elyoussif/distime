@@ -8,6 +8,7 @@ DEFINE TYPE OVERWRITE distime_snowflake AS string
 
 -- Semantic aliases: inner checks run first, zero extra cost.
 DEFINE TYPE OVERWRITE distime_user_id    AS distime_snowflake;
+DEFINE TYPE OVERWRITE distime_guild_id   AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_channel_id AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_role_id    AS distime_snowflake;
 DEFINE TYPE OVERWRITE distime_message_id AS distime_snowflake;
@@ -39,14 +40,6 @@ DEFINE TYPE IF NOT EXISTS distime_effect_kind AS
 DEFINE TYPE OVERWRITE distime_choices AS array
     CONSTRAINT discord_limit ASSERT array::len($value) <= 25;
 
--- The no-merge invariant, enforced structurally. Object types are EXACT:
--- an extra key or a missing key is refused. A merged body cannot coerce.
-DEFINE TYPE OVERWRITE distime_request_body AS {
-    ctx: object,
-    params: object,
-    options: object
-};
-
 DEFINE TYPE IF NOT EXISTS distime_tx           AS 'commit' | 'rollback';
 DEFINE TYPE IF NOT EXISTS distime_response_kind AS 'none' | 'data' | 'reply' | 'render' | 'deny' | 'choices';
 DEFINE TYPE IF NOT EXISTS distime_outbox_state AS 'pending' | 'running' | 'retry_wait' | 'done' | 'dead';
@@ -66,15 +59,18 @@ DEFINE TYPE OVERWRITE distime_cron AS string
     CONSTRAINT not_empty ASSERT string::len(string::trim($value)) > 0
     COMMENT 'Five-field cron, minute granularity, UTC.';
 
+DEFINE TYPE IF NOT EXISTS distime_job_capability AS
+    'discord.guild_invites.read';
+
 DEFINE TYPE OVERWRITE distime_job_declaration AS {
     id: distime_identifier,
     cron: option<distime_cron>,
-    params: object
+    capabilities: option<array<distime_job_capability>>
 };
 
 DEFINE TYPE OVERWRITE distime_job_meta AS {
     cron: option<distime_cron>,
-    params: object
+    capabilities: option<array<distime_job_capability>>
 };
 
 DEFINE TYPE OVERWRITE distime_cooldown_definition AS {
@@ -86,8 +82,7 @@ DEFINE TYPE OVERWRITE distime_middleware AS {
     defer: option<distime_defer>,
     cooldown: option<distime_cooldown_definition>,
     limit: option<int>,
-    ttl: option<int>,
-    params: option<object>
+    ttl: option<int>
 };
 
 

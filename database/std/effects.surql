@@ -82,10 +82,10 @@ DEFINE FUNCTION OVERWRITE fn::distime::discord::ban($member: distime_user_id, $r
     RETURN fn::distime::emit('discord.member.ban', { member: $member, reason: $reason }, NONE);
 };
 
-DEFINE FUNCTION OVERWRITE fn::distime::schedule($system: string, $job: string, $at: datetime, $params: object, $key: option<string>) -> record<distime_outbox> {
-    RETURN fn::distime::emit('distime.job.schedule', { system: $system, job: $job, at: $at, params: $params }, $key);
+DEFINE FUNCTION OVERWRITE fn::distime::schedule($system: string, $job: string, $at: datetime, $values: object, $key: option<string>) -> record<distime_outbox> {
+    RETURN fn::distime::emit('distime.job.schedule', { system: $system, job: $job, at: $at, params: $values }, $key);
 } COMMENT "Schedule a namespaced job inside the caller's transaction. Pass a stable key for idempotency.";
 
-DEFINE FUNCTION OVERWRITE fn::distime::schedule_in($system: string, $job: string, $delay: duration, $params: object, $key: option<string>) -> record<distime_outbox> {
-    RETURN fn::distime::schedule($system, $job, time::now() + $delay, $params, $key);
+DEFINE FUNCTION OVERWRITE fn::distime::schedule_in($system: string, $job: string, $delay: duration, $values: object, $key: option<string>) -> record<distime_outbox> {
+    RETURN fn::distime::schedule($system, $job, time::now() + $delay, $values, $key);
 };

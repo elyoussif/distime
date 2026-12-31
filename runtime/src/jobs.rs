@@ -195,27 +195,45 @@ async fn run_job(
         return Ok(());
     };
 
-    let params = manifest::params::bind_declared_params(&system.name, &route.params, &raw_params)?;
-    let context = crate::context::job(
-        json!({
-            "kind": "job",
-            "job": job_name,
-            "params": params,
-            "fired_at": chrono::Utc::now().to_rfc3339(),
-        }),
-        &system.name,
-        &route.api,
-        &system.services.guild_id,
-    );
+    let api = database::apis::materialize_api_path(&route.api, &raw_params).map_err(|error| {
+        diagnostics::Error::job(
+            system.name.clone(),
+            job_name.to_owned(),
+            format!("scheduled values do not match the job API route: {error}"),
+            "supply the concrete values named by the job's typed API path when scheduling it",
+        )
+    })?;
+    let mut job_metadata = json!({
+        "kind": "job",
+        "job": job_name,
+        "fired_at": chrono::Utc::now().to_rfc3339(),
+    });
+    if route
+        .capabilities
+        .contains(&manifest::types::JobCapability::DiscordGuildInvitesRead)
+    {
+        let snapshot = system
+            .services
+            .client
+            .guild_invites_snapshot(&system.services.guild_id)
+            .await
+            .map_err(|error| diagnostics::Error::internal(format!(
+                "could not read the permission-aware guild invite snapshot for job '{job_name}': {error}"
+            )))?;
+        job_metadata["discord"] = json!({
+            "guild_invites": snapshot
+        });
+    }
+    let context = crate::context::job(job_metadata, &system.name, &api, &system.services.guild_id);
     // The API transaction is the job's unit of work. It may already be
     // committed when a convenience response is sent, so a Discord HTTP error
     // must never cause the API handler to run a second time. Durable actions
     // belong in fn::distime::discord::* and are retried by the outbox worker.
-    let request = json!({ "ctx": context, "params": raw_params });
+    let body = json!({});
     let outcome = if let Some(instance) = instance {
-        invoke::run_job(&system.services, &route.api, request, instance).await?
+        invoke::run_job(&system.services, &api, body, context, instance).await?
     } else {
-        invoke::run(&system.services, Lane::Job, &route.api, request).await?
+        invoke::run(&system.services, Lane::Job, &api, body, context).await?
     };
     if let Err(error) = dispatch_api_outcome(system, outcome).await {
         tracing::error!(

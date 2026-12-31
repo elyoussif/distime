@@ -155,7 +155,7 @@ pub async fn queue_delivery(
 async fn complete_skipped(db: &database::Connection, id: &str) -> Result<(), String> {
     let mut response = db
         .query(
-            "UPDATE type::record('distime_event_deliveries', $id)              SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE              WHERE state = 'running' RETURN AFTER",
+            "UPDATE type::record('distime_event_deliveries', $id)              SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE, payload = {}              WHERE state = 'running' RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .await
@@ -206,10 +206,13 @@ pub async fn record_event_failure(
     .to_rfc3339_opts(SecondsFormat::Millis, true);
     let message: String = error.chars().take(MAX_EVENT_ERROR_CHARS).collect();
 
+    let query = if dead {
+        "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error, payload = {}              WHERE state = 'running' RETURN AFTER"
+    } else {
+        "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error              WHERE state = 'running' RETURN AFTER"
+    };
     let mut response = db
-        .query(
-            "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error              WHERE state = 'running' RETURN AFTER",
-        )
+        .query(query)
         .bind(("id", id.to_owned()))
         .bind(("state", state))
         .bind(("available_at", available_at))
@@ -382,26 +385,51 @@ pub async fn handle_event(
         }
     }
 
-    let context = crate::context::event(
-        json!({
-            "kind": "event",
-            "event": event_name,
-            "payload": payload,
-        }),
-        &system.name,
-        &route.api,
-        payload,
-    );
-    let request = json!({ "ctx": context, "event": payload });
+    let mut event_context = json!({
+        "kind": "event",
+        "event": event_name,
+        "payload": payload,
+    });
+    if let Some(id) = delivery_id {
+        event_context["delivery_id"] = json!(id);
+    }
+    let context = crate::context::event(event_context, &system.name, &route.api, payload);
+    let body = json!({ "event": payload });
     let outcome = match delivery_id {
-        Some(id) => invoke::run_event(&system.services, &route.api, request, id).await?,
-        None => invoke::run(&system.services, Lane::Event, &route.api, request).await?,
+        Some(id) => invoke::run_event(&system.services, &route.api, body, context, id).await?,
+        None => invoke::run(&system.services, Lane::Event, &route.api, body, context).await?,
     };
     dispatch_api_outcome(system, outcome).await
 }
 
 #[cfg(test)]
 mod durable_event_tests {
+    #[test]
+    fn durable_event_context_exposes_delivery_id_without_faking_request_id() {
+        use serde_json::json;
+
+        let payload = json!({
+            "guild_id": "10000000000000001",
+            "user_id": "10000000000000002",
+            "rule_id": "10000000000000003",
+        });
+        let mut metadata = json!({
+            "kind": "event",
+            "event": "auto_moderation_action_execution",
+            "payload": payload,
+        });
+        metadata["delivery_id"] = json!("session-a-sequence-42-system-watch");
+        let context = crate::context::event(
+            metadata,
+            "watch",
+            "/watch/events/auto_moderation_action_execution",
+            &payload,
+        );
+
+        assert_eq!(context["delivery_id"], "session-a-sequence-42-system-watch");
+        assert_eq!(context["request_id"], serde_json::Value::Null);
+    }
+
     #[tokio::test]
     async fn a_full_event_lane_releases_the_lease_without_spending_an_attempt() {
         use super::queue_delivery;
@@ -599,5 +627,89 @@ mod durable_event_tests {
             rows.first().map(|row| row["state"].as_str()),
             Some(Some("done"))
         );
+    }
+
+    #[tokio::test]
+    async fn completed_skipped_deliveries_discard_the_original_gateway_payload() {
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+        let id = persist_delivery(
+            &db,
+            "session-scrub",
+            901,
+            "invites",
+            "guild_member_add",
+            &json!({ "guild_id": "10000000000000001", "user": { "id": "10000000000000002" } }),
+        )
+        .await
+        .expect("event should persist");
+        db.query("UPDATE type::record('distime_event_deliveries', $id) SET state = 'running'")
+            .bind(("id", id.clone()))
+            .await
+            .expect("delivery should enter running state")
+            .check()
+            .expect("running state should persist");
+
+        super::complete_skipped(&db, &id)
+            .await
+            .expect("skipped event should complete");
+
+        let mut response = db
+            .query("SELECT state, payload FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id))
+            .await
+            .expect("delivery should be queryable")
+            .check()
+            .expect("delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("delivery row should decode");
+        assert_eq!(rows[0]["state"], "done");
+        assert_eq!(rows[0]["payload"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn dead_letter_deliveries_discard_the_original_gateway_payload() {
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+        let id = persist_delivery(
+            &db,
+            "session-dead",
+            902,
+            "invites",
+            "guild_member_add",
+            &json!({ "guild_id": "10000000000000001", "user": { "id": "10000000000000002" } }),
+        )
+        .await
+        .expect("event should persist");
+        db.query(
+            "UPDATE type::record('distime_event_deliveries', $id) SET state = 'running', attempts = 12",
+        )
+        .bind(("id", id.clone()))
+        .await
+        .expect("delivery should enter final-attempt state")
+        .check()
+        .expect("final-attempt state should persist");
+
+        super::record_event_failure(&db, &id, "terminal failure")
+            .await
+            .expect("terminal failure should be recorded");
+
+        let mut response = db
+            .query("SELECT state, payload FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id))
+            .await
+            .expect("delivery should be queryable")
+            .check()
+            .expect("delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("delivery row should decode");
+        assert_eq!(rows[0]["state"], "dead");
+        assert_eq!(rows[0]["payload"], json!({}));
     }
 }

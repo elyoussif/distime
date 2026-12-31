@@ -7,8 +7,8 @@
 mod pages;
 mod story;
 
-pub use pages::{DocumentPage, GuideEntry, GuideIndexPage, HomeAction, HomePage};
-pub use story::{StoryChoice, StoryPage, StoryScenePage};
+pub use pages::{DocumentPage, HomeAction, HomePage};
+pub use story::{StoryBeat, StoryChoice, StoryObjective, StorySceneContext, StoryScenePage};
 
 use std::io::{self, IsTerminal};
 
@@ -78,7 +78,8 @@ pub fn run(page: &mut impl Page) -> io::Result<bool> {
 fn event_loop(terminal: &mut DefaultTerminal, page: &mut impl Page) -> io::Result<()> {
     loop {
         terminal.draw(|frame| page.render(frame))?;
-        if page.handle_event(event::read()?) {
+        let event = event::read()?;
+        if page.handle_event(event) {
             break;
         }
     }

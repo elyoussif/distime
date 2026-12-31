@@ -19,8 +19,14 @@ fn inner_budget(lane: Lane) -> Duration {
     }
 }
 
-pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) -> Result<Outcome> {
-    run_inner(services, lane, path, request, None, None).await
+pub async fn run(
+    services: &Services,
+    lane: Lane,
+    path: &str,
+    body: Value,
+    context: Value,
+) -> Result<Outcome> {
+    run_inner(services, lane, path, body, context, None, None).await
 }
 
 /// Complete the observer inbox receipt in the same transaction as API writes
@@ -28,14 +34,16 @@ pub async fn run(services: &Services, lane: Lane, path: &str, request: Value) ->
 pub async fn run_event(
     services: &Services,
     path: &str,
-    request: Value,
+    body: Value,
+    context: Value,
     delivery_id: &str,
 ) -> Result<Outcome> {
     run_inner(
         services,
         Lane::Event,
         path,
-        request,
+        body,
+        context,
         None,
         Some(delivery_id),
     )
@@ -48,17 +56,28 @@ pub async fn run_event(
 pub async fn run_job(
     services: &Services,
     path: &str,
-    request: Value,
+    body: Value,
+    context: Value,
     instance: &str,
 ) -> Result<Outcome> {
-    run_inner(services, Lane::Job, path, request, Some(instance), None).await
+    run_inner(
+        services,
+        Lane::Job,
+        path,
+        body,
+        context,
+        Some(instance),
+        None,
+    )
+    .await
 }
 
 async fn run_inner(
     services: &Services,
     lane: Lane,
     path: &str,
-    request: Value,
+    body: Value,
+    context: Value,
     job_instance: Option<&str>,
     event_delivery: Option<&str>,
 ) -> Result<Outcome> {
@@ -71,7 +90,7 @@ async fn run_inner(
 
     let reply = match tokio::time::timeout(
         inner_budget(lane),
-        database::apis::invoke(&tx, path, request),
+        database::apis::invoke(&tx, path, body, context),
     )
     .await
     {
@@ -131,7 +150,7 @@ async fn run_inner(
                         .query(
                             "UPDATE type::record('distime_event_deliveries', $id) \
                              SET state = 'done', completed_at = time::now(), \
-                                 lease_until = NONE, last_error = NONE \
+                                 lease_until = NONE, last_error = NONE, payload = {} \
                              WHERE state = 'running' RETURN AFTER",
                         )
                         .bind(("id", delivery_id.to_owned()))
@@ -179,7 +198,7 @@ async fn complete_event_after_rollback(db: &database::Connection, delivery_id: &
     let mut response = db
         .query(
             "UPDATE type::record('distime_event_deliveries', $id) \
-             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE \
+             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE, payload = {} \
              WHERE state = 'running' RETURN AFTER",
         )
         .bind(("id", delivery_id.to_owned()))
@@ -357,7 +376,7 @@ mod tests {
             .check()
             .expect("test API definition should succeed");
 
-        let outcome = run_job(&services, "/test/job", json!({}), &id)
+        let outcome = run_job(&services, "/test/job", json!({}), json!({}), &id)
             .await
             .expect("test job API should run");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
@@ -389,7 +408,7 @@ mod tests {
             .check()
             .expect("test event API definition should succeed");
 
-        let outcome = run_event(&services, "/test/event", json!({}), delivery)
+        let outcome = run_event(&services, "/test/event", json!({}), json!({}), delivery)
             .await
             .expect("observer event API should run");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
@@ -421,7 +440,7 @@ mod tests {
             .check()
             .expect("rollback event API definition should succeed");
 
-        let outcome = run_event(&services, "/test/event", json!({}), delivery)
+        let outcome = run_event(&services, "/test/event", json!({}), json!({}), delivery)
             .await
             .expect("rollback is a completed observer event outcome");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);
@@ -451,7 +470,7 @@ mod tests {
             .check()
             .expect("test API definition should succeed");
 
-        let outcome = run_job(&services, "/test/job", json!({}), &id)
+        let outcome = run_job(&services, "/test/job", json!({}), json!({}), &id)
             .await
             .expect("rollback is a completed job outcome");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);

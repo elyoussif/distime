@@ -25,20 +25,29 @@ pub struct Manifest {
 fn validate_feature_api_ownership(
     source: &database::apis::AppliedFeatureSource,
     project_root: &Path,
-    expected_paths: &HashSet<String>,
+    expected_ids: &HashSet<String>,
 ) -> Result<()> {
     let file = project_root.join(&source.path);
     for definition in &source.api_definitions {
-        if !expected_paths.contains(&definition.path) {
+        let template = database::apis::parse_api_path(&definition.path).map_err(|message| {
+            Error::source(
+                &file,
+                &source.source,
+                definition.span,
+                format!("invalid API route '{}': {message}", definition.path),
+                "start the path with the owning three-scalar Distime ID, then use typed route segments for handler inputs",
+            )
+        })?;
+        if !expected_ids.contains(&template.id) {
             return Err(Error::source(
                 &file,
                 &source.source,
                 definition.span,
                 format!(
-                    "API '{}' does not belong to the command or view declared in this feature source",
-                    definition.path
+                    "API '{}' belongs to ID '{}', which is not declared by this command or view",
+                    definition.path, template.id
                 ),
-                "keep each DEFINE API beside the declaration whose route IDs it implements",
+                "keep each DEFINE API beside the command, component, or modal whose Distime ID it implements",
             ));
         }
     }
@@ -135,18 +144,18 @@ pub fn build_feature_manifest(
                         &format!("autocomplete '{route}' in {}", source.path.display()),
                     )?;
                 }
-                let expected_paths = transformed
+                let expected_ids = transformed
                     .routes
                     .values()
-                    .map(|route| format!("/{}", route.id))
+                    .map(|route| route.id.clone())
                     .chain(
                         transformed
                             .autocomplete
                             .values()
-                            .map(|route| format!("/{}", route.id)),
+                            .map(|route| route.id.clone()),
                     )
                     .collect::<HashSet<_>>();
-                validate_feature_api_ownership(source, dir, &expected_paths)?;
+                validate_feature_api_ownership(source, dir, &expected_ids)?;
 
                 for route in transformed.routes.keys() {
                     routes
@@ -220,18 +229,13 @@ pub fn build_feature_manifest(
                         &format!("modal '{id}' in {}", source.path.display()),
                     )?;
                 }
-                let expected_paths = transformed
+                let expected_ids = transformed
                     .component_routes
                     .keys()
-                    .map(|id| format!("/{id}"))
-                    .chain(
-                        transformed
-                            .modal_route
-                            .iter()
-                            .map(|(id, _)| format!("/{id}")),
-                    )
+                    .cloned()
+                    .chain(transformed.modal_route.iter().map(|(id, _)| id.clone()))
                     .collect::<HashSet<_>>();
-                validate_feature_api_ownership(source, dir, &expected_paths)?;
+                validate_feature_api_ownership(source, dir, &expected_ids)?;
 
                 for id in transformed.component_routes.keys() {
                     routes
@@ -458,7 +462,12 @@ mod feature_api_ownership_tests {
         let error = validate_feature_api_ownership(&source, Path::new("."), &expected)
             .expect_err("view sources cannot define component APIs absent from their tree");
         assert!(error.to_string().contains("/bad"));
-        assert!(error.to_string().contains("does not belong"));
+        assert!(
+            error
+                .to_string()
+                .contains("is not declared by this command or view"),
+            "unexpected ownership diagnostic: {error}"
+        );
     }
 
     fn assert_source_diagnostic_at(error: diagnostics::Error, expected_offset: usize) {

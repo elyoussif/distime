@@ -4,7 +4,6 @@ pub mod disasm;
 pub mod doctor;
 pub mod explain;
 pub mod graph;
-pub mod guide;
 pub mod jobs;
 pub mod lint;
 pub mod login;

@@ -99,7 +99,7 @@ Event fixtures invoke the resolved event handler directly. They exercise the dec
 }
 ```
 
-Job `params` must be an object.
+Job `params` must be an object of concrete values for the job API's typed route segments. Its keys and value types must match that route; it is not a parameter schema. Recurring jobs cannot require route values because cron invocations have no payload.
 
 ### Views
 
@@ -135,7 +135,7 @@ The named view is rendered with the supplied `rows`. The rows member must be an 
 }
 ```
 
-The function is called against the fresh application's database. `ctx` must be an object.
+The function is called against the fresh application's database. `ctx` supplies the named argument values passed to the function and must be an object. This simulator fixture field is unrelated to the native API `$request.context` object.
 
 ## Mocking Discord HTTP
 

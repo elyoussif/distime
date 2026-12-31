@@ -41,11 +41,7 @@ pub struct Outcome {
 }
 
 pub fn decode(reply: database::apis::Reply) -> Result<Outcome, String> {
-    decode_body(
-        reply.status,
-        reply.request_id(),
-        reply.body.into_json_value(),
-    )
+    decode_body(reply.status, reply.request_id(), reply.body)
 }
 
 fn decode_body(status: u16, request_id: Option<String>, body: Value) -> Result<Outcome, String> {
