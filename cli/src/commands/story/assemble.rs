@@ -570,7 +570,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_choice_and_all_six_endings_replay_with_verified_objectives_and_callbacks() {
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeSet;
 
         let root = temporary_root("route-walkthrough");
         let _cleanup = RemoveTreeOnDrop(root.clone());
@@ -605,9 +605,6 @@ mod tests {
             .map(|objective| objective.id.as_str())
             .collect();
         assert_eq!(verified_objectives.len(), 20);
-
-        let mut states_by_scene =
-            BTreeMap::<String, Vec<crate::commands::story::engine::StoryState>>::new();
 
         // Replay the deterministic witness for every authored choice through
         // the same state transition and save validation used by the CLI.
