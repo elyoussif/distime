@@ -62,19 +62,51 @@ def wait_for_tty_marker(
         transcript.extend(chunk)
 
 
+TTY_QUIET_SECONDS = 0.15
+
+
+def drain_tty_until_quiet(master_fd: int, transcript: bytearray, deadline: float) -> None:
+    """Read the complete current frame before sending another key."""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("the story terminal did not become idle after rendering")
+        readable, _, _ = select.select(
+            [master_fd], [], [], min(TTY_QUIET_SECONDS, remaining)
+        )
+        if not readable:
+            return
+        try:
+            chunk = os.read(master_fd, 65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            raise RuntimeError("the TTY closed while rendering the story")
+        transcript.extend(chunk)
+
+
 def wait_for_tty_update(
     master_fd: int, transcript: bytearray, previous_length: int, deadline: float
 ) -> None:
-    while len(transcript) <= previous_length:
+    received_update = False
+    while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            if received_update:
+                return
             preview = transcript[-2400:].decode("utf-8", errors="replace")
             raise RuntimeError(
                 "the story did not redraw after a key press; "
                 f"latest terminal output:\\n{preview}"
             )
-        readable, _, _ = select.select([master_fd], [], [], min(0.1, remaining))
+        timeout = min(
+            TTY_QUIET_SECONDS if received_update else 0.1,
+            remaining,
+        )
+        readable, _, _ = select.select([master_fd], [], [], timeout)
         if not readable:
+            if received_update:
+                return
             continue
         try:
             chunk = os.read(master_fd, 65536)
@@ -83,6 +115,7 @@ def wait_for_tty_update(
         if not chunk:
             raise RuntimeError("the TTY closed while advancing the story")
         transcript.extend(chunk)
+        received_update = len(transcript) > previous_length
 
 
 def advance_first_story_choice(
@@ -92,6 +125,10 @@ def advance_first_story_choice(
     reveal_choices = b"Enter reveal choices"
     confirm_choice = b"Enter confirm"
     next_scene = b"Scene 2/"
+
+    # Seeing the chapter heading does not guarantee that Ratatui has finished
+    # flushing its initial frame. Drain it before the first synthetic key.
+    drain_tty_until_quiet(master_fd, transcript, deadline)
 
     while reveal_choices not in transcript:
         previous_length = len(transcript)
