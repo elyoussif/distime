@@ -704,8 +704,7 @@ mod tests {
                     .unwrap_or_else(|| {
                         panic!(
                             "conditional callback in '{}' has no reachable state with {}={}",
-                            scene.id,
-                    condition.flag, condition.value
+                            scene.id, condition.flag, condition.value
                         )
                     });
                 let mut visible_state = story.new_state("Ada");
@@ -717,7 +716,8 @@ mod tests {
                 assert!(
                     beat.visible(&visible_state),
                     "conditional callback in '{}' should render when '{}' matches",
-                    scene.id, condition.flag
+                    scene.id,
+                    condition.flag
                 );
 
                 if let Some(non_matching_flags) = reachable_flags
