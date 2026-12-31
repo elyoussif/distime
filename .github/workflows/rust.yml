@@ -116,6 +116,12 @@ jobs:
           retention-days: 7
           include-hidden-files: true
 
+      - name: Exercise the story TTY inside the assembled Lantern Watch
+        env:
+          LANTERN_WATCH_PROJECT: ${{ runner.temp }}/lantern-watch-acceptance
+        run: |
+          python3 scripts/smoke_story_tty.py target/debug/distime "$LANTERN_WATCH_PROJECT"
+
       - name: Exercise a fresh project's interactive story
         run: python3 scripts/smoke_story_tty.py target/debug/distime
 
