@@ -72,7 +72,7 @@ impl StoryScenePage {
         ending: bool,
     ) -> Self {
         let revealed_beats = usize::from(!beats.is_empty());
-        Self {
+        let page = Self {
             context,
             title: title.into(),
             beats,
@@ -86,7 +86,9 @@ impl StoryScenePage {
             confirmed: None,
             completed_ending: false,
             palette: palette(),
-        }
+        };
+        page.trace_progress("ready", "-");
+        page
     }
 
     pub fn confirmed_choice(&self) -> Option<&str> {
