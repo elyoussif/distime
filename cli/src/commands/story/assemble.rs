@@ -444,7 +444,10 @@ mod tests {
             } else {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    format!("unexpected special file in assembled output: {}", source_path.display()),
+                    format!(
+                        "unexpected special file in assembled output: {}",
+                        source_path.display()
+                    ),
                 ));
             }
         }
