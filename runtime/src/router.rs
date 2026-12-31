@@ -1049,7 +1049,7 @@ mod click_claim_database_tests {
 
     async fn define_click_api(db: &Connection, body: &str) {
         let query = format!(
-            "DEFINE API OVERWRITE \"/test/click\" FOR post PERMISSIONS NONE THEN {{\n{body}\n}};"
+            "DEFINE API OVERWRITE \"/tst/clc\" FOR post PERMISSIONS NONE THEN {{\n{body}\n}};"
         );
         db.query(query)
             .await
@@ -1144,7 +1144,7 @@ mod click_claim_database_tests {
         let route = CommandRoute {
             system: "app".into(),
             id: "btn".into(),
-            api: Some("/test/click".into()),
+            api: Some("/tst/clc".into()),
             render: None,
             pinned: Default::default(),
             middleware: RouteMiddleware::default(),
