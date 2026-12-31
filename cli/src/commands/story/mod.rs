@@ -476,6 +476,7 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
         };
 
         if scene.ending && completed_ending {
+            show_creator_epilogue(&state, story)?;
             components::ui::ok("This chapter of the Lantern Guild story has reached an ending.");
             components::ui::note(
                 "Your decisions are saved. Use 'distime story replay' to explore another path.",
@@ -491,6 +492,58 @@ fn play(mut state: StoryState, store: &StoryStore, story: &Story) -> Result<()> 
             .map_err(|error| Error::internal(format!("could not apply story choice: {error}")))?;
         save_state(store, &state, story)?;
     }
+}
+
+fn show_creator_epilogue(state: &StoryState, story: &Story) -> Result<()> {
+    let completed_watch = !story.objectives.is_empty()
+        && story
+            .objectives
+            .iter()
+            .all(|objective| state.completed_objectives.contains(&objective.id));
+    let project_progress = if completed_watch {
+        "You carried the Guild all the way to the Lantern Watch. You built a complete application with real features and operating tools. Your ending changed what the valley chose to remember; the useful work you built remains."
+    } else {
+        "You may not have reached the Watchtower or completed every objective in this run. That is all right. The work you did and the ideas you learned still belong to you. You can return to your project, finish what remains, or replay the journey."
+    };
+    let body = include_str!("EPILOGUE.md")
+        .replace("{player}", &state.player_name)
+        .replace("{project_progress}", project_progress);
+    let title = "A Note Before You Go";
+
+    if tui::available() {
+        let chapter_number = story.chapters.len() + 1;
+        let mut page = tui::StoryScenePage::new(
+            tui::StorySceneContext {
+                chapter_title: "A message from the creator".to_owned(),
+                chapter_number,
+                chapter_count: chapter_number,
+                scene_number: 1,
+                chapter_scene_count: 1,
+                visited_scenes: state.visited_scenes.len() + 1,
+                total_scenes: story.scenes.len() + 1,
+            },
+            title,
+            body
+                .split("\n\n")
+                .map(str::trim)
+                .filter(|paragraph| !paragraph.is_empty())
+                .map(|paragraph| tui::StoryBeat::Narration {
+                    markdown: paragraph.to_owned(),
+                })
+                .collect(),
+            Vec::new(),
+            None,
+            true,
+        );
+        let rendered = tui::run(&mut page)
+            .map_err(|error| Error::internal(format!("creator epilogue UI failed: {error}")))?;
+        if rendered {
+            return Ok(());
+        }
+    }
+
+    let _ = console_scene(title, &body, &[], false)?;
+    Ok(())
 }
 
 fn console_scene(
