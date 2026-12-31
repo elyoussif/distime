@@ -537,7 +537,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("the simulator should find '{ending_id}'"));
             let steps = report
                 .witness_steps(&ending.witness)
-                .unwrap_or_else(|error| panic!("'{ending_id}' should have a valid witness: {error}"));
+                .unwrap_or_else(|error| {
+                    panic!("'{ending_id}' should have a valid witness: {error}")
+                });
 
             let mut state = story.new_state("Ada");
             for step in steps {
@@ -614,13 +616,16 @@ mod tests {
                 inspect_errors.is_empty(),
                 "'{ending_id}' assembled project inspection errors: {inspect_errors:#?}"
             );
-            let resolve_errors =
-                manifest::project::resolve_apis(&mut units, &assembled).await;
+            let resolve_errors = manifest::project::resolve_apis(&mut units, &assembled).await;
             assert!(
                 resolve_errors.is_empty(),
                 "'{ending_id}' assembled project resolution errors: {resolve_errors:#?}"
             );
-            assert_eq!(units.len(), 1, "'{ending_id}' should resolve one application unit");
+            assert_eq!(
+                units.len(),
+                1,
+                "'{ending_id}' should resolve one application unit"
+            );
             assert_eq!(units[0].commands.len(), 5);
             assert_eq!(units[0].routes.views.len(), 5);
             assert_eq!(units[0].api_routes.events.len(), 5);
