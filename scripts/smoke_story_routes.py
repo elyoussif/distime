@@ -589,7 +589,13 @@ def main() -> int:
             new_run=False,
             previous_saves=previous_saves,
         )
-        covered_choices.add(key)
+        # This real playthrough selected every step in the prefix and
+        # suffix, not only the witness choice that caused us to create it.
+        # Credit the full exercised path to avoid replaying already-covered
+        # branches and re-running their project objectives unnecessarily.
+        covered_choices.update(
+            (step["from_scene"], step["choice_id"]) for step in steps
+        )
         print(
             f"Played choice {choice['choice_id']} from {choice['scene_id']} through "
             f"{ending_id}: {len(steps)} actual TTY choices, "
