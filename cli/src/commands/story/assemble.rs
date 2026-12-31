@@ -1159,10 +1159,12 @@ mod tests {
         let root = temporary_root("symlink-source");
         fs::create_dir_all(root.join("migrations"))
             .expect("ordinary allowlisted parent directory should be created");
-        fs::create_dir_all(root.join("outside"))
-            .expect("outside directory should be created");
-        fs::write(root.join("outside/V2__audit_chronicle.surql"), "-- outside sentinel")
-            .expect("outside source sentinel should be written");
+        fs::create_dir_all(root.join("outside")).expect("outside directory should be created");
+        fs::write(
+            root.join("outside/V2__audit_chronicle.surql"),
+            "-- outside sentinel",
+        )
+        .expect("outside source sentinel should be written");
         symlink(
             root.join("outside/V2__audit_chronicle.surql"),
             root.join(WATCH_FILES[0]),
@@ -1176,8 +1178,7 @@ mod tests {
             "unexpected file-symlink error: {file_error}"
         );
 
-        fs::remove_file(root.join(WATCH_FILES[0]))
-            .expect("file symlink should be removed");
+        fs::remove_file(root.join(WATCH_FILES[0])).expect("file symlink should be removed");
         fs::remove_dir(root.join("migrations"))
             .expect("ordinary migration directory should be removed");
         symlink(root.join("outside"), root.join("migrations"))
