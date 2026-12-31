@@ -508,6 +508,127 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn every_successful_ending_assembles_the_same_resolved_watch_project() {
+        use std::collections::BTreeMap;
+
+        let root = temporary_root("all-finales");
+        let _cleanup = RemoveTreeOnDrop(root.clone());
+        fs::create_dir_all(&root).expect("source project root should be created");
+        super::super::verify::tests::write_complete_watch_project(&root);
+
+        let (story, report) =
+            Story::bundled_with_simulation().expect("bundled story and simulation should load");
+        let store = StoryStore::new(root.clone());
+        let mut baseline: Option<BTreeMap<String, Vec<u8>>> = None;
+
+        for (index, ending_id) in [
+            "the-open-chronicle-ending",
+            "the-quiet-archive-ending",
+            "the-many-lamps-ending",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ending = report
+                .endings
+                .iter()
+                .find(|ending| ending.scene_id == ending_id)
+                .unwrap_or_else(|| panic!("the simulator should find '{ending_id}'"));
+            let steps = report
+                .witness_steps(&ending.witness)
+                .unwrap_or_else(|error| panic!("'{ending_id}' should have a valid witness: {error}"));
+
+            let mut state = story.new_state("Ada");
+            for step in steps {
+                if let Some(objective) = story.current_objective(&state) {
+                    state.completed_objectives.insert(objective.id.clone());
+                }
+                story
+                    .choose(&mut state, &step.choice_id)
+                    .unwrap_or_else(|error| panic!("'{ending_id}' route should be legal: {error}"));
+            }
+
+            assert!(
+                state.completed,
+                "'{ending_id}' should complete the Lantern Guild playthrough"
+            );
+            assert_eq!(
+                state.current_scene, ending_id,
+                "the replayed witness should reach the requested successful ending"
+            );
+            for objective_id in REQUIRED_OBJECTIVES {
+                assert!(
+                    state.completed_objectives.contains(*objective_id),
+                    "'{ending_id}' should include required Watch objective '{objective_id}'"
+                );
+            }
+            validate_completed_path(&story, &state)
+                .unwrap_or_else(|error| panic!("'{ending_id}' should be replay-valid: {error}"));
+
+            store
+                .save(&state, &story)
+                .unwrap_or_else(|error| panic!("'{ending_id}' save should persist: {error}"));
+
+            let destination = format!("lantern-watch-route-{index}");
+            run(&root, &store, &story, Path::new(&destination))
+                .await
+                .unwrap_or_else(|error| panic!("'{ending_id}' Watch assembly failed: {error}"));
+
+            let assembled = root.join(&destination);
+            for relative in WATCH_FILES {
+                assert!(
+                    assembled.join(relative).is_file(),
+                    "'{ending_id}' assembly is missing '{relative}'"
+                );
+            }
+            assert_eq!(
+                WATCH_FILES.len(),
+                23,
+                "the first-party Watch allowlist should remain an explicit 23-file contract"
+            );
+
+            let snapshot = WATCH_FILES
+                .iter()
+                .copied()
+                .chain(["README.md", ".gitignore", ".distime/config.json"])
+                .map(|relative| {
+                    let bytes = fs::read(assembled.join(relative)).unwrap_or_else(|error| {
+                        panic!("'{ending_id}' output file '{relative}' should be readable: {error}")
+                    });
+                    (relative.to_owned(), bytes)
+                })
+                .collect::<BTreeMap<_, _>>();
+
+            if let Some(expected) = &baseline {
+                assert_eq!(
+                    &snapshot, expected,
+                    "'{ending_id}' must assemble byte-identical Watch files and project scaffolding"
+                );
+            } else {
+                baseline = Some(snapshot);
+            }
+
+            let (mut units, inspect_errors) = manifest::project::inspect(&assembled);
+            assert!(
+                inspect_errors.is_empty(),
+                "'{ending_id}' assembled project inspection errors: {inspect_errors:#?}"
+            );
+            let resolve_errors =
+                manifest::project::resolve_apis(&mut units, &assembled).await;
+            assert!(
+                resolve_errors.is_empty(),
+                "'{ending_id}' assembled project resolution errors: {resolve_errors:#?}"
+            );
+            assert_eq!(units.len(), 1, "'{ending_id}' should resolve one application unit");
+            assert_eq!(units[0].commands.len(), 5);
+            assert_eq!(units[0].routes.views.len(), 5);
+            assert_eq!(units[0].api_routes.events.len(), 5);
+            assert_eq!(units[0].api_routes.jobs.len(), 2);
+            assert_eq!(units[0].api_routes.commands.len(), 8);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn source_allowlist_rejects_symlinked_parent_directories() {
