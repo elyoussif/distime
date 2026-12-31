@@ -191,7 +191,9 @@ def main() -> int:
         if not (project / "commands/hello.surql").is_file():
             raise RuntimeError("distime new did not produce the expected fresh project")
 
-        run_story_in_tty(\n            binary, project, "story", "begin", "--name", "Ada", advance_first_choice=True\n        )
+        run_story_in_tty(
+            binary, project, "story", "begin", "--name", "Ada", advance_first_choice=True
+        )
 
         story_dir = project / ".distime" / "story"
         active_pointer_path = story_dir / "active.json"
