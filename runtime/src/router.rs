@@ -1071,58 +1071,59 @@ mod click_claim_database_tests {
         let task = tokio::spawn(async move {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 let (mut stream, _) = listener
-                .accept()
-                .await
-                .expect("Discord callback should connect");
-            let mut request = Vec::new();
-            let (body_start, body_length) = loop {
-                let mut buffer = [0u8; 4096];
-                let read = stream
-                    .read(&mut buffer)
+                    .accept()
                     .await
-                    .expect("mock Discord server should read the request");
-                assert_ne!(read, 0, "callback request ended before its body arrived");
-                request.extend_from_slice(&buffer[..read]);
-
-                if let Some(header_end) =
-                    request.windows(4).position(|window| window == b"\r\n\r\n")
-                {
-                    let headers = String::from_utf8_lossy(&request[..header_end]);
-                    let length = headers
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            name.eq_ignore_ascii_case("content-length")
-                                .then(|| value.trim().parse::<usize>().ok())
-                                .flatten()
-                        })
-                        .expect("callback request should include Content-Length");
-                    let body_start = header_end + 4;
-                    if request.len() >= body_start + length {
-                        break (body_start, length);
+                    .expect("Discord callback should connect");
+                let mut request = Vec::new();
+                let (body_start, body_length) = loop {
+                    let mut buffer = [0u8; 4096];
+                    let read = stream
+                        .read(&mut buffer)
+                        .await
+                        .expect("mock Discord server should read the request");
+                    assert_ne!(read, 0, "callback request ended before its body arrived");
+                    request.extend_from_slice(&buffer[..read]);
+    
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .expect("callback request should include Content-Length");
+                        let body_start = header_end + 4;
+                        if request.len() >= body_start + length {
+                            break (body_start, length);
+                        }
                     }
-                }
-            };
-
-            let callback: Value =
-                serde_json::from_slice(&request[body_start..body_start + body_length])
-                    .expect("callback request should contain JSON");
-            let (reason, response_body) = match response_status {
-                204 => ("No Content", ""),
-                500 => (
-                    "Internal Server Error",
-                    r#"{"message":"temporary failure"}"#,
-                ),
-                _ => ("Test Response", ""),
-            };
-            let response = format!(
-                "HTTP/1.1 {response_status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
-                response_body.len()
-            );
-            stream
-                .write_all(response.as_bytes())
-                .await
-                .expect("mock Discord server should reply");
+                };
+    
+                let callback: Value =
+                    serde_json::from_slice(&request[body_start..body_start + body_length])
+                        .expect("callback request should contain JSON");
+                let (reason, response_body) = match response_status {
+                    204 => ("No Content", ""),
+                    500 => (
+                        "Internal Server Error",
+                        r#"{"message":"temporary failure"}"#,
+                    ),
+                    _ => ("Test Response", ""),
+                };
+                let response = format!(
+                    "HTTP/1.1 {response_status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                    response_body.len()
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("mock Discord server should reply");
+    
                 callback
             })
             .await
