@@ -93,10 +93,10 @@ def wait_for_trace_after_enter(
             if line.startswith("after: key=Enter;"):
                 return index + 1, line
         if time.monotonic() >= deadline:
-            trace = "\\n".join(lines[-30:])
+            trace = "\n".join(lines[-30:])
             raise RuntimeError(
                 "the story did not process the Enter key through its TTY reader; "
-                f"state trace:\\n{trace}"
+                f"state trace:\n{trace}"
             )
         time.sleep(0.01)
 
@@ -114,7 +114,7 @@ def advance_first_story_choice(
 
     # Reveal all opening beats and the choices, one actual Enter event at a time.
     while True:
-        os.write(master_fd, b"\\r")
+        os.write(master_fd, b"\r")
         line_count, state = wait_for_trace_after_enter(trace_file, line_count, deadline)
         if f"scene={opening_scene};" not in state:
             raise RuntimeError(f"the first Enter was handled by an unexpected scene: {state}")
@@ -122,7 +122,7 @@ def advance_first_story_choice(
             break
 
     # Confirm the first choice and wait until the next scene is ready.
-    os.write(master_fd, b"\\r")
+    os.write(master_fd, b"\r")
     line_count, state = wait_for_trace_after_enter(trace_file, line_count, deadline)
     if "confirmed=walk-to-the-hall" not in state:
         raise RuntimeError(
