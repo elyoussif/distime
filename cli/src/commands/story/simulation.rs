@@ -67,6 +67,10 @@ pub struct SimulationReport {
     pub choices: Vec<ChoiceCoverage>,
     pub endings: Vec<EndingCoverage>,
     pub dead_ends: Vec<DeadEndCoverage>,
+    /// Every unique reachable scene/active-flag state. Kept test-only so
+    /// exhaustive narrative callback checks do not enlarge production JSON.
+    #[cfg(test)]
+    pub scene_flag_states: Vec<(String, Vec<String>)>,
 }
 
 impl SimulationReport {
@@ -145,8 +149,12 @@ pub(super) fn explore(story: &Story, state_limit: usize) -> Result<SimulationRep
     let mut ending_witnesses = BTreeMap::<String, PathWitness>::new();
     let mut dead_end_states = Vec::new();
     let mut explored_transitions = 0usize;
+    #[cfg(test)]
+    let mut scene_flag_states = Vec::new();
 
     while let Some(key) = pending.pop_front() {
+        #[cfg(test)]
+        scene_flag_states.push((key.scene_id.clone(), key.active_flags.clone()));
         let state_path_id = *state_paths
             .get(&key)
             .expect("every queued state has a path-node entry");
@@ -317,6 +325,8 @@ pub(super) fn explore(story: &Story, state_limit: usize) -> Result<SimulationRep
         choices,
         endings,
         dead_ends,
+        #[cfg(test)]
+        scene_flag_states,
     })
 }
 
