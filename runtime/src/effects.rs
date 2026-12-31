@@ -680,7 +680,7 @@ mod tests {
 RETURN fn::distime::declare::job({
     id: "job",
     cron: NONE,
-    params: {}
+    capabilities: NONE
 });"#,
         )
         .expect("job feature source should be written");
