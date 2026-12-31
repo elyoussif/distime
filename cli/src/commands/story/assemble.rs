@@ -433,6 +433,24 @@ mod tests {
         });
     }
 
+    fn export_route_project(source: &Path) {
+        let Some(destination) = std::env::var_os("DISTIME_STORY_ROUTE_PROJECT_DIR") else {
+            return;
+        };
+        let destination = PathBuf::from(destination);
+        assert!(
+            !destination.exists(),
+            "route-playthrough project destination must be fresh: {}",
+            destination.display()
+        );
+        copy_assembled_tree(source, &destination).unwrap_or_else(|error| {
+            panic!(
+                "could not export the verified Lantern Guild route project to '{}': {error}",
+                destination.display()
+            )
+        });
+    }
+
     fn copy_assembled_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
         fs::create_dir_all(destination)?;
         for entry in fs::read_dir(source)? {
@@ -580,6 +598,10 @@ mod tests {
                     )
                 });
         }
+        // CI reuses this exact all-objectives-verified project for a real
+        // player-facing TTY walkthrough of all six endings.
+        export_route_project(&root);
+
         let verified_objectives: BTreeSet<_> = story
             .objectives
             .iter()
