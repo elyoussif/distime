@@ -108,11 +108,11 @@ def parse_chapters(directory: Path) -> dict[str, dict[str, Any]]:
             objective = OBJECTIVE_RE.search(block)
             if scene_id in scenes:
                 raise RuntimeError(f"duplicate bundled scene '{scene_id}'")
-            header_end = source.find("\\n", match.start())
+            header_end = source.find("\n", match.start())
             header = source[match.start() : header_end if header_end >= 0 else len(source)]
             scenes[scene_id] = {
                 "title": title,
-                "ending": bool(re.search(r"\\bending=true\\b", header)),
+                "ending": bool(re.search(r"\bending=true\b", header)),
                 "objective": objective.group(1) if objective else None,
                 "choices": choices,
             }
