@@ -10,6 +10,7 @@ import re
 import select
 import signal
 import struct
+from collections import deque
 import subprocess
 import sys
 import termios
@@ -107,8 +108,11 @@ def parse_chapters(directory: Path) -> dict[str, dict[str, Any]]:
             objective = OBJECTIVE_RE.search(block)
             if scene_id in scenes:
                 raise RuntimeError(f"duplicate bundled scene '{scene_id}'")
+            header_end = source.find("\\n", match.start())
+            header = source[match.start() : header_end if header_end >= 0 else len(source)]
             scenes[scene_id] = {
                 "title": title,
+                "ending": bool(re.search(r"\\bending=true\\b", header)),
                 "objective": objective.group(1) if objective else None,
                 "choices": choices,
             }
@@ -297,6 +301,60 @@ def available_choices(scene: dict[str, Any], flags: dict[str, bool]) -> list[dic
     return available
 
 
+def apply_effect(flags: dict[str, bool], choice: dict[str, Any]) -> None:
+    effect = choice["effect"]
+    if effect is not None:
+        flags[effect["flag"]] = effect["value"]
+
+
+def flags_after_steps(
+    scenes: dict[str, dict[str, Any]], steps: list[dict[str, Any]]
+) -> dict[str, bool]:
+    flags: dict[str, bool] = {}
+    for step in steps:
+        scene = scenes[step["from_scene"]]
+        choices = available_choices(scene, flags)
+        choice = next((item for item in choices if item["id"] == step["choice_id"]), None)
+        if choice is None or choice["target"] != step["to_scene"]:
+            raise RuntimeError(
+                f"simulation witness contains an unavailable or mismatched choice: {step}"
+            )
+        apply_effect(flags, choice)
+    return flags
+
+
+def route_to_ending(
+    scenes: dict[str, dict[str, Any]], start_scene: str, start_flags: dict[str, bool]
+) -> tuple[list[dict[str, Any]], str]:
+    pending = deque([(start_scene, dict(start_flags), [])])
+    seen = {(start_scene, tuple(sorted(key for key, value in start_flags.items() if value)))}
+    while pending:
+        scene_id, flags, path = pending.popleft()
+        scene = scenes[scene_id]
+        if scene["ending"]:
+            return path, scene_id
+        for choice in available_choices(scene, flags):
+            next_flags = dict(flags)
+            apply_effect(next_flags, choice)
+            next_scene = choice["target"]
+            state_key = (
+                next_scene,
+                tuple(sorted(key for key, value in next_flags.items() if value)),
+            )
+            if state_key in seen:
+                continue
+            seen.add(state_key)
+            next_path = path + [
+                {
+                    "from_scene": scene_id,
+                    "choice_id": choice["id"],
+                    "to_scene": next_scene,
+                }
+            ]
+            pending.append((next_scene, next_flags, next_path))
+    raise RuntimeError(f"no ending is reachable from scene '{start_scene}' with its recorded flags")
+
+
 def compare_status(
     actual: dict[str, Any],
     scene_id: str,
@@ -401,9 +459,7 @@ def play_ending(
 
             decisions[current_scene] = choice_id
             selected = next(choice for choice in scene["choices"] if choice["id"] == choice_id)
-            effect = selected["effect"]
-            if effect is not None:
-                flags[effect["flag"]] = effect["value"]
+            apply_effect(flags, selected)
             current_scene = step["to_scene"]
             visited.add(current_scene)
 
@@ -472,8 +528,10 @@ def main() -> int:
         raise RuntimeError(f"expected 78 choices, found {len(report['choices'])}")
 
     previous_saves: dict[Path, bytes] = {}
+    covered_choices: set[tuple[str, str]] = set()
     for index, ending_id in enumerate(ENDINGS):
         steps = witness_steps(report, endings[ending_id]["witness"])
+        covered_choices.update((step["from_scene"], step["choice_id"]) for step in steps)
         final = play_ending(
             binary,
             project,
@@ -484,13 +542,52 @@ def main() -> int:
             previous_saves=previous_saves,
         )
         print(
-            f"Played {ending_id}: {len(steps)} actual TTY choices, "
+            f"Played ending {ending_id}: {len(steps)} actual TTY choices, "
             f"{len(final.get('completed_objectives', []))} verified objectives."
         )
 
+    # The six terminal witnesses do not necessarily traverse every authored
+    # option. For each remaining choice, replay its deterministic reachable
+    # witness, then follow a legal suffix to an ending. This exercises every
+    # option through the same TTY and preserves every completed replay.
+    for choice in report["choices"]:
+        key = (choice["scene_id"], choice["choice_id"])
+        if key in covered_choices:
+            continue
+        witness = choice.get("witness")
+        if not isinstance(witness, dict):
+            raise RuntimeError(f"authored choice {key} has no reachable simulation witness")
+        prefix = witness_steps(report, witness)
+        if not prefix or (prefix[-1]["from_scene"], prefix[-1]["choice_id"]) != key:
+            raise RuntimeError(f"choice witness does not terminate through the expected choice {key}")
+        flags = flags_after_steps(scenes, prefix)
+        suffix, ending_id = route_to_ending(scenes, prefix[-1]["to_scene"], flags)
+        steps = prefix + suffix
+        final = play_ending(
+            binary,
+            project,
+            scenes,
+            steps,
+            ending_id,
+            new_run=False,
+            previous_saves=previous_saves,
+        )
+        covered_choices.add(key)
+        print(
+            f"Played choice {choice['choice_id']} from {choice['scene_id']} through "
+            f"{ending_id}: {len(steps)} actual TTY choices, "
+            f"{len(final.get('completed_objectives', []))} verified objectives."
+        )
+
+    expected_choices = {(choice["scene_id"], choice["choice_id"]) for choice in report["choices"]}
+    if covered_choices != expected_choices:
+        missing = sorted(expected_choices - covered_choices)
+        raise RuntimeError(f"route walkthrough did not exercise every authored choice: {missing}")
+
     print(
-        "Lantern Guild route acceptance passed: all six endings, TTY choices, real objective "
-        "verification, state persistence, and replay preservation."
+        f"Lantern Guild route acceptance passed: all six endings and all {len(expected_choices)} "
+        "authored choices were selected through the real TTY, with objective verification, "
+        "state persistence, and replay preservation."
     )
     return 0
 
