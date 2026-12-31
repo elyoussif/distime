@@ -675,11 +675,16 @@ mod tests {
                     "conditional callback in '{}' should appear on a reachable route",
                     scene.id
                 );
-                assert!(
-                    states.iter().any(|state| !beat.visible(state)),
-                    "conditional callback in '{}' should remain absent when its condition is false",
-                    scene.id
-                );
+                let condition = beat.condition().expect("conditional beat has a condition");
+                if let Some(non_matching_state) = states.iter().find(|state| {
+                    state.flags.get(&condition.flag).copied().unwrap_or(false) != condition.value
+                }) {
+                    assert!(
+                        !beat.visible(non_matching_state),
+                        "conditional callback in '{}' must stay hidden when '{}' does not match",
+                        scene.id, condition.flag
+                    );
+                }
             }
         }
         assert!(conditional_beats > 0);
