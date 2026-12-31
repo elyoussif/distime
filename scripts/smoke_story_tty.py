@@ -217,61 +217,75 @@ def run_story_in_tty(
             except ChildProcessError:
                 pass
         os.close(master_fd)
+        trace_file.unlink(missing_ok=True)
+
+
+def exercise_story(binary: Path, project: Path) -> None:
+    run_story_in_tty(
+        binary, project, "story", "begin", "--name", "Ada", advance_first_choice=True
+    )
+
+    story_dir = project / ".distime" / "story"
+    active_pointer_path = story_dir / "active.json"
+    if not active_pointer_path.is_file():
+        raise RuntimeError("starting the story did not persist .distime/story/active.json")
+    active_pointer = json.loads(active_pointer_path.read_text(encoding="utf-8"))
+    run_id = active_pointer.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        raise RuntimeError("the active story pointer does not contain a run ID")
+
+    save_path = story_dir / "runs" / f"{run_id}.json"
+    if not save_path.is_file():
+        raise RuntimeError("the active story run was not persisted")
+    saved_state = json.loads(save_path.read_text(encoding="utf-8"))
+    if saved_state.get("player_name") != "Ada":
+        raise RuntimeError("the persisted story save lost the supplied player name")
+    if saved_state.get("current_scene") != "the-guild-hall":
+        raise RuntimeError("the opening TTY choice did not advance to the Guild hall")
+    if saved_state.get("decisions", {}).get("the-old-road") != "walk-to-the-hall":
+        raise RuntimeError("the opening TTY choice was not recorded in the story save")
+    if saved_state.get("flags", {}).get("met_mira") is not True:
+        raise RuntimeError("the opening choice effect was not persisted")
+
+    status_output = run_cli(binary, project, "story", "status", "--json")
+    status = json.loads(status_output)
+    if status.get("run_id") != run_id or status.get("player_name") != "Ada":
+        raise RuntimeError("distime story status did not read back the persisted run")
+
+    run_story_in_tty(binary, project, "story", "resume")
+    resumed_status = json.loads(run_cli(binary, project, "story", "status", "--json"))
+    if resumed_status.get("run_id") != run_id:
+        raise RuntimeError("resuming the story unexpectedly created or switched runs")
+
+    run_cli(binary, project, "story", "validate")
+    if (story_dir / "campaigns").exists():
+        raise RuntimeError("the project unexpectedly received a story content copy")
 
 
 def main() -> int:
     if os.name != "posix":
         raise RuntimeError("the interactive story smoke test requires a POSIX pseudo-terminal")
-    if len(sys.argv) != 2:
-        raise RuntimeError("usage: smoke_story_tty.py /absolute/path/to/distime")
+    if len(sys.argv) not in (2, 3):
+        raise RuntimeError(
+            "usage: smoke_story_tty.py /absolute/path/to/distime [existing-project-directory]"
+        )
 
     binary = Path(sys.argv[1]).resolve(strict=True)
+    if len(sys.argv) == 3:
+        project = Path(sys.argv[2]).resolve(strict=True)
+        if not project.is_dir():
+            raise RuntimeError(f"project path is not a directory: {project}")
+        exercise_story(binary, project)
+        print("Assembled-project Lantern Guild TTY smoke test passed.")
+        return 0
+
     with tempfile.TemporaryDirectory(prefix="distime-story-smoke-") as temporary:
         workspace = Path(temporary)
         run_cli(binary, workspace, "new", "lantern-smoke")
         project = workspace / "lantern-smoke"
         if not (project / "commands/hello.surql").is_file():
             raise RuntimeError("distime new did not produce the expected fresh project")
-
-        run_story_in_tty(
-            binary, project, "story", "begin", "--name", "Ada", advance_first_choice=True
-        )
-
-        story_dir = project / ".distime" / "story"
-        active_pointer_path = story_dir / "active.json"
-        if not active_pointer_path.is_file():
-            raise RuntimeError("starting the story did not persist .distime/story/active.json")
-        active_pointer = json.loads(active_pointer_path.read_text(encoding="utf-8"))
-        run_id = active_pointer.get("run_id")
-        if not isinstance(run_id, str) or not run_id:
-            raise RuntimeError("the active story pointer does not contain a run ID")
-
-        save_path = story_dir / "runs" / f"{run_id}.json"
-        if not save_path.is_file():
-            raise RuntimeError("the active story run was not persisted")
-        saved_state = json.loads(save_path.read_text(encoding="utf-8"))
-        if saved_state.get("player_name") != "Ada":
-            raise RuntimeError("the persisted story save lost the supplied player name")
-        if saved_state.get("current_scene") != "the-guild-hall":
-            raise RuntimeError("the opening TTY choice did not advance to the Guild hall")
-        if saved_state.get("decisions", {}).get("the-old-road") != "walk-to-the-hall":
-            raise RuntimeError("the opening TTY choice was not recorded in the story save")
-        if saved_state.get("flags", {}).get("met_mira") is not True:
-            raise RuntimeError("the opening choice effect was not persisted")
-
-        status_output = run_cli(binary, project, "story", "status", "--json")
-        status = json.loads(status_output)
-        if status.get("run_id") != run_id or status.get("player_name") != "Ada":
-            raise RuntimeError("distime story status did not read back the persisted run")
-
-        run_story_in_tty(binary, project, "story", "resume")
-        resumed_status = json.loads(run_cli(binary, project, "story", "status", "--json"))
-        if resumed_status.get("run_id") != run_id:
-            raise RuntimeError("resuming the story unexpectedly created or switched runs")
-
-        run_cli(binary, project, "story", "validate")
-        if (story_dir / "campaigns").exists():
-            raise RuntimeError("the fresh project unexpectedly received a story content copy")
+        exercise_story(binary, project)
 
     print("Fresh-project Lantern Guild TTY smoke test passed.")
     return 0
