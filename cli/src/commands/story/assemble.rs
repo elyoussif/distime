@@ -412,6 +412,45 @@ mod tests {
         ))
     }
 
+    fn export_assembled_fixture(source: &Path) {
+        let Some(destination) = std::env::var_os("DISTIME_ASSEMBLY_ARTIFACT_DIR") else {
+            return;
+        };
+        let destination = PathBuf::from(destination);
+        assert!(
+            !destination.exists(),
+            "assembly artifact destination must be fresh: {}",
+            destination.display()
+        );
+        copy_assembled_tree(source, &destination).unwrap_or_else(|error| {
+            panic!(
+                "could not export assembled Lantern Watch to '{}': {error}",
+                destination.display()
+            )
+        });
+    }
+
+    fn copy_assembled_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(destination)?;
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            let source_path = entry.path();
+            let target_path = destination.join(entry.file_name());
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                copy_assembled_tree(&source_path, &target_path)?;
+            } else if file_type.is_file() {
+                fs::copy(&source_path, &target_path)?;
+            } else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unexpected special file in assembled output: {}", source_path.display()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     struct RemoveTreeOnDrop(PathBuf);
 
     impl Drop for RemoveTreeOnDrop {
@@ -832,6 +871,10 @@ mod tests {
         assert_eq!(units[0].api_routes.events.len(), 5);
         assert_eq!(units[0].api_routes.jobs.len(), 2);
         assert_eq!(units[0].api_routes.commands.len(), 8);
+
+        // CI opts in to preserving this already-validated output so it can run
+        // the actual CLI lint/doctor commands and publish the reviewed fixture.
+        export_assembled_fixture(&assembled);
 
         fs::remove_dir_all(root).expect("temporary source project should be removed");
     }
