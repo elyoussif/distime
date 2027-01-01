@@ -2,7 +2,7 @@ use database::Connection;
 use diagnostics::{Error, Result};
 use discord::interaction::Core;
 use kernel::{
-    outcome::{Outcome, Response},
+    outcome::{Outcome, Response, Verdict},
     registry::Lane,
 };
 use manifest::types::CooldownMode;
@@ -718,7 +718,7 @@ async fn claim_interaction_receipt(
     deadline: Option<Instant>,
 ) -> Result<Option<bool>> {
     let begin = db.clone().begin();
-    let mut tx = match deadline {
+    let tx = match deadline {
         Some(deadline) => match tokio::time::timeout_at(deadline, begin).await {
             Ok(result) => result.map_err(|error| {
                 Error::internal(format!("could not begin interaction receipt: {error}"))
@@ -1800,8 +1800,7 @@ mod click_claim_database_tests {
 
         assert_eq!(duplicate_reply["type"], 4);
         assert_ne!(
-            duplicate_reply["data"]["content"],
-            "the handler deliberately rolled back",
+            duplicate_reply["data"]["content"], "the handler deliberately rolled back",
             "a duplicate delivery must be rejected by its durable receipt"
         );
         assert_eq!(click_count(&db).await, 0);
