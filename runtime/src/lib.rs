@@ -142,8 +142,7 @@ pub async fn register_pending(
             tracing::warn!(job = %job, at = %at_text, "ignoring scheduled row with an invalid at value");
             continue;
         };
-        let Some(id) = row["id_key"].as_str().map(str::to_owned)
-        else {
+        let Some(id) = row["id_key"].as_str().map(str::to_owned) else {
             tracing::warn!(job = %job, "ignoring scheduled row without a record id");
             continue;
         };
