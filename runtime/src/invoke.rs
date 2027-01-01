@@ -307,7 +307,9 @@ async fn run_inner_attempt(
         Ok(Ok(Some(reply))) => reply,
         Ok(Ok(None)) => {
             tx.cancel().await.map_err(|error| {
-                Error::internal(format!("could not cancel rejected component claim: {error}"))
+                Error::internal(format!(
+                    "could not cancel rejected component claim: {error}"
+                ))
             })?;
             return Ok(None);
         }
@@ -403,7 +405,9 @@ async fn run_inner_attempt(
                 tx.cancel().await.map_err(|error| {
                     Error::internal(format!("could not cancel expired API transaction: {error}"))
                 })?;
-                return Err(Error::internal("API invocation deadline expired before commit").into());
+                return Err(
+                    Error::internal("API invocation deadline expired before commit").into(),
+                );
             }
             if let Err(error) = tx.commit().await {
                 if database::is_transaction_conflict(&error) {
