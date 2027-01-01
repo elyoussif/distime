@@ -1095,18 +1095,27 @@ async fn snapshot(
     })
 }
 
+/// Database and inbox state are grouped because they describe durable runtime services.
+pub struct RuntimeStatusData {
+    pub database: database::Connection,
+    pub event_inbox: runtime::events::EventInboxStatus,
+}
+
 /// Refresh the management snapshot while the runtime is alive. The socket
 /// serves the latest in-memory value and includes a bounded embedded-database probe.
 pub async fn spawn(
     registry: kernel::registry::SystemsRegistry,
     gateway: discord::gateway::EventSink,
     scheduler: kernel::scheduler::SchedulerStatus,
-    event_inbox: runtime::events::EventInboxStatus,
-    database: database::Connection,
+    data: RuntimeStatusData,
     started_at: &str,
     status: watch::Sender<Value>,
     mut stop: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
+    let RuntimeStatusData {
+        database,
+        event_inbox,
+    } = data;
     let pid = std::process::id();
     let started_at = started_at.to_owned();
     let first = snapshot(
