@@ -721,8 +721,7 @@ mod bootstrap_tests {
             let legacy_source = if *name == "effects" {
                 let legacy = source.replace(new_field, "");
                 assert_ne!(
-                    legacy,
-                    *source,
+                    legacy, *source,
                     "the effects module should contain the new claim-generation field"
                 );
                 legacy
