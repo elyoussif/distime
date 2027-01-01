@@ -205,6 +205,9 @@ class StoryTty:
                 self.transcript.extend(data)
 
     def wait_trace(self, predicate, description: str) -> str:
+        # Bound each wait, not the whole route. A complete story walkthrough
+        # intentionally performs many CLI/database operations between TTY keys.
+        deadline = time.monotonic() + TIMEOUT_SECONDS
         while True:
             lines = self._trace_lines()
             for index in range(self.line_cursor, len(lines)):
@@ -218,7 +221,7 @@ class StoryTty:
                     f"story TTY exited before {description} (code {self.exit_code})\n"
                     + "\n".join(lines[-30:])
                 )
-            remaining = self.deadline - time.monotonic()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeError(
                     f"timed out waiting for {description}\n" + "\n".join(lines[-30:])
@@ -247,8 +250,9 @@ class StoryTty:
         self.wait_exit("the player to leave the current scene")
 
     def wait_exit(self, description: str) -> None:
+        deadline = time.monotonic() + TIMEOUT_SECONDS
         while not self._poll():
-            remaining = self.deadline - time.monotonic()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 self.kill()
                 raise RuntimeError(f"timed out waiting for {description}")
