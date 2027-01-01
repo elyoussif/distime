@@ -589,8 +589,10 @@ pub async fn send_outbound(
 
 #[cfg(test)]
 mod outbound_tests {
-    use super::{ensure_safe_allowed_mentions, is_discord_snowflake, receipt_nonce};
-    use serde_json::json;
+    use super::{
+        ensure_safe_allowed_mentions, is_discord_snowflake, persist_message_receipt, receipt_nonce,
+    };
+    use serde_json::{Value, json};
 
     #[test]
     fn outbound_messages_suppress_mentions_by_default() {
