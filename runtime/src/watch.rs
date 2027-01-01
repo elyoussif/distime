@@ -236,4 +236,3 @@ mod tests {
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 }
-
