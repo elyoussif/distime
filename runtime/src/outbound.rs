@@ -642,7 +642,7 @@ mod outbound_tests {
 
             let Some(header_end) = request
                 .windows(4)
-                .position(|window| window == b"\\r\\n\\r\\n")
+                .position(|window| window == b"\r\n\r\n")
             else {
                 continue;
             };
@@ -702,7 +702,7 @@ mod outbound_tests {
                 let request = read_http_request(&mut stream).await;
                 let header_end = request
                     .windows(4)
-                    .position(|window| window == b"\\r\\n\\r\\n")
+                    .position(|window| window == b"\r\n\r\n")
                     .expect("HTTP request should contain headers");
                 let headers = String::from_utf8_lossy(&request[..header_end]);
                 let body_start = header_end + 4;
@@ -712,7 +712,7 @@ mod outbound_tests {
                 requests.push((request_line, payload));
 
                 let response = format!(
-                    "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{}",
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                     body.len(),
                     body
                 );
