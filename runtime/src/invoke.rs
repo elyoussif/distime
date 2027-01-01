@@ -13,7 +13,10 @@ use std::time::Duration;
 /// Discord response. The inner one is the one that normally fires.
 fn inner_budget(lane: Lane) -> Duration {
     match lane {
-        Lane::Autocomplete => Duration::from_millis(2_500),
+        // The outer lane watchdog is two seconds. Keep the transaction budget
+        // shorter so cancellation is awaited before the initial choices reply
+        // needs to be delivered.
+        Lane::Autocomplete => Duration::from_millis(1_500),
         Lane::Interaction | Lane::Event => Duration::from_secs(12),
         Lane::Job => Duration::from_secs(25),
     }
@@ -415,7 +418,34 @@ async fn complete_job_after_rollback(
 
 #[cfg(test)]
 mod tests {
-    use super::{run_event, run_job};
+    use super::{inner_budget, run_event, run_job};
+    use kernel::registry::Lane;
+
+    #[test]
+    fn every_transaction_budget_finishes_inside_its_lane_watchdog() {
+        for lane in Lane::ALL {
+            assert!(
+                inner_budget(lane) < lane.budget(),
+                "{} transaction budget {:?} must be shorter than its outer watchdog {:?}",
+                lane.as_str(),
+                inner_budget(lane),
+                lane.budget()
+            );
+        }
+    }
+
+    #[test]
+    fn autocomplete_reserves_time_for_the_initial_choices_callback() {
+        assert_eq!(
+            inner_budget(Lane::Autocomplete),
+            std::time::Duration::from_millis(1_500)
+        );
+        assert_eq!(
+            Lane::Autocomplete.budget(),
+            std::time::Duration::from_secs(2)
+        );
+    }
+
     use crate::Services;
     use serde_json::{Value, json};
     use std::sync::Arc;

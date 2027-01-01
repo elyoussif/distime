@@ -792,6 +792,8 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - Extend tests for component/modal claims, use limits, expiry, duplicate interactions, handler errors, transaction rollback, and failed Discord delivery.
 - Preserve the already-established admission-based cooldown semantics and transaction-based click/use claims from PRs #28 and #29; do not redo or weaken them.
 - Verify acknowledgement/defer deadlines and ensure failed response delivery never makes committed application work executable again.
+- Keep every lane's transaction-invocation budget shorter than its outer worker watchdog so timeout cancellation is awaited inside the transaction scope. Autocomplete must reserve explicit time for its choices callback.
+- For command/component/modal routes without an explicit defer, enforce an absolute deadline derived from the interaction snowflake, reserve time for the initial Discord callback, and never let an outer worker timeout cancel an in-flight database transaction. Stateful click-claim compensation and ambiguous commit outcomes must be covered before declaring this complete.
 
 #### E5 — Gateway, workers, hot reload, and graceful shutdown
 
