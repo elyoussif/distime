@@ -12,7 +12,10 @@ pub const MODULES: &[(&str, &str)] = &[
     ("effects", include_str!("../std/effects.surql")),
     // Durable inbox and scheduled indexes must follow effects' row migrations.
     ("event_indexes", include_str!("../std/event_indexes.surql")),
-    ("interaction_receipts", include_str!("../std/interaction_receipts.surql")),
+    (
+        "interaction_receipts",
+        include_str!("../std/interaction_receipts.surql"),
+    ),
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
