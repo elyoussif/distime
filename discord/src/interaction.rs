@@ -476,8 +476,7 @@ mod response_state_tests {
                 .is_err(),
             "the first edit of the deferred reply should fail"
         );
-        core.report_error("The reply could not be delivered.")
-            .await;
+        core.report_error("The reply could not be delivered.").await;
 
         let requests = server.await.expect("mock Discord requests should finish");
         assert_eq!(requests.len(), 3);
