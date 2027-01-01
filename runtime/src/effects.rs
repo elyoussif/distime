@@ -119,7 +119,12 @@ fn reason_path(path: &str, payload: &Value) -> String {
 }
 
 fn message_nonce(id: &str) -> String {
-    id.chars()
+    // Surreal record IDs include the table name before ':'. Keep the
+    // per-record suffix so the 25-character Discord nonce carries useful
+    // uniqueness instead of spending most of its budget on a shared prefix.
+    id.rsplit_once(':')
+        .map_or(id, |(_, record_id)| record_id)
+        .chars()
         .filter(char::is_ascii_alphanumeric)
         .take(25)
         .collect()
@@ -736,11 +741,19 @@ mod tests {
     }
 
     #[test]
-    fn message_nonce_is_stable_and_within_discord_limit() {
+    fn message_nonce_uses_the_record_suffix_and_stays_within_discord_limit() {
         assert_eq!(message_nonce("ab-cd-ef"), "abcdef");
         assert_eq!(
             message_nonce("012345678901234567890123456789"),
             "0123456789012345678901234"
+        );
+        assert_eq!(
+            message_nonce("distime_outbox:0123456789abcdef0123456789abcdef"),
+            "0123456789abcdef012345678"
+        );
+        assert_eq!(
+            message_nonce("distime_outbox:0123456789abcdef0123456789abcdef").len(),
+            25
         );
     }
 
