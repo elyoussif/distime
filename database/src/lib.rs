@@ -543,17 +543,25 @@ mod migration_recovery_tests {
         );
 
         let mut response = db
-            .query("SELECT * FROM migration_probe")
+            .query("INFO FOR DB")
             .await
-            .expect("the rolled-back table query should execute")
+            .expect("database metadata should remain queryable")
             .check()
-            .expect("the rolled-back table query should succeed");
-        let rows: Vec<Value> = response
+            .expect("database metadata query should succeed");
+        let info: surrealdb::types::Value = response
             .take(0)
-            .expect("the rolled-back table rows should decode");
+            .expect("database metadata should decode");
+        let info = info.into_json_value();
+        let has_table = match info.get("tables") {
+            Some(Value::Object(tables)) => tables.contains_key("migration_probe"),
+            Some(Value::Array(tables)) => tables
+                .iter()
+                .any(|table| table.get("name").and_then(Value::as_str) == Some("migration_probe")),
+            _ => false,
+        };
         assert!(
-            rows.is_empty(),
-            "the first insert must roll back when the later statement fails"
+            !has_table,
+            "the failed migration must roll back its table definition and earlier insert"
         );
 
         db.shutdown()
