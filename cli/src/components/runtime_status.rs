@@ -33,8 +33,11 @@ async fn database_status(db: &database::Connection) -> Value {
     let started = std::time::Instant::now();
     let result = time::timeout(DATABASE_PROBE_TIMEOUT, db.query("RETURN 1")).await;
     let state = match result {
-        Ok(Ok(response)) if response.check().is_ok() => "ready",
-        Ok(Ok(_)) | Ok(Err(_)) | Err(_) => "unavailable",
+        Ok(Ok(response)) => match response.check() {
+            Ok(_) => "ready",
+            Err(_) => "unavailable",
+        },
+        Ok(Err(_)) | Err(_) => "unavailable",
     };
     json!({
         "state": state,
