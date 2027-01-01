@@ -120,7 +120,8 @@ pub async fn register_pending(
     let mut response = db
         .query(
             "SELECT *, record::id(id) AS id_key FROM distime_scheduled \
-             WHERE (state IS NONE OR state = 'pending') \
+             WHERE (state IS NONE OR state = 'pending' OR \
+                    (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
                AND (available_at IS NONE OR available_at <= time::now())",
         )
         .await
@@ -205,7 +206,13 @@ pub async fn register_pending(
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .map(|value| value.to_utc())
             .unwrap_or_else(|| at.to_utc());
-        let due_at = at.to_utc().max(available_at);
+        let lease_until = row
+            .get("lease_until")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.to_utc())
+            .unwrap_or_else(|| at.to_utc());
+        let due_at = at.to_utc().max(available_at).max(lease_until);
         let delay = (due_at - chrono::Utc::now())
             .to_std()
             .unwrap_or(std::time::Duration::ZERO);
@@ -361,6 +368,75 @@ mod scheduled_reconciliation_tests {
                 ));
             }
             _ => panic!("expected a recovered one-shot Add message"),
+        }
+    }
+
+    #[tokio::test]
+    async fn future_one_shot_is_armed_before_its_due_time() {
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+        database
+            .query(
+                "CREATE type::record('distime_scheduled', 'future-one') \\
+                 SET system = 'app', job = 'reminder', at = time::now() + 10m, \\
+                     params = { user: '42' }, state = 'pending', available_at = time::now() - 1s",
+            )
+            .await
+            .expect("future scheduled row should be created")
+            .check()
+            .expect("future scheduled row should persist");
+
+        let state = Arc::new(SystemState {
+            api_routes: RouteTable {
+                jobs: HashMap::from([(
+                    "reminder".to_owned(),
+                    JobRoute {
+                        system: "app".to_owned(),
+                        name: "reminder".to_owned(),
+                        api: "/job/:user<string>".to_owned(),
+                        cron: None,
+                        capabilities: Vec::new(),
+                    },
+                )]),
+                ..RouteTable::default()
+            },
+            ..SystemState::default()
+        });
+        let (handle, _receivers) = SystemHandle::channel(state);
+        let registry: SystemsRegistry =
+            Arc::new(RwLock::new(HashMap::from([("app".to_owned(), handle)])));
+        let (scheduler, mut scheduled) = mpsc::channel(8);
+
+        register_pending(&database, &registry, &scheduler)
+            .await
+            .expect("reconciliation should arm a future one-shot");
+
+        match scheduled
+            .try_recv()
+            .expect("future one-shot should be queued before its due time")
+        {
+            ScheduleMsg::Add { spec, .. } => match *spec {
+                Spec::Once {
+                    at,
+                    id: Some(id),
+                    params,
+                    ..
+                } => {
+                    assert_eq!(id, "future-one");
+                    assert_eq!(params["user"], "42");
+                    assert!(
+                        at > tokio::time::Instant::now()
+                            + std::time::Duration::from_secs(9 * 60),
+                        "the scheduler should retain the future due time"
+                    );
+                }
+                _ => panic!("expected a future durable one-shot"),
+            },
+            _ => panic!("expected a future one-shot Add message"),
         }
     }
 }

@@ -28,6 +28,7 @@ DEFINE TYPE IF NOT EXISTS distime_defer   AS 'ephemeral' | 'public' | 'update';
 DEFINE TYPE IF NOT EXISTS distime_scope AS 'user' | 'channel' | 'guild';
 DEFINE TYPE IF NOT EXISTS distime_effect_state AS 'pending' | 'running' | 'retry_wait' | 'done' | 'dead';
 DEFINE TYPE IF NOT EXISTS distime_schedule_state AS 'pending' | 'done' | 'dead';
+ALTER TYPE distime_schedule_state ADD VALUE IF NOT EXISTS 'running';
 DEFINE TYPE IF NOT EXISTS distime_route_kind AS 'commands' | 'components' | 'modals' | 'autocomplete' | 'events' | 'jobs';
 
 DEFINE TYPE IF NOT EXISTS distime_effect_kind AS

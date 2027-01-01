@@ -10,7 +10,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("fmt", include_str!("../std/fmt.surql")),
     ("data", include_str!("../std/data.surql")),
     ("effects", include_str!("../std/effects.surql")),
-    // Must run in a transaction after effects commits any row migrations.
+    // Durable inbox and scheduled indexes must follow effects' row migrations.
     ("event_indexes", include_str!("../std/event_indexes.surql")),
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
@@ -22,7 +22,7 @@ pub const MODULES: &[(&str, &str)] = &[
 // Bump this revision whenever the embedded modules change independently of a
 // workspace package-version bump. Existing databases compare this value during
 // release bootstrap, so the new schema is applied even between Distime releases.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.3");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.4");
 
 /// Reserved namespaces. Lint rejects user definitions in all three.
 pub fn reserved_function(name: &str) -> bool {
@@ -96,6 +96,116 @@ mod bootstrap_tests {
     use super::bootstrap;
     use serde_json::Value;
     use surrealdb::{Surreal, engine::local::Mem, opt::Config};
+
+    #[tokio::test]
+    async fn scheduled_jobs_migrate_to_fenced_claim_fields() {
+        use super::{MODULES, VERSION, bootstrap_with_mode};
+
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        // Recreate the previous +std.3 definitions, before running claims were
+        // added to the schedule state and durable one-shot table.
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("legacy standard-library transaction should begin");
+        let new_running_state =
+            "ALTER TYPE distime_schedule_state ADD VALUE IF NOT EXISTS 'running';";
+        let new_claim_generation = "DEFINE FIELD OVERWRITE claim_generation ON distime_scheduled TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_scheduled_claim_generation_v1 USING 0;\n";
+        let new_lease =
+            "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
+        let new_due_index = "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at, lease_until;";
+        for (name, embedded) in MODULES {
+            let legacy = match *name {
+                "types" => {
+                    assert!(embedded.contains(new_running_state));
+                    embedded.replace(new_running_state, "")
+                }
+                "effects" => {
+                    assert!(embedded.contains(new_claim_generation));
+                    assert!(embedded.contains(new_lease));
+                    embedded
+                        .replace(new_claim_generation, "")
+                        .replace(new_lease, "")
+                }
+                "event_indexes" => {
+                    assert!(embedded.contains(new_due_index));
+                    embedded.replace(new_due_index, "")
+                }
+                _ => (*embedded).to_owned(),
+            };
+            transaction
+                .query(&legacy)
+                .await
+                .unwrap_or_else(|error| panic!("legacy std::{name} should execute: {error}"))
+                .check()
+                .unwrap_or_else(|error| panic!("legacy std::{name} should install: {error}"));
+        }
+        let previous_version = format!("{}+std.3", env!("CARGO_PKG_VERSION"));
+        assert_ne!(VERSION, previous_version);
+        transaction
+            .query("UPSERT distime_meta:std SET version = $version, applied_at = time::now()")
+            .bind(("version", previous_version))
+            .await
+            .expect("legacy standard-library version should be stored")
+            .check()
+            .expect("legacy standard-library version should persist");
+        transaction
+            .commit()
+            .await
+            .expect("legacy standard-library schema should commit");
+
+        // This record is valid under the old SCHEMAFULL definition, but has
+        // neither claim_generation nor lease_until.
+        db.query(
+            "CREATE type::record('distime_scheduled', 'legacy-job') \
+             SET system = 'test', job = 'run', at = time::now(), params = {}, \
+                 state = 'pending', attempts = 2, available_at = time::now()",
+        )
+        .await
+        .expect("legacy scheduled row should be created")
+        .check()
+        .expect("legacy scheduled row should satisfy the previous schema");
+
+        bootstrap_with_mode(&db, false)
+            .await
+            .expect("release bootstrap should migrate the previous scheduled-job schema");
+
+        let mut response = db
+            .query(
+                "SELECT state, attempts, claim_generation, lease_until \
+                 FROM type::record('distime_scheduled', 'legacy-job')",
+            )
+            .await
+            .expect("migrated scheduled row should be queryable")
+            .check()
+            .expect("migrated scheduled row query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("migrated scheduled rows should decode");
+        assert_eq!(rows.len(), 1);
+        let row = rows.first().expect("legacy scheduled row should remain");
+        assert_eq!(row["state"], "pending");
+        assert_eq!(row["attempts"], 2);
+        assert_eq!(row["claim_generation"], 0);
+        assert!(row["lease_until"].is_null());
+
+        db.query(
+            "UPDATE type::record('distime_scheduled', 'legacy-job') \
+             SET state = 'running', claim_generation = 1, lease_until = time::now() + 60s",
+        )
+        .await
+        .expect("the upgraded state type should accept a running claim")
+        .check()
+        .expect("the new claim state and lease should persist");
+    }
 
     #[tokio::test]
     async fn declaration_helpers_return_pure_tagged_values() {
