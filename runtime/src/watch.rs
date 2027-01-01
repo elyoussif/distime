@@ -45,14 +45,28 @@ pub fn fingerprint(project_root: &Path) -> Option<Fingerprint> {
         }
     }
 
+    // Watch the current feature-source layout as well as retired formats.
+    // Retired sources remain watched so edits/removals trigger a reload attempt
+    // that can report the corresponding migration diagnostic instead of leaving
+    // the running application silently out of sync with the project tree.
     for (directory, extension) in [
         ("migrations", "surql"),
+        ("commands", "surql"),
+        ("views", "surql"),
+        ("events", "surql"),
+        ("jobs", "surql"),
         ("commands", "json"),
         ("views", "json"),
+        ("api", "surql"),
     ] {
         push_recursive_files(&mut text_files, &project_root.join(directory), extension);
     }
-    push_recursive_files(&mut text_files, &project_root.join("api"), "surql");
+    for legacy in ["events.json", "jobs.json"] {
+        let path = project_root.join(legacy);
+        if path.is_file() {
+            text_files.push(path);
+        }
+    }
     text_files.sort();
     asset_files.sort();
 
@@ -134,3 +148,93 @@ pub async fn watch_application(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::fingerprint;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_project() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("distime-watch-{nonce}"));
+        fs::create_dir_all(&root).expect("temporary project should be created");
+        root
+    }
+
+    fn hash(root: &std::path::Path) -> u64 {
+        fingerprint(root)
+            .expect("a project with watched source files should have a fingerprint")
+            .hash
+    }
+
+    #[test]
+    fn fingerprint_tracks_all_current_feature_source_directories_and_edits() {
+        let root = temporary_project();
+        for folder in ["commands", "views", "events", "jobs"] {
+            fs::create_dir_all(root.join(folder))
+                .expect("feature directory should be created");
+        }
+
+        let command = root.join("commands/buy.surql");
+        fs::write(&command, "RETURN 1;").expect("initial command source should be written");
+        let mut previous = hash(&root);
+
+        for folder in ["views", "events", "jobs"] {
+            fs::write(root.join(folder).join("feature.surql"), "RETURN 1;")
+                .expect("feature source should be written");
+            let current = hash(&root);
+            assert_ne!(
+                current, previous,
+                "changes under {folder}/ must trigger hot reload"
+            );
+            previous = current;
+        }
+
+        fs::write(&command, "RETURN 2;").expect("updated command source should be written");
+        assert_ne!(
+            hash(&root),
+            previous,
+            "editing a current .surql feature must trigger hot reload"
+        );
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn fingerprint_keeps_watching_retired_sources_for_migration_diagnostics() {
+        let root = temporary_project();
+        fs::create_dir_all(root.join("commands")).expect("commands directory should be created");
+        fs::create_dir_all(root.join("views")).expect("views directory should be created");
+        fs::create_dir_all(root.join("api")).expect("retired API directory should be created");
+        fs::write(root.join("commands/current.surql"), "RETURN 1;")
+            .expect("current source should be written");
+        let mut previous = hash(&root);
+
+        let retired_sources = [
+            ("commands/old.json", "{}"),
+            ("views/old.json", "{}"),
+            ("events.json", "{}"),
+            ("jobs.json", "{}"),
+            ("api/old.surql", "RETURN 1;"),
+        ];
+        for (path, contents) in retired_sources {
+            fs::write(root.join(path), contents).expect("retired source should be written");
+            let current = hash(&root);
+            assert_ne!(
+                current, previous,
+                "changes to retired source {path} must trigger diagnostics"
+            );
+            previous = current;
+        }
+
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+}
+
