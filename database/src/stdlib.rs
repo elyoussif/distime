@@ -152,6 +152,7 @@ mod bootstrap_tests {
                 .unwrap_or_else(|error| panic!("legacy std::{name} should install: {error}"));
         }
         let previous_version = format!("{}+std.3", env!("CARGO_PKG_VERSION"));
+        assert_ne!(VERSION, previous_version);
         transaction
             .query("UPSERT distime_meta:std SET version = $version, applied_at = time::now()")
             .bind(("version", previous_version))
@@ -176,7 +177,6 @@ mod bootstrap_tests {
         .check()
         .expect("legacy scheduled row should satisfy the previous schema");
 
-        assert_ne!(VERSION, previous_version);
         bootstrap_with_mode(&db, false)
             .await
             .expect("release bootstrap should migrate the previous scheduled-job schema");
