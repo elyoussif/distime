@@ -314,11 +314,19 @@ async fn run_inner_attempt(
             return Ok(None);
         }
         Ok(Err(error)) => {
-            let _ = tx.cancel().await;
+            if let Err(cancel_error) = tx.cancel().await {
+                return Err(Error::internal(format!(
+                    "api invocation failed: {error}; transaction cancellation also failed: {cancel_error}"
+                )).into());
+            }
             return Err(Error::internal(format!("api invocation failed: {error}")).into());
         }
         Err(_) => {
-            let _ = tx.cancel().await;
+            if let Err(cancel_error) = tx.cancel().await {
+                return Err(Error::internal(format!(
+                    "api invocation timed out and transaction cancellation failed: {cancel_error}"
+                )).into());
+            }
             return Err(Error::internal(format!(
                 "api invocation exceeded {:?}",
                 inner_budget(lane)
@@ -330,7 +338,11 @@ async fn run_inner_attempt(
     let outcome = match decode(reply) {
         Ok(outcome) => outcome,
         Err(error) => {
-            let _ = tx.cancel().await;
+            if let Err(cancel_error) = tx.cancel().await {
+                return Err(Error::internal(format!(
+                    "invalid API response: {error}; transaction cancellation also failed: {cancel_error}"
+                )).into());
+            }
             return Err(Error::internal(format!("invalid API response: {error}")).into());
         }
     };
@@ -362,7 +374,11 @@ async fn run_inner_attempt(
                 }
                 .await;
                 if let Err(error) = completion {
-                    let _ = tx.cancel().await;
+                    if let Err(cancel_error) = tx.cancel().await {
+                        return Err(Error::internal(format!(
+                            "could not atomically complete scheduled job '{instance}': {error}; transaction cancellation also failed: {cancel_error}"
+                        )).into());
+                    }
                     return Err(Error::internal(format!(
                         "could not atomically complete scheduled job '{instance}': {error}"
                     ))
@@ -392,7 +408,11 @@ async fn run_inner_attempt(
                 }
                 .await;
                 if let Err(error) = completion {
-                    let _ = tx.cancel().await;
+                    if let Err(cancel_error) = tx.cancel().await {
+                        return Err(Error::internal(format!(
+                            "could not atomically complete observer event '{delivery_id}': {error}; transaction cancellation also failed: {cancel_error}"
+                        )).into());
+                    }
                     return Err(Error::internal(format!(
                         "could not atomically complete observer event '{delivery_id}': {error}"
                     ))
