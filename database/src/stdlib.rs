@@ -117,7 +117,7 @@ mod bootstrap_tests {
             .await
             .expect("legacy standard-library transaction should begin");
         let new_running_state =
-            "ALTER TYPE distime_schedule_state ADD VALUE IF NOT EXISTS 'running';\\n";
+            "ALTER TYPE distime_schedule_state ADD VALUE IF NOT EXISTS 'running';";
         let new_claim_generation = "DEFINE FIELD OVERWRITE claim_generation ON distime_scheduled TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_scheduled_claim_generation_v1 USING 0;\n";
         let new_lease =
             "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
