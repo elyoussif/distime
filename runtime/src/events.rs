@@ -163,7 +163,9 @@ pub async fn queue_delivery(
             .await
             .map_err(|error| format!("could not release unqueued observer event '{id}': {error}"))?
             .check()
-            .map_err(|error| format!("could not release unqueued observer event '{id}': {error}"))?;
+            .map_err(|error| {
+                format!("could not release unqueued observer event '{id}': {error}")
+            })?;
             Ok(false)
         }
     }
@@ -607,8 +609,10 @@ mod durable_event_tests {
             .expect("first claim should win");
         assert_eq!(first, 1);
 
-        db.query("UPDATE type::record('distime_event_deliveries', $id) SET lease_until = time::now()")
-            .bind(("id", id.clone()))
+        db.query(
+            "UPDATE type::record('distime_event_deliveries', $id) SET lease_until = time::now()",
+        )
+        .bind(("id", id.clone()))
             .await
             .expect("lease should expire")
             .check()

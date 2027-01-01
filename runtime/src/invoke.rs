@@ -189,12 +189,8 @@ async fn run_inner(
                 complete_job_after_rollback(&services.database, instance).await?;
             }
             if let Some((delivery_id, claim_generation)) = event_delivery {
-                complete_event_after_rollback(
-                    &services.database,
-                    delivery_id,
-                    claim_generation,
-                )
-                .await?;
+                complete_event_after_rollback(&services.database, delivery_id, claim_generation)
+                    .await?;
             }
         }
     }
