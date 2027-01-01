@@ -6,9 +6,11 @@ on:
       - main
       - "rearchitecture/**"
       - "architecture/**"
+      - "reliability/**"
   pull_request:
     branches:
       - main
+      - "reliability/**"
   workflow_dispatch:
 
 permissions:
