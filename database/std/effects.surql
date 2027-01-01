@@ -22,6 +22,7 @@ DEFINE FIELD OVERWRITE session_id   ON distime_event_deliveries TYPE string;
 DEFINE FIELD OVERWRITE sequence     ON distime_event_deliveries TYPE int;
 DEFINE FIELD OVERWRITE state        ON distime_event_deliveries TYPE distime_event_state DEFAULT 'pending';
 DEFINE FIELD OVERWRITE attempts     ON distime_event_deliveries TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE claim_generation ON distime_event_deliveries TYPE int DEFAULT 0;
 DEFINE FIELD OVERWRITE created_at   ON distime_event_deliveries TYPE datetime DEFAULT time::now();
 DEFINE FIELD OVERWRITE available_at ON distime_event_deliveries TYPE datetime DEFAULT time::now();
 DEFINE FIELD OVERWRITE lease_until  ON distime_event_deliveries TYPE option<datetime>;
