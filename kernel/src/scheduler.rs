@@ -293,7 +293,8 @@ fn rearm_after_fire(
         }),
         FireResult::SystemMissing => match &entry.spec {
             Spec::Recurring(schedule) => {
-                next_instant(schedule).map(|next| Entry { next, ..entry })
+                let next = next_instant(schedule);
+                next.map(|next| Entry { next, ..entry })
             }
             // The persisted pending row remains the source of truth. The
             // periodic pending-job reconciler will re-add it once the owner
@@ -451,14 +452,17 @@ mod tests {
             handle.clone(),
         )])));
         for _ in 0..Lane::Job.capacity() {
-            handle.lanes[Lane::Job.idx()]
-                .tx
-                .try_send(Work::Job {
-                    name: "filler".into(),
-                    params: serde_json::json!({}),
-                    instance: None,
-                })
-                .expect("the test should fill the bounded job queue");
+            assert!(
+                handle.lanes[Lane::Job.idx()]
+                    .tx
+                    .try_send(Work::Job {
+                        name: "filler".into(),
+                        params: serde_json::json!({}),
+                        instance: None,
+                    })
+                    .is_ok(),
+                "the test should fill the bounded job queue"
+            );
         }
 
         let now = Instant::now();
