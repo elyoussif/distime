@@ -567,8 +567,160 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_component, message_nonce, retry_delay};
-    use std::time::Duration;
+    use super::{
+        claim_next, dispatch, encode_component, message_nonce, process_one, record_id,
+        retry_delay,
+    };
+    use kernel::registry::SystemsRegistry;
+    use serde_json::Value;
+    use std::{collections::HashMap, sync::Arc, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+        sync::{mpsc, RwLock},
+        task::JoinHandle,
+    };
+
+    enum MockReply {
+        Respond { status: u16, body: &'static str },
+        DropConnection,
+    }
+
+    async fn mock_discord_server(replies: Vec<MockReply>) -> (String, JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mock Discord listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("mock Discord listener should have an address");
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener
+                    .accept()
+                    .await
+                    .expect("mock Discord should accept the request");
+                let request = read_http_request(&mut stream).await;
+                requests.push(request_json(&request));
+
+                match reply {
+                    MockReply::DropConnection => {
+                        // The test server treats the request as accepted, then
+                        // drops the response to model an ambiguous acknowledgement.
+                        drop(stream);
+                    }
+                    MockReply::Respond { status, body } => {
+                        let reason = match status {
+                            200 => "OK",
+                            429 => "Too Many Requests",
+                            503 => "Service Unavailable",
+                            _ => "Mock Response",
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        stream
+                            .write_all(response.as_bytes())
+                            .await
+                            .expect("mock Discord response should be written");
+                    }
+                }
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
+
+    async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
+        let mut request = Vec::new();
+        loop {
+            let mut chunk = [0_u8; 1024];
+            let read = stream
+                .read(&mut chunk)
+                .await
+                .expect("mock Discord should read the request");
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+
+            let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if request.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+        request
+    }
+
+    fn request_json(request: &[u8]) -> Value {
+        let header_end = request
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("mock Discord request should contain HTTP headers");
+        serde_json::from_slice(&request[header_end + 4..])
+            .expect("mock Discord request body should be JSON")
+    }
+
+    async fn test_services(base: String) -> (Arc<crate::Services>, SystemsRegistry) {
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+        let (scheduler, _receiver) = mpsc::channel(8);
+        let services = Arc::new(crate::Services {
+            database,
+            client: Arc::new(
+                discord::http::DiscordClient::with_base("test-token".into(), base)
+                    .expect("mock Discord client should be constructed"),
+            ),
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        });
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        (services, registry)
+    }
+
+    async fn emit_test_message(services: &crate::Services, key: &str) {
+        services
+            .database
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: 'hello from outbox' }, $key)",
+            )
+            .bind(("key", key.to_owned()))
+            .await
+            .expect("outbox message should be emitted")
+            .check()
+            .expect("outbox message should persist");
+    }
+
+    async fn outbox_row(database: &database::Connection) -> Value {
+        let mut response = database
+            .query("SELECT * FROM distime_outbox ORDER BY created_at LIMIT 1")
+            .await
+            .expect("outbox row should be queryable")
+            .check()
+            .expect("outbox row query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("outbox row should decode");
+        rows.into_iter()
+            .next()
+            .expect("test should persist one outbox row")
+    }
+
 
     #[test]
     fn configured_guild_ids_are_validated_before_url_construction() {
