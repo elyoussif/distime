@@ -26,16 +26,16 @@ async fn claim_job_attempt(
         .services
         .database
         .query(format!(
-            "UPDATE type::record('distime_scheduled', $id) \\
-             SET state = 'running', \\
-                 attempts = (attempts ?? 0) + 1, \\
-                 claim_generation = (claim_generation ?? 0) + 1, \\
-                 lease_until = time::now() + {JOB_CLAIM_LEASE_SECONDS}s \\
-             WHERE (state IS NONE OR state = 'pending' OR \\
-                    (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \\
-               AND (at IS NONE OR at <= time::now()) \\
-               AND (available_at IS NONE OR available_at <= time::now()) \\
-               AND (attempts IS NONE OR attempts < $max_attempts) \\
+            "UPDATE type::record('distime_scheduled', $id) \
+             SET state = 'running', \
+                 attempts = (attempts ?? 0) + 1, \
+                 claim_generation = (claim_generation ?? 0) + 1, \
+                 lease_until = time::now() + {JOB_CLAIM_LEASE_SECONDS}s \
+             WHERE (state IS NONE OR state = 'pending' OR \
+                    (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
+               AND (at IS NONE OR at <= time::now()) \
+               AND (available_at IS NONE OR available_at <= time::now()) \
+               AND (attempts IS NONE OR attempts < $max_attempts) \
              RETURN AFTER"
         ))
         .bind(("id", id.to_owned()))
@@ -84,10 +84,10 @@ async fn claim_job_attempt(
         .services
         .database
         .query(
-            "UPDATE type::record('distime_scheduled', $id) \\
-             SET state = 'dead', completed_at = time::now(), lease_until = NONE \\
-             WHERE (state IS NONE OR state = 'pending' OR \\
-                    (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \\
+            "UPDATE type::record('distime_scheduled', $id) \
+             SET state = 'dead', completed_at = time::now(), lease_until = NONE \
+             WHERE (state IS NONE OR state = 'pending' OR \
+                    (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
                AND (at IS NONE OR at <= time::now()) \
                AND (available_at IS NONE OR available_at <= time::now()) \
                AND (attempts ?? 0) >= $max_attempts RETURN AFTER",
@@ -136,7 +136,7 @@ pub(crate) async fn record_job_failure(
         .services
         .database
         .query(
-            "SELECT state, attempts, claim_generation FROM distime_scheduled \\
+            "SELECT state, attempts, claim_generation FROM distime_scheduled \
              WHERE id = type::record('distime_scheduled', $id) LIMIT 1",
         )
         .bind(("id", id.to_owned()))
@@ -183,9 +183,9 @@ pub(crate) async fn record_job_failure(
         .services
         .database
         .query(
-            "UPDATE type::record('distime_scheduled', $id) \\
-             SET state = $state, lease_until = NONE, \\
-                 available_at = type::datetime($available_at), last_error = $last_error \\
+            "UPDATE type::record('distime_scheduled', $id) \
+             SET state = $state, lease_until = NONE, \
+                 available_at = type::datetime($available_at), last_error = $last_error \
              WHERE state = 'running' AND claim_generation = $claim_generation \
                AND lease_until > time::now() RETURN AFTER",
         )
@@ -810,8 +810,8 @@ async fn run_job(
                 .services
                 .database
                 .query(
-                    "UPDATE type::record('distime_scheduled', $id) \\
-                     SET state = 'done', completed_at = time::now(), lease_until = NONE \\
+                    "UPDATE type::record('distime_scheduled', $id) \
+                     SET state = 'done', completed_at = time::now(), lease_until = NONE \
                      WHERE state = 'running' AND claim_generation = $generation \
                        AND lease_until > time::now() RETURN AFTER",
                 )
