@@ -509,7 +509,7 @@ fn match_custom_id<T: Clone>(map: &HashMap<String, T>, custom_id: &str) -> Optio
     map.get(custom_id).cloned()
 }
 
-fn resolve_command_path(data_json: &Value) -> (String, Vec<Value>) {
+pub(crate) fn resolve_command_path(data_json: &Value) -> (String, Vec<Value>) {
     let name = data_json["name"].as_str().unwrap_or_default();
     let mut path = name.to_string();
     let mut options = data_json["options"].as_array().cloned().unwrap_or_default();
