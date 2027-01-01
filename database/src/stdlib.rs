@@ -122,8 +122,7 @@ mod bootstrap_tests {
         let new_lease =
             "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
         let new_due_index = "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at, lease_until;";
-        let new_owner_index =
-            "DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;";
+        let new_owner_index = "DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;";
         for (name, embedded) in MODULES {
             let legacy = match *name {
                 "types" => {
