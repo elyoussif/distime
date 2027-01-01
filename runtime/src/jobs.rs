@@ -365,6 +365,15 @@ mod tests {
                             body: { "$distime": "none", "tx": "commit" }
                         }
                     };
+                DEFINE API "/mis"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        {
+                            status: 200,
+                            body: { "$distime": "invalid", "tx": "commit" }
+                        }
+                    };
                 "#,
             )
             .await
@@ -705,7 +714,7 @@ mod tests {
             Some("job-retry-persist-failure"),
         )
         .await;
-        assert!(result.is_err(), "the missing API should fail before commit");
+        assert!(result.is_err(), "the invalid API response should fail before commit");
         let failed = scheduled_row_without_last_error(&system, "job-retry-persist-failure").await;
         assert_eq!(failed["state"], "running");
         assert_eq!(failed["attempts"], 1);
