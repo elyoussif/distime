@@ -703,13 +703,13 @@ async fn claim_click(
     let create = tx
         .query(format!(
             "CREATE type::record('distime_interaction_receipts', $interaction_id)
-             SET system = $system, state_token = $token, kind = $kind,
+             SET system = $system, state_token = $state_token, kind = $kind,
                  created_at = time::now(), expires_at = time::now() + {INTERACTION_RECEIPT_TTL_DAYS}d
              RETURN AFTER"
         ))
         .bind(("interaction_id", interaction_id.to_owned()))
         .bind(("system", system.to_owned()))
-        .bind(("token", token.to_owned()))
+        .bind(("state_token", token.to_owned()))
         .bind(("kind", kind.to_owned()))
         .await;
     let create = match create {
