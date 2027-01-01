@@ -27,3 +27,30 @@ RETURN $effect;
 Outgoing messages suppress mention parsing by default. An explicit allowed_mentions policy is required when an application intentionally wants to notify users or roles.
 
 Related: distime explain std effects and distime explain std audit.
+
+## Receipts for event and job messages
+
+The event/job outbound renderer can persist the Discord id of a newly-created channel message. Add a globally unique `receipt_key` to the outbound directive:
+
+~~~surql
+RETURN {
+    channel: $channel,
+    receipt_key: <string>$session_id,
+    render: "drop",
+    rows: $first_round
+};
+~~~
+
+After Discord accepts the send, Distime stores the returned message id. A later job can read it with `fn::distime::discord::receipt($key)` and pass it as `message` to edit that same message:
+
+~~~surql
+LET $message = fn::distime::discord::receipt(<string>$session_id);
+RETURN {
+    channel: $channel,
+    message: $message,
+    render: "drop",
+    rows: $next_round
+};
+~~~
+
+The `message` field selects PATCH instead of POST. Do not provide `receipt_key` and `message` together. Receipt keys must be stable and unique per logical message; Distime uses a stable Discord nonce to reduce duplicate creation during retries, then persists the returned id. Delivery remains at-least-once, so this is not an exactly-once guarantee.
