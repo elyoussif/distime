@@ -22,7 +22,7 @@ pub const MODULES: &[(&str, &str)] = &[
 // Bump this revision whenever the embedded modules change independently of a
 // workspace package-version bump. Existing databases compare this value during
 // release bootstrap, so the new schema is applied even between Distime releases.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.2");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.3");
 
 /// Reserved namespaces. Lint rejects user definitions in all three.
 pub fn reserved_function(name: &str) -> bool {
@@ -537,6 +537,86 @@ mod bootstrap_tests {
             .expect("outbox query should succeed");
         let effects: Vec<Value> = rows.take(0).expect("outbox rows should remain readable");
         assert_eq!(effects.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stable_outbox_keys_reuse_the_original_effect_without_resetting_it() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+        bootstrap(&db)
+            .await
+            .expect("the standard library should install");
+
+        let mut first = db
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: 'first' }, 'stable-outbox-key')",
+            )
+            .await
+            .expect("first emission should execute")
+            .check()
+            .expect("first emission should persist");
+        let first_id: Value = first
+            .take::<surrealdb::types::Value>(0)
+            .expect("first emission should return its row id")
+            .into_json_value();
+
+        db.query(
+            "UPDATE type::record('distime_outbox', $id) SET state = 'done', delivered_at = time::now()",
+        )
+        .bind(("id", first_id.as_str().expect("record id should be a string").split_once(':').unwrap().1.to_owned()))
+        .await
+        .expect("test delivery state should be updated")
+        .check()
+        .expect("test delivery state should persist");
+
+        let mut replay = db
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: 'first' }, 'stable-outbox-key')",
+            )
+            .await
+            .expect("matching replay should execute")
+            .check()
+            .expect("matching replay should return the existing effect");
+        let replay_id: Value = replay
+            .take::<surrealdb::types::Value>(0)
+            .expect("matching replay should return a row id")
+            .into_json_value();
+        assert_eq!(replay_id, first_id);
+
+        let mut rows = db
+            .query("SELECT kind, payload, key, state FROM distime_outbox WHERE key = 'stable-outbox-key'")
+            .await
+            .expect("stable-key row should be queryable")
+            .check()
+            .expect("stable-key query should succeed");
+        let rows: Vec<Value> = rows.take(0).expect("stable-key rows should decode");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["payload"]["content"], "first");
+        assert_eq!(rows[0]["state"], "done", "replay must not resurrect delivered work");
+
+        assert!(
+            db.query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: 'different' }, 'stable-outbox-key')",
+            )
+            .await
+            .expect("mismatched replay query should execute")
+            .check()
+            .is_err(),
+            "reusing a stable key for a different payload must fail"
+        );
+        let mut count = db
+            .query("SELECT VALUE id FROM distime_outbox WHERE key = 'stable-outbox-key'")
+            .await
+            .expect("stable-key count should be queryable")
+            .check()
+            .expect("stable-key count query should succeed");
+        let ids: Vec<Value> = count.take(0).expect("stable-key ids should decode");
+        assert_eq!(ids.len(), 1, "a failed mismatched replay must not add a row");
     }
 
     #[tokio::test]

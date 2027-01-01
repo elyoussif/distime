@@ -47,11 +47,18 @@ DEFINE INDEX OVERWRITE distime_outbox_due ON distime_outbox FIELDS state, availa
 DEFINE INDEX OVERWRITE distime_outbox_lease ON distime_outbox FIELDS state, lease_until;
 
 DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: distime_effect_kind, $payload: object, $key: option<string>) -> record<distime_outbox> {
-    LET $row = CREATE distime_outbox SET kind = $kind, payload = $payload, key = $key ?? <string>rand::uuid::v4();
-    // CREATE returns a one-row array; the function contract returns the
-    // single record id, not an array containing that id.
+    LET $resolved_key = $key ?? <string>rand::uuid::v4();
+    LET $row = INSERT INTO distime_outbox (kind, payload, key)
+        VALUES ($kind, $payload, $resolved_key)
+        ON DUPLICATE KEY UPDATE key = $input.key
+        RETURN AFTER;
+    IF $row[0].kind != $kind OR $row[0].payload != $payload {
+        THROW "outbox idempotency key is already used for a different effect";
+    };
+    // A matching replay returns the original row without changing its payload
+    // or delivery state. The unique key also fences concurrent inserts.
     RETURN $row[0].id;
-} COMMENT "Record an effect inside the caller's transaction. Returns a record id, NOT a result.";
+} COMMENT "Record an effect inside the caller's transaction. A stable key returns its original record only when kind and payload match; mismatched reuse throws. Returns a record id, NOT a result."
 
 DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: distime_channel_id, $content: distime_message_content) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.create', { channel: $channel, content: $content }, NONE);
