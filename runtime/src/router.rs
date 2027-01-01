@@ -639,7 +639,8 @@ async fn claim_click(db: &Connection, system: &str, token: &str) -> Result<bool>
     let mut res = db
         .query(
             "UPDATE component_state SET clicks += 1 \
-             WHERE id = type::record('component_state', $tk) AND system = $system AND (limit IS NONE OR clicks < limit) \
+             WHERE id = type::record('component_state', $tk) AND system = $system \
+               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \
              RETURN AFTER",
         )
         .bind(("tk", token.to_string()))
@@ -1248,6 +1249,27 @@ mod click_claim_database_tests {
             "rollback compensation should make the remaining use available"
         );
         assert_eq!(click_count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn expired_component_state_cannot_win_a_click_claim() {
+        let db = database(1).await;
+        db.query(
+            "UPDATE type::record('component_state', $token) SET expires_at = time::now() - 1s",
+        )
+        .bind(("token", TOKEN.to_owned()))
+        .await
+        .expect("component state should be expired")
+        .check()
+        .expect("component state expiry should persist");
+
+        assert!(
+            !claim_click(&db, "app", TOKEN)
+                .await
+                .expect("expired click claim should be rejected"),
+            "expiry must be part of the atomic claim, not only the earlier lookup"
+        );
+        assert_eq!(click_count(&db).await, 0);
     }
 
     #[tokio::test]
