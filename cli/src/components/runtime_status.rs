@@ -285,6 +285,7 @@ impl RuntimeControl {
             "updated_at": now(),
             "gateway": "booting",
             "gateway_events_dropped": 0,
+            "database": { "state": "starting" },
             "scheduler": { "running": false },
             "application": null,
             "queues": {},
@@ -1095,7 +1096,7 @@ async fn snapshot(
 }
 
 /// Refresh the management snapshot while the runtime is alive. The socket
-/// serves the latest in-memory value; it never reads a marker file or database.
+/// serves the latest in-memory value and includes a bounded embedded-database probe.
 pub async fn spawn(
     registry: kernel::registry::SystemsRegistry,
     gateway: discord::gateway::EventSink,
