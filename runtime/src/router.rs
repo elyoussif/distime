@@ -45,6 +45,11 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
     // Acknowledge before cooldown lookups, database work, or API evaluation.
     core.apply_defer(&system.name, route.middleware.defer)
         .await?;
+    let deadline = route
+        .middleware
+        .defer
+        .is_none()
+        .then(|| interaction_handler_deadline(payload));
 
     if let Some(cooldown) = route.middleware.cooldown {
         let key = cooldown_key(&system.name, &path, cooldown.mode, payload)
@@ -92,7 +97,7 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
                     )
                 })?
             };
-            invoke_api(system, Lane::Interaction, &concrete, &context, payload).await?
+            invoke_api(system, Lane::Interaction, &concrete, &context, payload, deadline).await?
         }
         // A render-only command is a first-class declaration: no DB request
         // is invented merely to supply empty view rows.
@@ -202,11 +207,39 @@ async fn route_stateful_interaction(
         return Ok(());
     };
 
-    // Acknowledgement must precede the database state lookup.
+    // Acknowledgement must precede the database state lookup. Without a
+    // configured defer, reserve part of Discord's three-second window for the
+    // initial callback and use the remaining absolute deadline for DB work.
     core.apply_defer(&system.name, route.middleware.defer)
         .await?;
+    let deadline = route
+        .middleware
+        .defer
+        .is_none()
+        .then(|| interaction_handler_deadline(payload));
     maybe_sweep_expired(system);
-    let Some(state) = component_state(&system.db, &system.name, token).await? else {
+    let state_result = if let Some(deadline) = deadline {
+        match tokio::time::timeout_at(
+            deadline,
+            component_state(&system.db, &system.name, token),
+        )
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) => {
+                state_reply(
+                    core,
+                    &system.name,
+                    "This interaction took too long. Please run the command again.",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    } else {
+        component_state(&system.db, &system.name, token).await?
+    };
+    let Some(state) = state_result else {
         state_reply(core, &system.name, kind.expired_message()).await?;
         return Ok(());
     };
@@ -227,12 +260,7 @@ async fn route_stateful_interaction(
         }
     }
 
-    if !claim_click(&system.db, &system.name, token).await? {
-        state_reply(core, &system.name, kind.limited_message()).await?;
-        return Ok(());
-    }
-
-    let result: Result<Outcome> = async {
+    let result: Result<Option<Outcome>> = async {
         let stored = state
             .get("route_values")
             .cloned()
@@ -258,27 +286,31 @@ async fn route_stateful_interaction(
             "resolved": resolved_of(payload),
         });
         context[kind.input_field()] = kind.input_value(data);
-        invoke_api(system, Lane::Interaction, &api, &context, payload).await
+        invoke_api_with_click_claim(
+            system,
+            &api,
+            &context,
+            payload,
+            &system.name,
+            token,
+            deadline,
+        )
+        .await
     }
     .await;
 
     match result {
-        Ok(outcome) => {
-            // The API transaction has already committed or rolled back before
-            // this response is sent. Delivery failure cannot undo a commit.
-            let release_claim = click_claim_should_be_released(outcome.verdict);
-            let response = respond_api(system, core, None, outcome, payload).await;
-            if release_claim {
-                release_click(&system.db, &system.name, token).await?;
-            }
-            response
+        Ok(Some(outcome)) => {
+            // The click claim and application writes committed in the same
+            // transaction. Failed Discord delivery cannot make the action
+            // executable again.
+            respond_api(system, core, None, outcome, payload).await
         }
-        Err(error) => match release_click(&system.db, &system.name, token).await {
-            Ok(()) => Err(error),
-            Err(cleanup_error) => Err(Error::internal(format!(
-                "{error}; additionally, click-claim cleanup failed: {cleanup_error}"
-            ))),
-        },
+        Ok(None) => {
+            state_reply(core, &system.name, kind.limited_message()).await?;
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -375,14 +407,44 @@ async fn invoke_api(
     path: &str,
     context: &Value,
     interaction: &Value,
+    deadline: Option<Instant>,
 ) -> Result<Outcome> {
     let context = crate::context::interaction(context.clone(), &system.name, path, interaction);
-    crate::invoke::run(
+    let body = json!({ "interaction": interaction });
+    match deadline {
+        Some(deadline) => {
+            crate::invoke::run_until(
+                &system.services,
+                lane,
+                path,
+                body,
+                context,
+                deadline,
+            )
+            .await
+        }
+        None => crate::invoke::run(&system.services, lane, path, body, context).await,
+    }
+}
+
+async fn invoke_api_with_click_claim(
+    system: &System,
+    path: &str,
+    context: &Value,
+    interaction: &Value,
+    claim_system: &str,
+    token: &str,
+    deadline: Option<Instant>,
+) -> Result<Option<Outcome>> {
+    let context = crate::context::interaction(context.clone(), &system.name, path, interaction);
+    crate::invoke::run_click(
         &system.services,
-        lane,
         path,
         json!({ "interaction": interaction }),
         context,
+        claim_system,
+        token,
+        deadline,
     )
     .await
 }
@@ -402,31 +464,30 @@ fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String
     (map, focused)
 }
 
-/// A click claim follows the database transaction verdict, not Discord
-/// response delivery. Once committed, a failed outbound response must not
-/// make the handler executable again; rolled-back work releases its claim.
-fn click_claim_should_be_released(verdict: Verdict) -> bool {
-    verdict == Verdict::Rollback
+/// Test-only helpers retain direct coverage of the atomic claim predicate.
+/// Production click claims run inside the handler transaction.
+#[cfg(test)]
+async fn claim_click(db: &Connection, system: &str, token: &str) -> Result<bool> {
+    let mut response = db
+        .query(
+            "UPDATE component_state SET clicks += 1 \\
+             WHERE id = type::record('component_state', $tk) AND system = $system \\
+               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \\
+             RETURN AFTER",
+        )
+        .bind(("tk", token.to_owned()))
+        .bind(("system", system.to_owned()))
+        .await
+        .map_err(|error| Error::internal(format!("failed to claim component click: {error}")))?
+        .check()
+        .map_err(|error| Error::internal(format!("failed to claim component click: {error}")))?;
+    let rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| Error::internal(format!("could not read component click claim: {error}")))?;
+    Ok(!rows.is_empty())
 }
 
 #[cfg(test)]
-mod click_lifecycle_tests {
-    use super::click_claim_should_be_released;
-    use kernel::outcome::Verdict;
-
-    #[test]
-    fn committed_work_keeps_its_click_claim_even_if_reply_delivery_fails() {
-        assert!(!click_claim_should_be_released(Verdict::Commit));
-    }
-
-    #[test]
-    fn rolled_back_work_releases_its_click_claim() {
-        assert!(click_claim_should_be_released(Verdict::Rollback));
-    }
-}
-
-/// A click is consumed only by committed work. The claim is atomic (its
-/// WHERE enforces the limit); rollback is the compensating action.
 async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()> {
     let mut response = db
         .query(
