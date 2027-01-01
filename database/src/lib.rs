@@ -603,4 +603,3 @@ mod migration_recovery_tests {
         fs::remove_dir_all(root).expect("temporary project should be cleaned up");
     }
 }
-
