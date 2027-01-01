@@ -131,10 +131,11 @@ mod bootstrap_tests {
             .expect("migrated scheduled row should be queryable")
             .check()
             .expect("migrated scheduled row query should succeed");
-        let row: Value = response
-            .take::<surrealdb::types::Value>(0)
-            .expect("migrated scheduled row should decode")
-            .into_json_value();
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("migrated scheduled rows should decode");
+        assert_eq!(rows.len(), 1);
+        let row = rows.first().expect("legacy scheduled row should remain");
         assert_eq!(row["state"], "pending");
         assert_eq!(row["attempts"], 2);
         assert_eq!(row["claim_generation"], 0);
