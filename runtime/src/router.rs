@@ -99,7 +99,15 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
                     )
                 })?
             };
-            invoke_api(system, Lane::Interaction, &concrete, &context, payload, deadline).await?
+            invoke_api(
+                system,
+                Lane::Interaction,
+                &concrete,
+                &context,
+                payload,
+                deadline,
+            )
+            .await?
         }
         // A render-only command is a first-class declaration: no DB request
         // is invented merely to supply empty view rows.
@@ -223,11 +231,8 @@ async fn route_stateful_interaction(
         maybe_sweep_expired(system);
     }
     let state_result = if let Some(deadline) = deadline {
-        match tokio::time::timeout_at(
-            deadline,
-            component_state(&system.db, &system.name, token),
-        )
-        .await
+        match tokio::time::timeout_at(deadline, component_state(&system.db, &system.name, token))
+            .await
         {
             Ok(result) => result?,
             Err(_) => {
@@ -417,15 +422,7 @@ async fn invoke_api(
     let body = json!({ "interaction": interaction });
     match deadline {
         Some(deadline) => {
-            crate::invoke::run_until(
-                &system.services,
-                lane,
-                path,
-                body,
-                context,
-                deadline,
-            )
-            .await
+            crate::invoke::run_until(&system.services, lane, path, body, context, deadline).await
         }
         None => crate::invoke::run(&system.services, lane, path, body, context).await,
     }
