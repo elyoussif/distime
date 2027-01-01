@@ -33,7 +33,7 @@ async fn database_status(db: &database::Connection) -> Value {
     let started = std::time::Instant::now();
     let result = time::timeout(DATABASE_PROBE_TIMEOUT, async {
         db.query("RETURN 1").await?.check()?;
-        Ok::<(), surrealdb::Error>(())
+        Ok::<(), _>(())
     })
     .await;
     let state = match result {
