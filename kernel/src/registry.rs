@@ -250,9 +250,7 @@ mod generation_barrier_tests {
 
         tokio::task::yield_now().await;
         assert!(
-            writer_entered_rx
-                .try_recv()
-                .is_err(),
+            writer_entered_rx.try_recv().is_err(),
             "reload must not enter while old-generation work is active"
         );
         drop(active_work);
@@ -270,9 +268,7 @@ mod generation_barrier_tests {
         });
         tokio::task::yield_now().await;
         assert!(
-            reader_entered_rx
-                .try_recv()
-                .is_err(),
+            reader_entered_rx.try_recv().is_err(),
             "new work must wait until the new generation is published"
         );
 
