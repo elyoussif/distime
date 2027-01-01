@@ -1178,6 +1178,74 @@ mod click_claim_database_tests {
         }
     }
 
+    fn modal_system(db: &Connection, client: Arc<discord::http::DiscordClient>) -> System {
+        let route = CommandRoute {
+            system: "app".into(),
+            id: "mdl".into(),
+            api: Some("/tst/clc".into()),
+            render: None,
+            pinned: Default::default(),
+            middleware: RouteMiddleware::default(),
+        };
+        let mut api_routes = RouteTable::default();
+        api_routes.modals.insert("mdl".into(), route);
+        let state = Arc::new(SystemState {
+            api_routes,
+            ..SystemState::default()
+        });
+        let (handle, _receivers) = SystemHandle::channel(state.clone());
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        let (scheduler, _scheduler_receiver) = mpsc::channel(4);
+        let services = Arc::new(Services {
+            database: db.clone(),
+            client,
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        });
+
+        System {
+            name: "app".into(),
+            services,
+            db: db.clone(),
+            handle,
+            state,
+            cooldowns: Arc::new(Mutex::new(HashMap::new())),
+            registry,
+            last_component_cleanup: Arc::new(Mutex::new(Instant::now())),
+        }
+    }
+
+    fn modal_payload() -> Value {
+        json!({
+            "id": "111111111111111111",
+            "application_id": "222222222222222222",
+            "token": "interaction-token",
+            "type": 5,
+            "guild_id": "333333333333333333",
+            "channel_id": "444444444444444444",
+            "member": { "user": { "id": "555555555555555555" } },
+            "data": {
+                "custom_id": format!("mdl:{TOKEN}"),
+                "components": [{
+                    "type": 1,
+                    "components": [{
+                        "type": 4,
+                        "custom_id": "reason",
+                        "value": "because"
+                    }]
+                }]
+            }
+        })
+    }
+
+    async fn route_modal(system: &System) -> diagnostics::Result<()> {
+        let payload = modal_payload();
+        let core = Core::new(system.services.client.clone(), &payload)
+            .expect("modal interaction should construct");
+        route_stateful_interaction(system, &core, &payload, StatefulInteractionKind::Modal)
+            .await
+    }
+
     fn component_payload() -> Value {
         json!({
             "id": "111111111111111111",
@@ -1389,5 +1457,138 @@ mod click_claim_database_tests {
         assert_eq!(callback["type"], 4);
         assert_eq!(click_count(&db).await, 1);
         assert_eq!(effect_count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn modal_submission_commits_fields_once_and_rejects_duplicate_submissions() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET fields = $request.context.fields;
+            {
+                status: 200,
+                body: {
+                    "$distime": "reply",
+                    "tx": "commit",
+                    "payload": { "content": "the form was accepted" }
+                }
+            }
+            "#,
+        )
+        .await;
+
+        let (client, first_callback) = callback_server(204).await;
+        let first_system = modal_system(&db, client);
+        route_modal(&first_system)
+            .await
+            .expect("the first modal submission should execute and commit");
+        let first_reply = first_callback
+            .await
+            .expect("Discord should receive the first modal reply");
+        assert_eq!(first_reply["type"], 4);
+
+        assert_eq!(click_count(&db).await, 1);
+        assert_eq!(effect_count(&db).await, 1);
+        let mut response = db
+            .query("SELECT fields FROM click_effect")
+            .await
+            .expect("the accepted modal fields should be queryable")
+            .check()
+            .expect("the accepted modal fields query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("the accepted modal fields should decode");
+        assert_eq!(rows[0]["fields"], json!({ "reason": "because" }));
+
+        let (client, duplicate_callback) = callback_server(204).await;
+        let duplicate_system = modal_system(&db, client);
+        route_modal(&duplicate_system)
+            .await
+            .expect("a duplicate modal submission should be rejected cleanly");
+        let duplicate_reply = duplicate_callback
+            .await
+            .expect("Discord should receive the duplicate-submission notice");
+        assert_eq!(duplicate_reply["type"], 4);
+        assert_eq!(click_count(&db).await, 1);
+        assert_eq!(
+            effect_count(&db).await,
+            1,
+            "a duplicate modal submission must not execute application work again"
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_modal_state_is_rejected_before_handler_execution() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET value = "must-not-run";
+            {
+                status: 200,
+                body: { "$distime": "none", "tx": "commit" }
+            }
+            "#,
+        )
+        .await;
+        db.query(
+            "UPDATE type::record('component_state', $tk) SET expires_at = time::now() - 1s",
+        )
+        .bind(("tk", TOKEN.to_owned()))
+        .await
+        .expect("modal state should be expired")
+        .check()
+        .expect("modal state expiry should persist");
+
+        let (client, callback) = callback_server(204).await;
+        let system = modal_system(&db, client);
+        route_modal(&system)
+            .await
+            .expect("an expired modal submission should be rejected cleanly");
+        let reply = callback
+            .await
+            .expect("Discord should receive the expired-modal notice");
+
+        assert_eq!(reply["type"], 4);
+        assert_eq!(click_count(&db).await, 0);
+        assert_eq!(effect_count(&db).await, 0);
+    }
+
+    #[tokio::test]
+    async fn failed_discord_delivery_keeps_a_committed_modal_submission_consumed() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET fields = $request.context.fields;
+            {
+                status: 200,
+                body: {
+                    "$distime": "reply",
+                    "tx": "commit",
+                    "payload": { "content": "the form was accepted" }
+                }
+            }
+            "#,
+        )
+        .await;
+        let (client, callback) = callback_server(500).await;
+        let system = modal_system(&db, client);
+
+        assert!(
+            route_modal(&system).await.is_err(),
+            "a failed Discord reply should report delivery failure"
+        );
+        let reply = callback
+            .await
+            .expect("the mock Discord server should capture the failed reply");
+        assert_eq!(reply["type"], 4);
+        assert_eq!(click_count(&db).await, 1);
+        assert_eq!(
+            effect_count(&db).await,
+            1,
+            "failed delivery must not release a committed modal submission"
+        );
     }
 }
