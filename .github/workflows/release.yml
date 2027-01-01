@@ -75,6 +75,12 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      # Resolve the lockfile on each native runner before invoking Cargo with
+      # --locked. Some target-specific dependency edges are added only when
+      # Cargo resolves the workspace for that platform.
+      - name: Resolve Cargo.lock for this platform
+        run: cargo metadata --format-version 1 > /dev/null
+
       - name: Compile Distime
         run: cargo build --locked --release --package cli --bin distime --target "${{ matrix.target }}"
 
