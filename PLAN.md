@@ -790,6 +790,8 @@ Define the desired contract explicitly: one current owner per lease generation; 
 #### E4 — Interaction lifecycle
 
 - Extend tests for component/modal claims, use limits, expiry, duplicate interactions, handler errors, transaction rollback, and failed Discord delivery.
+- Stateful interactions persist a receipt keyed by Discord interaction ID atomically with the use counter. Receipts are retained for seven days; a duplicate delivery cannot spend a second use.
+- A non-conflict API transaction commit error is an unknown outcome, not a normal handler failure. Keep the interaction use claim reserved rather than compensating it and risking replay of committed work.
 - Preserve the already-established admission-based cooldown semantics and transaction-based click/use claims from PRs #28 and #29; do not redo or weaken them.
 - Verify acknowledgement/defer deadlines and ensure failed response delivery never makes committed application work executable again.
 - Keep every lane's transaction-invocation budget shorter than its outer worker watchdog so timeout cancellation is awaited inside the transaction scope. Autocomplete must reserve explicit time for its choices callback.
