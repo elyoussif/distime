@@ -792,6 +792,9 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - Extend tests for component/modal claims, use limits, expiry, duplicate interactions, handler errors, transaction rollback, and failed Discord delivery.
 - Preserve the already-established admission-based cooldown semantics and transaction-based click/use claims from PRs #28 and #29; do not redo or weaken them.
 - Verify acknowledgement/defer deadlines and ensure failed response delivery never makes committed application work executable again.
+- Routes without an explicit defer derive an absolute execution deadline from the Discord interaction snowflake and reserve 500ms for the initial callback. Keep the transaction invocation budget inside that deadline and await transaction cancellation before reporting a timeout.
+- Component/modal one-use claims must be part of the same transaction as handler effects: claim rejection runs no handler, rollback/timeout cancels the claim, and committed work keeps the use consumed even if Discord delivery fails.
+- Error reporting must distinguish deferred routes (edit `@original`) from non-deferred routes (send the fresh initial callback).
 
 #### E5 — Gateway, workers, hot reload, and graceful shutdown
 
