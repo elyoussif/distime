@@ -119,7 +119,7 @@ pub async fn register_pending(
 ) -> Result<()> {
     let mut response = db
         .query(
-            "SELECT * FROM distime_scheduled \
+            "SELECT *, record::id(id) AS id_key FROM distime_scheduled \
              WHERE (state IS NONE OR state = 'pending') \
                AND (available_at IS NONE OR available_at <= time::now())",
         )
@@ -142,9 +142,7 @@ pub async fn register_pending(
             tracing::warn!(job = %job, at = %at_text, "ignoring scheduled row with an invalid at value");
             continue;
         };
-        let Some(id) = row["id"]
-            .as_str()
-            .and_then(|id| id.split_once(':').map(|(_, key)| key.to_owned()))
+        let Some(id) = row["id_key"].as_str().map(str::to_owned)
         else {
             tracing::warn!(job = %job, "ignoring scheduled row without a record id");
             continue;
