@@ -160,12 +160,10 @@ impl System {
     }
 
     async fn report_interaction_failure(&self, payload: &Value, notice: &str) {
-        // A fresh Core doesn't know whether the interaction was already deferred.
-        // Try editing @original first; if that fails, fall back to a callback.
-        // Autocomplete has no original message to edit; its error response
-        // is the empty choices callback. Other interactions may already have
-        // been deferred by the route policy, so try editing @original first.
-        let edited = if payload["type"].as_i64() == Some(4) {
+        // The interaction Core in the worker was dropped with the failed route.
+        // Reconstructing it starts in Fresh state, so only routes that actually
+        // deferred should first attempt to edit @original.
+        let edited = if !interaction_has_deferred(&self.state, payload) {
             None
         } else {
             async {
@@ -446,6 +444,36 @@ pub async fn build_system(
         },
         receivers,
     ))
+}
+
+/// Whether the route policy already acknowledged this interaction with a
+/// defer. A fresh callback is required for routes that did not defer.
+fn interaction_has_deferred(state: &SystemState, payload: &Value) -> bool {
+    match payload["type"].as_i64() {
+        Some(2) => {
+            let (path, _) = crate::router::resolve_command_path(&payload["data"]);
+            state
+                .api_routes
+                .commands
+                .get(&path)
+                .is_some_and(|route| route.middleware.defer.is_some())
+        }
+        Some(3) | Some(5) => {
+            let custom_id = payload.pointer("/data/custom_id").and_then(Value::as_str);
+            let Some(id) = custom_id
+                .map(|value| value.split_once(':').map_or(value, |(prefix, _)| prefix))
+            else {
+                return false;
+            };
+            let route = if payload["type"].as_i64() == Some(3) {
+                state.api_routes.components.get(id)
+            } else {
+                state.api_routes.modals.get(id)
+            };
+            route.is_some_and(|route| route.middleware.defer.is_some())
+        }
+        _ => false,
+    }
 }
 
 /// A Discord snowflake carries its creation time. Past three seconds the
