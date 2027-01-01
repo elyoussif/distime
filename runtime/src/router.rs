@@ -456,8 +456,8 @@ mod click_lifecycle_tests {
 async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()> {
     let mut response = db
         .query(
-            "UPDATE component_state SET clicks -= 1 \
-             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0 \
+            "UPDATE component_state SET clicks -= 1
+             WHERE id = type::record('component_state', $tk) AND system = $system AND clicks > 0
              RETURN AFTER",
         )
         .bind(("tk", token.to_string()))
@@ -702,9 +702,10 @@ async fn claim_click(
 
     let create = tx
         .query(format!(
-            "CREATE type::record('distime_interaction_receipts', $interaction_id) \\
-             SET system = $system, state_token = $token, kind = $kind, \\
-                 created_at = time::now(), expires_at = time::now() + {INTERACTION_RECEIPT_TTL_DAYS}d RETURN AFTER"
+            "CREATE type::record('distime_interaction_receipts', $interaction_id)
+             SET system = $system, state_token = $token, kind = $kind,
+                 created_at = time::now(), expires_at = time::now() + {INTERACTION_RECEIPT_TTL_DAYS}d
+             RETURN AFTER"
         ))
         .bind(("interaction_id", interaction_id.to_owned()))
         .bind(("system", system.to_owned()))
@@ -727,9 +728,9 @@ async fn claim_click(
 
     let update = tx
         .query(
-            "UPDATE component_state SET clicks += 1 \\
-             WHERE id = type::record('component_state', $tk) AND system = $system \\
-               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \\
+            "UPDATE component_state SET clicks += 1
+             WHERE id = type::record('component_state', $tk) AND system = $system
+               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit)
              RETURN AFTER",
         )
         .bind(("tk", token.to_owned()))
