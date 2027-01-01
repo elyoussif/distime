@@ -782,6 +782,10 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - Audit durable one-shot dispatch, duplicate scheduling, overlap, attempts, retry deadlines, dead letters, missed runs, restart recovery, and scheduler in-flight-key release.
 - Test failures before handler start, during the handler, after transaction commit, and while persisting retry metadata.
 - Specify recurring-job behavior separately from durable one-shot job behavior.
+- Durable one-shot claims set `state = 'running'`, increment `attempts` when the handler starts, and advance a `claim_generation` under a 60-second lease. Handler completion and failure updates are fenced by that generation; the 30-second job watchdog leaves lease headroom.
+- Startup and periodic reconciliation recover expired running claims. If retry metadata cannot be persisted, release only the in-process scheduler marker and let the durable lease expire; do not make the record pending without a recorded retry deadline.
+- The twelfth started attempt is terminal. Recovery must dead-letter an exhausted expired claim rather than start attempt thirteen.
+- Recurring cron occurrences remain process-local: missed ticks are skipped, while durable one-shots survive downtime and are reconciled.
 
 #### E4 — Interaction lifecycle
 

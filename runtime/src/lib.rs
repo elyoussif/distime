@@ -120,7 +120,9 @@ pub async fn register_pending(
     let mut response = db
         .query(
             "SELECT * FROM distime_scheduled \
-             WHERE (state IS NONE OR state = 'pending') \
+             WHERE (state IS NONE OR state = 'pending' OR \
+                    (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
+               AND (at IS NONE OR at <= time::now()) \
                AND (available_at IS NONE OR available_at <= time::now())",
         )
         .await
@@ -208,7 +210,13 @@ pub async fn register_pending(
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .map(|value| value.to_utc())
             .unwrap_or_else(|| at.to_utc());
-        let due_at = at.to_utc().max(available_at);
+        let lease_until = row
+            .get("lease_until")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.to_utc())
+            .unwrap_or_else(|| at.to_utc());
+        let due_at = at.to_utc().max(available_at).max(lease_until);
         let delay = (due_at - chrono::Utc::now())
             .to_std()
             .unwrap_or(std::time::Duration::ZERO);

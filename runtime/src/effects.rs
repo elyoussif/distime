@@ -322,7 +322,7 @@ async fn schedule_job(
 
     let mut existing = services
         .database
-        .query("SELECT state, available_at FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id) LIMIT 1")
+        .query("SELECT state, available_at, lease_until FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id) LIMIT 1")
         .bind(("id", scheduled_id.clone()))
         .await
         .map_err(|error| {
@@ -345,14 +345,20 @@ async fn schedule_job(
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
         .map(|value| value.to_utc())
         .unwrap_or_else(Utc::now);
-    let due_at = scheduled_at.clone().max(available_at);
+    let lease_until = existing_row
+        .and_then(|row| row.get("lease_until"))
+        .and_then(Value::as_str)
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.to_utc())
+        .unwrap_or_else(|| scheduled_at.clone());
+    let due_at = scheduled_at.clone().max(available_at).max(lease_until);
     let delay = (due_at - Utc::now()).to_std().unwrap_or(Duration::ZERO);
 
     if existing_rows.is_empty() {
         services
             .database
             .query(
-                "CREATE type::record('distime_scheduled', $id) SET system = $system, job = $job, at = type::datetime($at), params = $params, state = 'pending', available_at = time::now()",
+                "CREATE type::record('distime_scheduled', $id) SET system = $system, job = $job, at = type::datetime($at), params = $params, state = 'pending', attempts = 0, claim_generation = 0, available_at = time::now()",
             )
             .bind(("id", scheduled_id.clone()))
             .bind(("system", system.to_owned()))
