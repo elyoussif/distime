@@ -12,6 +12,7 @@ fn absent_status() -> Value {
         "phase": "stopped",
         "active": false,
         "health": "unknown",
+        "database": { "state": "unknown" },
         "gateway_ready": false,
         "gateway_events_dropped": 0,
         "worker_events_dropped": 0,
@@ -26,6 +27,7 @@ fn locked_status() -> Value {
         "phase": "unknown",
         "active": null,
         "health": "unknown",
+        "database": { "state": "unknown" },
         "gateway_ready": false,
         "gateway_events_dropped": 0,
         "worker_events_dropped": 0,
@@ -51,6 +53,8 @@ fn enrich(mut marker: Value) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("unknown");
     let gateway_ready = gateway == "ready";
+    let database_state = marker["database"]["state"].as_str().unwrap_or("unknown");
+    let database_ready = database_state == "ready";
     let gateway_dropped = marker
         .get("gateway_events_dropped")
         .and_then(Value::as_u64)
@@ -102,6 +106,7 @@ fn enrich(mut marker: Value) -> Value {
 
     let health = if snapshot_stale
         || !gateway_ready
+        || !database_ready
         || gateway_dropped > 0
         || worker_dropped > 0
         || observer_dead > 0
@@ -122,6 +127,7 @@ fn enrich(mut marker: Value) -> Value {
         object.insert("active".into(), Value::Bool(true));
         object.insert("health".into(), Value::String(health.into()));
         object.insert("gateway_ready".into(), Value::Bool(gateway_ready));
+        object.insert("database_ready".into(), Value::Bool(database_ready));
         object.insert("worker_events_dropped".into(), Value::from(worker_dropped));
         object.insert("worker_restarts".into(), Value::from(worker_restarts));
         object.insert(
@@ -210,6 +216,7 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
     let health = snapshot["health"].as_str().unwrap_or("unknown");
     let pid = snapshot["pid"].as_u64().unwrap_or_default();
     let gateway = snapshot["gateway"].as_str().unwrap_or("unknown");
+    let database = snapshot["database"]["state"].as_str().unwrap_or("unknown");
     if !active {
         ui::rule("runtime status");
         ui::warn("no active runtime control endpoint found");
@@ -239,6 +246,7 @@ fn render(snapshot: Value, json_output: bool, watch_output: bool) -> Result<()> 
         ("phase", snapshot["phase"].as_str().unwrap_or("unknown")),
         ("health", health),
         ("gateway", gateway),
+        ("database", database),
         ("snapshot age", &snapshot_age),
         ("application", application),
         (
@@ -453,12 +461,37 @@ mod tests {
             "updated_at": chrono::Utc::now().to_rfc3339(),
             "gateway": "ready",
             "gateway_events_dropped": 0,
+            "database": { "state": "ready", "probe_latency_ms": 1 },
             "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
             "application": "app",
             "queues": {}
         }));
         assert_eq!(value["snapshot_stale"], false);
+        assert_eq!(value["database_ready"], true);
         assert_eq!(value["health"], "healthy");
+    }
+
+    #[test]
+    fn missing_or_unavailable_database_probe_never_reports_healthy() {
+        for database in [
+            serde_json::json!({ "state": "unavailable" }),
+            serde_json::json!({ "state": "unknown" }),
+            serde_json::Value::Null,
+        ] {
+            let value = enrich(serde_json::json!({
+                "phase": "running",
+                "pid": 1,
+                "updated_at": chrono::Utc::now().to_rfc3339(),
+                "gateway": "ready",
+                "gateway_events_dropped": 0,
+                "database": database,
+                "scheduler": { "running": true, "heartbeat_age_seconds": 0 },
+                "application": "app",
+                "queues": {}
+            }));
+            assert_eq!(value["database_ready"], false);
+            assert_eq!(value["health"], "degraded");
+        }
     }
 
     #[test]
