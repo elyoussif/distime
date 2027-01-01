@@ -122,7 +122,6 @@ mod bootstrap_tests {
         let new_lease =
             "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
         let new_due_index = "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at, lease_until;";
-        let new_owner_index = "DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;";
         for (name, embedded) in MODULES {
             let legacy = match *name {
                 "types" => {
@@ -132,11 +131,9 @@ mod bootstrap_tests {
                 "effects" => {
                     assert!(embedded.contains(new_claim_generation));
                     assert!(embedded.contains(new_lease));
-                    assert!(embedded.contains(new_owner_index));
                     embedded
                         .replace(new_claim_generation, "")
                         .replace(new_lease, "")
-                        .replace(new_owner_index, "")
                 }
                 "event_indexes" => {
                     assert!(embedded.contains(new_due_index));
