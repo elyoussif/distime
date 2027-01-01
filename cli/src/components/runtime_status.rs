@@ -27,6 +27,24 @@ const CONTROL_MAX_FRAME: usize = 8 * 1024;
 const CONTROL_MAX_RESPONSE: usize = 1024 * 1024;
 const CONTROL_MAX_CLIENTS: usize = 32;
 const STATUS_EVERY: Duration = Duration::from_secs(5);
+const DATABASE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn database_status(db: &database::Connection) -> Value {
+    let started = std::time::Instant::now();
+    let result = time::timeout(DATABASE_PROBE_TIMEOUT, async {
+        db.query("RETURN 1").await?.check()?;
+        Ok::<(), surrealdb::Error>(())
+    })
+    .await;
+    let state = match result {
+        Ok(Ok(())) => "ready",
+        Ok(Err(_)) | Err(_) => "unavailable",
+    };
+    json!({
+        "state": state,
+        "probe_latency_ms": started.elapsed().as_millis() as u64,
+    })
+}
 
 fn control_directory(root: &Path) -> PathBuf {
     root.join(".distime")
@@ -981,6 +999,7 @@ async fn snapshot(
     gateway: &discord::gateway::EventSink,
     scheduler: &kernel::scheduler::SchedulerStatus,
     event_inbox: &runtime::events::EventInboxStatus,
+    database: &database::Connection,
 ) -> Value {
     use kernel::registry::Lane;
 
@@ -1025,6 +1044,7 @@ async fn snapshot(
         .collect();
 
     let inbox = event_inbox.snapshot().await;
+    let database = database_status(database).await;
     let gateway_state = gateway.state();
     let phase = match gateway_state {
         discord::gateway::GatewayState::Ready => "running",
@@ -1051,6 +1071,7 @@ async fn snapshot(
         "uptime_seconds": uptime_seconds,
         "gateway": gateway.state().as_str(),
         "gateway_events_dropped": gateway.dropped(),
+        "database": database,
         "scheduler": {
             "running": scheduler.running,
             "scheduled": scheduler.scheduled,
@@ -1080,6 +1101,7 @@ pub async fn spawn(
     gateway: discord::gateway::EventSink,
     scheduler: kernel::scheduler::SchedulerStatus,
     event_inbox: runtime::events::EventInboxStatus,
+    database: database::Connection,
     started_at: &str,
     status: watch::Sender<Value>,
     mut stop: watch::Receiver<bool>,
@@ -1093,6 +1115,7 @@ pub async fn spawn(
         &gateway,
         &scheduler,
         &event_inbox,
+        &database,
     )
     .await;
     status.send_replace(first);
@@ -1108,7 +1131,7 @@ pub async fn spawn(
                     }
                 }
                 _ = interval.tick() => {
-                    let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox).await;
+                    let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox, &database).await;
                     status.send_replace(value);
                 }
             }
@@ -1118,12 +1141,22 @@ pub async fn spawn(
 
 #[cfg(test)]
 mod tests {
-    use super::RuntimeLock;
+    use super::{RuntimeLock, database_status};
     use std::{
         fs,
         path::PathBuf,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[tokio::test]
+    async fn database_probe_reports_a_responsive_embedded_database() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        let status = database_status(&db).await;
+        assert_eq!(status["state"], "ready");
+        assert!(status["probe_latency_ms"].as_u64().is_some());
+    }
 
     #[cfg(unix)]
     fn temp_project() -> PathBuf {
