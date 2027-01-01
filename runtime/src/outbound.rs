@@ -388,11 +388,12 @@ pub fn attachment_metadata(files: &[Upload]) -> Value {
 /// Derive Discord's bounded nonce from a stable receipt key. Discord accepts
 /// at most 25 nonce characters; UUID-backed keys retain ample uniqueness.
 fn receipt_nonce(key: &str) -> Option<String> {
-    let nonce: String = key
+    let characters: Vec<char> = key
         .chars()
         .filter(char::is_ascii_alphanumeric)
-        .take(25)
         .collect();
+    let start = characters.len().saturating_sub(25);
+    let nonce: String = characters[start..].iter().collect();
     (!nonce.is_empty()).then_some(nonce)
 }
 
@@ -588,8 +589,8 @@ pub async fn send_outbound(
 }
 
 #[cfg(test)]
-mod allowed_mentions_tests {
-    use super::ensure_safe_allowed_mentions;
+mod outbound_tests {
+    use super::{ensure_safe_allowed_mentions, is_discord_snowflake, receipt_nonce};
     use serde_json::json;
 
     #[test]
@@ -605,5 +606,21 @@ mod allowed_mentions_tests {
         let mut payload = json!({ "content": "hello", "allowed_mentions": policy.clone() });
         ensure_safe_allowed_mentions(&mut payload);
         assert_eq!(payload["allowed_mentions"], policy);
+    }
+
+    #[test]
+    fn receipt_nonce_is_stable_bounded_and_uses_the_key_suffix() {
+        assert_eq!(receipt_nonce("spawn-session:1234567890"), Some("spawnsession1234567890".into()));
+        assert_eq!(receipt_nonce("prefix-012345678901234567890123456789"), Some("0123456789012345678901234".into()));
+        assert_eq!(receipt_nonce("---"), None);
+    }
+
+    #[test]
+    fn outbound_message_ids_must_be_discord_snowflakes() {
+        assert!(is_discord_snowflake("12345678901234567"));
+        assert!(is_discord_snowflake("12345678901234567890"));
+        assert!(!is_discord_snowflake("1234567890123456"));
+        assert!(!is_discord_snowflake("123456789012345678901"));
+        assert!(!is_discord_snowflake("1234567890123456x"));
     }
 }
