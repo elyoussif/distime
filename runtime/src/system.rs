@@ -461,6 +461,18 @@ fn interaction_age_ms(payload: &Value) -> Option<u64> {
     Some(now.saturating_sub(created))
 }
 
+/// Absolute monotonic deadline for a no-defer interaction. Leave 500ms for
+/// the initial Discord callback after the database transaction is complete.
+pub(crate) fn interaction_handler_deadline(payload: &Value) -> Instant {
+    const DISCORD_ACK_MS: u64 = 3_000;
+    const RESPONSE_RESERVE: Duration = Duration::from_millis(500);
+    let now = Instant::now();
+    let remaining = interaction_age_ms(payload)
+        .map(|age| Duration::from_millis(DISCORD_ACK_MS.saturating_sub(age)))
+        .unwrap_or_else(|| Duration::from_millis(2_000));
+    now + remaining.saturating_sub(RESPONSE_RESERVE)
+}
+
 #[cfg(test)]
 mod worker_supervisor_tests {
     use super::{WORKER_RESTART_BASE, WORKER_RESTART_MAX, supervise_worker, worker_restart_delay};
