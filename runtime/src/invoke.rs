@@ -139,6 +139,31 @@ impl From<Error> for InvocationAttemptError {
     }
 }
 
+/// Invoke a stateful component/modal handler with its one-use claim in the
+/// same transaction. `None` means the claim limit/expiry rejected the action.
+pub(crate) async fn run_click(
+    services: &Services,
+    path: &str,
+    body: Value,
+    context: Value,
+    system: &str,
+    token: &str,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<Option<Outcome>> {
+    run_inner_with_click_claim(
+        services,
+        Lane::Interaction,
+        path,
+        body,
+        context,
+        None,
+        None,
+        deadline,
+        Some((system, token)),
+    )
+    .await
+}
+
 async fn run_inner(
     services: &Services,
     lane: Lane,
@@ -149,6 +174,32 @@ async fn run_inner(
     event_delivery: Option<(&str, u64)>,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<Outcome> {
+    run_inner_with_click_claim(
+        services,
+        lane,
+        path,
+        body,
+        context,
+        job_instance,
+        event_delivery,
+        deadline,
+        None,
+    )
+    .await?
+    .ok_or_else(|| Error::internal("an unclaimed API invocation returned no outcome"))
+}
+
+async fn run_inner_with_click_claim(
+    services: &Services,
+    lane: Lane,
+    path: &str,
+    body: Value,
+    context: Value,
+    job_instance: Option<(&str, u64)>,
+    event_delivery: Option<(&str, u64)>,
+    deadline: Option<tokio::time::Instant>,
+    click_claim: Option<(&str, &str)>,
+) -> Result<Option<Outcome>> {
     let deadline = deadline.unwrap_or_else(|| tokio::time::Instant::now() + inner_budget(lane));
     for attempt in 0..=MAX_TRANSACTION_RETRIES {
         if tokio::time::Instant::now() >= deadline {
@@ -166,6 +217,7 @@ async fn run_inner(
             job_instance,
             event_delivery,
             deadline,
+            click_claim,
         )
         .await
         {
@@ -203,7 +255,8 @@ async fn run_inner_attempt(
     job_instance: Option<(&str, u64)>,
     event_delivery: Option<(&str, u64)>,
     deadline: tokio::time::Instant,
-) -> std::result::Result<Outcome, InvocationAttemptError> {
+    click_claim: Option<(&str, &str)>,
+) -> std::result::Result<Option<Outcome>, InvocationAttemptError> {
     let tx = services
         .database
         .clone()
@@ -221,30 +274,80 @@ async fn run_inner_attempt(
         .into());
     }
 
-    let reply =
-        match tokio::time::timeout(remaining, database::apis::invoke(&tx, path, body, context))
-            .await
-        {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(e)) => {
-                // Outer Err ⇒ transaction unusable. Cancel and fail.
-                let _ = tx.cancel().await;
-                return Err(Error::internal(format!("api invocation failed: {e}")).into());
+    // The optional stateful click claim and handler API execute under one
+    // transaction and one deadline. If the claim is denied, or the deadline
+    // expires after it increments clicks, cancelling this transaction leaves
+    // neither a consumed click nor application side effects behind.
+    let invocation = async {
+        if let Some((system, token)) = click_claim {
+            let mut response = tx
+                .query(
+                    "UPDATE component_state SET clicks += 1
+                     WHERE id = type::record('component_state', $tk) AND system = $system
+                       AND expires_at > time::now() AND (limit IS NONE OR clicks < limit)
+                     RETURN AFTER",
+                )
+                .bind(("tk", token.to_owned()))
+                .bind(("system", system.to_owned()))
+                .await
+                .map_err(|error| format!("could not claim component state: {error}"))?
+                .check()
+                .map_err(|error| format!("could not claim component state: {error}"))?;
+            let rows: Vec<Value> = response
+                .take(0)
+                .map_err(|error| format!("could not read component claim: {error}"))?;
+            if rows.is_empty() {
+                return Ok::<Option<database::apis::Reply>, String>(None);
             }
-            Err(_) => {
-                let _ = tx.cancel().await;
+        }
+
+        database::apis::invoke(&tx, path, body, context)
+            .await
+            .map(Some)
+    };
+
+    let reply = match tokio::time::timeout(remaining, invocation).await {
+        Ok(Ok(Some(reply))) => reply,
+        Ok(Ok(None)) => {
+            tx.cancel().await.map_err(|error| {
+                Error::internal(format!(
+                    "could not cancel rejected component claim: {error}"
+                ))
+            })?;
+            return Ok(None);
+        }
+        Ok(Err(error)) => {
+            if let Err(cancel_error) = tx.cancel().await {
                 return Err(Error::internal(format!(
-                    "api invocation exceeded {:?}",
-                    inner_budget(lane)
+                    "api invocation failed: {error}; transaction cancellation also failed: {cancel_error}"
                 ))
                 .into());
             }
-        };
+            return Err(Error::internal(format!("api invocation failed: {error}")).into());
+        }
+        Err(_) => {
+            if let Err(cancel_error) = tx.cancel().await {
+                return Err(Error::internal(format!(
+                    "api invocation timed out and transaction cancellation failed: {cancel_error}"
+                ))
+                .into());
+            }
+            return Err(Error::internal(format!(
+                "api invocation exceeded {:?}",
+                inner_budget(lane)
+            ))
+            .into());
+        }
+    };
 
     let outcome = match decode(reply) {
         Ok(outcome) => outcome,
         Err(error) => {
-            let _ = tx.cancel().await;
+            if let Err(cancel_error) = tx.cancel().await {
+                return Err(Error::internal(format!(
+                    "invalid API response: {error}; transaction cancellation also failed: {cancel_error}"
+                )).into());
+            }
             return Err(Error::internal(format!("invalid API response: {error}")).into());
         }
     };
@@ -276,7 +379,11 @@ async fn run_inner_attempt(
                 }
                 .await;
                 if let Err(error) = completion {
-                    let _ = tx.cancel().await;
+                    if let Err(cancel_error) = tx.cancel().await {
+                        return Err(Error::internal(format!(
+                            "could not atomically complete scheduled job '{instance}': {error}; transaction cancellation also failed: {cancel_error}"
+                        )).into());
+                    }
                     return Err(Error::internal(format!(
                         "could not atomically complete scheduled job '{instance}': {error}"
                     ))
@@ -306,12 +413,26 @@ async fn run_inner_attempt(
                 }
                 .await;
                 if let Err(error) = completion {
-                    let _ = tx.cancel().await;
+                    if let Err(cancel_error) = tx.cancel().await {
+                        return Err(Error::internal(format!(
+                            "could not atomically complete observer event '{delivery_id}': {error}; transaction cancellation also failed: {cancel_error}"
+                        )).into());
+                    }
                     return Err(Error::internal(format!(
                         "could not atomically complete observer event '{delivery_id}': {error}"
                     ))
                     .into());
                 }
+            }
+            // Do not begin a commit after the caller's response deadline. The
+            // application transaction and click claim are still cancellable here.
+            if tokio::time::Instant::now() >= deadline {
+                tx.cancel().await.map_err(|error| {
+                    Error::internal(format!("could not cancel expired API transaction: {error}"))
+                })?;
+                return Err(
+                    Error::internal("API invocation deadline expired before commit").into(),
+                );
             }
             if let Err(error) = tx.commit().await {
                 if database::is_transaction_conflict(&error) {
@@ -338,7 +459,7 @@ async fn run_inner_attempt(
             }
         }
     }
-    Ok(outcome)
+    Ok(Some(outcome))
 }
 
 async fn complete_event_after_rollback(
