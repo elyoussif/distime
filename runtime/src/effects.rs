@@ -801,6 +801,188 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn outbox_rate_limit_retry_stays_inside_one_delivery_attempt() {
+        let (base, server) = mock_discord_server(vec![
+            MockReply::Respond {
+                status: 429,
+                body: r#"{"retry_after":0.0,"message":"rate limited"}"#,
+            },
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "rate-limit-retry").await;
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("outbox worker should process the rate-limited effect")
+        );
+        let row = outbox_row(&services.database).await;
+        assert_eq!(row["state"], "done");
+        assert_eq!(row["attempts"], 1, "Discord's 429 retry is one outbox attempt");
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2, "the HTTP client should retry the 429");
+        assert_eq!(requests[0]["nonce"], requests[1]["nonce"]);
+        assert_eq!(requests[0]["enforce_nonce"], true);
+    }
+
+    #[tokio::test]
+    async fn failed_message_send_returns_to_durable_retry_without_http_replay() {
+        let (base, server) = mock_discord_server(vec![MockReply::Respond {
+            status: 503,
+            body: r#"{"message":"temporary Discord outage"}"#,
+        }])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "temporary-send-failure").await;
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("outbox worker should record a failed send")
+        );
+        let row = outbox_row(&services.database).await;
+        assert_eq!(row["state"], "retry_wait");
+        assert_eq!(row["attempts"], 1);
+        assert!(
+            row["last_error"]
+                .as_str()
+                .is_some_and(|message| message.contains("HTTP 503")),
+            "the retry state should retain a bounded diagnostic"
+        );
+        assert!(
+            row.get("locked_by").and_then(Value::as_str).is_none(),
+            "failed delivery must release its worker lease"
+        );
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(
+            requests.len(),
+            1,
+            "message-create POST must not be blindly retried inside the HTTP client"
+        );
+    }
+
+    #[tokio::test]
+    async fn ambiguous_message_acknowledgement_retries_with_the_same_nonce() {
+        let (base, server) = mock_discord_server(vec![
+            MockReply::DropConnection,
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "ambiguous-message-ack").await;
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("first delivery should be recorded as attempted")
+        );
+        let failed = outbox_row(&services.database).await;
+        assert_eq!(failed["state"], "retry_wait");
+        assert_eq!(failed["attempts"], 1);
+
+        services
+            .database
+            .query(
+                "UPDATE distime_outbox SET available_at = time::now() - 1s WHERE key = $key",
+            )
+            .bind(("key", "ambiguous-message-ack".to_owned()))
+            .await
+            .expect("test retry should be made due")
+            .check()
+            .expect("test retry should update");
+
+        assert!(
+            process_one(&services, &registry, "worker-two")
+                .await
+                .expect("second delivery should recover after the ambiguous acknowledgement")
+        );
+        let delivered = outbox_row(&services.database).await;
+        assert_eq!(delivered["state"], "done");
+        assert_eq!(delivered["attempts"], 2);
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0]["nonce"], requests[1]["nonce"],
+            "a retry must carry the same nonce for Discord's bounded deduplication"
+        );
+        assert_eq!(requests[0]["enforce_nonce"], true);
+        assert_eq!(requests[1]["enforce_nonce"], true);
+    }
+
+    #[tokio::test]
+    async fn crash_after_remote_acceptance_replays_the_same_message_identity() {
+        let (base, server) = mock_discord_server(vec![
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "crash-after-acceptance").await;
+
+        let claimed = claim_next(&services.database, "worker-before-crash")
+            .await
+            .expect("first worker should inspect the outbox")
+            .expect("first worker should claim the message");
+        let id = record_id(&claimed).expect("claimed row should have an ID");
+        let payload = claimed["payload"].clone();
+        dispatch(
+            &services,
+            &registry,
+            &id,
+            "discord.message.create",
+            &payload,
+        )
+        .await
+        .expect("mock Discord should accept the first message");
+
+        // Simulate process death after Discord accepted the request but before
+        // the outbox worker recorded the done state.
+        services
+            .database
+            .query(
+                "UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s",
+            )
+            .bind(("id", id))
+            .await
+            .expect("test crash should expire the first worker lease")
+            .check()
+            .expect("test crash lease should be updated");
+
+        assert!(
+            process_one(&services, &registry, "worker-after-restart")
+                .await
+                .expect("restarted worker should recover the leased message")
+        );
+        let row = outbox_row(&services.database).await;
+        assert_eq!(row["state"], "done");
+        assert_eq!(row["attempts"], 2);
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["nonce"], requests[1]["nonce"]);
+        assert_eq!(requests[0]["content"], requests[1]["content"]);
+        assert_eq!(requests[0]["enforce_nonce"], true);
+        assert_eq!(requests[1]["enforce_nonce"], true);
+    }
+
+    #[tokio::test]
     async fn scheduling_effect_resolves_the_compiled_local_job_name() {
         use chrono::Utc;
         use kernel::{
