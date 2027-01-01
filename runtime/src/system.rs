@@ -225,7 +225,9 @@ async fn run_one(system: &mut System, work: Work) {
             let _ = system
                 .services
                 .scheduler
-                .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: instance.clone() })
+                .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
+                    id: instance.clone(),
+                })
                 .await;
             tracing::warn!(
                 system = %system.name,

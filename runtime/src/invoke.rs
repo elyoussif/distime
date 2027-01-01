@@ -215,7 +215,9 @@ async fn run_inner_attempt(
                         .map_err(|error| error.to_string())?;
                     let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
                     if rows.is_empty() {
-                        return Err("the scheduled instance is no longer owned by this claim".to_owned());
+                        return Err(
+                            "the scheduled instance is no longer owned by this claim".to_owned()
+                        );
                     }
                     Ok::<(), String>(())
                 }
@@ -642,9 +644,7 @@ mod tests {
             .expect("scheduled claim should be queryable")
             .check()
             .expect("scheduled claim query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("scheduled claim should decode");
+        let rows: Vec<Value> = response.take(0).expect("scheduled claim should decode");
         assert_eq!(rows[0]["state"], "running");
         assert_eq!(rows[0]["claim_generation"], 2);
     }

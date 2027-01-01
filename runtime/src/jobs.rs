@@ -458,9 +458,7 @@ mod tests {
             .expect("job invocation rows should be queryable")
             .check()
             .expect("job invocation query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("job invocation rows should decode");
+        let rows: Vec<Value> = response.take(0).expect("job invocation rows should decode");
         rows.len()
     }
 
@@ -598,7 +596,10 @@ mod tests {
             .expect("current owner failure should persist");
         let failed = scheduled_row(&system, "job-claim").await;
         assert_eq!(failed["state"], "pending");
-        assert_eq!(failed["attempts"], 2, "failure must not double-count a start");
+        assert_eq!(
+            failed["attempts"], 2,
+            "failure must not double-count a start"
+        );
         assert!(
             failed["last_error"]
                 .as_str()
@@ -649,15 +650,7 @@ mod tests {
             .check()
             .expect("current claim lease should update");
 
-        let result = run_job(
-            &services,
-            "/test/job-expired",
-            json!({}),
-            json!({}),
-            &id,
-            1,
-        )
-        .await;
+        let result = run_job(&services, "/test/job-expired", json!({}), json!({}), &id, 1).await;
         assert!(
             result.is_err(),
             "a worker whose lease expired cannot commit even before a successor claim arrives"
@@ -683,9 +676,7 @@ mod tests {
             .expect("scheduled claim should be queryable")
             .check()
             .expect("scheduled claim query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("scheduled claim should decode");
+        let rows: Vec<Value> = response.take(0).expect("scheduled claim should decode");
         assert_eq!(rows[0]["state"], "running");
         assert_eq!(rows[0]["claim_generation"], 1);
     }
@@ -794,7 +785,11 @@ mod tests {
             .try_recv()
             .expect("reconciler should schedule the expired running claim")
         {
-            ScheduleMsg::Add { system: owner, job, spec } => {
+            ScheduleMsg::Add {
+                system: owner,
+                job,
+                spec,
+            } => {
                 assert_eq!(owner, "test");
                 assert_eq!(job, "run");
                 assert!(matches!(
