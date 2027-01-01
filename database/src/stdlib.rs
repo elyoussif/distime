@@ -71,11 +71,9 @@ async fn bootstrap_with_mode(db: &Connection, debug_build: bool) -> Result<(), S
             tx.commit()
                 .await
                 .map_err(|e| format!("could not commit standard-library schema migration: {e}"))?;
-            tx = db
-                .clone()
-                .begin()
-                .await
-                .map_err(|e| format!("could not begin post-migration standard-library transaction: {e}"))?;
+            tx = db.clone().begin().await.map_err(|e| {
+                format!("could not begin post-migration standard-library transaction: {e}")
+            })?;
         }
         tx.query(*src)
             .await
