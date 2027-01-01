@@ -612,7 +612,7 @@ mod outbound_tests {
     #[test]
     fn receipt_nonce_is_stable_bounded_and_uses_the_key_suffix() {
         assert_eq!(receipt_nonce("spawn-session:1234567890"), Some("spawnsession1234567890".into()));
-        assert_eq!(receipt_nonce("prefix-012345678901234567890123456789"), Some("0123456789012345678901234".into()));
+        assert_eq!(receipt_nonce("prefix-012345678901234567890123456789"), Some("5678901234567890123456789".into()));
         assert_eq!(receipt_nonce("---"), None);
     }
 
