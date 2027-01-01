@@ -342,8 +342,8 @@ async fn fire(registry: &SystemsRegistry, entry: &Entry) -> FireResult {
 #[cfg(test)]
 mod tests {
     use super::{
-        Entry, FireResult, ScheduleMsg, SchedulerSnapshot, Spec, apply_msg, fire,
-        publish_status, rearm_after_fire,
+        Entry, FireResult, ScheduleMsg, SchedulerSnapshot, Spec, apply_msg, fire, publish_status,
+        rearm_after_fire,
     };
     use crate::registry::{Lane, SystemHandle, SystemState, SystemsRegistry, Work};
     use std::collections::{HashMap, HashSet};
