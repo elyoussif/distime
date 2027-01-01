@@ -58,7 +58,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::emit($kind: distime_effect_kind, $payload
     // A matching replay returns the original row without changing its payload
     // or delivery state. The unique key also fences concurrent inserts.
     RETURN $row[0].id;
-} COMMENT "Record an effect inside the caller's transaction. A stable key returns its original record only when kind and payload match; mismatched reuse throws. Returns a record id, NOT a result."
+} COMMENT "Record an effect inside the caller's transaction. A stable key returns its original record only when kind and payload match; mismatched reuse throws. Returns a record id, NOT a result.";
 
 DEFINE FUNCTION OVERWRITE fn::distime::discord::send($channel: distime_channel_id, $content: distime_message_content) -> record<distime_outbox> {
     RETURN fn::distime::emit('discord.message.create', { channel: $channel, content: $content }, NONE);
