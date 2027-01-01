@@ -235,8 +235,7 @@ async fn run_inner_attempt(
                             "UPDATE type::record('distime_event_deliveries', $id) \
                              SET state = 'done', completed_at = time::now(), \
                                  lease_until = NONE, last_error = NONE, payload = {} \
-                             WHERE state = 'running' AND claim_generation = $claim_generation \
-             AND lease_until > time::now() RETURN AFTER",
+                             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
                         )
                         .bind(("id", delivery_id.to_owned()))
                         .bind(("claim_generation", claim_generation))
@@ -332,7 +331,8 @@ async fn complete_job_after_rollback(
         .query(
             "UPDATE type::record('distime_scheduled', $id) \
              SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE \
-             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
+             WHERE state = 'running' AND claim_generation = $claim_generation \
+               AND lease_until > time::now() RETURN AFTER",
         )
         .bind(("id", instance.to_owned()))
         .bind(("claim_generation", claim_generation))
