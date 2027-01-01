@@ -791,16 +791,18 @@ Define the desired contract explicitly: one current owner per lease generation; 
 
 - Extend tests for component/modal claims, use limits, expiry, duplicate interactions, handler errors, transaction rollback, and failed Discord delivery.
 - Preserve the already-established admission-based cooldown semantics and transaction-based click/use claims from PRs #28 and #29; do not redo or weaken them.
-- Verify acknowledgement/defer deadlines and ensure failed response delivery never makes committed application work executable again.
-- Routes without an explicit defer derive an absolute execution deadline from the Discord interaction snowflake and reserve 500ms for the initial callback. Keep the transaction invocation budget inside that deadline and await transaction cancellation before reporting a timeout.
-- Component/modal one-use claims must be part of the same transaction as handler effects: claim rejection runs no handler, rollback/timeout cancels the claim, and committed work keeps the use consumed even if Discord delivery fails.
-- Error reporting must distinguish deferred routes (edit `@original`) from non-deferred routes (send the fresh initial callback).
+- Keep every lane's transaction-invocation budget shorter than its outer worker watchdog so timeout cancellation is awaited inside the transaction scope. Autocomplete must reserve explicit time for its choices callback.
+- For command/component/modal routes without an explicit defer, derive an absolute execution deadline from the Discord interaction snowflake and reserve 500ms for the initial callback. Bound the state lookup and handler transaction by that deadline; do not abandon an in-flight commit behind an outer timeout.
+- Component/modal one-use claims must execute in the same SurrealDB transaction as handler effects: a rejected claim runs no handler, rollback/timeout cancels both claim and application writes, and committed work keeps the use consumed even if Discord delivery fails.
+- Error reporting must distinguish deferred routes (edit `@original`) from non-deferred routes (send a fresh initial callback).
+- Check the deadline immediately before commit. Do not wrap commit in an externally-abandonable timeout because its outcome could become ambiguous; slow commit and the final Discord callback boundary remain explicit end-to-end verification items.
 
 #### E5 — Gateway, workers, hot reload, and graceful shutdown
 
 - Test Gateway reconnect/resume and identify which in-memory state is restored, reset, or reconciled. Record an explicit observation gap when replay is unavailable; reconcile only through supported Discord APIs.
 - Fix the known hot-reload watcher/source-layout mismatch: the watcher currently fingerprints legacy commands/*.json, views/*.json, and api/*.surql paths while feature discovery uses commands/*.surql, views/*.surql, events/*.surql, and jobs/*.surql.
 - Test worker panic/restart, repeated restart backoff, queue retention during supervisor replacement, and reload while work is queued or executing.
+- Fence hot reload with a per-system generation barrier: active work holds a shared read guard through completion; reload holds the exclusive guard while changing database feature definitions and publishing the matching in-memory route state. Work that starts after publication must snapshot the new generation.
 - Specify shutdown order: stop admission, then drain/cancel accepted work according to its durability contract, stop workers/reconcilers, and release resources. Test each boundary.
 
 #### E6 — Database and operational recovery
@@ -816,6 +818,35 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - Expose per-signal coverage/capability so missing intents, Discord permissions, privileged-intent access, rate limits, and unavailable endpoints are not mistaken for an absence of activity.
 - Preserve source provenance and distinguish source timestamps, receive times, processing times, correlations, and hypotheses.
 - Document which guarantees are process-local, database-backed, Discord-dependent, or impossible to promise when the external platform does not deliver data.
+
+#### Proposed design — SurQL-native application tests
+
+Use top-level `tests/*.surql` files as first-class application test suites. Test authors should write in the same language and project model as the application, with a small first-party test library rather than a second test DSL.
+
+- Keep test discovery separate from executable feature discovery. Test files are not commands, events, jobs, or views, are not installed as production APIs, and run only through the test runner.
+- Discover files at the project root under `tests/`, using the `.surql` extension. Execute them in deterministic lexicographic filename order; prefixes such as `001_`, `002_`, and `003_` make the order obvious. Ordering controls presentation and reproducibility, never hidden cross-file data dependencies.
+- Isolate every file by default. A file is one scenario: statements within it share that scenario's state, while the next file starts from a fresh isolated test state. Do not introduce shared fixtures or cross-file state until a concrete use case proves they are needed; any later shared fixture mechanism must be explicit.
+- Provide a test-only namespace under `fn::distime::test::*`, not generic global `assert` or `expect` functions. Candidate helpers include assertions/equality, containment, expected failures, explicit failure, snapshots, route invocation, and inspection of recorded effects. Keep the helper surface small and grow it from actual test-authoring needs.
+- Run tests on the real supported SurrealDB engine and install the same project migrations, feature definitions, types, and functions used by the application. Reuse the normal compiler/manifest and runtime contracts; do not create a second parser or a simplified test-only route resolver.
+- Provide a runner-owned `fn::distime::test::invoke` bridge for application routes. A raw database-level `api::invoke` call is not enough to guarantee full runtime fidelity: database invocation runs inside a caller-owned transaction, while Distime's Rust invocation layer interprets the response envelope and decides whether the transaction commits or rolls back. The bridge should exercise that real runtime path while keeping the test itself authored entirely in SurQL.
+- Mock Discord and other external effects by default and make them inspectable through test helpers. Live external effects require an explicit opt-in and a separate integration-test target.
+- Report the test filename, source location, assertion, and useful expected/actual values. Keep Rust unit/integration tests for runtime internals such as Tokio timing, Discord acknowledgement deadlines, cancellation, Gateway behavior, and kernel concurrency; SurQL tests cover application behavior and the contracts a project author writes.
+- Keep the exact helper signatures, route/context input shape, snapshots, and output schema unsettled until a small prototype demonstrates the best authoring experience.
+
+Illustrative shape only; this is a direction, not a frozen API:
+
+```surql
+LET $created = fn::distime::test::invoke(
+    "/usr",
+    { name: "Ada", email: "ada@example.test" },
+    { kind: "test" }
+);
+
+fn::distime::test::equal($created.status, 201);
+fn::distime::test::expect($created.body.name = "Ada");
+```
+
+The prototype should validate the invocation bridge, isolation model, diagnostics, and ergonomics before the helper API is declared stable.
 
 ### Phase F — Simulation, fault injection, and testing quality
 
