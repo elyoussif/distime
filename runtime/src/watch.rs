@@ -178,8 +178,7 @@ mod tests {
     fn fingerprint_tracks_all_current_feature_source_directories_and_edits() {
         let root = temporary_project();
         for folder in ["commands", "views", "events", "jobs"] {
-            fs::create_dir_all(root.join(folder))
-                .expect("feature directory should be created");
+            fs::create_dir_all(root.join(folder)).expect("feature directory should be created");
         }
 
         let command = root.join("commands/buy.surql");
