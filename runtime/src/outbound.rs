@@ -385,6 +385,53 @@ pub fn attachment_metadata(files: &[Upload]) -> Value {
     )
 }
 
+/// Derive Discord's bounded nonce from a stable receipt key. Discord accepts
+/// at most 25 nonce characters; UUID-backed keys retain ample uniqueness.
+fn receipt_nonce(key: &str) -> Option<String> {
+    let nonce: String = key
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(25)
+        .collect();
+    (!nonce.is_empty()).then_some(nonce)
+}
+
+fn is_discord_snowflake(value: &str) -> bool {
+    (17..=20).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Persist the id returned by Discord after a successful message creation.
+async fn persist_message_receipt(
+    system: &crate::system::System,
+    key: &str,
+    channel: &str,
+    message: &str,
+) -> Result<()> {
+    system
+        .db
+        .query("UPSERT type::record('distime_message_receipts', $key) SET channel = $channel, message = $message, created_at = time::now()")
+        .bind(("key", key.to_owned()))
+        .bind(("channel", channel.to_owned()))
+        .bind(("message", message.to_owned()))
+        .await
+        .map_err(|error| {
+            Error::outbound(
+                system.name.clone(),
+                "message receipt",
+                format!("could not persist the Discord message id: {error}"),
+            )
+        })?
+        .check()
+        .map_err(|error| {
+            Error::outbound(
+                system.name.clone(),
+                "message receipt",
+                format!("could not persist the Discord message id: {error}"),
+            )
+        })?;
+    Ok(())
+}
+
 pub async fn send_outbound(
     system: &crate::system::System,
     result: Value,
@@ -406,6 +453,49 @@ pub async fn send_outbound(
                 "missing a 'channel' key",
             ));
         };
+
+        // message targets an existing channel message; receipt_key records the
+        // id from a newly-created message. They are mutually exclusive.
+        let message_id = match msg.get("message") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) if is_discord_snowflake(value) => {
+                Some(value.to_owned())
+            }
+            Some(_) => {
+                return Err(Error::outbound(
+                    system.name.clone(),
+                    "outbound message",
+                    "'message' must be a 17-20 digit Discord message id",
+                ));
+            }
+        };
+        let receipt_key = match msg.get("receipt_key") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) if !value.trim().is_empty() => Some(value.to_owned()),
+            Some(_) => {
+                return Err(Error::outbound(
+                    system.name.clone(),
+                    "outbound message",
+                    "'receipt_key' must be a non-empty string",
+                ));
+            }
+        };
+        if message_id.is_some() && receipt_key.is_some() {
+            return Err(Error::outbound(
+                system.name.clone(),
+                "outbound message",
+                "'message' and 'receipt_key' cannot be used together",
+            ));
+        }
+        let nonce = receipt_key.as_deref().and_then(receipt_nonce);
+        if receipt_key.is_some() && nonce.is_none() {
+            return Err(Error::outbound(
+                system.name.clone(),
+                "outbound message",
+                "'receipt_key' must contain at least one ASCII letter or digit",
+            ));
+        }
+
         let mut names = take_attachment_names(&mut msg)?;
         let mut payload = if let Some(view_name) = msg.get("render").and_then(Value::as_str) {
             let rows = rows_for(&msg, thread)?;
@@ -428,40 +518,71 @@ pub async fn send_outbound(
                 }
             }
         } else {
-            if let Some(o) = msg.as_object_mut() {
-                o.remove("channel");
+            let mut raw = msg.clone();
+            if let Some(object) = raw.as_object_mut() {
+                for metadata in ["channel", "message", "receipt_key", "render", "rows", "params"] {
+                    object.remove(metadata);
+                }
             }
-            msg.clone()
+            raw
         };
         apply_sugar(&mut payload, &msg);
         let mut payload = message_payload(payload)
             .map_err(|e| Error::outbound(system.name.clone(), "outbound payload", e))?;
         ensure_safe_allowed_mentions(&mut payload);
+        if let Some(nonce) = nonce {
+            payload["nonce"] = Value::String(nonce);
+            payload["enforce_nonce"] = Value::Bool(true);
+        }
         let files = resolve_assets(&system.name, &system.state.assets, &names).await?;
         if !files.is_empty() {
             payload["attachments"] = attachment_metadata(&files);
         }
-        let path = format!("/channels/{channel}/messages");
-        let sent = if files.is_empty() {
+
+        let method = if message_id.is_some() {
+            Method::Patch
+        } else {
+            Method::Post
+        };
+        let path = match message_id.as_deref() {
+            Some(message) => format!("/channels/{channel}/messages/{message}"),
+            None => format!("/channels/{channel}/messages"),
+        };
+        let response = if files.is_empty() {
             system
                 .services
                 .client
-                .call(Method::Post, &path, Some(&payload), true)
+                .call(method, &path, Some(&payload), true)
                 .await
         } else {
             system
                 .services
                 .client
-                .call_multipart(Method::Post, &path, &payload, &files, true)
+                .call_multipart(method, &path, &payload, &files, true)
                 .await
-        };
-        sent.map_err(|e| {
+        }
+        .map_err(|error| {
             Error::outbound(
                 system.name.clone(),
-                format!("post to channel {channel}"),
-                e.to_string(),
+                format!("{} channel message in {channel}", if message_id.is_some() { "edit" } else { "send" }),
+                error.to_string(),
             )
         })?;
+
+        if let Some(key) = receipt_key.as_deref() {
+            let returned_id = response
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|value| is_discord_snowflake(value))
+                .ok_or_else(|| {
+                    Error::outbound(
+                        system.name.clone(),
+                        "message receipt",
+                        "Discord created the message but did not return a valid message id",
+                    )
+                })?;
+            persist_message_receipt(system, key, &channel, returned_id).await?;
+        }
     }
     Ok(())
 }
