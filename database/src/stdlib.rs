@@ -1,5 +1,6 @@
 //! The Distime standard library: SurrealQL embedded in the binary.
-//! Its version IS the Distime version — there is no separate std identity.
+//! Its installed version follows Distime's package version and an explicit
+//! embedded-schema revision so additive schema changes are applied on upgrade.
 
 use crate::Connection;
 
@@ -9,6 +10,8 @@ pub const MODULES: &[(&str, &str)] = &[
     ("fmt", include_str!("../std/fmt.surql")),
     ("data", include_str!("../std/data.surql")),
     ("effects", include_str!("../std/effects.surql")),
+    // Must run in a transaction after effects commits any row migrations.
+    ("event_indexes", include_str!("../std/event_indexes.surql")),
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
@@ -16,7 +19,10 @@ pub const MODULES: &[(&str, &str)] = &[
     ("transform", include_str!("../std/transform.surql")),
 ];
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Bump this revision whenever the embedded modules change independently of a
+// workspace package-version bump. Existing databases compare this value during
+// release bootstrap, so the new schema is applied even between Distime releases.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.2");
 
 /// Reserved namespaces. Lint rejects user definitions in all three.
 pub fn reserved_function(name: &str) -> bool {
@@ -46,13 +52,29 @@ async fn installed(db: &Connection) -> String {
 }
 
 /// Idempotent. Release builds skip when the installed version matches the
-/// binary; debug builds always re-apply so std edits take effect immediately.
+/// embedded standard-library revision; debug builds always re-apply so edits
+/// take effect immediately.
 pub async fn bootstrap(db: &Connection) -> Result<(), String> {
-    if !cfg!(debug_assertions) && installed(db).await == VERSION {
+    bootstrap_with_mode(db, cfg!(debug_assertions)).await
+}
+
+async fn bootstrap_with_mode(db: &Connection, debug_build: bool) -> Result<(), String> {
+    if !debug_build && installed(db).await == VERSION {
         return Ok(());
     }
-    let tx = db.clone().begin().await.map_err(|e| e.to_string())?;
+    let mut tx = db.clone().begin().await.map_err(|e| e.to_string())?;
     for (name, src) in MODULES {
+        if *name == "event_indexes" {
+            // SurrealDB 4 requires a field migration to commit before indexes
+            // on that table are created. The remaining standard modules are
+            // idempotent and can safely finish in this follow-up transaction.
+            tx.commit()
+                .await
+                .map_err(|e| format!("could not commit standard-library schema migration: {e}"))?;
+            tx = db.clone().begin().await.map_err(|e| {
+                format!("could not begin post-migration standard-library transaction: {e}")
+            })?;
+        }
         tx.query(*src)
             .await
             .map_err(|e| format!("std::{name}: {e}"))?
@@ -685,6 +707,90 @@ mod bootstrap_tests {
         let rows: Vec<Value> = response.take(0).expect("audit records should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["route"], "/test/audit_commit");
+    }
+
+    #[tokio::test]
+    async fn release_bootstrap_migrates_existing_event_deliveries_to_the_new_schema() {
+        use super::{MODULES, VERSION, bootstrap_with_mode};
+
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        // Install the previous package-only standard-library source. It has
+        // every current definition except the newly added claim-generation
+        // field and has the version stored by existing deployed databases.
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("legacy standard-library transaction should begin");
+        let new_field = "DEFINE FIELD OVERWRITE claim_generation ON distime_event_deliveries TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_event_claim_generation_v2 USING 0;\n";
+        for (name, source) in MODULES {
+            let legacy_source = if *name == "effects" {
+                let legacy = source.replace(new_field, "");
+                assert_ne!(
+                    legacy, *source,
+                    "the effects module should contain the new claim-generation field"
+                );
+                legacy
+            } else {
+                (*source).to_owned()
+            };
+            transaction
+                .query(&legacy_source)
+                .await
+                .unwrap_or_else(|error| panic!("legacy std::{name} should execute: {error}"))
+                .check()
+                .unwrap_or_else(|error| panic!("legacy std::{name} should install: {error}"));
+        }
+        transaction
+            .query("UPSERT distime_meta:std SET version = $version, applied_at = time::now()")
+            .bind(("version", env!("CARGO_PKG_VERSION")))
+            .await
+            .expect("legacy standard-library version should be stored")
+            .check()
+            .expect("legacy standard-library version should persist");
+        transaction
+            .commit()
+            .await
+            .expect("legacy standard-library schema should commit");
+
+        db.query(
+            "CREATE type::record('distime_event_deliveries', 'legacy-upgrade') SET \
+             system = 'audit', event = 'message_create', payload = {}, \
+             session_id = 'legacy-session', sequence = 1, state = 'pending'",
+        )
+        .await
+        .expect("legacy event delivery should be created without a generation")
+        .check()
+        .expect("legacy event delivery should satisfy the previous schema");
+
+        assert_ne!(
+            VERSION,
+            env!("CARGO_PKG_VERSION"),
+            "the embedded schema revision must differ from the previous package-only version"
+        );
+        bootstrap_with_mode(&db, false)
+            .await
+            .expect("release bootstrap should apply and migrate the newer embedded revision");
+
+        let mut response = db
+            .query("SELECT state, claim_generation FROM type::record('distime_event_deliveries', 'legacy-upgrade')")
+            .await
+            .expect("migrated event delivery should be queryable")
+            .check()
+            .expect("migrated event delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("migrated event row should decode");
+        assert_eq!(rows[0]["state"], "pending");
+        assert_eq!(
+            rows[0]["claim_generation"], 0,
+            "existing inbox rows should receive generation zero during the schema migration"
+        );
     }
 
     #[tokio::test]

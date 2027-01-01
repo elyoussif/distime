@@ -605,6 +605,7 @@ async fn dispatch_event_with_session(
                     name: event_name.to_owned(),
                     payload: payload.clone(),
                     delivery_id: None,
+                    claim_generation: None,
                 });
             }
         }

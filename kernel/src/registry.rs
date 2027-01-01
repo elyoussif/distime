@@ -143,6 +143,7 @@ pub enum Work {
         name: String,
         payload: Value,
         delivery_id: Option<String>,
+        claim_generation: Option<u64>,
     },
     Job {
         name: String,
@@ -272,6 +273,7 @@ mod backpressure_tests {
                         name: "message_create".into(),
                         payload: serde_json::json!({ "index": index }),
                         delivery_id: None,
+                        claim_generation: None,
                     })
                     .is_ok()
             );
@@ -287,6 +289,7 @@ mod backpressure_tests {
                         name: "message_create".into(),
                         payload: serde_json::json!({ "index": "blocked" }),
                         delivery_id: None,
+                        claim_generation: None,
                     },
                 )
                 .await

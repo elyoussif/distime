@@ -37,6 +37,7 @@ pub async fn run_event(
     body: Value,
     context: Value,
     delivery_id: &str,
+    claim_generation: u64,
 ) -> Result<Outcome> {
     run_inner(
         services,
@@ -45,7 +46,7 @@ pub async fn run_event(
         body,
         context,
         None,
-        Some(delivery_id),
+        Some((delivery_id, claim_generation)),
     )
     .await
 }
@@ -79,7 +80,7 @@ async fn run_inner(
     body: Value,
     context: Value,
     job_instance: Option<&str>,
-    event_delivery: Option<&str>,
+    event_delivery: Option<(&str, u64)>,
 ) -> Result<Outcome> {
     let tx = services
         .database
@@ -144,16 +145,17 @@ async fn run_inner(
                     )));
                 }
             }
-            if let Some(delivery_id) = event_delivery {
+            if let Some((delivery_id, claim_generation)) = event_delivery {
                 let completion = async {
                     let mut response = tx
                         .query(
                             "UPDATE type::record('distime_event_deliveries', $id) \
                              SET state = 'done', completed_at = time::now(), \
                                  lease_until = NONE, last_error = NONE, payload = {} \
-                             WHERE state = 'running' RETURN AFTER",
+                             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
                         )
                         .bind(("id", delivery_id.to_owned()))
+                        .bind(("claim_generation", claim_generation))
                         .await
                         .map_err(|error| error.to_string())?
                         .check()
@@ -186,22 +188,28 @@ async fn run_inner(
             if let Some(instance) = job_instance {
                 complete_job_after_rollback(&services.database, instance).await?;
             }
-            if let Some(delivery_id) = event_delivery {
-                complete_event_after_rollback(&services.database, delivery_id).await?;
+            if let Some((delivery_id, claim_generation)) = event_delivery {
+                complete_event_after_rollback(&services.database, delivery_id, claim_generation)
+                    .await?;
             }
         }
     }
     Ok(outcome)
 }
 
-async fn complete_event_after_rollback(db: &database::Connection, delivery_id: &str) -> Result<()> {
+async fn complete_event_after_rollback(
+    db: &database::Connection,
+    delivery_id: &str,
+    claim_generation: u64,
+) -> Result<()> {
     let mut response = db
         .query(
             "UPDATE type::record('distime_event_deliveries', $id) \
              SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE, payload = {} \
-             WHERE state = 'running' RETURN AFTER",
+             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
         )
         .bind(("id", delivery_id.to_owned()))
+        .bind(("claim_generation", claim_generation))
         .await
         .map_err(|error| {
             Error::internal(format!(
@@ -308,7 +316,7 @@ mod tests {
             .query(
                 "CREATE type::record('distime_event_deliveries', $id) \
                  SET system = 'audit', event = 'message_create', payload = {}, \
-                     session_id = 'session-a', sequence = 12, state = 'running'",
+                     session_id = 'session-a', sequence = 12, state = 'running', claim_generation = 1",
             )
             .bind(("id", id.to_owned()))
             .await
@@ -408,11 +416,76 @@ mod tests {
             .check()
             .expect("test event API definition should succeed");
 
-        let outcome = run_event(&services, "/test/event", json!({}), json!({}), delivery)
+        let outcome = run_event(&services, "/test/event", json!({}), json!({}), delivery, 1)
             .await
             .expect("observer event API should run");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
         assert_eq!(event_state(&services, delivery).await, "done");
+    }
+
+    #[tokio::test]
+    async fn stale_event_claim_cannot_commit_or_mark_the_new_claim_done() {
+        let (services, _job_id) = services().await;
+        let delivery = "event-stale-owner";
+        create_event_delivery(&services, delivery).await;
+        services
+            .database
+            .query("UPDATE type::record('distime_event_deliveries', $id) SET claim_generation = 2")
+            .bind(("id", delivery.to_owned()))
+            .await
+            .expect("newer claim should be written")
+            .check()
+            .expect("newer claim should persist");
+        services
+            .database
+            .query("DEFINE TABLE IF NOT EXISTS stale_event_fence SCHEMALESS")
+            .await
+            .expect("stale-event side-effect table should be defined")
+            .check()
+            .expect("stale-event side-effect table should exist");
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/event"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        CREATE stale_event_fence SET marker = "handler-ran";
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test event API should be defined")
+            .check()
+            .expect("test event API definition should succeed");
+
+        assert!(
+            run_event(&services, "/test/event", json!({}), json!({}), delivery, 1)
+                .await
+                .is_err(),
+            "the stale owner's completion fence must abort its transaction"
+        );
+        assert_eq!(event_state(&services, delivery).await, "running");
+
+        let mut response = services
+            .database
+            .query("SELECT * FROM stale_event_fence")
+            .await
+            .expect("stale handler side effects should be queryable")
+            .check()
+            .expect("stale handler side-effect query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("stale handler side-effect rows should decode");
+        assert!(
+            rows.is_empty(),
+            "a stale transaction must not commit handler side effects"
+        );
     }
 
     #[tokio::test]
@@ -440,7 +513,7 @@ mod tests {
             .check()
             .expect("rollback event API definition should succeed");
 
-        let outcome = run_event(&services, "/test/event", json!({}), json!({}), delivery)
+        let outcome = run_event(&services, "/test/event", json!({}), json!({}), delivery, 1)
             .await
             .expect("rollback is a completed observer event outcome");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);
