@@ -711,6 +711,41 @@ struct BackupDatabase {
     file: String,
 }
 
+const BACKUP_DUMP_FILE: &str = "application.surql";
+
+async fn export_application_database(
+    database: &database::Connection,
+    directory: &Path,
+) -> Result<()> {
+    database
+        .export(&directory.join(BACKUP_DUMP_FILE))
+        .await
+        .map_err(|error| Error::internal(format!("failed to export application database: {error}")))
+}
+
+async fn import_application_database(dump: &Path, into: &Path) -> Result<()> {
+    let target = into.to_string_lossy().to_string();
+    let database = database::connect(&target).await.map_err(|error| {
+        Error::internal(format!(
+            "could not initialize restore destination '{}': {error}; the new directory may be partially initialized and should be removed before retrying",
+            into.display()
+        ))
+    })?;
+    if let Err(error) = database.import(dump).await {
+        let _ = database.shutdown().await;
+        return Err(Error::internal(format!(
+            "restore failed while importing the application database: {error}; the destination is partially restored at '{}' and must be removed before retrying",
+            into.display()
+        )));
+    }
+    database.shutdown().await.map_err(|error| {
+        Error::internal(format!(
+            "could not close restored database cleanly: {error}"
+        ))
+    })?;
+    Ok(())
+}
+
 async fn backup(directory: &Path, json_output: bool) -> Result<()> {
     ensure_application_project()?;
     let (database, source_path, _runtime_lock) = connect_existing().await?;
@@ -765,12 +800,10 @@ async fn backup(directory: &Path, json_output: bool) -> Result<()> {
         ));
     }
 
-    let file = "application.surql".to_owned();
-    if let Err(error) = database.export(&directory.join(&file)).await {
+    let file = BACKUP_DUMP_FILE.to_owned();
+    if let Err(error) = export_application_database(&database, directory).await {
         let _ = fs::remove_dir_all(directory);
-        return Err(Error::internal(format!(
-            "failed to export application database: {error}"
-        )));
+        return Err(error);
     }
 
     let manifest = BackupManifest {
@@ -1003,25 +1036,7 @@ async fn restore(directory: &Path, into: &Path, json_output: bool) -> Result<()>
         ));
     }
 
-    let target = into.to_string_lossy().to_string();
-    let database = database::connect(&target).await.map_err(|error| {
-        Error::internal(format!(
-            "could not initialize restore destination '{}': {error}; the new directory may be partially initialized and should be removed before retrying",
-            into.display()
-        ))
-    })?;
-    if let Err(error) = database.import(&dump).await {
-        let _ = database.shutdown().await;
-        return Err(Error::internal(format!(
-            "restore failed while importing the application database: {error}; the destination is partially restored at '{}' and must be removed before retrying",
-            into.display()
-        )));
-    }
-    database.shutdown().await.map_err(|error| {
-        Error::internal(format!(
-            "could not close restored database cleanly: {error}"
-        ))
-    })?;
+    import_application_database(&dump, into).await?;
 
     if json_output {
         println!(
@@ -1110,6 +1125,91 @@ mod tests {
         assert!(store_has_entries(&link).is_err());
         let _ = std::fs::remove_file(link);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn application_database_backup_restores_records_into_a_new_store() {
+        use super::{export_application_database, import_application_database};
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("distime-backup-roundtrip-{nonce}"));
+        fs::create_dir_all(&root).expect("test root should be created");
+
+        let source_path = root.join("source");
+        fs::create_dir(&source_path).expect("source store directory should be created");
+        let source = database::connect(
+            source_path
+                .to_str()
+                .expect("temporary source path should be UTF-8"),
+        )
+        .await
+        .expect("source SurrealKV store should open");
+        source
+            .query("CREATE backup_probe SET marker = 'survives';")
+            .await
+            .expect("source record should be written")
+            .check()
+            .expect("source record write should succeed");
+
+        let backup_path = root.join("backup");
+        fs::create_dir(&backup_path).expect("backup directory should be created");
+        export_application_database(&source, &backup_path)
+            .await
+            .expect("the production export helper should create a dump");
+        let dump = backup_path.join("application.surql");
+        assert!(
+            dump.is_file(),
+            "the backup dump should exist after a successful export"
+        );
+        assert!(
+            fs::metadata(&dump)
+                .expect("backup dump metadata should be readable")
+                .len()
+                > 0,
+            "the backup dump should contain the exported database"
+        );
+        source
+            .shutdown()
+            .await
+            .expect("source database should close cleanly");
+
+        let restored_path = root.join("restored");
+        fs::create_dir(&restored_path).expect("restore destination should be created");
+        import_application_database(&dump, &restored_path)
+            .await
+            .expect("the production import helper should restore the dump");
+
+        let restored = database::connect(
+            restored_path
+                .to_str()
+                .expect("temporary restore path should be UTF-8"),
+        )
+        .await
+        .expect("restored SurrealKV store should reopen");
+        let mut response = restored
+            .query("SELECT * FROM backup_probe")
+            .await
+            .expect("restored table should be queryable")
+            .check()
+            .expect("restored table query should succeed");
+        let rows: Vec<serde_json::Value> = response
+            .take(0)
+            .expect("restored rows should decode");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["marker"], "survives");
+        restored
+            .shutdown()
+            .await
+            .expect("restored database should close cleanly");
+
+        fs::remove_dir_all(root).expect("test stores should be cleaned up");
     }
 
     #[test]
