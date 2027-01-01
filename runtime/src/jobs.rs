@@ -8,6 +8,7 @@ use crate::{invoke, outbound::dispatch_api_outcome};
 const MAX_JOB_ATTEMPTS: u64 = 12;
 const MAX_JOB_ERROR_CHARS: usize = 2048;
 const JOB_CLAIM_LEASE_SECONDS: u64 = 60;
+const JOB_EXECUTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
 fn retry_delay(attempt: u64) -> u64 {
     let exponent = attempt.saturating_sub(1).min(10) as u32;
@@ -250,8 +251,10 @@ async fn execute_job(
     raw_params: serde_json::Value,
     claim: Option<(&str, u64)>,
 ) -> diagnostics::Result<()> {
+    // Leave five seconds inside the outer 30-second worker watchdog for
+    // persisting retry metadata and releasing the scheduler's local marker.
     let execution = std::panic::AssertUnwindSafe(tokio::time::timeout(
-        std::time::Duration::from_secs(25),
+        JOB_EXECUTION_TIMEOUT,
         run_job(system, job_name, raw_params, claim),
     ))
     .catch_unwind()
@@ -262,7 +265,7 @@ async fn execute_job(
         Ok(Err(_)) => Err(diagnostics::Error::job(
             system.name.clone(),
             job_name.to_owned(),
-            format!("job timed out after {:?}", Lane::Job.budget()),
+            format!("job timed out after {:?}", JOB_EXECUTION_TIMEOUT),
             "the durable one-shot will be retried after its claim lease expires unless its API transaction already committed",
         )),
         Err(_) => Err(diagnostics::Error::job(
