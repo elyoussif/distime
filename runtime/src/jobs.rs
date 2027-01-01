@@ -12,6 +12,68 @@ fn retry_delay(attempt: u64) -> u64 {
     5_u64.saturating_mul(1_u64 << exponent).min(3_600)
 }
 
+/// A queued one-shot is only a hint to inspect durable state. Reconciliation can
+/// race completion and deliver an old Add after CompleteOnce has been handled.
+/// Check the row again at the worker boundary so that stale messages cannot
+/// replay terminal work or bypass a persisted retry deadline.
+async fn scheduled_instance_is_due(
+    system: &crate::system::System,
+    job: &str,
+    id: &str,
+) -> diagnostics::Result<bool> {
+    let mut response = system
+        .services
+        .database
+        .query(
+            "SELECT state, available_at FROM distime_scheduled \\
+             WHERE id = type::record('distime_scheduled', $id) LIMIT 1",
+        )
+        .bind(("id", id.to_owned()))
+        .await
+        .map_err(|error| {
+            diagnostics::Error::internal(format!(
+                "could not inspect scheduled instance '{id}' before execution: {error}"
+            ))
+        })?
+        .check()
+        .map_err(|error| {
+            diagnostics::Error::internal(format!(
+                "could not inspect scheduled instance '{id}' before execution: {error}"
+            ))
+        })?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(|error| {
+        diagnostics::Error::internal(format!(
+            "could not decode scheduled instance '{id}' before execution: {error}"
+        ))
+    })?;
+    let Some(row) = rows.first() else {
+        return Err(diagnostics::Error::job(
+            system.name.clone(),
+            job.to_owned(),
+            format!("scheduled instance '{id}' no longer exists"),
+            "restore or reschedule the durable one-shot instead of executing an orphaned queue message",
+        ));
+    };
+
+    let state = row.get("state").and_then(serde_json::Value::as_str);
+    if !matches!(state, None | Some("pending")) {
+        return Ok(false);
+    }
+
+    if let Some(available_at) = row
+        .get("available_at")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        && available_at.to_utc() > chrono::Utc::now()
+    {
+        // A reconciliation Add may have been produced before a failure
+        // persisted its retry deadline. Do not let that stale message skip it.
+        return Ok(false);
+    }
+
+    Ok(true)
+}
+
 pub(crate) async fn record_job_failure(
     system: &crate::system::System,
     job: &str,
@@ -152,7 +214,145 @@ pub async fn handle_job(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_JOB_ATTEMPTS, retry_delay};
+    use super::{
+        MAX_JOB_ATTEMPTS, MAX_JOB_ERROR_CHARS, handle_job, record_job_failure, retry_delay,
+    };
+    use crate::{
+        Services,
+        system::System,
+    };
+    use kernel::{
+        registry::{SystemHandle, SystemState, SystemsRegistry},
+        scheduler::ScheduleMsg,
+    };
+    use manifest::resolve::{JobRoute, RouteTable};
+    use serde_json::Value;
+    use std::{collections::HashMap, sync::Arc};
+    use tokio::sync::{Mutex, RwLock, mpsc};
+
+    async fn test_system() -> (System, mpsc::Receiver<ScheduleMsg>) {
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+        database
+            .query(
+                r#"
+                DEFINE API "/job-run"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        CREATE job_handler_runs SET marker = "ran";
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("job API should be defined")
+            .check()
+            .expect("job API definition should succeed");
+
+        let (scheduler, scheduled) = mpsc::channel(16);
+        let services = Arc::new(Services {
+            database: database.clone(),
+            client: Arc::new(
+                discord::http::DiscordClient::with_base(
+                    "test-token".into(),
+                    "http://127.0.0.1:1".into(),
+                )
+                .expect("test Discord client should be constructed"),
+            ),
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        });
+        let state = Arc::new(SystemState {
+            api_routes: RouteTable {
+                jobs: HashMap::from([(
+                    "run".to_owned(),
+                    JobRoute {
+                        system: "test".to_owned(),
+                        name: "run".to_owned(),
+                        api: "/job-run".to_owned(),
+                        cron: None,
+                        capabilities: Vec::new(),
+                    },
+                )]),
+                ..RouteTable::default()
+            },
+            ..SystemState::default()
+        });
+        let (handle, _receivers) = SystemHandle::channel(state.clone());
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        (
+            System {
+                name: "test".to_owned(),
+                services,
+                db: database,
+                handle,
+                state,
+                cooldowns: Arc::new(Mutex::new(HashMap::new())),
+                registry,
+                last_component_cleanup: Arc::new(Mutex::new(tokio::time::Instant::now())),
+            },
+            scheduled,
+        )
+    }
+
+    async fn create_scheduled(system: &System, id: &str, attempts: u64) {
+        system
+            .services
+            .database
+            .query(
+                "CREATE type::record('distime_scheduled', $id) \\
+                 SET system = 'test', job = 'run', at = time::now() - 1s, \\
+                     state = 'pending', attempts = $attempts, available_at = time::now()",
+            )
+            .bind(("id", id.to_owned()))
+            .bind(("attempts", attempts))
+            .await
+            .expect("scheduled row should be created")
+            .check()
+            .expect("scheduled row should persist");
+    }
+
+    async fn scheduled_row(system: &System, id: &str) -> Value {
+        let mut response = system
+            .services
+            .database
+            .query(
+                "SELECT state, attempts, available_at, last_error FROM distime_scheduled \\
+                 WHERE id = type::record('distime_scheduled', $id) LIMIT 1",
+            )
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("scheduled row should be queryable")
+            .check()
+            .expect("scheduled row query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("scheduled row should decode");
+        rows.into_iter().next().expect("scheduled row should exist")
+    }
+
+    async fn invocation_count(system: &System) -> usize {
+        let mut response = system
+            .services
+            .database
+            .query("SELECT * FROM job_handler_runs")
+            .await
+            .expect("job invocation rows should be queryable")
+            .check()
+            .expect("job invocation query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("job invocation rows should decode");
+        rows.len()
+    }
 
     #[test]
     fn job_retry_backoff_is_exponential_and_capped() {
@@ -160,6 +360,110 @@ mod tests {
         assert_eq!(retry_delay(2), 10);
         assert_eq!(retry_delay(12), 3_600);
         assert_eq!(MAX_JOB_ATTEMPTS, 12);
+    }
+
+    #[tokio::test]
+    async fn late_scheduler_message_does_not_replay_a_completed_one_shot() {
+        let (system, mut scheduled) = test_system().await;
+        create_scheduled(&system, "job-one", 0).await;
+
+        handle_job(&system, "run", serde_json::json!({}), Some("job-one"))
+            .await
+            .expect("the first one-shot invocation should commit");
+        assert_eq!(scheduled_row(&system, "job-one").await["state"], "done");
+        assert!(matches!(
+            scheduled.try_recv().expect("completion should release the in-flight key"),
+            ScheduleMsg::CompleteOnce { ref id } if id == "job-one"
+        ));
+
+        // Model an Add that a periodic database scan queued before the commit
+        // but delivered after CompleteOnce cleared the scheduler's in-flight ID.
+        handle_job(&system, "run", serde_json::json!({}), Some("job-one"))
+            .await
+            .expect("a stale scheduler message should be ignored");
+        assert_eq!(
+            invocation_count(&system).await,
+            1,
+            "a completed durable one-shot must never execute its handler twice"
+        );
+        assert_eq!(scheduled_row(&system, "job-one").await["state"], "done");
+    }
+
+    #[tokio::test]
+    async fn stale_scheduler_message_cannot_bypass_a_persisted_retry_deadline() {
+        let (system, _scheduled) = test_system().await;
+        create_scheduled(&system, "job-retry", 1).await;
+        system
+            .services
+            .database
+            .query(
+                "UPDATE type::record('distime_scheduled', 'job-retry') \\
+                 SET available_at = time::now() + 1h",
+            )
+            .await
+            .expect("retry deadline should be moved into the future")
+            .check()
+            .expect("retry deadline should update");
+
+        handle_job(&system, "run", serde_json::json!({}), Some("job-retry"))
+            .await
+            .expect("a stale message should be ignored until its retry deadline");
+        assert_eq!(invocation_count(&system).await, 0);
+
+        system
+            .services
+            .database
+            .query(
+                "UPDATE type::record('distime_scheduled', 'job-retry') \\
+                 SET available_at = time::now() - 1s",
+            )
+            .await
+            .expect("retry deadline should become due")
+            .check()
+            .expect("retry deadline should update");
+        handle_job(&system, "run", serde_json::json!({}), Some("job-retry"))
+            .await
+            .expect("the due retry should run");
+        assert_eq!(invocation_count(&system).await, 1);
+    }
+
+    #[tokio::test]
+    async fn job_failures_persist_backoff_once_and_dead_letter_at_the_limit() {
+        let (system, _scheduled) = test_system().await;
+        create_scheduled(&system, "job-retry", 0).await;
+        let long_error = diagnostics::Error::internal("x".repeat(MAX_JOB_ERROR_CHARS + 500));
+
+        record_job_failure(&system, "run", "job-retry", &long_error)
+            .await
+            .expect("first failure should persist retry metadata");
+        let first = scheduled_row(&system, "job-retry").await;
+        assert_eq!(first["state"], "pending");
+        assert_eq!(first["attempts"], 1);
+        assert!(
+            first["last_error"]
+                .as_str()
+                .is_some_and(|message| message.chars().count() <= MAX_JOB_ERROR_CHARS),
+            "stored job diagnostics should be bounded"
+        );
+        let first_deadline = first["available_at"]
+            .as_str()
+            .expect("retry deadline should be persisted")
+            .to_owned();
+
+        record_job_failure(&system, "run", "job-retry", &long_error)
+            .await
+            .expect("a duplicate failure notification should be harmless");
+        let duplicate = scheduled_row(&system, "job-retry").await;
+        assert_eq!(duplicate["attempts"], 1);
+        assert_eq!(duplicate["available_at"], first_deadline);
+
+        create_scheduled(&system, "job-last-attempt", MAX_JOB_ATTEMPTS - 1).await;
+        record_job_failure(&system, "run", "job-last-attempt", &long_error)
+            .await
+            .expect("the final failure should be persisted as a dead letter");
+        let dead = scheduled_row(&system, "job-last-attempt").await;
+        assert_eq!(dead["state"], "dead");
+        assert_eq!(dead["attempts"], MAX_JOB_ATTEMPTS);
     }
 }
 
@@ -169,6 +473,18 @@ async fn run_job(
     raw_params: serde_json::Value,
     instance: Option<&str>,
 ) -> diagnostics::Result<()> {
+    if let Some(instance) = instance
+        && !scheduled_instance_is_due(system, job_name, instance).await?
+    {
+        tracing::debug!(
+            system = %system.name,
+            job = %job_name,
+            instance,
+            "skipping a stale, terminal, or not-yet-due scheduled message"
+        );
+        return Ok(());
+    }
+
     let Some(route) = system.state.api_routes.jobs.get(job_name) else {
         tracing::warn!(
             system = %system.name,
