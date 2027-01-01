@@ -893,7 +893,8 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
                 let payload = event_payload(case).map_err(|error| {
                     Error::project(error, "fix the event payload fields in the test fixture")
                 })?;
-                runtime::events::handle_event(application, &case.route, &payload, None, None).await?;
+                runtime::events::handle_event(application, &case.route, &payload, None, None)
+                    .await?;
             }
             Kind::Job => {
                 let params =

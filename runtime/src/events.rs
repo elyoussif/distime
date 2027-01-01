@@ -613,10 +613,10 @@ mod durable_event_tests {
             "UPDATE type::record('distime_event_deliveries', $id) SET lease_until = time::now()",
         )
         .bind(("id", id.clone()))
-            .await
-            .expect("lease should expire")
-            .check()
-            .expect("lease should update");
+        .await
+        .expect("lease should expire")
+        .check()
+        .expect("lease should update");
 
         let second = super::claim_delivery(&db, &id)
             .await
