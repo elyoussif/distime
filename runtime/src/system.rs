@@ -111,7 +111,6 @@ impl System {
                 params,
                 instance,
             } => {
-                let retry_instance = instance.clone();
                 match tokio::time::timeout(
                     budget,
                     crate::jobs::handle_job(self, &name, params, instance.as_deref()),
@@ -119,27 +118,33 @@ impl System {
                 .await
                 {
                     Ok(Ok(())) => return,
-                    Ok(Err(e)) => {
-                        tracing::error!(error = ?e, system = %self.name, job = %name, "job failed")
-                    }
+                    Ok(Err(error)) => tracing::error!(
+                        error = ?error,
+                        system = %self.name,
+                        job = %name,
+                        "job failed"
+                    ),
                     Err(_) => {
-                        tracing::error!(system = %self.name, job = %name, "job timed out after {budget:?}");
-                        if let Some(id) = retry_instance.as_deref() {
-                            let error = diagnostics::Error::job(
-                                self.name.clone(),
-                                name.clone(),
-                                format!("job timed out after {budget:?}"),
-                                "the durable one-shot will be retried with backoff unless its transaction already committed",
-                            );
-                            if let Err(recovery_error) =
-                                crate::jobs::finish_failed_job(self, &name, id, &error).await
+                        tracing::error!(
+                            system = %self.name,
+                            job = %name,
+                            "job worker timed out after {budget:?}; the durable claim lease will permit recovery"
+                        );
+                        if let Some(id) = instance.as_deref() {
+                            if let Err(error) = self
+                                .services
+                                .scheduler
+                                .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
+                                    id: id.to_owned(),
+                                })
+                                .await
                             {
-                                tracing::error!(
+                                tracing::warn!(
                                     system = %self.name,
                                     job = %name,
                                     instance = %id,
-                                    error = %recovery_error,
-                                    "could not fully record timed-out durable job recovery; scheduler release was attempted"
+                                    %error,
+                                    "could not release the local scheduler marker after job timeout"
                                 );
                             }
                         }
@@ -204,14 +209,14 @@ const DRAIN_BUDGET: Duration = Duration::from_secs(10);
 async fn run_one(system: &mut System, work: Work) {
     use futures_util::FutureExt;
 
-    // Preserve the durable one-shot identity before moving the work into the
-    // handler. A panic must not strand its scheduler in-flight key forever.
+    // Preserve the durable one-shot identity so an unexpected panic outside
+    // the guarded job pipeline can release local deduplication. Its database
+    // lease remains authoritative and will allow safe recovery after expiry.
     let durable_job = match &work {
         Work::Job {
-            name,
             instance: Some(instance),
             ..
-        } => Some((name.clone(), instance.clone())),
+        } => Some(instance.clone()),
         _ => None,
     };
     let durable_event = match &work {
@@ -245,24 +250,19 @@ async fn run_one(system: &mut System, work: Work) {
             tracing::error!(system = %system.name, delivery = %id, %error, "could not recover observer event after worker panic");
         }
 
-        if let Some((job, instance)) = durable_job {
-            let error = diagnostics::Error::job(
-                system.name.clone(),
-                job.clone(),
-                "job handler panicked",
-                "the runtime will retry the durable one-shot unless its API transaction already committed",
+        if let Some(instance) = durable_job {
+            let _ = system
+                .services
+                .scheduler
+                .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
+                    id: instance.clone(),
+                })
+                .await;
+            tracing::warn!(
+                system = %system.name,
+                instance = %instance,
+                "job worker panicked outside its guarded execution; the durable claim lease will recover it"
             );
-            if let Err(recovery_error) =
-                crate::jobs::finish_failed_job(system, &job, &instance, &error).await
-            {
-                tracing::error!(
-                    system = %system.name,
-                    job = %job,
-                    instance = %instance,
-                    error = %recovery_error,
-                    "could not fully record durable job recovery after worker panic; scheduler release was attempted"
-                );
-            }
         }
     }
 }
