@@ -96,3 +96,19 @@ DEFINE FUNCTION OVERWRITE fn::distime::schedule($system: string, $job: string, $
 DEFINE FUNCTION OVERWRITE fn::distime::schedule_in($system: string, $job: string, $delay: duration, $values: object, $key: option<string>) -> record<distime_outbox> {
     RETURN fn::distime::schedule($system, $job, time::now() + $delay, $values, $key);
 };
+
+
+-- Receipts for channel messages posted by the event/job outbound pipeline.
+-- A stable receipt key lets later jobs edit the exact message that was created.
+DEFINE TABLE OVERWRITE distime_message_receipts SCHEMAFULL;
+DEFINE FIELD OVERWRITE channel ON distime_message_receipts TYPE distime_channel_id;
+DEFINE FIELD OVERWRITE message ON distime_message_receipts TYPE distime_message_id;
+DEFINE FIELD OVERWRITE created_at ON distime_message_receipts TYPE datetime DEFAULT time::now();
+
+DEFINE FUNCTION OVERWRITE fn::distime::discord::receipt($key: string) -> option<distime_message_id> {
+    LET $receipts = SELECT VALUE message
+        FROM distime_message_receipts
+        WHERE id = type::record('distime_message_receipts', $key)
+        LIMIT 1;
+    RETURN $receipts[0] ?? NONE;
+} COMMENT "Read the Discord message id persisted for an outbound message receipt_key.";
