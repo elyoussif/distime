@@ -464,29 +464,6 @@ fn convert_options_json(options: &[Value]) -> (Map<String, Value>, Option<String
     (map, focused)
 }
 
-/// Test-only helpers retain direct coverage of the atomic claim predicate.
-/// Production click claims run inside the handler transaction.
-#[cfg(test)]
-async fn claim_click(db: &Connection, system: &str, token: &str) -> Result<bool> {
-    let mut response = db
-        .query(
-            "UPDATE component_state SET clicks += 1 \\
-             WHERE id = type::record('component_state', $tk) AND system = $system \\
-               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \\
-             RETURN AFTER",
-        )
-        .bind(("tk", token.to_owned()))
-        .bind(("system", system.to_owned()))
-        .await
-        .map_err(|error| Error::internal(format!("failed to claim component click: {error}")))?
-        .check()
-        .map_err(|error| Error::internal(format!("failed to claim component click: {error}")))?;
-    let rows: Vec<Value> = response
-        .take(0)
-        .map_err(|error| Error::internal(format!("could not read component click claim: {error}")))?;
-    Ok(!rows.is_empty())
-}
-
 #[cfg(test)]
 async fn release_click(db: &Connection, system: &str, token: &str) -> Result<()> {
     let mut response = db
@@ -694,8 +671,9 @@ async fn component_state(db: &Connection, system: &str, token: &str) -> Result<O
     Ok(rows.into_iter().next())
 }
 
-/// Claims one click against the state's limit. The WHERE carries the limit
-/// check, so the claim itself is the enforcement -- no read-then-write gap.
+/// Test-only direct coverage for the atomic click predicate. Production
+/// claims are made in the handler transaction by runtime::invoke::run_click.
+#[cfg(test)]
 async fn claim_click(db: &Connection, system: &str, token: &str) -> Result<bool> {
     let mut res = db
         .query(
