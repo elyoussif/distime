@@ -871,6 +871,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discord_delivery_retry_does_not_reinvoke_the_committed_api_handler() {
+        use kernel::registry::Lane;
+
+        let (base, server) = mock_discord_server(vec![
+            MockReply::Respond {
+                status: 503,
+                body: r#"{"message":"temporary Discord outage"}"#,
+            },
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/outbox-once"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        CREATE outbox_invocation_runs SET marker = "committed-once";
+                        fn::distime::emit(
+                            'discord.message.create',
+                            { channel: '12345678901234567', content: 'committed effect' },
+                            'handler-once-key'
+                        );
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("test API should be defined")
+            .check()
+            .expect("test API definition should succeed");
+
+        let outcome = crate::invoke::run(
+            &services,
+            Lane::Interaction,
+            "/outbox-once",
+            serde_json::json!({}),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("the API handler should commit its application write and outbox row");
+        assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("the first outbox attempt should run")
+        );
+        let failed = outbox_row(&services.database).await;
+        assert_eq!(failed["state"], "retry_wait");
+        assert_eq!(failed["attempts"], 1);
+
+        services
+            .database
+            .query("UPDATE distime_outbox SET available_at = time::now() - 1s WHERE key = $key")
+            .bind(("key", "handler-once-key".to_owned()))
+            .await
+            .expect("test retry should be made due")
+            .check()
+            .expect("test retry should update");
+
+        assert!(
+            process_one(&services, &registry, "worker-two")
+                .await
+                .expect("the second outbox attempt should run")
+        );
+        let delivered = outbox_row(&services.database).await;
+        assert_eq!(delivered["state"], "done");
+        assert_eq!(delivered["attempts"], 2);
+
+        let mut response = services
+            .database
+            .query("SELECT * FROM outbox_invocation_runs")
+            .await
+            .expect("application write should be queryable")
+            .check()
+            .expect("application write query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("application invocation rows should decode");
+        assert_eq!(
+            rows.len(),
+            1,
+            "Discord delivery retry must not re-run the committed API handler"
+        );
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0]["nonce"], requests[1]["nonce"],
+            "the delivery retry should retain the same message identity"
+        );
+    }
+
+    #[tokio::test]
     async fn ambiguous_message_acknowledgement_retries_with_the_same_nonce() {
         let (base, server) = mock_discord_server(vec![
             MockReply::DropConnection,
