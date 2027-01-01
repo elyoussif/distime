@@ -163,27 +163,27 @@ async fn run_inner_attempt(
         return Err(Error::internal(format!(
             "API invocation exceeded {:?} including transaction retries",
             inner_budget(lane)
-        )).into());
+        ))
+        .into());
     }
 
-    let reply = match tokio::time::timeout(
-        remaining,
-        database::apis::invoke(&tx, path, body, context),
-    )
-    .await
-    {
+    let reply =
+        match tokio::time::timeout(remaining, database::apis::invoke(&tx, path, body, context))
+            .await
+        {
         Ok(Ok(reply)) => reply,
         Ok(Err(e)) => {
             // Outer Err ⇒ transaction unusable. Cancel and fail.
             let _ = tx.cancel().await;
-            return Err(Error::internal(format!("api invocation failed: {e}")).into());
+                return Err(Error::internal(format!("api invocation failed: {e}")).into());
         }
         Err(_) => {
             let _ = tx.cancel().await;
-            return Err(Error::internal(format!(
-                "api invocation exceeded {:?}",
-                inner_budget(lane)
-            )).into());
+                return Err(Error::internal(format!(
+                    "api invocation exceeded {:?}",
+                    inner_budget(lane)
+                ))
+                .into());
         }
     };
 
@@ -219,7 +219,8 @@ async fn run_inner_attempt(
                     let _ = tx.cancel().await;
                     return Err(Error::internal(format!(
                         "could not atomically complete scheduled job '{instance}': {error}"
-                    )).into());
+                    ))
+                    .into());
                 }
             }
             if let Some((delivery_id, claim_generation)) = event_delivery {
@@ -248,7 +249,8 @@ async fn run_inner_attempt(
                     let _ = tx.cancel().await;
                     return Err(Error::internal(format!(
                         "could not atomically complete observer event '{delivery_id}': {error}"
-                    )).into());
+                    ))
+                    .into());
                 }
             }
             if let Err(error) = tx.commit().await {
