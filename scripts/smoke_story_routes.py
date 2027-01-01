@@ -170,9 +170,17 @@ class StoryTty:
 
     def _trace_lines(self) -> list[str]:
         try:
-            return self.trace_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            raw = self.trace_path.read_text(encoding="utf-8", errors="replace")
         except FileNotFoundError:
             return []
+
+        # trace_progress writes formatted records directly to an append-only
+        # file. A reader can observe the final record between individual
+        # writes, so ignore an unterminated tail until its newline is present.
+        lines = raw.splitlines()
+        if raw and not raw.endswith(("\\n", "\\r")):
+            lines.pop()
+        return lines
 
     def _poll(self) -> bool:
         if self.pid is None:
