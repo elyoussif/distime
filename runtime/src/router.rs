@@ -1242,8 +1242,7 @@ mod click_claim_database_tests {
         let payload = modal_payload();
         let core = Core::new(system.services.client.clone(), &payload)
             .expect("modal interaction should construct");
-        route_stateful_interaction(system, &core, &payload, StatefulInteractionKind::Modal)
-            .await
+        route_stateful_interaction(system, &core, &payload, StatefulInteractionKind::Modal).await
     }
 
     fn component_payload() -> Value {
@@ -1532,10 +1531,8 @@ mod click_claim_database_tests {
             "#,
         )
         .await;
-        db.query(
-            "UPDATE type::record('component_state', $tk) SET expires_at = time::now() - 1s",
-        )
-        .bind(("tk", TOKEN.to_owned()))
+        db.query("UPDATE type::record('component_state', $tk) SET expires_at = time::now() - 1s")
+            .bind(("tk", TOKEN.to_owned()))
         .await
         .expect("modal state should be expired")
         .check()
