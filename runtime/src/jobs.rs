@@ -131,7 +131,9 @@ pub(crate) async fn record_job_failure(
         .query(
             "UPDATE type::record('distime_scheduled', $id) \
              SET attempts = $attempts, state = $state, \
-                 available_at = type::datetime($available_at), last_error = $last_error RETURN AFTER",
+                 available_at = type::datetime($available_at), last_error = $last_error \
+             WHERE (state IS NONE OR state = 'pending') \
+               AND (available_at IS NONE OR available_at <= time::now()) RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .bind(("attempts", attempt))
@@ -146,7 +148,36 @@ pub(crate) async fn record_job_failure(
         .take(0)
         .map_err(|error| format!("could not decode scheduled retry update: {error}"))?;
     if updated.is_empty() {
-        return Err(format!("scheduled instance '{id}' no longer exists"));
+        // Another completion or failure handler may have won between the
+        // initial read and this conditional update. Preserve that decision.
+        let mut current = system
+            .services
+            .database
+            .query("SELECT state, available_at FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id) LIMIT 1")
+            .bind(("id", id.to_owned()))
+            .await
+            .map_err(|error| format!("could not recheck scheduled instance '{id}': {error}"))?;
+        let rows: Vec<serde_json::Value> = current
+            .take(0)
+            .map_err(|error| format!("could not decode scheduled instance '{id}': {error}"))?;
+        let Some(current) = rows.first() else {
+            return Err(format!("scheduled instance '{id}' no longer exists"));
+        };
+        let current_state = current.get("state").and_then(serde_json::Value::as_str);
+        if matches!(current_state, Some("done" | "dead")) {
+            return Ok(());
+        }
+        if let Some(available_at) = current
+            .get("available_at")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            && available_at.to_utc() > chrono::Utc::now()
+        {
+            return Ok(());
+        }
+        return Err(format!(
+            "scheduled instance '{id}' changed before retry metadata could be persisted"
+        ));
     }
 
     if dead {
@@ -496,6 +527,30 @@ mod tests {
             .await
             .expect("the due retry should run");
         assert_eq!(invocation_count(&system).await, 1);
+    }
+
+    #[tokio::test]
+    async fn failure_metadata_never_reopens_a_terminal_one_shot() {
+        let (system, _scheduled) = test_system().await;
+        create_scheduled(&system, "job-complete", 0).await;
+        system
+            .services
+            .database
+            .query(
+                "UPDATE type::record('distime_scheduled', 'job-complete') SET state = 'done'",
+            )
+            .await
+            .expect("one-shot should become terminal")
+            .check()
+            .expect("terminal state should persist");
+
+        let error = diagnostics::Error::internal("late failure notification");
+        record_job_failure(&system, "run", "job-complete", &error)
+            .await
+            .expect("a late failure notification should not reopen completed work");
+        let row = scheduled_row(&system, "job-complete").await;
+        assert_eq!(row["state"], "done");
+        assert_eq!(row["attempts"], 0);
     }
 
     #[tokio::test]
