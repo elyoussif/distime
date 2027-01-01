@@ -119,7 +119,7 @@ pub async fn register_pending(
 ) -> Result<()> {
     let mut response = db
         .query(
-            "SELECT * FROM distime_scheduled \
+            "SELECT *, record::id(id) AS id_key FROM distime_scheduled \
              WHERE (state IS NONE OR state = 'pending') \
                AND (available_at IS NONE OR available_at <= time::now())",
         )
@@ -142,10 +142,7 @@ pub async fn register_pending(
             tracing::warn!(job = %job, at = %at_text, "ignoring scheduled row with an invalid at value");
             continue;
         };
-        let Some(id) = row["id"]
-            .as_str()
-            .and_then(|id| id.split_once(':').map(|(_, key)| key.to_owned()))
-        else {
+        let Some(id) = row["id_key"].as_str().map(str::to_owned) else {
             tracing::warn!(job = %job, "ignoring scheduled row without a record id");
             continue;
         };
@@ -279,4 +276,91 @@ pub fn spawn_pending_reconciler(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod scheduled_reconciliation_tests {
+    use super::register_pending;
+    use kernel::{
+        registry::{SystemHandle, SystemState, SystemsRegistry},
+        scheduler::{ScheduleMsg, Spec},
+    };
+    use manifest::resolve::{JobRoute, RouteTable};
+    use std::{collections::HashMap, sync::Arc};
+    use tokio::sync::{RwLock, mpsc};
+
+    #[tokio::test]
+    async fn pending_one_shot_is_rearmed_when_its_system_returns() {
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+        database
+            .query(
+                "CREATE type::record('distime_scheduled', 'recover-one') \
+                 SET system = 'app', job = 'reminder', at = time::now() - 1s, \
+                     params = { user: '42' }, state = 'pending', available_at = time::now() - 1s",
+            )
+            .await
+            .expect("pending scheduled row should be created")
+            .check()
+            .expect("pending scheduled row should persist");
+
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        let (scheduler, mut scheduled) = mpsc::channel(8);
+
+        // The first reconciliation sees the durable row but cannot resolve
+        // its owner. It must leave the row untouched and queue no work.
+        register_pending(&database, &registry, &scheduler)
+            .await
+            .expect("an unloaded owner should not break reconciliation");
+        assert!(
+            matches!(scheduled.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+            "a job must not be queued before its owning system is loaded"
+        );
+
+        let state = Arc::new(SystemState {
+            api_routes: RouteTable {
+                jobs: HashMap::from([(
+                    "reminder".to_owned(),
+                    JobRoute {
+                        system: "app".to_owned(),
+                        name: "reminder".to_owned(),
+                        api: "/job/:user<string>".to_owned(),
+                        cron: None,
+                        capabilities: Vec::new(),
+                    },
+                )]),
+                ..RouteTable::default()
+            },
+            ..SystemState::default()
+        });
+        let (handle, _receivers) = SystemHandle::channel(state);
+        registry.write().await.insert("app".to_owned(), handle);
+
+        register_pending(&database, &registry, &scheduler)
+            .await
+            .expect("the pending job should be re-armed once its owner returns");
+
+        match scheduled
+            .try_recv()
+            .expect("the scheduler should receive the recovered one-shot")
+        {
+            ScheduleMsg::Add { system, job, spec } => {
+                assert_eq!(system, "app");
+                assert_eq!(job, "reminder");
+                assert!(matches!(
+                    *spec,
+                    Spec::Once {
+                        id: Some(ref id),
+                        params,
+                        ..
+                    } if id == "recover-one" && params["user"] == "42"
+                ));
+            }
+            _ => panic!("expected a recovered one-shot Add message"),
+        }
+    }
 }

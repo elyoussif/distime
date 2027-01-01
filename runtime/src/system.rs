@@ -131,23 +131,16 @@ impl System {
                                 format!("job timed out after {budget:?}"),
                                 "the durable one-shot will be retried with backoff unless its transaction already committed",
                             );
-                            match crate::jobs::record_job_failure(self, &name, id, &error).await {
-                                Ok(()) => {
-                                    let _ = self
-                                        .services
-                                        .scheduler
-                                        .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
-                                            id: id.to_owned(),
-                                        })
-                                        .await;
-                                }
-                                Err(error) => tracing::error!(
+                            if let Err(recovery_error) =
+                                crate::jobs::finish_failed_job(self, &name, id, &error).await
+                            {
+                                tracing::error!(
                                     system = %self.name,
                                     job = %name,
                                     instance = %id,
-                                    %error,
-                                    "could not recover timed-out durable job; keeping its in-flight marker"
-                                ),
+                                    error = %recovery_error,
+                                    "could not fully record timed-out durable job recovery; scheduler release was attempted"
+                                );
                             }
                         }
                     }
@@ -259,21 +252,16 @@ async fn run_one(system: &mut System, work: Work) {
                 "job handler panicked",
                 "the runtime will retry the durable one-shot unless its API transaction already committed",
             );
-            match crate::jobs::record_job_failure(system, &job, &instance, &error).await {
-                Ok(()) => {
-                    let _ = system
-                        .services
-                        .scheduler
-                        .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: instance })
-                        .await;
-                }
-                Err(error) => tracing::error!(
+            if let Err(recovery_error) =
+                crate::jobs::finish_failed_job(system, &job, &instance, &error).await
+            {
+                tracing::error!(
                     system = %system.name,
                     job = %job,
                     instance = %instance,
-                    %error,
-                    "could not recover durable job after worker panic; leaving it in-flight until restart"
-                ),
+                    error = %recovery_error,
+                    "could not fully record durable job recovery after worker panic; scheduler release was attempted"
+                );
             }
         }
     }
