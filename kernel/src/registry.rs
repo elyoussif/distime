@@ -273,6 +273,7 @@ mod backpressure_tests {
                         name: "message_create".into(),
                         payload: serde_json::json!({ "index": index }),
                         delivery_id: None,
+                        claim_generation: None,
                     })
                     .is_ok()
             );
@@ -288,6 +289,7 @@ mod backpressure_tests {
                         name: "message_create".into(),
                         payload: serde_json::json!({ "index": "blocked" }),
                         delivery_id: None,
+                        claim_generation: None,
                     },
                 )
                 .await
