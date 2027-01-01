@@ -25,7 +25,7 @@ async fn scheduled_instance_is_due(
         .services
         .database
         .query(
-            "SELECT state, available_at FROM distime_scheduled \\
+            "SELECT state, available_at FROM distime_scheduled \
              WHERE id = type::record('distime_scheduled', $id) LIMIT 1",
         )
         .bind(("id", id.to_owned()))
@@ -308,8 +308,8 @@ mod tests {
             .services
             .database
             .query(
-                "CREATE type::record('distime_scheduled', $id) \\
-                 SET system = 'test', job = 'run', at = time::now() - 1s, \\
+                "CREATE type::record('distime_scheduled', $id) \
+                 SET system = 'test', job = 'run', at = time::now() - 1s, \
                      state = 'pending', attempts = $attempts, available_at = time::now()",
             )
             .bind(("id", id.to_owned()))
@@ -325,7 +325,7 @@ mod tests {
             .services
             .database
             .query(
-                "SELECT state, attempts, available_at, last_error FROM distime_scheduled \\
+                "SELECT state, attempts, available_at, last_error FROM distime_scheduled \
                  WHERE id = type::record('distime_scheduled', $id) LIMIT 1",
             )
             .bind(("id", id.to_owned()))
@@ -397,7 +397,7 @@ mod tests {
             .services
             .database
             .query(
-                "UPDATE type::record('distime_scheduled', 'job-retry') \\
+                "UPDATE type::record('distime_scheduled', 'job-retry') \
                  SET available_at = time::now() + 1h",
             )
             .await
@@ -414,7 +414,7 @@ mod tests {
             .services
             .database
             .query(
-                "UPDATE type::record('distime_scheduled', 'job-retry') \\
+                "UPDATE type::record('distime_scheduled', 'job-retry') \
                  SET available_at = time::now() - 1s",
             )
             .await
