@@ -251,7 +251,7 @@ async fn execute_job(
     claim: Option<(&str, u64)>,
 ) -> diagnostics::Result<()> {
     let execution = std::panic::AssertUnwindSafe(tokio::time::timeout(
-        Lane::Job.budget(),
+        std::time::Duration::from_secs(25),
         run_job(system, job_name, raw_params, claim),
     ))
     .catch_unwind()

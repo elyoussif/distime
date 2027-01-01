@@ -111,15 +111,44 @@ impl System {
                 params,
                 instance,
             } => {
-                if let Err(error) =
-                    crate::jobs::handle_job(self, &name, params, instance.as_deref()).await
+                match tokio::time::timeout(
+                    budget,
+                    crate::jobs::handle_job(self, &name, params, instance.as_deref()),
+                )
+                .await
                 {
-                    tracing::error!(
+                    Ok(Ok(())) => return,
+                    Ok(Err(error)) => tracing::error!(
                         error = ?error,
                         system = %self.name,
                         job = %name,
                         "job failed"
-                    );
+                    ),
+                    Err(_) => {
+                        tracing::error!(
+                            system = %self.name,
+                            job = %name,
+                            "job worker timed out after {budget:?}; the durable claim lease will permit recovery"
+                        );
+                        if let Some(id) = instance.as_deref() {
+                            if let Err(error) = self
+                                .services
+                                .scheduler
+                                .send(kernel::scheduler::ScheduleMsg::CompleteOnce {
+                                    id: id.to_owned(),
+                                })
+                                .await
+                            {
+                                tracing::warn!(
+                                    system = %self.name,
+                                    job = %name,
+                                    instance = %id,
+                                    %error,
+                                    "could not release the local scheduler marker after job timeout"
+                                );
+                            }
+                        }
+                    }
                 }
                 return;
             }
