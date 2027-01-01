@@ -116,14 +116,13 @@ mod bootstrap_tests {
             .begin()
             .await
             .expect("legacy standard-library transaction should begin");
-        let new_state_type =
-            "DEFINE TYPE OVERWRITE distime_schedule_state AS 'pending' | 'running' | 'done' | 'dead';";
+        let new_state_type = "DEFINE TYPE OVERWRITE distime_schedule_state AS 'pending' | 'running' | 'done' | 'dead';";
         let old_state_type =
             "DEFINE TYPE IF NOT EXISTS distime_schedule_state AS 'pending' | 'done' | 'dead';";
         let new_claim_generation = "DEFINE FIELD OVERWRITE claim_generation ON distime_scheduled TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_scheduled_claim_generation_v1 USING 0;\n";
-        let new_lease = "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
-        let new_due_index =
-            "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at, lease_until;";
+        let new_lease =
+            "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
+        let new_due_index = "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at, lease_until;";
         for (name, embedded) in MODULES {
             let legacy = match *name {
                 "types" => {
@@ -190,7 +189,9 @@ mod bootstrap_tests {
             .expect("migrated scheduled row should be queryable")
             .check()
             .expect("migrated scheduled row query should succeed");
-        let rows: Vec<Value> = response.take(0).expect("migrated scheduled rows should decode");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("migrated scheduled rows should decode");
         assert_eq!(rows.len(), 1);
         let row = rows.first().expect("legacy scheduled row should remain");
         assert_eq!(row["state"], "pending");
