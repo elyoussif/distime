@@ -697,8 +697,8 @@ mod bootstrap_tests {
     }
 
     #[tokio::test]
-    async fn release_bootstrap_reapplies_new_embedded_schema_revision() {
-        use super::{VERSION, bootstrap_with_mode};
+    async fn release_bootstrap_migrates_existing_event_deliveries_to_the_new_schema() {
+        use super::{MODULES, VERSION, bootstrap_with_mode};
 
         let db = Surreal::new::<Mem>(Config::default())
             .await
@@ -708,22 +708,55 @@ mod bootstrap_tests {
             .await
             .expect("test namespace and database should be selected");
 
-        bootstrap_with_mode(&db, true)
+        // Install the previous package-only standard-library source. It has
+        // every current definition except the newly added claim-generation
+        // field and has the version stored by existing deployed databases.
+        let transaction = db
+            .clone()
+            .begin()
             .await
-            .expect("current standard library should install");
-
-        // Simulate a database created by the previous embedded revision.
-        db.query("REMOVE FIELD claim_generation ON distime_event_deliveries")
-            .await
-            .expect("legacy schema should drop the not-yet-installed field")
-            .check()
-            .expect("legacy schema change should succeed");
-        db.query("UPDATE distime_meta:std SET version = $version")
+            .expect("legacy standard-library transaction should begin");
+        let new_field = "DEFINE FIELD OVERWRITE claim_generation ON distime_event_deliveries TYPE int DEFAULT 0;\n";
+        for (name, source) in MODULES {
+            let legacy_source = if *name == "effects" {
+                let legacy = source.replace(new_field, "");
+                assert_ne!(
+                    legacy,
+                    *source,
+                    "the effects module should contain the new claim-generation field"
+                );
+                legacy
+            } else {
+                (*source).to_owned()
+            };
+            transaction
+                .query(&legacy_source)
+                .await
+                .unwrap_or_else(|error| panic!("legacy std::{name} should execute: {error}"))
+                .check()
+                .unwrap_or_else(|error| panic!("legacy std::{name} should install: {error}"));
+        }
+        transaction
+            .query("UPSERT distime_meta:std SET version = $version, applied_at = time::now()")
             .bind(("version", env!("CARGO_PKG_VERSION")))
             .await
-            .expect("legacy standard-library version should be restored")
+            .expect("legacy standard-library version should be stored")
             .check()
             .expect("legacy standard-library version should persist");
+        transaction
+            .commit()
+            .await
+            .expect("legacy standard-library schema should commit");
+
+        db.query(
+            "CREATE type::record('distime_event_deliveries', 'legacy-upgrade') SET \
+             system = 'audit', event = 'message_create', payload = {}, \
+             session_id = 'legacy-session', sequence = 1, state = 'pending'",
+        )
+        .await
+        .expect("legacy event delivery should be created without a generation")
+        .check()
+        .expect("legacy event delivery should satisfy the previous schema");
 
         assert_ne!(
             VERSION,
@@ -732,18 +765,20 @@ mod bootstrap_tests {
         );
         bootstrap_with_mode(&db, false)
             .await
-            .expect("release bootstrap should apply the newer embedded revision");
+            .expect("release bootstrap should apply and migrate the newer embedded revision");
 
-        db.query(
-            "CREATE type::record('distime_event_deliveries', 'legacy-upgrade') SET \
-             system = 'audit', event = 'message_create', payload = {}, \
-             session_id = 'legacy-session', sequence = 1, \
-             state = 'pending', attempts = 0, claim_generation = 1",
-        )
-        .await
-        .expect("upgraded schema should accept the new claim-generation field")
-        .check()
-        .expect("upgraded schema should validate the new claim-generation field");
+        let mut response = db
+            .query("SELECT state, claim_generation FROM type::record('distime_event_deliveries', 'legacy-upgrade')")
+            .await
+            .expect("migrated event delivery should be queryable")
+            .check()
+            .expect("migrated event delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("migrated event row should decode");
+        assert_eq!(rows[0]["state"], "pending");
+        assert_eq!(
+            rows[0]["claim_generation"], 0,
+            "existing inbox rows should receive generation zero during the schema migration"
+        );
     }
 
     #[tokio::test]
