@@ -388,10 +388,7 @@ pub fn attachment_metadata(files: &[Upload]) -> Value {
 /// Derive Discord's bounded nonce from a stable receipt key. Discord accepts
 /// at most 25 nonce characters; UUID-backed keys retain ample uniqueness.
 fn receipt_nonce(key: &str) -> Option<String> {
-    let characters: Vec<char> = key
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
+    let characters: Vec<char> = key.chars().filter(char::is_ascii_alphanumeric).collect();
     let start = characters.len().saturating_sub(25);
     let nonce: String = characters[start..].iter().collect();
     (!nonce.is_empty()).then_some(nonce)
@@ -458,9 +455,7 @@ pub async fn send_outbound(
         // id from a newly-created message. They are mutually exclusive.
         let message_id = match msg.get("message") {
             None | Some(Value::Null) => None,
-            Some(Value::String(value)) if is_discord_snowflake(value) => {
-                Some(value.to_owned())
-            }
+            Some(Value::String(value)) if is_discord_snowflake(value) => Some(value.to_owned()),
             Some(_) => {
                 return Err(Error::outbound(
                     system.name.clone(),
@@ -520,7 +515,14 @@ pub async fn send_outbound(
         } else {
             let mut raw = msg.clone();
             if let Some(object) = raw.as_object_mut() {
-                for metadata in ["channel", "message", "receipt_key", "render", "rows", "params"] {
+                for metadata in [
+                    "channel",
+                    "message",
+                    "receipt_key",
+                    "render",
+                    "rows",
+                    "params",
+                ] {
                     object.remove(metadata);
                 }
             }
@@ -564,7 +566,10 @@ pub async fn send_outbound(
         .map_err(|error| {
             Error::outbound(
                 system.name.clone(),
-                format!("{} channel message in {channel}", if message_id.is_some() { "edit" } else { "send" }),
+                format!(
+                    "{} channel message in {channel}",
+                    if message_id.is_some() { "edit" } else { "send" }
+                ),
                 error.to_string(),
             )
         })?;
@@ -611,8 +616,14 @@ mod outbound_tests {
 
     #[test]
     fn receipt_nonce_is_stable_bounded_and_uses_the_key_suffix() {
-        assert_eq!(receipt_nonce("spawn-session:1234567890"), Some("spawnsession1234567890".into()));
-        assert_eq!(receipt_nonce("prefix-012345678901234567890123456789"), Some("5678901234567890123456789".into()));
+        assert_eq!(
+            receipt_nonce("spawn-session:1234567890"),
+            Some("spawnsession1234567890".into())
+        );
+        assert_eq!(
+            receipt_nonce("prefix-012345678901234567890123456789"),
+            Some("5678901234567890123456789".into())
+        );
         assert_eq!(receipt_nonce("---"), None);
     }
 
@@ -640,9 +651,7 @@ mod outbound_tests {
             }
             request.extend_from_slice(&chunk[..read]);
 
-            let Some(header_end) = request
-                .windows(4)
-                .position(|window| window == b"\r\n\r\n")
+            let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
             else {
                 continue;
             };
@@ -665,10 +674,7 @@ mod outbound_tests {
 
     #[tokio::test]
     async fn outbound_receipt_message_can_be_updated_in_place() {
-        use crate::{
-            Services,
-            system::System,
-        };
+        use crate::{Services, system::System};
         use kernel::registry::{SystemHandle, SystemState, SystemsRegistry};
         use std::{collections::HashMap, sync::Arc};
         use tokio::{
@@ -688,7 +694,9 @@ mod outbound_tests {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("mock Discord listener should bind");
-        let address = listener.local_addr().expect("listener should have an address");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
         let server = tokio::spawn(async move {
             let mut requests = Vec::new();
             for body in [
@@ -790,15 +798,19 @@ mod outbound_tests {
         .await
         .expect("second round should edit the existing message");
 
-        let requests = server
-            .await
-            .expect("mock Discord server should finish");
-        assert!(requests[0].0.starts_with("POST /channels/12345678901234567/messages "));
+        let requests = server.await.expect("mock Discord server should finish");
+        assert!(
+            requests[0]
+                .0
+                .starts_with("POST /channels/12345678901234567/messages ")
+        );
         assert_eq!(requests[0].1["nonce"], "spawnsession01");
         assert_eq!(requests[0].1["enforce_nonce"], true);
-        assert!(requests[1]
-            .0
-            .starts_with("PATCH /channels/12345678901234567/messages/98765432109876543 "));
+        assert!(
+            requests[1]
+                .0
+                .starts_with("PATCH /channels/12345678901234567/messages/98765432109876543 ")
+        );
         assert_eq!(requests[1].1["content"], "Round 2");
     }
 
