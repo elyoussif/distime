@@ -26,6 +26,9 @@ pub struct System {
 
 impl System {
     async fn do_work(&mut self, work: Work) {
+        // Keep the database feature definitions and this route snapshot on the
+        // same generation for the entire accepted work item.
+        let _generation = self.handle.read_generation().await;
         self.state = self.handle.state.read().await.clone();
         let lane = work.lane();
         let budget = lane.budget();
