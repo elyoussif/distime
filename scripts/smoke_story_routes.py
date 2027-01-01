@@ -178,7 +178,7 @@ class StoryTty:
         # file. A reader can observe the final record between individual
         # writes, so ignore an unterminated tail until its newline is present.
         lines = raw.splitlines()
-        if raw and not raw.endswith(("\\n", "\\r")):
+        if raw and not raw.endswith(("\n", "\r")):
             lines.pop()
         return lines
 
