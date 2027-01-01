@@ -1051,6 +1051,15 @@ mod click_claim_database_tests {
 
     const TOKEN: &str = "claim-token";
 
+    fn fresh_interaction_id() -> String {
+        const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_millis() as u64;
+        ((now.saturating_sub(DISCORD_EPOCH_MS)) << 22).to_string()
+    }
+
     async fn database(limit: u64) -> Connection {
         let db = database::connect_memory()
             .await
@@ -1278,7 +1287,7 @@ mod click_claim_database_tests {
 
     fn modal_payload() -> Value {
         json!({
-            "id": "111111111111111111",
+            "id": fresh_interaction_id(),
             "application_id": "222222222222222222",
             "token": "interaction-token",
             "type": 5,
@@ -1308,7 +1317,7 @@ mod click_claim_database_tests {
 
     fn component_payload() -> Value {
         json!({
-            "id": "111111111111111111",
+            "id": fresh_interaction_id(),
             "application_id": "222222222222222222",
             "token": "interaction-token",
             "type": 3,
