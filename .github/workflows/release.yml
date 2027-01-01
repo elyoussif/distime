@@ -79,7 +79,8 @@ jobs:
       # --locked. Some target-specific dependency edges are added only when
       # Cargo resolves the workspace for that platform.
       - name: Resolve Cargo.lock for this platform
-        run: cargo metadata --format-version 1 > /dev/null
+        shell: pwsh
+        run: cargo metadata --format-version 1 | Out-Null
 
       - name: Compile Distime
         run: cargo build --locked --release --package cli --bin distime --target "${{ matrix.target }}"
