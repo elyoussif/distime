@@ -460,8 +460,8 @@ fn interaction_has_deferred(state: &SystemState, payload: &Value) -> bool {
         }
         Some(3) | Some(5) => {
             let custom_id = payload.pointer("/data/custom_id").and_then(Value::as_str);
-            let Some(id) = custom_id
-                .map(|value| value.split_once(':').map_or(value, |(prefix, _)| prefix))
+            let Some(id) =
+                custom_id.map(|value| value.split_once(':').map_or(value, |(prefix, _)| prefix))
             else {
                 return false;
             };
@@ -539,11 +539,12 @@ mod interaction_failure_policy_tests {
     #[test]
     fn no_defer_command_uses_initial_callback_policy() {
         let mut routes = RouteTable::default();
-        routes.commands.insert("purchase".into(), route("pur", None));
-        routes.commands.insert(
-            "admin/reload".into(),
-            route("rel", Some(Defer::Ephemeral)),
-        );
+        routes
+            .commands
+            .insert("purchase".into(), route("pur", None));
+        routes
+            .commands
+            .insert("admin/reload".into(), route("rel", Some(Defer::Ephemeral)));
         let state = SystemState {
             api_routes: routes,
             ..SystemState::default()
@@ -573,7 +574,9 @@ mod interaction_failure_policy_tests {
     fn component_and_modal_failure_responses_follow_their_route_defer_policy() {
         let mut routes = RouteTable::default();
         routes.components.insert("btn".into(), route("btn", None));
-        routes.modals.insert("mdl".into(), route("mdl", Some(Defer::Public)));
+        routes
+            .modals
+            .insert("mdl".into(), route("mdl", Some(Defer::Public)));
         let state = SystemState {
             api_routes: routes,
             ..SystemState::default()
@@ -596,116 +599,8 @@ mod interaction_failure_policy_tests {
     #[test]
     fn no_defer_execution_deadline_reserves_callback_time() {
         let payload = json!({ "id": fresh_interaction_id() });
-        let remaining = interaction_handler_deadline(&payload)
-            .saturating_duration_since(Instant::now());
-        assert!(
-            remaining <= Duration::from_millis(2_500),
-            "the database deadline must leave at least 500ms for the callback"
-        );
-        assert!(
-            remaining >= Duration::from_millis(2_300),
-            "a fresh interaction should retain most of the three-second budget"
-        );
-    }
-}
-
-#[cfg(test)]
-mod interaction_failure_policy_tests {
-    use super::{interaction_handler_deadline, interaction_has_deferred};
-    use kernel::registry::SystemState;
-    use manifest::{
-        resolve::{CommandRoute, RouteTable},
-        types::{Defer, RouteMiddleware},
-    };
-    use serde_json::json;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use tokio::time::Instant;
-
-    fn route(id: &str, defer: Option<Defer>) -> CommandRoute {
-        CommandRoute {
-            system: "app".into(),
-            id: id.into(),
-            api: Some(format!("/{id}")),
-            render: None,
-            pinned: Default::default(),
-            middleware: RouteMiddleware {
-                defer,
-                ..RouteMiddleware::default()
-            },
-        }
-    }
-
-    fn fresh_interaction_id() -> String {
-        const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock should be after the Unix epoch")
-            .as_millis() as u64;
-        ((now.saturating_sub(DISCORD_EPOCH_MS)) << 22).to_string()
-    }
-
-    #[test]
-    fn no_defer_command_uses_initial_callback_policy() {
-        let mut routes = RouteTable::default();
-        routes.commands.insert("purchase".into(), route("pur", None));
-        routes.commands.insert(
-            "admin/reload".into(),
-            route("rel", Some(Defer::Ephemeral)),
-        );
-        let state = SystemState {
-            api_routes: routes,
-            ..SystemState::default()
-        };
-
-        assert!(!interaction_has_deferred(
-            &state,
-            &json!({ "type": 2, "data": { "name": "purchase" } })
-        ));
-        assert!(interaction_has_deferred(
-            &state,
-            &json!({
-                "type": 2,
-                "data": {
-                    "name": "admin",
-                    "options": [{
-                        "type": 1,
-                        "name": "reload",
-                        "options": []
-                    }]
-                }
-            })
-        ));
-    }
-
-    #[test]
-    fn component_and_modal_failure_responses_follow_their_route_defer_policy() {
-        let mut routes = RouteTable::default();
-        routes.components.insert("btn".into(), route("btn", None));
-        routes.modals.insert("mdl".into(), route("mdl", Some(Defer::Public)));
-        let state = SystemState {
-            api_routes: routes,
-            ..SystemState::default()
-        };
-
-        assert!(!interaction_has_deferred(
-            &state,
-            &json!({ "type": 3, "data": { "custom_id": "btn:token" } })
-        ));
-        assert!(interaction_has_deferred(
-            &state,
-            &json!({ "type": 5, "data": { "custom_id": "mdl:token" } })
-        ));
-        assert!(!interaction_has_deferred(
-            &state,
-            &json!({ "type": 4, "data": {} })
-        ));
-    }
-
-    #[test]
-    fn no_defer_execution_deadline_reserves_callback_time() {
-        let payload = json!({ "id": fresh_interaction_id() });
-        let remaining = interaction_handler_deadline(&payload)
-            .saturating_duration_since(Instant::now());
+        let remaining =
+            interaction_handler_deadline(&payload).saturating_duration_since(Instant::now());
         assert!(
             remaining <= Duration::from_millis(2_500),
             "the database deadline must leave at least 500ms for the callback"
