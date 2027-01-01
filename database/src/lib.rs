@@ -486,3 +486,123 @@ pub async fn call_function_args(
         })?
         .into_json_value())
 }
+
+#[cfg(test)]
+mod migration_recovery_tests {
+    use super::{apply_schema, connect_memory, migration_row};
+    use serde_json::Value;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_project(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "distime-migrations-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("migrations"))
+            .expect("temporary migrations directory should be created");
+        root
+    }
+
+    #[tokio::test]
+    async fn failed_versioned_migration_rolls_back_effects_and_does_not_write_ledger() {
+        let root = temporary_project("rollback");
+        fs::write(
+            root.join("migrations/001_atomic.surql"),
+            concat!(
+                "DEFINE TABLE migration_probe SCHEMAFULL;\n",
+                "DEFINE FIELD key ON migration_probe TYPE string;\n",
+                "DEFINE INDEX migration_probe_key ON migration_probe FIELDS key UNIQUE;\n",
+                "CREATE migration_probe SET key = 'duplicate';\n",
+                "CREATE migration_probe SET key = 'duplicate';\n"
+            ),
+        )
+        .expect("failing migration should be written");
+        let db = connect_memory()
+            .await
+            .expect("in-memory SurrealDB should start");
+
+        let result = apply_schema(&db, &root, "app").await;
+        assert!(
+            result.is_err(),
+            "the duplicate unique-index value should fail the migration"
+        );
+        assert!(
+            migration_row(&db, "app", "001_atomic.surql")
+                .await
+                .expect("migration ledger should remain queryable")
+                .is_none(),
+            "a failed migration must not be recorded as applied"
+        );
+
+        let mut response = db
+            .query("SELECT * FROM migration_probe")
+            .await
+            .expect("the rolled-back table query should execute")
+            .check()
+            .expect("the rolled-back table query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("the rolled-back table rows should decode");
+        assert!(
+            rows.is_empty(),
+            "the first insert must roll back when the later statement fails"
+        );
+
+        db.shutdown()
+            .await
+            .expect("in-memory database should shut down cleanly");
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+
+    #[tokio::test]
+    async fn successful_versioned_migration_is_recorded_and_not_replayed() {
+        let root = temporary_project("success");
+        fs::write(
+            root.join("migrations/001_probe.surql"),
+            "CREATE migration_probe SET value = 1;",
+        )
+        .expect("successful migration should be written");
+        let db = connect_memory()
+            .await
+            .expect("in-memory SurrealDB should start");
+
+        apply_schema(&db, &root, "app")
+            .await
+            .expect("first migration application should succeed");
+        apply_schema(&db, &root, "app")
+            .await
+            .expect("identical versioned migration should be skipped");
+
+        assert!(
+            migration_row(&db, "app", "001_probe.surql")
+                .await
+                .expect("migration ledger should be queryable")
+                .is_some(),
+            "successful migration must have a ledger entry"
+        );
+        let mut response = db
+            .query("SELECT * FROM migration_probe")
+            .await
+            .expect("migration effects should be queryable")
+            .check()
+            .expect("migration effects query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("migration effects should decode");
+        assert_eq!(rows.len(), 1, "the versioned migration must not replay");
+
+        db.shutdown()
+            .await
+            .expect("in-memory database should shut down cleanly");
+        fs::remove_dir_all(root).expect("temporary project should be cleaned up");
+    }
+}
+
