@@ -317,7 +317,8 @@ async fn run_inner_attempt(
             if let Err(cancel_error) = tx.cancel().await {
                 return Err(Error::internal(format!(
                     "api invocation failed: {error}; transaction cancellation also failed: {cancel_error}"
-                )).into());
+                ))
+                .into());
             }
             return Err(Error::internal(format!("api invocation failed: {error}")).into());
         }
