@@ -10,6 +10,8 @@ pub const MODULES: &[(&str, &str)] = &[
     ("fmt", include_str!("../std/fmt.surql")),
     ("data", include_str!("../std/data.surql")),
     ("effects", include_str!("../std/effects.surql")),
+    // Must run in a transaction after effects commits any row migrations.
+    ("event_indexes", include_str!("../std/event_indexes.surql")),
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
@@ -60,8 +62,21 @@ async fn bootstrap_with_mode(db: &Connection, debug_build: bool) -> Result<(), S
     if !debug_build && installed(db).await == VERSION {
         return Ok(());
     }
-    let tx = db.clone().begin().await.map_err(|e| e.to_string())?;
+    let mut tx = db.clone().begin().await.map_err(|e| e.to_string())?;
     for (name, src) in MODULES {
+        if *name == "event_indexes" {
+            // SurrealDB 4 requires a field migration to commit before indexes
+            // on that table are created. The remaining standard modules are
+            // idempotent and can safely finish in this follow-up transaction.
+            tx.commit()
+                .await
+                .map_err(|e| format!("could not commit standard-library schema migration: {e}"))?;
+            tx = db
+                .clone()
+                .begin()
+                .await
+                .map_err(|e| format!("could not begin post-migration standard-library transaction: {e}"))?;
+        }
         tx.query(*src)
             .await
             .map_err(|e| format!("std::{name}: {e}"))?

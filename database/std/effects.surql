@@ -29,9 +29,6 @@ DEFINE FIELD OVERWRITE available_at ON distime_event_deliveries TYPE datetime DE
 DEFINE FIELD OVERWRITE lease_until  ON distime_event_deliveries TYPE option<datetime>;
 DEFINE FIELD OVERWRITE completed_at ON distime_event_deliveries TYPE option<datetime>;
 DEFINE FIELD OVERWRITE last_error   ON distime_event_deliveries TYPE option<string>;
-DEFINE INDEX OVERWRITE distime_event_deliveries_due ON distime_event_deliveries FIELDS state, available_at;
-DEFINE INDEX OVERWRITE distime_event_deliveries_lease ON distime_event_deliveries FIELDS state, lease_until;
-DEFINE INDEX OVERWRITE distime_event_deliveries_owner ON distime_event_deliveries FIELDS system, event;
 
 DEFINE TABLE OVERWRITE distime_outbox SCHEMAFULL;
 DEFINE FIELD OVERWRITE kind         ON distime_outbox TYPE distime_effect_kind;
