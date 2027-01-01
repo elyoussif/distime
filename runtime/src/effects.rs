@@ -568,8 +568,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::{
-        claim_next, dispatch, encode_component, message_nonce, process_one, record_id,
-        retry_delay,
+        claim_next, dispatch, encode_component, message_nonce, process_one, record_id, retry_delay,
     };
     use kernel::registry::SystemsRegistry;
     use serde_json::Value;
@@ -577,7 +576,7 @@ mod tests {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
-        sync::{mpsc, RwLock},
+        sync::{RwLock, mpsc},
         task::JoinHandle,
     };
 
@@ -645,7 +644,8 @@ mod tests {
             }
             request.extend_from_slice(&chunk[..read]);
 
-            let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
+            let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
+            else {
                 continue;
             };
             let headers = String::from_utf8_lossy(&request[..header_end]);
@@ -720,7 +720,6 @@ mod tests {
             .next()
             .expect("test should persist one outbox row")
     }
-
 
     #[test]
     fn configured_guild_ids_are_validated_before_url_construction() {
@@ -823,7 +822,10 @@ mod tests {
         );
         let row = outbox_row(&services.database).await;
         assert_eq!(row["state"], "done");
-        assert_eq!(row["attempts"], 1, "Discord's 429 retry is one outbox attempt");
+        assert_eq!(
+            row["attempts"], 1,
+            "Discord's 429 retry is one outbox attempt"
+        );
 
         let requests = server.await.expect("mock Discord server should finish");
         assert_eq!(requests.len(), 2, "the HTTP client should retry the 429");
@@ -892,9 +894,7 @@ mod tests {
 
         services
             .database
-            .query(
-                "UPDATE distime_outbox SET available_at = time::now() - 1s WHERE key = $key",
-            )
+            .query("UPDATE distime_outbox SET available_at = time::now() - 1s WHERE key = $key")
             .bind(("key", "ambiguous-message-ack".to_owned()))
             .await
             .expect("test retry should be made due")
@@ -956,9 +956,7 @@ mod tests {
         // the outbox worker recorded the done state.
         services
             .database
-            .query(
-                "UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s",
-            )
+            .query("UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s")
             .bind(("id", id))
             .await
             .expect("test crash should expire the first worker lease")

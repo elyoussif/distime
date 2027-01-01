@@ -586,11 +586,7 @@ mod bucket_key_tests {
     #[tokio::test]
     async fn request_timeout_is_reported_as_a_transient_transport_error() {
         use super::{DiscordClient, DiscordError, RateLimiter, build_client};
-        use tokio::{
-            io::AsyncReadExt,
-            net::TcpListener,
-            time::sleep,
-        };
+        use tokio::{io::AsyncReadExt, net::TcpListener, time::sleep};
 
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
