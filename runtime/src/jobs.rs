@@ -536,9 +536,7 @@ mod tests {
         system
             .services
             .database
-            .query(
-                "UPDATE type::record('distime_scheduled', 'job-complete') SET state = 'done'",
-            )
+            .query("UPDATE type::record('distime_scheduled', 'job-complete') SET state = 'done'")
             .await
             .expect("one-shot should become terminal")
             .check()
