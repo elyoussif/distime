@@ -403,21 +403,20 @@ fn is_discord_snowflake(value: &str) -> bool {
 
 /// Persist the id returned by Discord after a successful message creation.
 async fn persist_message_receipt(
-    system: &crate::system::System,
+    db: &database::Connection,
+    system_name: &str,
     key: &str,
     channel: &str,
     message: &str,
 ) -> Result<()> {
-    system
-        .db
-        .query("UPSERT type::record('distime_message_receipts', $key) SET channel = $channel, message = $message, created_at = time::now()")
+    db.query("UPSERT type::record('distime_message_receipts', $key) SET channel = $channel, message = $message, created_at = time::now()")
         .bind(("key", key.to_owned()))
         .bind(("channel", channel.to_owned()))
         .bind(("message", message.to_owned()))
         .await
         .map_err(|error| {
             Error::outbound(
-                system.name.clone(),
+                system_name,
                 "message receipt",
                 format!("could not persist the Discord message id: {error}"),
             )
@@ -425,7 +424,7 @@ async fn persist_message_receipt(
         .check()
         .map_err(|error| {
             Error::outbound(
-                system.name.clone(),
+                system_name,
                 "message receipt",
                 format!("could not persist the Discord message id: {error}"),
             )
@@ -582,7 +581,7 @@ pub async fn send_outbound(
                         "Discord created the message but did not return a valid message id",
                     )
                 })?;
-            persist_message_receipt(system, key, &channel, returned_id).await?;
+            persist_message_receipt(&system.db, &system.name, key, &channel, returned_id).await?;
         }
     }
     Ok(())
@@ -622,5 +621,39 @@ mod outbound_tests {
         assert!(!is_discord_snowflake("1234567890123456"));
         assert!(!is_discord_snowflake("123456789012345678901"));
         assert!(!is_discord_snowflake("1234567890123456x"));
+    }
+
+    #[tokio::test]
+    async fn persisted_message_receipts_can_be_read_from_surql() {
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+
+        persist_message_receipt(
+            &database,
+            "test-system",
+            "spawn-session-test",
+            "12345678901234567",
+            "98765432109876543",
+        )
+        .await
+        .expect("Discord message receipt should be persisted");
+
+        let mut response = database
+            .query("RETURN fn::distime::discord::receipt('spawn-session-test')")
+            .await
+            .expect("receipt helper should be callable")
+            .check()
+            .expect("receipt helper query should succeed");
+        let values: Vec<Value> = response
+            .take(0)
+            .expect("receipt helper result should decode");
+        assert_eq!(
+            values.first().and_then(Value::as_str),
+            Some("98765432109876543")
+        );
     }
 }
