@@ -119,9 +119,7 @@ fn reason_path(path: &str, payload: &Value) -> String {
 }
 
 fn message_nonce(id: &str) -> String {
-    let identity = id.split_once(':').map_or(id, |(_, key)| key);
-    identity
-        .chars()
+    id.chars()
         .filter(char::is_ascii_alphanumeric)
         .take(25)
         .collect()
@@ -592,16 +590,6 @@ mod tests {
         assert_eq!(
             message_nonce("012345678901234567890123456789"),
             "0123456789012345678901234"
-        );
-        assert_eq!(
-            message_nonce("distime_outbox:012345678901234567890123456789"),
-            "0123456789012345678901234",
-            "the table name must not consume Discord's nonce budget"
-        );
-        assert_eq!(
-            message_nonce("distime_outbox:event:stable-key"),
-            "eventstablekey",
-            "only the table prefix is stripped; the record key remains the identity"
         );
     }
 
