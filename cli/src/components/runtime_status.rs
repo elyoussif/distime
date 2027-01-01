@@ -31,14 +31,10 @@ const DATABASE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 async fn database_status(db: &database::Connection) -> Value {
     let started = std::time::Instant::now();
-    let result = time::timeout(DATABASE_PROBE_TIMEOUT, async {
-        db.query("RETURN 1").await?.check()?;
-        Ok::<(), _>(())
-    })
-    .await;
+    let result = time::timeout(DATABASE_PROBE_TIMEOUT, db.query("RETURN 1")).await;
     let state = match result {
-        Ok(Ok(())) => "ready",
-        Ok(Err(_)) | Err(_) => "unavailable",
+        Ok(Ok(response)) if response.check().is_ok() => "ready",
+        Ok(Ok(_)) | Ok(Err(_)) | Err(_) => "unavailable",
     };
     json!({
         "state": state,
