@@ -87,7 +87,7 @@ pub async fn persist_delivery(
 ) -> Result<String, String> {
     let id = delivery_id(session_id, sequence, system);
     db.query(
-        "INSERT IGNORE INTO distime_event_deliveries {              id: type::record('distime_event_deliveries', $id),              system: $system, event: $event, payload: $payload,              session_id: $session_id, sequence: $sequence, state: 'pending'          }",
+        "INSERT IGNORE INTO distime_event_deliveries {              id: type::record('distime_event_deliveries', $id),              system: $system, event: $event, payload: $payload,              session_id: $session_id, sequence: $sequence, state: 'pending',              attempts: 0, claim_generation: 0          }",
     )
     .bind(("id", id.clone()))
     .bind(("system", system.to_owned()))
@@ -102,10 +102,17 @@ pub async fn persist_delivery(
     Ok(id)
 }
 
-async fn claim_delivery(db: &database::Connection, id: &str) -> Result<bool, String> {
+async fn claim_delivery(db: &database::Connection, id: &str) -> Result<Option<u64>, String> {
     let mut response = db
         .query(
-            "UPDATE type::record('distime_event_deliveries', $id)              SET state = 'running',                  lease_until = time::now() + 60s, last_error = NONE              WHERE ((state IN ['pending', 'retry_wait']                      AND (available_at IS NONE OR available_at <= time::now()))                 OR (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now())))              RETURN AFTER",
+            "UPDATE type::record('distime_event_deliveries', $id) \
+             SET state = 'running', \
+                 claim_generation = (claim_generation ?? 0) + 1, \
+                 lease_until = time::now() + 60s, last_error = NONE \
+             WHERE ((state IN ['pending', 'retry_wait'] \
+                     AND (available_at IS NONE OR available_at <= time::now())) \
+                OR (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
+             RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .await
@@ -115,7 +122,13 @@ async fn claim_delivery(db: &database::Connection, id: &str) -> Result<bool, Str
     let rows: Vec<Value> = response
         .take(0)
         .map_err(|error| format!("could not decode observer event claim '{id}': {error}"))?;
-    Ok(!rows.is_empty())
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let generation = row["claim_generation"]
+        .as_u64()
+        .ok_or_else(|| format!("observer event '{id}' returned an invalid claim generation"))?;
+    Ok(Some(generation))
 }
 
 /// Claim a delivery before queueing it. Full queues release the lease, leaving
@@ -127,22 +140,26 @@ pub async fn queue_delivery(
     event_name: &str,
     payload: &Value,
 ) -> Result<bool, String> {
-    if !claim_delivery(db, id).await? {
+    let Some(claim_generation) = claim_delivery(db, id).await? else {
         return Ok(false);
-    }
+    };
     let work = Work::Event {
         name: event_name.to_owned(),
         payload: payload.clone(),
         delivery_id: Some(id.to_owned()),
+        claim_generation: Some(claim_generation),
     };
     match handle.lanes[Lane::Event.idx()].tx.try_send(work) {
         Ok(()) => Ok(true),
         Err(tokio::sync::mpsc::error::TrySendError::Full(_))
         | Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
             db.query(
-                "UPDATE type::record('distime_event_deliveries', $id)                  SET state = 'pending', lease_until = NONE WHERE state = 'running'",
+                "UPDATE type::record('distime_event_deliveries', $id) \
+                 SET state = 'pending', lease_until = NONE \
+                 WHERE state = 'running' AND claim_generation = $claim_generation",
             )
             .bind(("id", id.to_owned()))
+            .bind(("claim_generation", claim_generation))
             .await
             .map_err(|error| format!("could not release unqueued observer event '{id}': {error}"))?
             .check()
@@ -152,12 +169,19 @@ pub async fn queue_delivery(
     }
 }
 
-async fn complete_skipped(db: &database::Connection, id: &str) -> Result<(), String> {
+async fn complete_skipped(
+    db: &database::Connection,
+    id: &str,
+    claim_generation: u64,
+) -> Result<(), String> {
     let mut response = db
         .query(
-            "UPDATE type::record('distime_event_deliveries', $id)              SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE, payload = {}              WHERE state = 'running' RETURN AFTER",
+            "UPDATE type::record('distime_event_deliveries', $id) \
+             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE, payload = {} \
+             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
+        .bind(("claim_generation", claim_generation))
         .await
         .map_err(|error| format!("could not complete skipped observer event '{id}': {error}"))?
         .check()
@@ -176,10 +200,11 @@ async fn complete_skipped(db: &database::Connection, id: &str) -> Result<(), Str
 pub async fn record_event_failure(
     db: &database::Connection,
     id: &str,
+    claim_generation: u64,
     error: &str,
 ) -> Result<(), String> {
     let mut response = db
-        .query("SELECT state, attempts FROM type::record('distime_event_deliveries', $id) LIMIT 1")
+        .query("SELECT state, attempts, claim_generation FROM type::record('distime_event_deliveries', $id) LIMIT 1")
         .bind(("id", id.to_owned()))
         .await
         .map_err(|error| format!("could not read observer event '{id}': {error}"))?
@@ -191,8 +216,8 @@ pub async fn record_event_failure(
     let Some(row) = rows.first() else {
         return Err(format!("observer event '{id}' does not exist"));
     };
-    if matches!(row["state"].as_str(), Some("done" | "dead"))
-        || row["state"].as_str() != Some("running")
+    if row["state"].as_str() != Some("running")
+        || row["claim_generation"].as_u64() != Some(claim_generation)
     {
         return Ok(());
     }
@@ -207,9 +232,9 @@ pub async fn record_event_failure(
     let message: String = error.chars().take(MAX_EVENT_ERROR_CHARS).collect();
 
     let query = if dead {
-        "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error, payload = {}              WHERE state = 'running' RETURN AFTER"
+        "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error, payload = {}              WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER"
     } else {
-        "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error              WHERE state = 'running' RETURN AFTER"
+        "UPDATE type::record('distime_event_deliveries', $id)              SET state = $state, available_at = type::datetime($available_at),                  lease_until = NONE, last_error = $error              WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER"
     };
     let mut response = db
         .query(query)
@@ -217,6 +242,7 @@ pub async fn record_event_failure(
         .bind(("state", state))
         .bind(("available_at", available_at))
         .bind(("error", message.clone()))
+        .bind(("claim_generation", claim_generation))
         .await
         .map_err(|error| format!("could not persist observer event retry '{id}': {error}"))?
         .check()
@@ -306,41 +332,53 @@ pub fn spawn_reconciler(
     })
 }
 
+async fn start_delivery(
+    db: &database::Connection,
+    id: &str,
+    claim_generation: u64,
+) -> Result<bool, String> {
+    let mut response = db
+        .query(
+            "UPDATE type::record('distime_event_deliveries', $id) \
+             SET attempts += 1, lease_until = time::now() + 60s \
+             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
+        )
+        .bind(("id", id.to_owned()))
+        .bind(("claim_generation", claim_generation))
+        .await
+        .map_err(|error| format!("could not start observer event '{id}': {error}"))?
+        .check()
+        .map_err(|error| format!("could not start observer event '{id}': {error}"))?;
+    let rows: Vec<Value> = response
+        .take(0)
+        .map_err(|error| format!("could not decode observer event '{id}': {error}"))?;
+    Ok(!rows.is_empty())
+}
+
 pub async fn handle_event(
     system: &crate::system::System,
     event_name: &str,
     payload: &Value,
     delivery_id: Option<&str>,
+    claim_generation: Option<u64>,
 ) -> diagnostics::Result<()> {
-    if let Some(id) = delivery_id {
-        let mut response = system
-            .services
-            .database
-            .query(
-                "UPDATE type::record('distime_event_deliveries', $id) \
-                 SET attempts += 1, lease_until = time::now() + 60s \
-                 WHERE state = 'running' RETURN AFTER",
-            )
-            .bind(("id", id.to_owned()))
-            .await
-            .map_err(|error| {
-                diagnostics::Error::internal(format!(
-                    "could not start observer event '{id}': {error}"
-                ))
-            })?
-            .check()
-            .map_err(|error| {
-                diagnostics::Error::internal(format!(
-                    "could not start observer event '{id}': {error}"
-                ))
-            })?;
-        let rows: Vec<Value> = response.take(0).map_err(|error| {
-            diagnostics::Error::internal(format!("could not decode observer event '{id}': {error}"))
-        })?;
-        if rows.is_empty() {
-            return Ok(());
+    let delivery_claim = match (delivery_id, claim_generation) {
+        (Some(id), Some(generation)) => {
+            if !start_delivery(&system.services.database, id, generation)
+                .await
+                .map_err(diagnostics::Error::internal)?
+            {
+                return Ok(());
+            }
+            Some((id, generation))
         }
-    }
+        (None, None) => None,
+        _ => {
+            return Err(diagnostics::Error::internal(
+                "durable observer event is missing its claim generation",
+            ));
+        }
+    };
 
     let Some(route) = system
         .state
@@ -349,8 +387,8 @@ pub async fn handle_event(
         .iter()
         .find(|route| route.name == event_name)
     else {
-        if let Some(id) = delivery_id {
-            complete_skipped(&system.services.database, id)
+        if let Some((id, generation)) = delivery_claim {
+            complete_skipped(&system.services.database, id, generation)
                 .await
                 .map_err(diagnostics::Error::internal)?;
         }
@@ -365,8 +403,8 @@ pub async fn handle_event(
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if is_bot {
-            if let Some(id) = delivery_id {
-                complete_skipped(&system.services.database, id)
+            if let Some((id, generation)) = delivery_claim {
+                complete_skipped(&system.services.database, id, generation)
                     .await
                     .map_err(diagnostics::Error::internal)?;
             }
@@ -376,8 +414,8 @@ pub async fn handle_event(
     if !route.channels.is_empty() {
         let channel = payload["channel_id"].as_str().unwrap_or_default();
         if !route.channels.iter().any(|allowed| allowed == channel) {
-            if let Some(id) = delivery_id {
-                complete_skipped(&system.services.database, id)
+            if let Some((id, generation)) = delivery_claim {
+                complete_skipped(&system.services.database, id, generation)
                     .await
                     .map_err(diagnostics::Error::internal)?;
             }
@@ -390,13 +428,15 @@ pub async fn handle_event(
         "event": event_name,
         "payload": payload,
     });
-    if let Some(id) = delivery_id {
+    if let Some((id, _)) = delivery_claim {
         event_context["delivery_id"] = json!(id);
     }
     let context = crate::context::event(event_context, &system.name, &route.api, payload);
     let body = json!({ "event": payload });
-    let outcome = match delivery_id {
-        Some(id) => invoke::run_event(&system.services, &route.api, body, context, id).await?,
+    let outcome = match delivery_claim {
+        Some((id, generation)) => {
+            invoke::run_event(&system.services, &route.api, body, context, id, generation).await?
+        }
         None => invoke::run(&system.services, Lane::Event, &route.api, body, context).await?,
     };
     dispatch_api_outcome(system, outcome).await
@@ -464,6 +504,7 @@ mod durable_event_tests {
                         name: "message_create".into(),
                         payload: json!({ "index": index }),
                         delivery_id: None,
+                        claim_generation: None,
                     })
                     .is_ok(),
                 "test event lane should be filled to capacity"
@@ -539,6 +580,78 @@ mod durable_event_tests {
             delivery_id("session-a", 12, "audit"),
             delivery_id("session-b", 12, "audit")
         );
+    }
+
+    #[tokio::test]
+    async fn stale_claim_generation_cannot_start_or_settle_a_delivery() {
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+        let id = persist_delivery(
+            &db,
+            "session-fence",
+            91,
+            "audit",
+            "message_create",
+            &json!({ "content": "fenced" }),
+        )
+        .await
+        .expect("delivery should persist");
+
+        let first = super::claim_delivery(&db, &id)
+            .await
+            .expect("first claim should execute")
+            .expect("first claim should win");
+        assert_eq!(first, 1);
+
+        db.query("UPDATE type::record('distime_event_deliveries', $id) SET lease_until = time::now()")
+            .bind(("id", id.clone()))
+            .await
+            .expect("lease should expire")
+            .check()
+            .expect("lease should update");
+
+        let second = super::claim_delivery(&db, &id)
+            .await
+            .expect("second claim should execute")
+            .expect("expired delivery should be reclaimed");
+        assert_eq!(second, 2);
+
+        assert!(
+            !super::start_delivery(&db, &id, first)
+                .await
+                .expect("stale start should be checked"),
+            "an old queued work item must not start after a newer claim wins"
+        );
+        assert!(
+            super::start_delivery(&db, &id, second)
+                .await
+                .expect("current start should be checked"),
+            "the current owner should start the delivery"
+        );
+
+        super::record_event_failure(&db, &id, first, "late failure")
+            .await
+            .expect("stale failure should be ignored");
+        assert!(
+            super::complete_skipped(&db, &id, first).await.is_err(),
+            "a stale owner must not complete the newer claim"
+        );
+
+        let mut response = db
+            .query("SELECT state, attempts, claim_generation FROM type::record('distime_event_deliveries', $id)")
+            .bind(("id", id))
+            .await
+            .expect("delivery should remain queryable")
+            .check()
+            .expect("delivery query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("delivery row should decode");
+        assert_eq!(rows[0]["state"], "running");
+        assert_eq!(rows[0]["attempts"], 1);
+        assert_eq!(rows[0]["claim_generation"], 2);
     }
 
     #[tokio::test]

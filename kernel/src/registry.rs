@@ -143,6 +143,7 @@ pub enum Work {
         name: String,
         payload: Value,
         delivery_id: Option<String>,
+        claim_generation: Option<u64>,
     },
     Job {
         name: String,
