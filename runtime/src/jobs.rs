@@ -673,7 +673,7 @@ mod tests {
         system
             .services
             .database
-            .query("DEFINE FIELD OVERWRITE last_error ON TABLE distime_scheduled TYPE int")
+            .query("DEFINE FIELD OVERWRITE last_error ON TABLE distime_scheduled TYPE option<int>")
             .await
             .expect("test schema should reject string retry diagnostics")
             .check()
