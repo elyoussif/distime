@@ -772,7 +772,7 @@ Define the desired contract explicitly: one current owner per lease generation; 
 
 #### E2 — Transactional outbox and external delivery
 
-- Make fn::distime::emit() idempotent for stable keys. Repeated/concurrent use of one key must resolve safely rather than surfacing a unique-index conflict from an unconditional create.
+- [x] Make fn::distime::emit() idempotent for stable keys. Repeated/concurrent matching calls reuse one row; conflicting reuse is rejected, and replay must not reset delivery state. Regression tests cover concurrent duplicate calls, matching replay after delivery, and conflicting payload reuse.
 - Test outbox worker claims, send failures, rate limits, timeouts, process crashes, and ambiguous Discord acknowledgements.
 - Preserve the boundary that a committed application transaction is not rerun merely because Discord response delivery failed. Durable external effects belong in the outbox.
 - State honestly which guarantees are at-least-once/idempotent and which outcomes remain ambiguous because Discord is external.

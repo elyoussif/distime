@@ -714,6 +714,33 @@ mod tests {
             .expect("outbox message should persist");
     }
 
+    async fn emit_with_key(
+        database: &database::Connection,
+        key: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        let mut response = database
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: $content }, $key)",
+            )
+            .bind(("content", content.to_owned()))
+            .bind(("key", key.to_owned()))
+            .await
+            .map_err(|error| error.to_string())?;
+        response.check().map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    async fn outbox_rows(database: &database::Connection) -> Vec<Value> {
+        let mut response = database
+            .query("SELECT * FROM distime_outbox ORDER BY created_at")
+            .await
+            .expect("outbox rows should be queryable")
+            .check()
+            .expect("outbox row query should succeed");
+        response.take(0).expect("outbox rows should decode")
+    }
+
     async fn outbox_row(database: &database::Connection) -> Value {
         let mut response = database
             .query("SELECT * FROM distime_outbox ORDER BY created_at LIMIT 1")
@@ -748,6 +775,87 @@ mod tests {
             message_nonce("012345678901234567890123456789"),
             "0123456789012345678901234"
         );
+    }
+
+    #[tokio::test]
+    async fn emit_replays_a_stable_key_without_resetting_delivery_state() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        emit_with_key(&db, "stable-replay-key", "same payload")
+            .await
+            .expect("first effect should be emitted");
+        db.query(
+            "UPDATE distime_outbox SET state = 'done', attempts = 3, delivered_at = time::now() WHERE key = 'stable-replay-key'",
+        )
+        .await
+        .expect("test outbox state should update")
+        .check()
+        .expect("test outbox state update should succeed");
+
+        emit_with_key(&db, "stable-replay-key", "same payload")
+            .await
+            .expect("matching replay should return the original effect");
+
+        let rows = outbox_rows(&db).await;
+        assert_eq!(rows.len(), 1, "a replay must not create another effect");
+        assert_eq!(rows[0]["state"], "done");
+        assert_eq!(rows[0]["attempts"], 3);
+        assert_eq!(rows[0]["payload"]["content"], "same payload");
+    }
+
+    #[tokio::test]
+    async fn emit_rejects_reusing_a_stable_key_for_a_different_effect() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        emit_with_key(&db, "conflicting-key", "original payload")
+            .await
+            .expect("first effect should be emitted");
+
+        let replay = emit_with_key(&db, "conflicting-key", "different payload").await;
+        assert!(
+            replay.is_err(),
+            "a stable key must not silently identify a different effect"
+        );
+
+        let rows = outbox_rows(&db).await;
+        assert_eq!(rows.len(), 1, "a conflicting replay must not add an effect");
+        assert_eq!(rows[0]["payload"]["content"], "original payload");
+    }
+
+    #[tokio::test]
+    async fn concurrent_matching_emit_calls_share_one_stable_effect() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard library should install");
+
+        let (first, second) = tokio::join!(
+            emit_with_key(&db, "concurrent-key", "same payload"),
+            emit_with_key(&db, "concurrent-key", "same payload"),
+        );
+        first.expect("first concurrent effect should succeed");
+        second.expect("second concurrent effect should reuse the first");
+
+        let rows = outbox_rows(&db).await;
+        assert_eq!(
+            rows.len(),
+            1,
+            "concurrent calls with one stable key must persist one effect"
+        );
+        assert_eq!(rows[0]["key"], "concurrent-key");
+        assert_eq!(rows[0]["payload"]["content"], "same payload");
     }
 
     #[tokio::test]
