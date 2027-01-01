@@ -236,7 +236,7 @@ mod generation_barrier_tests {
         let active_work = handle.read_generation().await;
 
         let writer_handle = handle.clone();
-        let (writer_entered_tx, writer_entered_rx) = oneshot::channel();
+        let (writer_entered_tx, mut writer_entered_rx) = oneshot::channel();
         let (release_writer_tx, release_writer_rx) = oneshot::channel();
         let writer = tokio::spawn(async move {
             let _exclusive = writer_handle.write_generation().await;
@@ -259,7 +259,7 @@ mod generation_barrier_tests {
             .expect("reload should enter after old-generation work finishes");
 
         let reader_handle = handle.clone();
-        let (reader_entered_tx, reader_entered_rx) = oneshot::channel();
+        let (reader_entered_tx, mut reader_entered_rx) = oneshot::channel();
         let reader = tokio::spawn(async move {
             let _work = reader_handle.read_generation().await;
             reader_entered_tx
