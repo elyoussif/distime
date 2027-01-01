@@ -1164,6 +1164,19 @@ mod tests {
         assert!(status["probe_latency_ms"].as_u64().is_some());
     }
 
+    #[tokio::test]
+    async fn database_probe_reports_unavailable_after_shutdown() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        db.shutdown()
+            .await
+            .expect("embedded database should close cleanly");
+
+        let status = database_status(&db).await;
+        assert_eq!(status["state"], "unavailable");
+    }
+
     #[cfg(unix)]
     fn temp_project() -> PathBuf {
         let nonce = SystemTime::now()
