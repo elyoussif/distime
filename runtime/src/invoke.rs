@@ -176,7 +176,7 @@ async fn run_inner_attempt(
         Ok(Err(e)) => {
             // Outer Err ⇒ transaction unusable. Cancel and fail.
             let _ = tx.cancel().await;
-            return Err(Error::internal(format!("api invocation failed: {e}")));
+            return Err(Error::internal(format!("api invocation failed: {e}")).into());
         }
         Err(_) => {
             let _ = tx.cancel().await;
