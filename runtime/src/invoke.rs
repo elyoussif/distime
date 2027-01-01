@@ -436,8 +436,14 @@ mod tests {
 
     #[test]
     fn autocomplete_reserves_time_for_the_initial_choices_callback() {
-        assert_eq!(inner_budget(Lane::Autocomplete), std::time::Duration::from_millis(1_500));
-        assert_eq!(Lane::Autocomplete.budget(), std::time::Duration::from_secs(2));
+        assert_eq!(
+            inner_budget(Lane::Autocomplete),
+            std::time::Duration::from_millis(1_500)
+        );
+        assert_eq!(
+            Lane::Autocomplete.budget(),
+            std::time::Duration::from_secs(2)
+        );
     }
 
     use crate::Services;
