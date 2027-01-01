@@ -381,9 +381,9 @@ mod scheduled_reconciliation_tests {
             .expect("Distime standard library should install");
         database
             .query(
-                "CREATE type::record('distime_scheduled', 'future-one') \\
-                 SET system = 'app', job = 'reminder', at = time::now() + 10m, \\
-                     params = { user: '42' }, state = 'pending', available_at = time::now() - 1s",
+                r#"CREATE type::record('distime_scheduled', 'future-one')
+                 SET system = 'app', job = 'reminder', at = time::now() + 10m,
+                     params = { user: '42' }, state = 'pending', available_at = time::now() - 1s"#,
             )
             .await
             .expect("future scheduled row should be created")

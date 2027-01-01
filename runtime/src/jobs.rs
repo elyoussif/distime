@@ -458,8 +458,8 @@ mod tests {
             .services
             .database
             .query(
-                "SELECT state, attempts, available_at, claim_generation, lease_until \\
-                 FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id) LIMIT 1",
+                r#"SELECT state, attempts, available_at, claim_generation, lease_until
+                 FROM distime_scheduled WHERE id = type::record('distime_scheduled', $id) LIMIT 1"#,
             )
             .bind(("id", id.to_owned()))
             .await
