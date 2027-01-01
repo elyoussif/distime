@@ -175,6 +175,36 @@ pub(crate) async fn record_job_failure(
 /// The worker side of Work::Job. A durable one-shot is completed atomically
 /// with the API transaction in invoke::run_job; failed invocations get a
 /// persisted retry deadline before the scheduler releases its in-flight key.
+/// A failed job handler has ended, so its in-memory scheduler key must be
+/// released even when retry metadata cannot be persisted. The durable row is
+/// authoritative: the periodic reconciler will re-arm it when the database is
+/// available, and the worker boundary rechecks any persisted retry deadline.
+pub(crate) async fn finish_failed_job(
+    system: &crate::system::System,
+    job: &str,
+    id: &str,
+    error: &diagnostics::Error,
+) -> Result<(), String> {
+    let persisted = record_job_failure(system, job, id, error).await;
+    let released = system
+        .services
+        .scheduler
+        .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_owned() })
+        .await
+        .map_err(|_| format!("scheduler is unavailable while releasing durable job '{id}'"));
+
+    match (persisted, released) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Err(persist), Err(release)) => Err(format!("{persist}; {release}")),
+    }
+}
+
+/// The worker side of Work::Job. A durable one-shot is completed atomically
+/// with the API transaction in invoke::run_job. Failed invocations persist a
+/// retry deadline when possible, then always release the process-local key so
+/// durable reconciliation can recover the row without requiring a restart.
 pub async fn handle_job(
     system: &crate::system::System,
     job_name: &str,
@@ -183,29 +213,21 @@ pub async fn handle_job(
 ) -> diagnostics::Result<()> {
     let result = run_job(system, job_name, raw_params, instance).await;
     if let Some(id) = instance {
-        let release = if result.is_ok() {
-            true
-        } else {
-            match record_job_failure(system, job_name, id, result.as_ref().unwrap_err()).await {
-                Ok(()) => true,
-                Err(error) => {
-                    tracing::error!(
-                        system = %system.name,
-                        job = %job_name,
-                        instance = %id,
-                        error = %error,
-                        "could not persist scheduled job retry metadata; leaving it in-flight until restart"
-                    );
-                    false
-                }
+        if let Err(job_error) = &result {
+            if let Err(error) = finish_failed_job(system, job_name, id, job_error).await {
+                tracing::error!(
+                    system = %system.name,
+                    job = %job_name,
+                    instance = %id,
+                    error = %error,
+                    "durable job failed and recovery metadata could not be fully recorded; scheduler release was attempted"
+                );
             }
-        };
-
-        if release {
+        } else {
             let _ = system
                 .services
                 .scheduler
-                .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_string() })
+                .send(kernel::scheduler::ScheduleMsg::CompleteOnce { id: id.to_owned() })
                 .await;
         }
     }
@@ -215,7 +237,8 @@ pub async fn handle_job(
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_JOB_ATTEMPTS, MAX_JOB_ERROR_CHARS, handle_job, record_job_failure, retry_delay,
+        MAX_JOB_ATTEMPTS, MAX_JOB_ERROR_CHARS, finish_failed_job, handle_job, record_job_failure,
+        retry_delay,
     };
     use crate::{Services, system::System};
     use kernel::{
@@ -354,6 +377,27 @@ mod tests {
         assert_eq!(retry_delay(2), 10);
         assert_eq!(retry_delay(12), 3_600);
         assert_eq!(MAX_JOB_ATTEMPTS, 12);
+    }
+
+    #[tokio::test]
+    async fn failed_job_releases_scheduler_key_even_when_retry_metadata_cannot_be_saved() {
+        let (system, mut scheduled) = test_system().await;
+
+        let result = handle_job(
+            &system,
+            "run",
+            serde_json::json!({}),
+            Some("missing-instance"),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "a queue message without a durable row should fail safely"
+        );
+        assert!(matches!(
+            scheduled.try_recv().expect("failed work must release the in-flight key"),
+            ScheduleMsg::CompleteOnce { ref id } if id == "missing-instance"
+        ));
     }
 
     #[tokio::test]
