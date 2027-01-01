@@ -84,8 +84,7 @@ async fn claim_job_attempt(
         .database
         .query(
             "UPDATE type::record('distime_scheduled', $id) \\
-             SET state = 'dead', completed_at = time::now(), lease_until = NONE, \\
-                  \\
+             SET state = 'dead', completed_at = time::now(), lease_until = NONE \\
              WHERE (state IS NONE OR state = 'pending' OR \\
                     (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \\
                AND (attempts ?? 0) >= $max_attempts RETURN AFTER",
