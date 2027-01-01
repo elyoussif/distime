@@ -291,16 +291,17 @@ fn rearm_after_fire(
             next: Instant::now() + RETRY_EVERY,
             ..entry
         }),
-        FireResult::SystemMissing => match &entry.spec {
-            Spec::Recurring(schedule) => {
-                let next = next_instant(schedule);
-                next.map(|next| Entry { next, ..entry })
-            }
-            // The persisted pending row remains the source of truth. The
-            // periodic pending-job reconciler will re-add it once the owner
-            // appears in the registry.
-            Spec::Once { .. } => None,
-        },
+        FireResult::SystemMissing => {
+            // The persisted pending row remains the source of truth for
+            // one-shots; reconciliation will re-add it once the owner returns.
+            // Recurring schedules have no persisted occurrence, so skip this
+            // missed tick and arm only the next cron occurrence.
+            let next = match &entry.spec {
+                Spec::Recurring(schedule) => next_instant(schedule),
+                Spec::Once { .. } => None,
+            };
+            next.map(|next| Entry { next, ..entry })
+        }
     }
 }
 
