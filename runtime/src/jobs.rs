@@ -377,6 +377,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn handler_failure_persists_retry_and_releases_scheduler_key() {
+        let (system, mut scheduled) = test_system().await;
+        create_scheduled(&system, "job-invalid-params", 0).await;
+
+        let result = handle_job(
+            &system,
+            "run",
+            serde_json::json!({ "unexpected": "value" }),
+            Some("job-invalid-params"),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "unexpected typed route values should fail before handler invocation"
+        );
+        let row = scheduled_row(&system, "job-invalid-params").await;
+        assert_eq!(row["state"], "pending");
+        assert_eq!(row["attempts"], 1);
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(
+                row["available_at"]
+                    .as_str()
+                    .expect("retry deadline should be persisted")
+            )
+            .expect("retry deadline should be valid")
+            .to_utc()
+                > chrono::Utc::now(),
+            "failed work should not be eligible before its backoff expires"
+        );
+        assert!(matches!(
+            scheduled.try_recv().expect("failed work must release the in-flight key"),
+            ScheduleMsg::CompleteOnce { ref id } if id == "job-invalid-params"
+        ));
+    }
+
+    #[tokio::test]
     async fn failed_job_releases_scheduler_key_even_when_retry_metadata_cannot_be_saved() {
         let (system, mut scheduled) = test_system().await;
 
