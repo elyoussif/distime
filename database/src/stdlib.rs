@@ -99,6 +99,8 @@ mod bootstrap_tests {
 
     #[tokio::test]
     async fn scheduled_jobs_migrate_to_fenced_claim_fields() {
+        use super::{MODULES, VERSION, bootstrap_with_mode};
+
         let db = Surreal::new::<Mem>(Config::default())
             .await
             .expect("in-memory database should start");
@@ -107,33 +109,88 @@ mod bootstrap_tests {
             .await
             .expect("test namespace and database should be selected");
 
-        // Model a database created before durable job claims were added.
+        // Recreate the previous +std.3 definitions, before running claims were
+        // added to the schedule state and durable one-shot table.
+        let transaction = db
+            .clone()
+            .begin()
+            .await
+            .expect("legacy standard-library transaction should begin");
+        let new_state_type =
+            "DEFINE TYPE OVERWRITE distime_schedule_state AS 'pending' | 'running' | 'done' | 'dead';";
+        let old_state_type =
+            "DEFINE TYPE IF NOT EXISTS distime_schedule_state AS 'pending' | 'done' | 'dead';";
+        let new_claim_generation = "DEFINE FIELD OVERWRITE claim_generation ON distime_scheduled TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_scheduled_claim_generation_v1 USING 0;\n";
+        let new_lease = "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
+        let new_due_index =
+            "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at, lease_until;";
+        for (name, embedded) in MODULES {
+            let legacy = match *name {
+                "types" => {
+                    assert!(embedded.contains(new_state_type));
+                    embedded.replace(new_state_type, old_state_type)
+                }
+                "effects" => {
+                    assert!(embedded.contains(new_claim_generation));
+                    assert!(embedded.contains(new_lease));
+                    assert!(embedded.contains(new_due_index));
+                    embedded
+                        .replace(new_claim_generation, "")
+                        .replace(new_lease, "")
+                        .replace(
+                            new_due_index,
+                            "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at;",
+                        )
+                }
+                _ => (*embedded).to_owned(),
+            };
+            transaction
+                .query(&legacy)
+                .await
+                .unwrap_or_else(|error| panic!("legacy std::{name} should execute: {error}"))
+                .check()
+                .unwrap_or_else(|error| panic!("legacy std::{name} should install: {error}"));
+        }
+        let previous_version = format!("{}+std.3", env!("CARGO_PKG_VERSION"));
+        transaction
+            .query("UPSERT distime_meta:std SET version = $version, applied_at = time::now()")
+            .bind(("version", previous_version))
+            .await
+            .expect("legacy standard-library version should be stored")
+            .check()
+            .expect("legacy standard-library version should persist");
+        transaction
+            .commit()
+            .await
+            .expect("legacy standard-library schema should commit");
+
+        // This record is valid under the old SCHEMAFULL definition, but has
+        // neither claim_generation nor lease_until.
         db.query(
-            "CREATE type::record('distime_scheduled', 'legacy-job') \
-             SET system = 'test', job = 'run', at = time::now(), params = {}, \
+            "CREATE type::record('distime_scheduled', 'legacy-job') \\
+             SET system = 'test', job = 'run', at = time::now(), params = {}, \\
                  state = 'pending', attempts = 2, available_at = time::now()",
         )
         .await
         .expect("legacy scheduled row should be created")
         .check()
-        .expect("legacy scheduled row should persist");
+        .expect("legacy scheduled row should satisfy the previous schema");
 
-        bootstrap(&db)
+        assert_ne!(VERSION, previous_version);
+        bootstrap_with_mode(&db, false)
             .await
-            .expect("the updated standard library should migrate existing scheduled rows");
+            .expect("release bootstrap should migrate the previous scheduled-job schema");
 
         let mut response = db
             .query(
-                "SELECT state, attempts, claim_generation, lease_until \
+                "SELECT state, attempts, claim_generation, lease_until \\
                  FROM type::record('distime_scheduled', 'legacy-job')",
             )
             .await
             .expect("migrated scheduled row should be queryable")
             .check()
             .expect("migrated scheduled row query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("migrated scheduled rows should decode");
+        let rows: Vec<Value> = response.take(0).expect("migrated scheduled rows should decode");
         assert_eq!(rows.len(), 1);
         let row = rows.first().expect("legacy scheduled row should remain");
         assert_eq!(row["state"], "pending");
@@ -142,11 +199,11 @@ mod bootstrap_tests {
         assert!(row["lease_until"].is_null());
 
         db.query(
-            "UPDATE type::record('distime_scheduled', 'legacy-job') \
+            "UPDATE type::record('distime_scheduled', 'legacy-job') \\
              SET state = 'running', claim_generation = 1, lease_until = time::now() + 60s",
         )
         .await
-        .expect("a running durable job claim should be accepted by the migrated schema")
+        .expect("the upgraded state type should accept a running claim")
         .check()
         .expect("the new claim state and lease should persist");
     }
