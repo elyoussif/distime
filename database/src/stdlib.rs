@@ -716,7 +716,7 @@ mod bootstrap_tests {
             .begin()
             .await
             .expect("legacy standard-library transaction should begin");
-        let new_field = "DEFINE FIELD OVERWRITE claim_generation ON distime_event_deliveries TYPE int DEFAULT 0;\n    MIGRATE EXISTING ROWS AS distime_event_claim_generation_v2 USING 0;\n";
+        let new_field = "DEFINE FIELD OVERWRITE claim_generation ON distime_event_deliveries TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_event_claim_generation_v2 USING 0;\n";
         for (name, source) in MODULES {
             let legacy_source = if *name == "effects" {
                 let legacy = source.replace(new_field, "");
