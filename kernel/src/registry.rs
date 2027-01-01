@@ -6,7 +6,9 @@ use std::{
 
 use manifest::types::{Asset, Routes};
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore, mpsc};
+use tokio::sync::{
+    OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore, mpsc,
+};
 
 pub type SystemsRegistry = Arc<RwLock<HashMap<String, SystemHandle>>>;
 
@@ -97,6 +99,10 @@ pub struct LaneHandle {
 pub struct SystemHandle {
     pub lanes: [LaneHandle; 4],
     pub state: Arc<RwLock<Arc<SystemState>>>,
+    /// Shared generation barrier: work holds a read guard from state snapshot
+    /// through completion; hot reload holds the write guard while replacing
+    /// database definitions and the in-memory route state.
+    generation: Arc<RwLock<()>>,
     pub intents: Arc<AtomicU64>,
 }
 
@@ -119,9 +125,22 @@ impl SystemHandle {
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("exactly four lane handles were created")),
             state: Arc::new(RwLock::new(state)),
+            generation: Arc::new(RwLock::new(())),
             intents: Arc::new(AtomicU64::new(0)),
         };
         (handle, rxs.try_into().expect("four receivers"))
+    }
+
+    /// Pin a work item to the currently installed application generation.
+    /// Call this before reading state and retain the guard until the item ends.
+    pub async fn read_generation(&self) -> OwnedRwLockReadGuard<()> {
+        self.generation.clone().read_owned().await
+    }
+
+    /// Exclude all application work while installing a new database/runtime
+    /// generation. The caller must publish the new state before dropping it.
+    pub async fn write_generation(&self) -> OwnedRwLockWriteGuard<()> {
+        self.generation.clone().write_owned().await
     }
 
     /// Reserve an interaction worker slot before placing work on its queue.
@@ -203,6 +222,65 @@ pub fn enqueue(system: &str, handle: &SystemHandle, work: Work) -> bool {
         );
     }
     false
+}
+
+#[cfg(test)]
+mod generation_barrier_tests {
+    use super::{SystemHandle, SystemState};
+    use std::sync::Arc;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn reload_waits_for_active_work_and_blocks_new_work_until_publication() {
+        let (handle, _receivers) = SystemHandle::channel(Arc::new(SystemState::default()));
+        let active_work = handle.read_generation().await;
+
+        let writer_handle = handle.clone();
+        let (writer_entered_tx, mut writer_entered_rx) = oneshot::channel();
+        let (release_writer_tx, release_writer_rx) = oneshot::channel();
+        let writer = tokio::spawn(async move {
+            let _exclusive = writer_handle.write_generation().await;
+            writer_entered_tx
+                .send(())
+                .expect("test should still await the reload lock");
+            release_writer_rx
+                .await
+                .expect("test should release the reload lock");
+        });
+
+        tokio::task::yield_now().await;
+        assert!(
+            writer_entered_rx.try_recv().is_err(),
+            "reload must not enter while old-generation work is active"
+        );
+        drop(active_work);
+        writer_entered_rx
+            .await
+            .expect("reload should enter after old-generation work finishes");
+
+        let reader_handle = handle.clone();
+        let (reader_entered_tx, mut reader_entered_rx) = oneshot::channel();
+        let reader = tokio::spawn(async move {
+            let _work = reader_handle.read_generation().await;
+            reader_entered_tx
+                .send(())
+                .expect("test should still await the new work");
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            reader_entered_rx.try_recv().is_err(),
+            "new work must wait until the new generation is published"
+        );
+
+        release_writer_tx
+            .send(())
+            .expect("reload task should still be holding the exclusive lock");
+        reader_entered_rx
+            .await
+            .expect("new work should enter after publication lock is released");
+        writer.await.expect("reload lock task should complete");
+        reader.await.expect("new work lock task should complete");
+    }
 }
 
 #[cfg(test)]

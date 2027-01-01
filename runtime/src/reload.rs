@@ -33,8 +33,11 @@ pub async fn reload_system(
         })?;
     let unit = units.swap_remove(index);
 
-    // Compilation succeeded without mutating production state. Apply the
-    // migrations and exact feature-source snapshot that produced this unit.
+    // Compilation succeeded without mutating production state. Serialize the
+    // database-definition update with every active work item, then publish the
+    // matching route snapshot before allowing the next item to start.
+    let _generation = handle.write_generation().await;
+
     database::apply_project_schema(&services.database, project_root)
         .await
         .map_err(|error| {
