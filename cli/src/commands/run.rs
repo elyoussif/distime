@@ -121,6 +121,7 @@ pub async fn run() -> diagnostics::Result<()> {
         sink.clone(),
         scheduler_status.clone(),
         event_inbox_status.clone(),
+        services.database.clone(),
         runtime_control.started_at(),
         runtime_control.status_sender(),
         status_stop_rx,
