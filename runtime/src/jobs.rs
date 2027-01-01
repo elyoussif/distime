@@ -172,13 +172,10 @@ pub(crate) async fn record_job_failure(
     Ok(())
 }
 
-/// The worker side of Work::Job. A durable one-shot is completed atomically
-/// with the API transaction in invoke::run_job; failed invocations get a
-/// persisted retry deadline before the scheduler releases its in-flight key.
-/// A failed job handler has ended, so its in-memory scheduler key must be
-/// released even when retry metadata cannot be persisted. The durable row is
-/// authoritative: the periodic reconciler will re-arm it when the database is
-/// available, and the worker boundary rechecks any persisted retry deadline.
+/// Persist retry metadata for a failed durable one-shot, then release its
+/// process-local scheduler key regardless of whether the database write worked.
+/// Once the handler has ended, durable reconciliation is responsible for
+/// re-arming pending work when the database becomes available again.
 pub(crate) async fn finish_failed_job(
     system: &crate::system::System,
     job: &str,
