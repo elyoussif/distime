@@ -217,10 +217,7 @@ mod tests {
     use super::{
         MAX_JOB_ATTEMPTS, MAX_JOB_ERROR_CHARS, handle_job, record_job_failure, retry_delay,
     };
-    use crate::{
-        Services,
-        system::System,
-    };
+    use crate::{Services, system::System};
     use kernel::{
         registry::{SystemHandle, SystemState, SystemsRegistry},
         scheduler::ScheduleMsg,
@@ -333,9 +330,7 @@ mod tests {
             .expect("scheduled row should be queryable")
             .check()
             .expect("scheduled row query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("scheduled row should decode");
+        let rows: Vec<Value> = response.take(0).expect("scheduled row should decode");
         rows.into_iter().next().expect("scheduled row should exist")
     }
 
@@ -348,9 +343,7 @@ mod tests {
             .expect("job invocation rows should be queryable")
             .check()
             .expect("job invocation query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("job invocation rows should decode");
+        let rows: Vec<Value> = response.take(0).expect("job invocation rows should decode");
         rows.len()
     }
 
