@@ -1622,7 +1622,11 @@ mod click_claim_database_tests {
             CREATE click_effect:effect SET value = "modal-committed";
             {
                 status: 200,
-                body: { "$distime": "none", "tx": "commit" }
+                body: {
+                    "$distime": "reply",
+                    "tx": "commit",
+                    "payload": { "content": "the modal action completed" }
+                }
             }
             "#,
         )
