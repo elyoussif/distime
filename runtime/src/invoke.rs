@@ -326,7 +326,8 @@ async fn run_inner_attempt(
             if let Err(cancel_error) = tx.cancel().await {
                 return Err(Error::internal(format!(
                     "api invocation timed out and transaction cancellation failed: {cancel_error}"
-                )).into());
+                ))
+                .into());
             }
             return Err(Error::internal(format!(
                 "api invocation exceeded {:?}",
