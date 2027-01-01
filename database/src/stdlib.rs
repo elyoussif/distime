@@ -131,14 +131,13 @@ mod bootstrap_tests {
                 "effects" => {
                     assert!(embedded.contains(new_claim_generation));
                     assert!(embedded.contains(new_lease));
-                    assert!(embedded.contains(new_due_index));
                     embedded
                         .replace(new_claim_generation, "")
                         .replace(new_lease, "")
-                        .replace(
-                            new_due_index,
-                            "DEFINE INDEX OVERWRITE distime_scheduled_due ON distime_scheduled FIELDS state, available_at;",
-                        )
+                }
+                "event_indexes" => {
+                    assert!(embedded.contains(new_due_index));
+                    embedded.replace(new_due_index, "")
                 }
                 _ => (*embedded).to_owned(),
             };
