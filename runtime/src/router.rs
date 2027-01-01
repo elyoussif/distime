@@ -229,16 +229,13 @@ async fn route_stateful_interaction(
         }
     }
 
-    let interaction_id = payload
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            Error::outbound(
-                system.name.clone(),
-                "interaction claim",
-                "Discord interaction payload is missing its ID",
-            )
-        })?;
+    let interaction_id = payload.get("id").and_then(Value::as_str).ok_or_else(|| {
+        Error::outbound(
+            system.name.clone(),
+            "interaction claim",
+            "Discord interaction payload is missing its ID",
+        )
+    })?;
     if !claim_click(
         &system.db,
         &system.name,
@@ -670,13 +667,17 @@ async fn interaction_receipt_exists(db: &Connection, interaction_id: &str) -> Re
         )
         .bind(("interaction_id", interaction_id.to_owned()))
         .await
-        .map_err(|error| Error::internal(format!(
-            "could not verify interaction receipt '{interaction_id}': {error}"
-        )))?
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not verify interaction receipt '{interaction_id}': {error}"
+            ))
+        })?
         .check()
-        .map_err(|error| Error::internal(format!(
-            "could not verify interaction receipt '{interaction_id}': {error}"
-        )))?;
+        .map_err(|error| {
+            Error::internal(format!(
+                "could not verify interaction receipt '{interaction_id}': {error}"
+            ))
+        })?;
     let rows: Vec<Value> = response.take(0).map_err(|error| {
         Error::internal(format!(
             "could not decode interaction receipt '{interaction_id}': {error}"
@@ -694,11 +695,10 @@ async fn claim_click(
     interaction_id: &str,
     kind: &str,
 ) -> Result<bool> {
-    let mut tx = db
-        .clone()
-        .begin()
-        .await
-        .map_err(|error| Error::internal(format!("could not begin interaction claim: {error}")))?;
+    let mut tx =
+        db.clone().begin().await.map_err(|error| {
+            Error::internal(format!("could not begin interaction claim: {error}"))
+        })?;
 
     let create = tx
         .query(format!(
@@ -771,7 +771,7 @@ async fn claim_click(
     }
 
     match tx.commit().await {
-        Ok(()) => Ok(true),
+        Ok(_) => Ok(true),
         Err(error) if database::is_transaction_conflict(&error) => {
             if interaction_receipt_exists(db, interaction_id).await? {
                 Ok(false)
@@ -1595,7 +1595,9 @@ mod click_claim_database_tests {
         route_modal(&system)
             .await
             .expect("modal submission should commit through the shared lifecycle");
-        let callback = callback.await.expect("modal acknowledgement should complete");
+        let callback = callback
+            .await
+            .expect("modal acknowledgement should complete");
 
         assert!(callback["type"].as_u64().is_some());
         assert_eq!(click_count(&db).await, 1);

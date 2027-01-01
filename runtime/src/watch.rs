@@ -204,22 +204,15 @@ mod tests {
     fn fingerprints_supported_surql_feature_sources_and_migrations() {
         let root = temporary_project();
         for directory in ["commands", "views", "events", "jobs", "migrations"] {
-            fs::create_dir_all(root.join(directory))
-                .expect("feature directory should be created");
-            fs::write(
-                root.join(directory).join("feature.surql"),
-                "RETURN 1;",
-            )
-            .expect("feature source should be written");
+            fs::create_dir_all(root.join(directory)).expect("feature directory should be created");
+            fs::write(root.join(directory).join("feature.surql"), "RETURN 1;")
+                .expect("feature source should be written");
         }
 
         let before = fingerprint(&root).expect("project snapshot should be fingerprinted");
         for directory in ["commands", "views", "events", "jobs", "migrations"] {
-            fs::write(
-                root.join(directory).join("feature.surql"),
-                "RETURN 2;",
-            )
-            .expect("feature source should be updated");
+            fs::write(root.join(directory).join("feature.surql"), "RETURN 2;")
+                .expect("feature source should be updated");
         }
         let after = fingerprint(&root).expect("updated project should be fingerprinted");
         assert_ne!(before, after, "SurrealQL feature changes must be observed");
@@ -241,14 +234,16 @@ mod tests {
             .expect("retired API source should be written");
         fs::write(root.join("events.json"), "{}")
             .expect("retired event manifest should be written");
-        fs::write(root.join("jobs.json"), "{}")
-            .expect("retired job manifest should be written");
+        fs::write(root.join("jobs.json"), "{}").expect("retired job manifest should be written");
 
         let before = fingerprint(&root).expect("legacy project snapshot should be fingerprinted");
         fs::write(root.join("api/old.surql"), "RETURN 2;")
             .expect("retired API source should be updated");
         let after = fingerprint(&root).expect("updated legacy project should be fingerprinted");
-        assert_ne!(before, after, "changes in invalid layouts must trigger validation");
+        assert_ne!(
+            before, after,
+            "changes in invalid layouts must trigger validation"
+        );
 
         fs::remove_dir_all(&root).expect("temporary project should be removed");
     }
@@ -262,9 +257,12 @@ mod tests {
 
         let before = fingerprint(&root).expect("non-empty project should be fingerprinted");
         fs::remove_file(source).expect("last feature source should be deleted");
-        let after = fingerprint(&root)
-            .expect("an empty source tree should still have a fingerprint");
-        assert_ne!(before, after, "deleting the final source must trigger reload");
+        let after =
+            fingerprint(&root).expect("an empty source tree should still have a fingerprint");
+        assert_ne!(
+            before, after,
+            "deleting the final source must trigger reload"
+        );
 
         fs::remove_dir_all(&root).expect("temporary project should be removed");
     }
