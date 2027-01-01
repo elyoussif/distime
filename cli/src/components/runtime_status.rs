@@ -27,6 +27,23 @@ const CONTROL_MAX_FRAME: usize = 8 * 1024;
 const CONTROL_MAX_RESPONSE: usize = 1024 * 1024;
 const CONTROL_MAX_CLIENTS: usize = 32;
 const STATUS_EVERY: Duration = Duration::from_secs(5);
+const DATABASE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn database_status(db: &database::Connection) -> Value {
+    let started = std::time::Instant::now();
+    let result = time::timeout(DATABASE_PROBE_TIMEOUT, db.query("RETURN 1")).await;
+    let state = match result {
+        Ok(Ok(response)) => match response.check() {
+            Ok(_) => "ready",
+            Err(_) => "unavailable",
+        },
+        Ok(Err(_)) | Err(_) => "unavailable",
+    };
+    json!({
+        "state": state,
+        "probe_latency_ms": started.elapsed().as_millis() as u64,
+    })
+}
 
 fn control_directory(root: &Path) -> PathBuf {
     root.join(".distime")
@@ -267,6 +284,7 @@ impl RuntimeControl {
             "updated_at": now(),
             "gateway": "booting",
             "gateway_events_dropped": 0,
+            "database": { "state": "starting" },
             "scheduler": { "running": false },
             "application": null,
             "queues": {},
@@ -981,6 +999,7 @@ async fn snapshot(
     gateway: &discord::gateway::EventSink,
     scheduler: &kernel::scheduler::SchedulerStatus,
     event_inbox: &runtime::events::EventInboxStatus,
+    database: &database::Connection,
 ) -> Value {
     use kernel::registry::Lane;
 
@@ -1025,6 +1044,7 @@ async fn snapshot(
         .collect();
 
     let inbox = event_inbox.snapshot().await;
+    let database = database_status(database).await;
     let gateway_state = gateway.state();
     let phase = match gateway_state {
         discord::gateway::GatewayState::Ready => "running",
@@ -1051,6 +1071,7 @@ async fn snapshot(
         "uptime_seconds": uptime_seconds,
         "gateway": gateway.state().as_str(),
         "gateway_events_dropped": gateway.dropped(),
+        "database": database,
         "scheduler": {
             "running": scheduler.running,
             "scheduled": scheduler.scheduled,
@@ -1073,17 +1094,27 @@ async fn snapshot(
     })
 }
 
+/// Database and inbox state are grouped because they describe durable runtime services.
+pub struct RuntimeStatusData {
+    pub database: database::Connection,
+    pub event_inbox: runtime::events::EventInboxStatus,
+}
+
 /// Refresh the management snapshot while the runtime is alive. The socket
-/// serves the latest in-memory value; it never reads a marker file or database.
+/// serves the latest in-memory value and includes a bounded embedded-database probe.
 pub async fn spawn(
     registry: kernel::registry::SystemsRegistry,
     gateway: discord::gateway::EventSink,
     scheduler: kernel::scheduler::SchedulerStatus,
-    event_inbox: runtime::events::EventInboxStatus,
+    data: RuntimeStatusData,
     started_at: &str,
     status: watch::Sender<Value>,
     mut stop: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
+    let RuntimeStatusData {
+        database,
+        event_inbox,
+    } = data;
     let pid = std::process::id();
     let started_at = started_at.to_owned();
     let first = snapshot(
@@ -1093,6 +1124,7 @@ pub async fn spawn(
         &gateway,
         &scheduler,
         &event_inbox,
+        &database,
     )
     .await;
     status.send_replace(first);
@@ -1108,7 +1140,7 @@ pub async fn spawn(
                     }
                 }
                 _ = interval.tick() => {
-                    let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox).await;
+                    let value = snapshot(pid, &started_at, &registry, &gateway, &scheduler, &event_inbox, &database).await;
                     status.send_replace(value);
                 }
             }
@@ -1118,12 +1150,35 @@ pub async fn spawn(
 
 #[cfg(test)]
 mod tests {
-    use super::RuntimeLock;
+    use super::{RuntimeLock, database_status};
     use std::{
         fs,
         path::PathBuf,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[tokio::test]
+    async fn database_probe_reports_a_responsive_embedded_database() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        let status = database_status(&db).await;
+        assert_eq!(status["state"], "ready");
+        assert!(status["probe_latency_ms"].as_u64().is_some());
+    }
+
+    #[tokio::test]
+    async fn database_probe_reports_unavailable_after_shutdown() {
+        let db = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        db.shutdown()
+            .await
+            .expect("embedded database should close cleanly");
+
+        let status = database_status(&db).await;
+        assert_eq!(status["state"], "unavailable");
+    }
 
     #[cfg(unix)]
     fn temp_project() -> PathBuf {

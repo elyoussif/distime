@@ -26,6 +26,9 @@ pub struct System {
 
 impl System {
     async fn do_work(&mut self, work: Work) {
+        // Keep the database feature definitions and this route snapshot on the
+        // same generation for the entire accepted work item.
+        let _generation = self.handle.read_generation().await;
         self.state = self.handle.state.read().await.clone();
         let lane = work.lane();
         let budget = lane.budget();
@@ -477,6 +480,95 @@ mod worker_supervisor_tests {
         assert_eq!(worker_restart_delay(2), WORKER_RESTART_BASE * 2);
         assert_eq!(worker_restart_delay(7), WORKER_RESTART_MAX);
         assert_eq!(worker_restart_delay(30), WORKER_RESTART_MAX);
+    }
+
+    #[tokio::test]
+    async fn queued_work_survives_a_panicked_worker_and_runs_after_replacement() {
+        use kernel::registry::Work;
+        use serde_json::json;
+        use tokio::sync::oneshot;
+
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (queue_tx, receiver) = mpsc::channel(1);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let restart_count = Arc::new(AtomicU64::new(0));
+        let spawn_count = Arc::new(AtomicUsize::new(0));
+        let (handled_tx, handled_rx) = oneshot::channel();
+
+        queue_tx
+            .send(Work::Job {
+                name: "durable-reminder".into(),
+                params: json!({ "user": "42" }),
+                instance: Some("scheduled-1".into()),
+            })
+            .await
+            .expect("work should be accepted into the bounded lane before the worker starts");
+
+        let spawn_counter = spawn_count.clone();
+        let receiver_for_workers = receiver.clone();
+        let stop_for_workers = stop_tx.clone();
+        let mut handled_tx = Some(handled_tx);
+        let supervisor = supervise_worker(
+            "test-app".to_owned(),
+            Lane::Job,
+            receiver,
+            stop_rx,
+            restart_count.clone(),
+            move || {
+                let attempt = spawn_counter.fetch_add(1, Ordering::Relaxed);
+                let worker_receiver = receiver_for_workers.clone();
+                let worker_stop = stop_for_workers.subscribe();
+                let handled = if attempt == 0 {
+                    None
+                } else {
+                    handled_tx.take()
+                };
+                tokio::spawn(async move {
+                    if attempt == 0 {
+                        panic!("simulated worker panic before receiving queued work");
+                    }
+
+                    let work = worker_receiver
+                        .lock()
+                        .await
+                        .recv()
+                        .await
+                        .expect("replacement worker should receive retained work");
+                    let Work::Job {
+                        name,
+                        params,
+                        instance,
+                    } = work
+                    else {
+                        panic!("replacement worker should receive the queued job");
+                    };
+                    assert_eq!(params["user"], "42");
+                    assert_eq!(instance.as_deref(), Some("scheduled-1"));
+                    handled
+                        .expect("replacement worker should own the completion sender")
+                        .send(name)
+                        .expect("test should still be awaiting handled work");
+                    kernel::shutdown::wait(worker_stop).await;
+                })
+            },
+        );
+
+        let handled = tokio::time::timeout(std::time::Duration::from_secs(2), handled_rx)
+            .await
+            .expect("replacement worker should handle queued work after backoff")
+            .expect("replacement worker should report the received job");
+        assert_eq!(handled, "durable-reminder");
+        assert_eq!(spawn_count.load(Ordering::Relaxed), 2);
+        assert_eq!(restart_count.load(Ordering::Relaxed), 1);
+
+        stop_tx
+            .send(true)
+            .expect("supervisor should still be alive");
+        tokio::time::timeout(std::time::Duration::from_secs(2), supervisor)
+            .await
+            .expect("supervisor should stop promptly")
+            .expect("supervisor task should not panic");
+        drop(queue_tx);
     }
 
     #[tokio::test]

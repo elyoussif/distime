@@ -794,12 +794,15 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - A non-conflict API transaction commit error is an unknown outcome, not a normal handler failure. Keep the interaction use claim reserved rather than compensating it and risking replay of committed work.
 - Preserve the already-established admission-based cooldown semantics and transaction-based click/use claims from PRs #28 and #29; do not redo or weaken them.
 - Verify acknowledgement/defer deadlines and ensure failed response delivery never makes committed application work executable again.
+- Keep every lane's transaction-invocation budget shorter than its outer worker watchdog so timeout cancellation is awaited inside the transaction scope. Autocomplete must reserve explicit time for its choices callback.
+- For command/component/modal routes without an explicit defer, enforce an absolute deadline derived from the interaction snowflake, reserve time for the initial Discord callback, and never let an outer worker timeout cancel an in-flight database transaction. Stateful click-claim compensation and ambiguous commit outcomes must be covered before declaring this complete.
 
 #### E5 — Gateway, workers, hot reload, and graceful shutdown
 
 - Test Gateway reconnect/resume and identify which in-memory state is restored, reset, or reconciled. Record an explicit observation gap when replay is unavailable; reconcile only through supported Discord APIs.
 - Fix the known hot-reload watcher/source-layout mismatch: the watcher currently fingerprints legacy commands/*.json, views/*.json, and api/*.surql paths while feature discovery uses commands/*.surql, views/*.surql, events/*.surql, and jobs/*.surql.
 - Test worker panic/restart, repeated restart backoff, queue retention during supervisor replacement, and reload while work is queued or executing.
+- Fence hot reload with a per-system generation barrier: active work holds a shared read guard through completion; reload holds the exclusive guard while changing database feature definitions and publishing the matching in-memory route state. Work that starts after publication must snapshot the new generation.
 - Specify shutdown order: stop admission, then drain/cancel accepted work according to its durability contract, stop workers/reconcilers, and release resources. Test each boundary.
 
 #### E6 — Database and operational recovery
@@ -815,6 +818,19 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - Expose per-signal coverage/capability so missing intents, Discord permissions, privileged-intent access, rate limits, and unavailable endpoints are not mistaken for an absence of activity.
 - Preserve source provenance and distinguish source timestamps, receive times, processing times, correlations, and hypotheses.
 - Document which guarantees are process-local, database-backed, Discord-dependent, or impossible to promise when the external platform does not deliver data.
+
+#### Exploratory proposal — SurQL-native application tests
+
+Explore making top-level `tests/*.surql` files first-class test suites, using the same language, SurrealDB engine family, project types, functions, and feature contracts as application code.
+
+- Keep test discovery separate from executable feature discovery: tests are not commands, events, jobs, or views and must never be installed as production APIs.
+- Run files in deterministic lexicographic filename order (prefixes such as `001_` are encouraged), but isolate each file by default so ordering never creates an implicit data dependency. Multi-step scenarios belong within one file; any shared fixture mechanism must be explicit.
+- Provide a first-party testing library for assertions, equality, containment, expected failures, snapshots, and readable diagnostics (candidate surface: `fn::distime::assert`, `fn::distime::expect`).
+- Execute against the real SurrealDB engine and the same project migration/feature installation path used at runtime. Keep parser and manifest behavior shared rather than recreating them in a test-only interpreter.
+- Intercept Discord and other external effects by default with deterministic mocks. Real integration effects must require explicit opt-in and a separate test target.
+- Decide how a test invokes a command/API route, supplies interaction context, inspects effects/outbox rows, reports source locations, and isolates state before committing to the syntax or runner architecture.
+
+This is an exploratory design, not yet a settled language or standard-library contract.
 
 ### Phase F — Simulation, fault injection, and testing quality
 
