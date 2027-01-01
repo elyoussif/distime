@@ -183,17 +183,9 @@ pub async fn scheduler_task(
             while i < entries.len() {
                 if entries[i].next > now { i += 1; continue; }
                 let entry = entries.swap_remove(i);
-                if fire(&registry, &entry).await {
-                    if let Spec::Once { id: Some(id), .. } = &entry.spec {
-                        in_flight_once.insert(id.clone());
-                    }
-                    let next = match &entry.spec {
-                        Spec::Recurring(schedule) => next_instant(schedule),
-                        Spec::Once { .. } => None,
-                    };
-                    if let Some(next) = next { entries.push(Entry { next, ..entry }); }
-                } else {
-                    entries.push(Entry { next: Instant::now() + RETRY_EVERY, ..entry });
+                let result = fire(&registry, &entry).await;
+                if let Some(entry) = rearm_after_fire(entry, result, &mut in_flight_once) {
+                    entries.push(entry);
                 }
             }
             // Monotonic time does not advance through a suspend; wall time does.
@@ -267,10 +259,56 @@ fn apply_msg(msg: ScheduleMsg, entries: &mut Vec<Entry>, in_flight_once: &mut Ha
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FireResult {
+    Enqueued,
+    Backpressure,
+    SystemMissing,
+}
+
+/// Apply the result of one scheduler fire. One-shots are durable promises:
+/// when their system is absent, discard only the in-memory entry (do not mark
+/// it in-flight) so the database reconciler can re-arm it when the system
+/// returns. Recurring ticks are process-local; a tick missed while its system
+/// is absent is skipped and the next cron occurrence is armed.
+fn rearm_after_fire(
+    entry: Entry,
+    result: FireResult,
+    in_flight_once: &mut HashSet<String>,
+) -> Option<Entry> {
+    match result {
+        FireResult::Enqueued => {
+            if let Spec::Once { id: Some(id), .. } = &entry.spec {
+                in_flight_once.insert(id.clone());
+            }
+            let next = match &entry.spec {
+                Spec::Recurring(schedule) => next_instant(schedule),
+                Spec::Once { .. } => None,
+            };
+            next.map(|next| Entry { next, ..entry })
+        }
+        FireResult::Backpressure => Some(Entry {
+            next: Instant::now() + RETRY_EVERY,
+            ..entry
+        }),
+        FireResult::SystemMissing => {
+            // The persisted pending row remains the source of truth for
+            // one-shots; reconciliation will re-add it once the owner returns.
+            // Recurring schedules have no persisted occurrence, so skip this
+            // missed tick and arm only the next cron occurrence.
+            let next = match &entry.spec {
+                Spec::Recurring(schedule) => next_instant(schedule),
+                Spec::Once { .. } => None,
+            };
+            next.map(|next| Entry { next, ..entry })
+        }
+    }
+}
+
 /// The work is queued; the promise is retired by the WORKER after the
 /// pipeline finishes. A crash anywhere before that leaves the row intact,
 /// so the instance re-fires at boot. Handlers should be idempotent.
-async fn fire(registry: &SystemsRegistry, entry: &Entry) -> bool {
+async fn fire(registry: &SystemsRegistry, entry: &Entry) -> FireResult {
     tracing::info!(system = %entry.system, job = %entry.job, "job firing");
     let (params, instance) = match &entry.spec {
         Spec::Recurring(_) => (Value::Object(Map::new()), None),
@@ -278,27 +316,37 @@ async fn fire(registry: &SystemsRegistry, entry: &Entry) -> bool {
     };
     let table = registry.read().await;
     match table.get(&entry.system) {
-        Some(handle) => enqueue(
-            &entry.system,
-            handle,
-            Work::Job {
+        Some(handle) => {
+            let work = Work::Job {
                 name: entry.job.clone(),
                 params,
                 instance,
-            },
-        ),
+            };
+            if enqueue(&entry.system, handle, work) {
+                FireResult::Enqueued
+            } else {
+                FireResult::Backpressure
+            }
+        }
         None => {
-            tracing::warn!(system = %entry.system, job = %entry.job,
-                "job fired but its system is gone");
-            true
+            tracing::warn!(
+                system = %entry.system,
+                job = %entry.job,
+                "job fired but its system is gone"
+            );
+            FireResult::SystemMissing
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, ScheduleMsg, SchedulerSnapshot, Spec, apply_msg, publish_status};
-    use std::collections::HashSet;
+    use super::{
+        Entry, FireResult, ScheduleMsg, SchedulerSnapshot, Spec, apply_msg, fire, publish_status,
+        rearm_after_fire,
+    };
+    use crate::registry::{Lane, SystemHandle, SystemState, SystemsRegistry, Work};
+    use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
     use tokio::{sync::RwLock, time::Instant};
 
@@ -337,6 +385,106 @@ mod tests {
         );
         apply_msg(message(), &mut entries, &mut in_flight);
         assert_eq!(entries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn missing_system_does_not_strand_a_durable_one_shot_in_flight() {
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        let now = Instant::now();
+        let entry = Entry {
+            system: "economy".into(),
+            job: "settle".into(),
+            spec: Spec::Once {
+                at: now,
+                params: serde_json::json!({"account": "a"}),
+                id: Some("scheduled-missing-owner".into()),
+            },
+            next: now,
+        };
+
+        let result = fire(&registry, &entry).await;
+        assert_eq!(result, FireResult::SystemMissing);
+
+        let mut in_flight = HashSet::new();
+        assert!(
+            rearm_after_fire(entry, result, &mut in_flight).is_none(),
+            "the in-memory entry is delegated to durable pending-job reconciliation"
+        );
+        assert!(
+            in_flight.is_empty(),
+            "a job that was never enqueued must not be marked in-flight"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_system_skips_a_recurring_tick_but_rearms_the_next_occurrence() {
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        let now = Instant::now();
+        let entry = Entry {
+            system: "economy".into(),
+            job: "daily-report".into(),
+            spec: Spec::Recurring(
+                "0 0 0 * * * *"
+                    .parse()
+                    .expect("cron expression should be valid"),
+            ),
+            next: now,
+        };
+
+        let result = fire(&registry, &entry).await;
+        assert_eq!(result, FireResult::SystemMissing);
+
+        let mut in_flight = HashSet::new();
+        let next = rearm_after_fire(entry, result, &mut in_flight)
+            .expect("the recurring entry should arm its next cron occurrence");
+        assert!(
+            next.next > now,
+            "a missed recurring tick should not be replayed immediately"
+        );
+        assert!(matches!(next.spec, Spec::Recurring(_)));
+        assert!(in_flight.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_full_job_lane_retries_the_entry_without_marking_it_in_flight() {
+        let (handle, _receivers) = SystemHandle::channel(Arc::new(SystemState::default()));
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::from([(
+            "economy".to_owned(),
+            handle.clone(),
+        )])));
+        for _ in 0..Lane::Job.capacity() {
+            assert!(
+                handle.lanes[Lane::Job.idx()]
+                    .tx
+                    .try_send(Work::Job {
+                        name: "filler".into(),
+                        params: serde_json::json!({}),
+                        instance: None,
+                    })
+                    .is_ok(),
+                "the test should fill the bounded job queue"
+            );
+        }
+
+        let now = Instant::now();
+        let entry = Entry {
+            system: "economy".into(),
+            job: "settle".into(),
+            spec: Spec::Once {
+                at: now,
+                params: serde_json::json!({"account": "a"}),
+                id: Some("scheduled-backpressure".into()),
+            },
+            next: now,
+        };
+        let result = fire(&registry, &entry).await;
+        assert_eq!(result, FireResult::Backpressure);
+
+        let mut in_flight = HashSet::new();
+        let retry = rearm_after_fire(entry, result, &mut in_flight)
+            .expect("a saturated lane should keep the one-shot queued for retry");
+        assert!(retry.next > now);
+        assert!(in_flight.is_empty());
     }
 
     #[tokio::test]
