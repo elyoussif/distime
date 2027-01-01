@@ -22,7 +22,7 @@ pub const MODULES: &[(&str, &str)] = &[
 // Bump this revision whenever the embedded modules change independently of a
 // workspace package-version bump. Existing databases compare this value during
 // release bootstrap, so the new schema is applied even between Distime releases.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.3");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.4");
 
 /// Reserved namespaces. Lint rejects user definitions in all three.
 pub fn reserved_function(name: &str) -> bool {
@@ -96,6 +96,59 @@ mod bootstrap_tests {
     use super::bootstrap;
     use serde_json::Value;
     use surrealdb::{Surreal, engine::local::Mem, opt::Config};
+
+    #[tokio::test]
+    async fn scheduled_jobs_migrate_to_fenced_claim_fields() {
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        // Model a database created before durable job claims were added.
+        db.query(
+            "CREATE type::record('distime_scheduled', 'legacy-job') \
+             SET system = 'test', job = 'run', at = time::now(), params = {}, \
+                 state = 'pending', attempts = 2, available_at = time::now()",
+        )
+        .await
+        .expect("legacy scheduled row should be created")
+        .check()
+        .expect("legacy scheduled row should persist");
+
+        bootstrap(&db)
+            .await
+            .expect("the updated standard library should migrate existing scheduled rows");
+
+        let mut response = db
+            .query(
+                "SELECT state, attempts, claim_generation, lease_until \
+                 FROM type::record('distime_scheduled', 'legacy-job')",
+            )
+            .await
+            .expect("migrated scheduled row should be queryable")
+            .check()
+            .expect("migrated scheduled row query should succeed");
+        let row: Value = response
+            .take::<surrealdb::types::Value>(0)
+            .expect("migrated scheduled row should decode")
+            .into_json_value();
+        assert_eq!(row["state"], "pending");
+        assert_eq!(row["attempts"], 2);
+        assert_eq!(row["claim_generation"], 0);
+        assert!(row["lease_until"].is_null());
+
+        db.query(
+            "UPDATE type::record('distime_scheduled', 'legacy-job') \
+             SET state = 'running', claim_generation = 1, lease_until = time::now() + 60s",
+        )
+        .await
+        .expect("a running durable job claim should be accepted by the migrated schema")
+        .check()
+        .expect("the new claim state and lease should persist");
+    }
 
     #[tokio::test]
     async fn declaration_helpers_return_pure_tagged_values() {
