@@ -41,7 +41,15 @@ pub fn fingerprint(project_root: &Path) -> Option<Fingerprint> {
     // The loader validates these resource roots, even when they are empty.
     // Hash their presence and directory metadata so adding/removing an empty
     // retired or supported directory still causes a reload attempt.
-    for directory in ["migrations", "commands", "views", "events", "jobs", "api", "assets"] {
+    for directory in [
+        "migrations",
+        "commands",
+        "views",
+        "events",
+        "jobs",
+        "api",
+        "assets",
+    ] {
         let path = project_root.join(directory);
         path.strip_prefix(project_root)
             .unwrap_or(&path)
@@ -177,7 +185,6 @@ pub async fn watch_application(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::fingerprint;
@@ -192,10 +199,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "distime-watch-{}-{nonce}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("distime-watch-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&root).expect("temporary project should be created");
         root
     }
