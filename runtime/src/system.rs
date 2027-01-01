@@ -509,8 +509,9 @@ mod interaction_failure_policy_tests {
         resolve::{CommandRoute, RouteTable},
         types::{Defer, RouteMiddleware},
     };
-    use serde_json::{Value, json};
-    use std::{collections::HashMap, time::{SystemTime, UNIX_EPOCH}};
+    use serde_json::json;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use tokio::time::Instant;
 
     fn route(id: &str, defer: Option<Defer>) -> CommandRoute {
         CommandRoute {
