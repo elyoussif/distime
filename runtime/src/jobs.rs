@@ -87,6 +87,8 @@ async fn claim_job_attempt(
              SET state = 'dead', completed_at = time::now(), lease_until = NONE \\
              WHERE (state IS NONE OR state = 'pending' OR \\
                     (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \\
+               AND (at IS NONE OR at <= time::now()) \
+               AND (available_at IS NONE OR available_at <= time::now()) \
                AND (attempts ?? 0) >= $max_attempts RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
@@ -183,7 +185,8 @@ pub(crate) async fn record_job_failure(
             "UPDATE type::record('distime_scheduled', $id) \\
              SET state = $state, lease_until = NONE, \\
                  available_at = type::datetime($available_at), last_error = $last_error \\
-             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
+             WHERE state = 'running' AND claim_generation = $claim_generation \
+               AND lease_until > time::now() RETURN AFTER",
         )
         .bind(("id", id.to_owned()))
         .bind(("state", next_state))
@@ -605,6 +608,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn expired_job_claim_cannot_commit_even_before_a_successor_claims_it() {
+        let (services, id) = services().await;
+        services
+            .database
+            .query("DEFINE TABLE expired_job_runs SCHEMALESS")
+            .await
+            .expect("expired-job table should be defined")
+            .check()
+            .expect("expired-job table should exist");
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/job-expired"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        CREATE expired_job_runs SET marker = "must-rollback";
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("expired job API should be defined")
+            .check()
+            .expect("expired job API definition should succeed");
+        services
+            .database
+            .query(
+                "UPDATE type::record('distime_scheduled', $id) \
+                 SET lease_until = time::now() - 1s",
+            )
+            .bind(("id", id.clone()))
+            .await
+            .expect("current claim lease should expire")
+            .check()
+            .expect("current claim lease should update");
+
+        let result = run_job(
+            &services,
+            "/test/job-expired",
+            json!({}),
+            json!({}),
+            &id,
+            1,
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "a worker whose lease expired cannot commit even before a successor claim arrives"
+        );
+
+        let mut response = services
+            .database
+            .query("SELECT * FROM expired_job_runs")
+            .await
+            .expect("expired-job side effects should be queryable")
+            .check()
+            .expect("expired-job side-effect query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("expired-job side effects should decode");
+        assert!(rows.is_empty(), "expired worker writes must roll back");
+
+        let mut response = services
+            .database
+            .query("SELECT state, claim_generation FROM type::record('distime_scheduled', $id)")
+            .bind(("id", id))
+            .await
+            .expect("scheduled claim should be queryable")
+            .check()
+            .expect("scheduled claim query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("scheduled claim should decode");
+        assert_eq!(rows[0]["state"], "running");
+        assert_eq!(rows[0]["claim_generation"], 1);
+    }
+
+    #[tokio::test]
     async fn job_failures_persist_backoff_once_and_dead_letter_at_the_limit() {
         let (system, _scheduled) = test_system("/run").await;
         create_scheduled(&system, "job-retry", 0).await;
@@ -739,7 +825,8 @@ async fn run_job(
                 .query(
                     "UPDATE type::record('distime_scheduled', $id) \\
                      SET state = 'done', completed_at = time::now(), lease_until = NONE \\
-                     WHERE state = 'running' AND claim_generation = $generation RETURN AFTER",
+                     WHERE state = 'running' AND claim_generation = $generation \
+                       AND lease_until > time::now() RETURN AFTER",
                 )
                 .bind(("id", instance.to_owned()))
                 .bind(("generation", generation))
