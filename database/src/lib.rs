@@ -548,9 +548,8 @@ mod migration_recovery_tests {
             .expect("database metadata should remain queryable")
             .check()
             .expect("database metadata query should succeed");
-        let info: surrealdb::types::Value = response
-            .take(0)
-            .expect("database metadata should decode");
+        let info: surrealdb::types::Value =
+            response.take(0).expect("database metadata should decode");
         let info = info.into_json_value();
         let has_table = match info.get("tables") {
             Some(Value::Object(tables)) => tables.contains_key("migration_probe"),
