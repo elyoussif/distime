@@ -252,11 +252,10 @@ async fn execute_job(
     claim: Option<(&str, u64)>,
     deadline: tokio::time::Instant,
 ) -> diagnostics::Result<()> {
-    let execution = std::panic::AssertUnwindSafe(run_job(
-        system, job_name, raw_params, claim, deadline,
-    ))
-    .catch_unwind()
-    .await;
+    let execution =
+        std::panic::AssertUnwindSafe(run_job(system, job_name, raw_params, claim, deadline))
+            .catch_unwind()
+            .await;
 
     match execution {
         Ok(result) => result,
@@ -765,7 +764,8 @@ mod tests {
             recovered_result.is_err(),
             "the recovered retry should still exercise the deliberately invalid diagnostic schema"
         );
-        let recovered = scheduled_row_without_last_error(&system, "job-retry-persist-failure").await;
+        let recovered =
+            scheduled_row_without_last_error(&system, "job-retry-persist-failure").await;
         assert_eq!(recovered["state"], "running");
         assert_eq!(recovered["attempts"], 2);
         assert_eq!(recovered["claim_generation"], 2);

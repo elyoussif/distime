@@ -429,8 +429,7 @@ mod scheduled_reconciliation_tests {
                     assert_eq!(id, "future-one");
                     assert_eq!(params["user"], "42");
                     assert!(
-                        at > tokio::time::Instant::now()
-                            + std::time::Duration::from_secs(9 * 60),
+                        at > tokio::time::Instant::now() + std::time::Duration::from_secs(9 * 60),
                         "the scheduler should retain the future due time"
                     );
                 }

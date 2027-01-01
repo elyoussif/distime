@@ -86,7 +86,17 @@ pub(crate) async fn run_until(
     context: Value,
     deadline: tokio::time::Instant,
 ) -> Result<Outcome> {
-    run_inner(services, lane, path, body, context, None, None, Some(deadline)).await
+    run_inner(
+        services,
+        lane,
+        path,
+        body,
+        context,
+        None,
+        None,
+        Some(deadline),
+    )
+    .await
 }
 
 /// Run a claimed one-shot against the same absolute deadline used by the job
