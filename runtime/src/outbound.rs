@@ -670,7 +670,7 @@ mod outbound_tests {
             system::System,
         };
         use kernel::registry::{SystemHandle, SystemState, SystemsRegistry};
-        use std::{collections::HashMap, sync::Arc, time::Duration};
+        use std::{collections::HashMap, sync::Arc};
         use tokio::{
             io::AsyncWriteExt,
             net::TcpListener,
