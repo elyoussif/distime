@@ -171,21 +171,21 @@ async fn run_inner_attempt(
         match tokio::time::timeout(remaining, database::apis::invoke(&tx, path, body, context))
             .await
         {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(e)) => {
-            // Outer Err ⇒ transaction unusable. Cancel and fail.
-            let _ = tx.cancel().await;
+            Ok(Ok(reply)) => reply,
+            Ok(Err(e)) => {
+                // Outer Err ⇒ transaction unusable. Cancel and fail.
+                let _ = tx.cancel().await;
                 return Err(Error::internal(format!("api invocation failed: {e}")).into());
-        }
-        Err(_) => {
-            let _ = tx.cancel().await;
+            }
+            Err(_) => {
+                let _ = tx.cancel().await;
                 return Err(Error::internal(format!(
                     "api invocation exceeded {:?}",
                     inner_budget(lane)
                 ))
                 .into());
-        }
-    };
+            }
+        };
 
     let outcome = match decode(reply) {
         Ok(outcome) => outcome,
