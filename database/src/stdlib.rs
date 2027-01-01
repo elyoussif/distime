@@ -566,9 +566,8 @@ mod bootstrap_tests {
             .into_json_value();
 
         db.query(
-            "UPDATE type::record('distime_outbox', $id) SET state = 'done', delivered_at = time::now()",
+            "UPDATE distime_outbox SET state = 'done', delivered_at = time::now() WHERE key = 'stable-outbox-key'",
         )
-        .bind(("id", first_id.as_str().expect("record id should be a string").split_once(':').unwrap().1.to_owned()))
         .await
         .expect("test delivery state should be updated")
         .check()
