@@ -60,6 +60,7 @@ pub async fn run_job(
     body: Value,
     context: Value,
     instance: &str,
+    claim_generation: u64,
 ) -> Result<Outcome> {
     run_inner(
         services,
@@ -67,7 +68,7 @@ pub async fn run_job(
         path,
         body,
         context,
-        Some(instance),
+        Some((instance, claim_generation)),
         None,
     )
     .await
@@ -92,7 +93,7 @@ async fn run_inner(
     path: &str,
     body: Value,
     context: Value,
-    job_instance: Option<&str>,
+    job_instance: Option<(&str, u64)>,
     event_delivery: Option<(&str, u64)>,
 ) -> Result<Outcome> {
     let deadline = tokio::time::Instant::now() + inner_budget(lane);
@@ -146,7 +147,7 @@ async fn run_inner_attempt(
     path: &str,
     body: Value,
     context: Value,
-    job_instance: Option<&str>,
+    job_instance: Option<(&str, u64)>,
     event_delivery: Option<(&str, u64)>,
     deadline: tokio::time::Instant,
 ) -> std::result::Result<Outcome, InvocationAttemptError> {
@@ -196,21 +197,24 @@ async fn run_inner_attempt(
     };
     match outcome.verdict {
         Verdict::Commit => {
-            if let Some(instance) = job_instance {
+            if let Some((instance, claim_generation)) = job_instance {
                 let completion = async {
                     let mut response = tx
                         .query(
                             "UPDATE type::record('distime_scheduled', $id) \
-                             SET state = 'done', completed_at = time::now() RETURN AFTER",
+                             SET state = 'done', completed_at = time::now(), \
+                                 lease_until = NONE, last_error = NONE \
+                             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
                         )
                         .bind(("id", instance.to_owned()))
+                        .bind(("claim_generation", claim_generation))
                         .await
                         .map_err(|error| error.to_string())?
                         .check()
                         .map_err(|error| error.to_string())?;
                     let rows: Vec<Value> = response.take(0).map_err(|error| error.to_string())?;
                     if rows.is_empty() {
-                        return Err("the scheduled instance record does not exist".to_owned());
+                        return Err("the scheduled instance is no longer owned by this claim".to_owned());
                     }
                     Ok::<(), String>(())
                 }
@@ -267,8 +271,8 @@ async fn run_inner_attempt(
             // A deliberate rollback is still a completed invocation. There
             // are no handler writes to pair with this marker, so record it
             // after cancelling the handler transaction.
-            if let Some(instance) = job_instance {
-                complete_job_after_rollback(&services.database, instance).await?;
+            if let Some((instance, claim_generation)) = job_instance {
+                complete_job_after_rollback(&services.database, instance, claim_generation).await?;
             }
             if let Some((delivery_id, claim_generation)) = event_delivery {
                 complete_event_after_rollback(&services.database, delivery_id, claim_generation)
@@ -317,13 +321,19 @@ async fn complete_event_after_rollback(
     Ok(())
 }
 
-async fn complete_job_after_rollback(db: &database::Connection, instance: &str) -> Result<()> {
+async fn complete_job_after_rollback(
+    db: &database::Connection,
+    instance: &str,
+    claim_generation: u64,
+) -> Result<()> {
     let mut response = db
         .query(
             "UPDATE type::record('distime_scheduled', $id) \
-             SET state = 'done', completed_at = time::now() RETURN AFTER",
+             SET state = 'done', completed_at = time::now(), lease_until = NONE, last_error = NONE \
+             WHERE state = 'running' AND claim_generation = $claim_generation RETURN AFTER",
         )
         .bind(("id", instance.to_owned()))
+        .bind(("claim_generation", claim_generation))
         .await
         .map_err(|error| {
             Error::internal(format!(
@@ -343,7 +353,7 @@ async fn complete_job_after_rollback(db: &database::Connection, instance: &str) 
     })?;
     if rows.is_empty() {
         return Err(Error::internal(format!(
-            "scheduled job '{instance}' does not exist"
+            "scheduled job '{instance}' is no longer owned by this claim"
         )));
     }
     Ok(())
@@ -366,7 +376,8 @@ mod tests {
             .expect("Distime's standard schema should install");
         db.query(
             "CREATE type::record('distime_scheduled', 'job-one') \
-             SET system = 'test', job = 'run', at = time::now(), state = 'pending'",
+             SET system = 'test', job = 'run', at = time::now(), state = 'running', \
+                 attempts = 1, claim_generation = 1, lease_until = time::now() + 60s",
         )
         .await
         .expect("test job row should be created")
@@ -551,11 +562,89 @@ mod tests {
             .check()
             .expect("test API definition should succeed");
 
-        let outcome = run_job(&services, "/test/job", json!({}), json!({}), &id)
+        let outcome = run_job(&services, "/test/job", json!({}), json!({}), &id, 1)
             .await
             .expect("test job API should run");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Commit);
         assert_eq!(scheduled_state(&services, &id).await, "done");
+    }
+
+    #[tokio::test]
+    async fn stale_job_claim_cannot_commit_handler_writes_or_complete_new_claim() {
+        let (services, id) = services().await;
+        services
+            .database
+            .query("DEFINE TABLE stale_job_runs SCHEMALESS")
+            .await
+            .expect("stale-job test table should be defined")
+            .check()
+            .expect("stale-job test table should exist");
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/test/job-stale"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        CREATE stale_job_runs SET marker = "must-rollback";
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("stale job API should be defined")
+            .check()
+            .expect("stale job API definition should succeed");
+        services
+            .database
+            .query(
+                "UPDATE type::record('distime_scheduled', $id) \
+                 SET claim_generation = 2, lease_until = time::now() + 60s",
+            )
+            .bind(("id", id.clone()))
+            .await
+            .expect("new worker claim should supersede generation 1")
+            .check()
+            .expect("new worker claim should persist");
+
+        let result = run_job(&services, "/test/job-stale", json!({}), json!({}), &id, 1).await;
+        assert!(
+            result.is_err(),
+            "a superseded worker must not commit under an older claim generation"
+        );
+
+        let mut response = services
+            .database
+            .query("SELECT * FROM stale_job_runs")
+            .await
+            .expect("stale side-effect table should be queryable")
+            .check()
+            .expect("stale side-effect query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("stale side-effect rows should decode");
+        assert!(
+            rows.is_empty(),
+            "the stale handler's application writes must roll back with its rejected completion marker"
+        );
+
+        let mut response = services
+            .database
+            .query("SELECT state, claim_generation FROM type::record('distime_scheduled', $id)")
+            .bind(("id", id))
+            .await
+            .expect("scheduled claim should be queryable")
+            .check()
+            .expect("scheduled claim query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("scheduled claim should decode");
+        assert_eq!(rows[0]["state"], "running");
+        assert_eq!(rows[0]["claim_generation"], 2);
     }
 
     #[tokio::test]
