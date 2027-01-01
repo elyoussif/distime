@@ -147,8 +147,11 @@ impl Core {
                 }
             }
             State::Deferred | State::DeferredUpdate => {
-                *self.state.write().await = State::Responded;
+                // Keep the acknowledged state until Discord confirms the edit.
+                // On a transient failure, report_error can retry this same
+                // original response instead of treating it as already delivered.
                 self.edit_original(&body, files).await?;
+                *self.state.write().await = State::Responded;
             }
             State::Responded => self.post_followup(&body, files).await?,
             State::Shown => {
@@ -351,5 +354,147 @@ fn flag_bit(name: &str) -> u64 {
         "ephemeral" => EPHEMERAL,
         "components_v2" => COMPONENTS_V2,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod response_state_tests {
+    use super::Core;
+    use crate::http::DiscordClient;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        task::JoinHandle,
+    };
+
+    async fn callback_server(
+        statuses: Vec<u16>,
+    ) -> (Arc<DiscordClient>, JoinHandle<Vec<(String, String, Value)>>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mock Discord server should bind");
+        let address = listener
+            .local_addr()
+            .expect("mock Discord server should have an address");
+        let server = tokio::spawn(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let mut requests = Vec::with_capacity(statuses.len());
+                for status in statuses {
+                    let (mut stream, _) = listener
+                        .accept()
+                        .await
+                        .expect("mock Discord should accept the request");
+                    let mut request = Vec::new();
+                    let (header_end, content_length) = loop {
+                        let mut chunk = [0_u8; 2048];
+                        let read = stream
+                            .read(&mut chunk)
+                            .await
+                            .expect("mock Discord should read the request");
+                        assert_ne!(read, 0, "request ended before its body arrived");
+                        request.extend_from_slice(&chunk[..read]);
+                        if let Some(header_end) =
+                            request.windows(4).position(|window| window == b"\r\n\r\n")
+                        {
+                            let headers = String::from_utf8_lossy(&request[..header_end]);
+                            let content_length = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    name.eq_ignore_ascii_case("content-length")
+                                        .then(|| value.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .expect("request should have Content-Length");
+                            if request.len() >= header_end + 4 + content_length {
+                                break (header_end, content_length);
+                            }
+                        }
+                    };
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let mut first_line = headers.lines().next().unwrap_or_default().split_whitespace();
+                    let method = first_line.next().unwrap_or_default().to_owned();
+                    let path = first_line.next().unwrap_or_default().to_owned();
+                    let body: Value = serde_json::from_slice(
+                        &request[header_end + 4..header_end + 4 + content_length],
+                    )
+                    .expect("request body should be JSON");
+                    requests.push((method, path, body));
+
+                    let (reason, response_body) = match status {
+                        204 => ("No Content", ""),
+                        500 => (
+                            "Internal Server Error",
+                            r#"{"message":"temporary response failure"}"#,
+                        ),
+                        _ => ("Mock Response", ""),
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response_body}",
+                        response_body.len()
+                    );
+                    stream
+                        .write_all(response.as_bytes())
+                        .await
+                        .expect("mock Discord should send its response");
+                }
+                requests
+            })
+            .await
+            .expect("Discord interactions should reach the mock server")
+        });
+        let client = Arc::new(
+            DiscordClient::with_base("test-token".into(), format!("http://{address}"))
+                .expect("mock Discord client should construct"),
+        );
+        (client, server)
+    }
+
+    fn interaction_payload() -> Value {
+        json!({
+            "id": "111111111111111111",
+            "application_id": "222222222222222222",
+            "token": "interaction-token",
+            "type": 2
+        })
+    }
+
+    #[tokio::test]
+    async fn failed_edit_of_a_deferred_reply_keeps_error_reporting_recoverable() {
+        let (client, server) = callback_server(vec![204, 500, 204]).await;
+        let core = Core::new(client, &interaction_payload())
+            .expect("command interaction should construct");
+
+        core.defer(true)
+            .await
+            .expect("the initial defer callback should succeed");
+        assert!(
+            core.reply(json!({ "content": "the action completed" }))
+                .await
+                .is_err(),
+            "the first edit of the deferred reply should fail"
+        );
+        core.report_error("The reply could not be delivered.").await;
+
+        let requests = server.await.expect("mock Discord requests should finish");
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].0, "POST");
+        assert_eq!(requests[0].2["type"], 5);
+        assert_eq!(requests[1].0, "PATCH");
+        assert_eq!(
+            requests[1].1,
+            "/webhooks/222222222222222222/interaction-token/messages/@original"
+        );
+        assert_eq!(requests[2].0, "PATCH");
+        assert_eq!(
+            requests[2].1,
+            "/webhooks/222222222222222222/interaction-token/messages/@original"
+        );
+        assert_eq!(
+            requests[2].2["content"],
+            "The reply could not be delivered."
+        );
     }
 }
