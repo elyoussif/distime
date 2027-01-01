@@ -167,8 +167,8 @@ mod bootstrap_tests {
         // This record is valid under the old SCHEMAFULL definition, but has
         // neither claim_generation nor lease_until.
         db.query(
-            "CREATE type::record('distime_scheduled', 'legacy-job') \\
-             SET system = 'test', job = 'run', at = time::now(), params = {}, \\
+            "CREATE type::record('distime_scheduled', 'legacy-job') \
+             SET system = 'test', job = 'run', at = time::now(), params = {}, \
                  state = 'pending', attempts = 2, available_at = time::now()",
         )
         .await
@@ -182,7 +182,7 @@ mod bootstrap_tests {
 
         let mut response = db
             .query(
-                "SELECT state, attempts, claim_generation, lease_until \\
+                "SELECT state, attempts, claim_generation, lease_until \
                  FROM type::record('distime_scheduled', 'legacy-job')",
             )
             .await
@@ -200,7 +200,7 @@ mod bootstrap_tests {
         assert!(row["lease_until"].is_null());
 
         db.query(
-            "UPDATE type::record('distime_scheduled', 'legacy-job') \\
+            "UPDATE type::record('distime_scheduled', 'legacy-job') \
              SET state = 'running', claim_generation = 1, lease_until = time::now() + 60s",
         )
         .await
