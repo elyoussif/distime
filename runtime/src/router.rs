@@ -1533,10 +1533,10 @@ mod click_claim_database_tests {
         .await;
         db.query("UPDATE type::record('component_state', $tk) SET expires_at = time::now() - 1s")
             .bind(("tk", TOKEN.to_owned()))
-        .await
-        .expect("modal state should be expired")
-        .check()
-        .expect("modal state expiry should persist");
+            .await
+            .expect("modal state should be expired")
+            .check()
+            .expect("modal state expiry should persist");
 
         let (client, callback) = callback_server(204).await;
         let system = modal_system(&db, client);
