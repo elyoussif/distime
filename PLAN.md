@@ -798,7 +798,7 @@ Define the desired contract explicitly: one current owner per lease generation; 
 #### E5 — Gateway, workers, hot reload, and graceful shutdown
 
 - Test Gateway reconnect/resume and identify which in-memory state is restored, reset, or reconciled. Record an explicit observation gap when replay is unavailable; reconcile only through supported Discord APIs.
-- [x] Fix the hot-reload watcher/source-layout mismatch: fingerprint SurrealQL feature sources in commands/, views/, events/, and jobs/, plus migrations; keep retired layouts observable so reload reports errors instead of silently retaining stale routes. Empty project snapshots remain fingerprintable so deleting the final feature source also triggers validation.
+- [x] Fix the hot-reload watcher/source-layout mismatch: fingerprint SurrealQL feature sources in commands/, views/, events/, and jobs/, plus migrations; keep retired layouts observable so reload reports errors instead of silently retaining stale routes. Empty project snapshots remain fingerprintable so deleting the last feature source also triggers reload.
 - Test worker panic/restart, repeated restart backoff, queue retention during supervisor replacement, and reload while work is queued or executing.
 - Specify shutdown order: stop admission, then drain/cancel accepted work according to its durability contract, stop workers/reconcilers, and release resources. Test each boundary.
 
