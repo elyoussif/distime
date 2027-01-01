@@ -745,9 +745,8 @@ mod tests {
 
     #[tokio::test]
     async fn failed_retry_metadata_recovers_after_lease_expiry_and_never_starts_attempt_thirteen() {
-        let (system, mut scheduled) = test_system("/missing").await;
+        let (system, mut scheduled) = test_system("/mis").await;
         create_scheduled(&system, "job-retry-persist-failure", 0).await;
-        create_scheduled(&system, "job-exhausted", MAX_JOB_ATTEMPTS - 1).await;
         system
             .services
             .database
@@ -778,14 +777,57 @@ mod tests {
             ScheduleMsg::CompleteOnce { ref id } if id == "job-retry-persist-failure"
         ));
 
-        expire_claim(&system, "job-retry-persist-failure").await;
-        let recovered = claim_job_attempt(&system, "run", "job-retry-persist-failure")
+        system
+            .registry
+            .write()
             .await
-            .expect("expired claim should be queryable")
-            .expect("expired claim should be recoverable");
-        assert_eq!(recovered, 2);
-        assert_eq!(scheduled_row(&system, "job-retry-persist-failure").await["attempts"], 2);
+            .insert("test".to_owned(), system.handle.clone());
+        expire_claim(&system, "job-retry-persist-failure").await;
+        crate::register_pending(
+            &system.services.database,
+            &system.registry,
+            &system.services.scheduler,
+        )
+        .await
+        .expect("pending reconciliation should re-arm an expired running claim");
+        match scheduled
+            .try_recv()
+            .expect("reconciler should schedule the expired running claim")
+        {
+            ScheduleMsg::Add { system: owner, job, spec } => {
+                assert_eq!(owner, "test");
+                assert_eq!(job, "run");
+                assert!(matches!(
+                    *spec,
+                    kernel::scheduler::Spec::Once {
+                        id: Some(ref id),
+                        ..
+                    } if id == "job-retry-persist-failure"
+                ));
+            }
+            _ => panic!("expected the reconciler to add the expired one-shot"),
+        }
+        let recovered_result = handle_job(
+            &system,
+            "run",
+            serde_json::json!({}),
+            Some("job-retry-persist-failure"),
+        )
+        .await;
+        assert!(
+            recovered_result.is_err(),
+            "the recovered retry should still exercise the deliberately invalid diagnostic schema"
+        );
+        let recovered = scheduled_row(&system, "job-retry-persist-failure").await;
+        assert_eq!(recovered["state"], "running");
+        assert_eq!(recovered["attempts"], 2);
+        assert_eq!(recovered["claim_generation"], 2);
+        assert!(matches!(
+            scheduled.try_recv().expect("recovered work should release its local marker"),
+            ScheduleMsg::CompleteOnce { ref id } if id == "job-retry-persist-failure"
+        ));
 
+        create_scheduled(&system, "job-exhausted", MAX_JOB_ATTEMPTS - 1).await;
         let exhausted_result =
             handle_job(&system, "run", serde_json::json!({}), Some("job-exhausted")).await;
         assert!(exhausted_result.is_err());
@@ -793,16 +835,36 @@ mod tests {
         assert_eq!(exhausted["state"], "running");
         assert_eq!(exhausted["attempts"], MAX_JOB_ATTEMPTS);
         expire_claim(&system, "job-exhausted").await;
-        assert!(
-            claim_job_attempt(&system, "run", "job-exhausted")
-                .await
-                .expect("exhausted lease recovery should complete")
-                .is_none(),
-            "an exhausted one-shot must not start attempt thirteen"
-        );
+        crate::register_pending(
+            &system.services.database,
+            &system.registry,
+            &system.services.scheduler,
+        )
+        .await
+        .expect("reconciler should recover an exhausted expired claim");
+        match scheduled
+            .try_recv()
+            .expect("reconciler should schedule the exhausted claim for retirement")
+        {
+            ScheduleMsg::Add { spec, .. } => assert!(matches!(
+                *spec,
+                kernel::scheduler::Spec::Once {
+                    id: Some(ref id),
+                    ..
+                } if id == "job-exhausted"
+            )),
+            _ => panic!("expected an exhausted durable one-shot"),
+        }
+        handle_job(&system, "run", serde_json::json!({}), Some("job-exhausted"))
+            .await
+            .expect("exhausted lease recovery should mark the row dead without a handler start");
         let dead = scheduled_row(&system, "job-exhausted").await;
         assert_eq!(dead["state"], "dead");
         assert_eq!(dead["attempts"], MAX_JOB_ATTEMPTS);
+        assert!(matches!(
+            scheduled.try_recv().expect("dead-lettering should release the local marker"),
+            ScheduleMsg::CompleteOnce { ref id } if id == "job-exhausted"
+        ));
     }
 }
 
