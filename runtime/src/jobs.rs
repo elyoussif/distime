@@ -5,7 +5,7 @@ use kernel::registry::Lane;
 
 use crate::{invoke, outbound::dispatch_api_outcome};
 
-const MAX_JOB_ATTEMPTS: u64 = 12;
+pub(crate) const MAX_JOB_ATTEMPTS: u64 = 12;
 const MAX_JOB_ERROR_CHARS: usize = 2048;
 const JOB_CLAIM_LEASE_SECONDS: u64 = 60;
 const JOB_EXECUTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
@@ -89,7 +89,6 @@ async fn claim_job_attempt(
              WHERE (state IS NONE OR state = 'pending' OR \
                     (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
                AND (at IS NONE OR at <= time::now()) \
-               AND (available_at IS NONE OR available_at <= time::now()) \
                AND (attempts ?? 0) >= $max_attempts RETURN AFTER",
         )
         .bind(("id", id.to_owned()))

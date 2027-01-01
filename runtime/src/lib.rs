@@ -122,7 +122,10 @@ pub async fn register_pending(
             "SELECT *, record::id(id) AS id_key FROM distime_scheduled \
              WHERE (state IS NONE OR state = 'pending' OR \
                     (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \
-               AND (available_at IS NONE OR available_at <= time::now())",
+               AND ((available_at IS NONE OR available_at <= time::now()) OR \
+                    ((attempts ?? 0) >= 12 AND \
+                     (state IS NONE OR state = 'pending' OR \
+                      (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now())))) )",
         )
         .await
         .map_err(|error| Error::internal(format!("failed to read scheduled instances: {error}")))?;
@@ -212,7 +215,16 @@ pub async fn register_pending(
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .map(|value| value.to_utc())
             .unwrap_or_else(|| at.to_utc());
-        let due_at = at.to_utc().max(available_at).max(lease_until);
+        let exhausted = row
+            .get("attempts")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            >= crate::jobs::MAX_JOB_ATTEMPTS;
+        let due_at = if exhausted {
+            at.to_utc().max(lease_until)
+        } else {
+            at.to_utc().max(available_at).max(lease_until)
+        };
         let delay = (due_at - chrono::Utc::now())
             .to_std()
             .unwrap_or(std::time::Duration::ZERO);
