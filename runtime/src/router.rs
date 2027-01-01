@@ -16,6 +16,8 @@ use tokio::{
 
 use crate::{outbound::respond_api, system::System};
 
+const INTERACTION_RECEIPT_TTL_DAYS: u64 = 7;
+
 #[tracing::instrument(skip_all, fields(system = %system.name))]
 pub async fn route(system: &System, payload: &Value) -> Result<()> {
     let interaction_type = payload["type"].as_i64().unwrap_or(0);
@@ -227,7 +229,25 @@ async fn route_stateful_interaction(
         }
     }
 
-    if !claim_click(&system.db, &system.name, token).await? {
+    let interaction_id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            Error::outbound(
+                system.name.clone(),
+                "interaction claim",
+                "Discord interaction payload is missing its ID",
+            )
+        })?;
+    if !claim_click(
+        &system.db,
+        &system.name,
+        token,
+        interaction_id,
+        kind.context_kind(),
+    )
+    .await?
+    {
         state_reply(core, &system.name, kind.limited_message()).await?;
         return Ok(());
     }
@@ -272,6 +292,15 @@ async fn route_stateful_interaction(
                 release_click(&system.db, &system.name, token).await?;
             }
             response
+        }
+        Err(error) if error.is_commit_outcome_unknown() => {
+            tracing::error!(
+                system = %system.name,
+                interaction_id,
+                error = %error,
+                "not releasing a stateful-interaction claim because the API transaction commit outcome is unknown"
+            );
+            Err(error)
         }
         Err(error) => match release_click(&system.db, &system.name, token).await {
             Ok(()) => Err(error),
@@ -633,24 +662,135 @@ async fn component_state(db: &Connection, system: &str, token: &str) -> Result<O
     Ok(rows.into_iter().next())
 }
 
-/// Claims one click against the state's limit. The WHERE carries the limit
-/// check, so the claim itself is the enforcement -- no read-then-write gap.
-async fn claim_click(db: &Connection, system: &str, token: &str) -> Result<bool> {
-    let mut res = db
+/// Returns whether a Discord interaction ID already has a durable receipt.
+async fn interaction_receipt_exists(db: &Connection, interaction_id: &str) -> Result<bool> {
+    let mut response = db
         .query(
-            "UPDATE component_state SET clicks += 1 \
-             WHERE id = type::record('component_state', $tk) AND system = $system \
-               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \
+            "SELECT * FROM type::record('distime_interaction_receipts', $interaction_id) LIMIT 1",
+        )
+        .bind(("interaction_id", interaction_id.to_owned()))
+        .await
+        .map_err(|error| Error::internal(format!(
+            "could not verify interaction receipt '{interaction_id}': {error}"
+        )))?
+        .check()
+        .map_err(|error| Error::internal(format!(
+            "could not verify interaction receipt '{interaction_id}': {error}"
+        )))?;
+    let rows: Vec<Value> = response.take(0).map_err(|error| {
+        Error::internal(format!(
+            "could not decode interaction receipt '{interaction_id}': {error}"
+        ))
+    })?;
+    Ok(!rows.is_empty())
+}
+
+/// Atomically records one Discord delivery and spends one state use. A repeated
+/// interaction ID cannot spend another use, even when the view allows many clicks.
+async fn claim_click(
+    db: &Connection,
+    system: &str,
+    token: &str,
+    interaction_id: &str,
+    kind: &str,
+) -> Result<bool> {
+    let mut tx = db
+        .clone()
+        .begin()
+        .await
+        .map_err(|error| Error::internal(format!("could not begin interaction claim: {error}")))?;
+
+    let create = tx
+        .query(format!(
+            "CREATE type::record('distime_interaction_receipts', $interaction_id) \\
+             SET system = $system, state_token = $token, kind = $kind, \\
+                 created_at = time::now(), expires_at = time::now() + {INTERACTION_RECEIPT_TTL_DAYS}d RETURN AFTER"
+        ))
+        .bind(("interaction_id", interaction_id.to_owned()))
+        .bind(("system", system.to_owned()))
+        .bind(("token", token.to_owned()))
+        .bind(("kind", kind.to_owned()))
+        .await;
+    let create = match create {
+        Ok(response) => response.check(),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = create {
+        let _ = tx.cancel().await;
+        if interaction_receipt_exists(db, interaction_id).await? {
+            return Ok(false);
+        }
+        return Err(Error::internal(format!(
+            "could not create receipt for interaction '{interaction_id}': {error}"
+        )));
+    }
+
+    let update = tx
+        .query(
+            "UPDATE component_state SET clicks += 1 \\
+             WHERE id = type::record('component_state', $tk) AND system = $system \\
+               AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \\
              RETURN AFTER",
         )
-        .bind(("tk", token.to_string()))
-        .bind(("system", system.to_string()))
-        .await
-        .map_err(|e| Error::outbound(String::new(), "component state claim", e.to_string()))?;
-    let rows: Vec<Value> = res
-        .take(0)
-        .map_err(|e| Error::outbound(String::new(), "component state claim", e.to_string()))?;
-    Ok(!rows.is_empty())
+        .bind(("tk", token.to_owned()))
+        .bind(("system", system.to_owned()))
+        .await;
+    let mut response = match update {
+        Ok(response) => match response.check() {
+            Ok(response) => response,
+            Err(error) => {
+                let _ = tx.cancel().await;
+                return Err(Error::internal(format!(
+                    "component state claim failed for interaction '{interaction_id}': {error}"
+                )));
+            }
+        },
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::internal(format!(
+                "component state claim failed for interaction '{interaction_id}': {error}"
+            )));
+        }
+    };
+    let rows: Vec<Value> = match response.take(0) {
+        Ok(rows) => rows,
+        Err(error) => {
+            let _ = tx.cancel().await;
+            return Err(Error::internal(format!(
+                "could not decode component state claim for interaction '{interaction_id}': {error}"
+            )));
+        }
+    };
+    if rows.is_empty() {
+        tx.cancel().await.map_err(|error| {
+            Error::internal(format!(
+                "could not roll back unused interaction receipt '{interaction_id}': {error}"
+            ))
+        })?;
+        return Ok(false);
+    }
+
+    match tx.commit().await {
+        Ok(()) => Ok(true),
+        Err(error) if database::is_transaction_conflict(&error) => {
+            if interaction_receipt_exists(db, interaction_id).await? {
+                Ok(false)
+            } else {
+                Err(Error::internal(format!(
+                    "interaction claim transaction conflicted before receipt '{interaction_id}' was committed: {error}"
+                )))
+            }
+        }
+        Err(error) => match interaction_receipt_exists(db, interaction_id).await {
+            Ok(true) => Ok(true),
+            Ok(false) => Err(Error::commit_outcome_unknown(format!(
+                "interaction claim commit outcome is unknown for '{interaction_id}': {error}"
+            ))),
+            Err(verification_error) => Err(Error::commit_outcome_unknown(format!(
+                "interaction claim commit outcome is unknown for '{interaction_id}': {error}; receipt verification also failed: {verification_error}"
+            ))),
+        },
+    }
 }
 
 async fn state_reply(core: &Core, system: &str, message: &str) -> Result<()> {
@@ -680,6 +820,9 @@ fn maybe_sweep_expired(system: &System) {
         }
         let _ = db
             .query("DELETE FROM component_state WHERE expires_at <= time::now() LIMIT 500")
+            .await;
+        let _ = db
+            .query("DELETE FROM distime_interaction_receipts WHERE expires_at <= time::now() LIMIT 500")
             .await;
     });
 }
@@ -997,7 +1140,7 @@ mod click_claim_database_tests {
         // These handlers use native api::invoke and plain SQL; installing the
         // full Distime stdlib here would repeat ten unrelated module bootstraps
         // for every test.
-        db.query("DEFINE TABLE component_state SCHEMALESS; DEFINE TABLE click_effect SCHEMALESS;")
+        db.query("DEFINE TABLE component_state SCHEMALESS; DEFINE TABLE click_effect SCHEMALESS; DEFINE TABLE distime_interaction_receipts SCHEMALESS;")
             .await
             .expect("test tables should be defined")
             .check()
@@ -1150,8 +1293,17 @@ mod click_claim_database_tests {
             pinned: Default::default(),
             middleware: RouteMiddleware::default(),
         };
+        let modal_route = CommandRoute {
+            system: "app".into(),
+            id: "mdl".into(),
+            api: Some("/tst/clc".into()),
+            render: None,
+            pinned: Default::default(),
+            middleware: RouteMiddleware::default(),
+        };
         let mut api_routes = RouteTable::default();
         api_routes.components.insert("btn".into(), route);
+        api_routes.modals.insert("mdl".into(), modal_route);
         let state = Arc::new(SystemState {
             api_routes,
             ..SystemState::default()
@@ -1202,6 +1354,36 @@ mod click_claim_database_tests {
             .await
     }
 
+    fn modal_payload() -> Value {
+        json!({
+            "id": "666666666666666666",
+            "application_id": "222222222222222222",
+            "token": "modal-interaction-token",
+            "type": 5,
+            "guild_id": "333333333333333333",
+            "channel_id": "444444444444444444",
+            "member": { "user": { "id": "555555555555555555" } },
+            "data": {
+                "custom_id": format!("mdl:{TOKEN}"),
+                "components": [{
+                    "type": 1,
+                    "components": [{
+                        "type": 4,
+                        "custom_id": "name",
+                        "value": "Ada"
+                    }]
+                }]
+            }
+        })
+    }
+
+    async fn route_modal(system: &System) -> diagnostics::Result<()> {
+        let payload = modal_payload();
+        let core = Core::new(system.services.client.clone(), &payload)
+            .expect("modal interaction should construct");
+        route_stateful_interaction(system, &core, &payload, StatefulInteractionKind::Modal).await
+    }
+
     fn unavailable_client() -> Arc<discord::http::DiscordClient> {
         Arc::new(
             discord::http::DiscordClient::with_base(
@@ -1219,14 +1401,15 @@ mod click_claim_database_tests {
         let barrier = Arc::new(tokio::sync::Barrier::new(ATTEMPTS));
         let mut tasks = Vec::with_capacity(ATTEMPTS);
 
-        for _ in 0..ATTEMPTS {
+        for index in 0..ATTEMPTS {
             let db = db.clone();
             let barrier = barrier.clone();
+            let interaction_id = format!("interaction-{index}");
             tasks.push(tokio::spawn(async move {
                 barrier.wait().await;
-                claim_click(&db, "app", TOKEN)
+                claim_click(&db, "app", TOKEN, &interaction_id, "component")
                     .await
-                    .expect("click claim query should succeed")
+                    .expect("click claim transaction should succeed")
             }));
         }
 
@@ -1243,7 +1426,7 @@ mod click_claim_database_tests {
             .expect("the released claim should be updated");
         assert_eq!(click_count(&db).await, 0);
         assert!(
-            claim_click(&db, "app", TOKEN)
+            claim_click(&db, "app", TOKEN, "fresh-after-release", "component")
                 .await
                 .expect("a released claim should be available"),
             "rollback compensation should make the remaining use available"
@@ -1262,12 +1445,47 @@ mod click_claim_database_tests {
             .expect("component state expiry should persist");
 
         assert!(
-            !claim_click(&db, "app", TOKEN)
+            !claim_click(&db, "app", TOKEN, "expired-interaction", "component")
                 .await
                 .expect("expired click claim should be rejected"),
             "expiry must be part of the atomic claim, not only the earlier lookup"
         );
         assert_eq!(click_count(&db).await, 0);
+    }
+
+    #[tokio::test]
+    async fn duplicate_interaction_id_cannot_spend_another_use_even_after_release() {
+        let db = database(3).await;
+        assert!(
+            claim_click(&db, "app", TOKEN, "same-discord-interaction", "component")
+                .await
+                .expect("first interaction claim should succeed")
+        );
+        assert_eq!(click_count(&db).await, 1);
+
+        assert!(
+            !claim_click(&db, "app", TOKEN, "same-discord-interaction", "component")
+                .await
+                .expect("duplicate interaction should be recognized")
+        );
+        assert_eq!(click_count(&db).await, 1);
+
+        release_click(&db, "app", TOKEN)
+            .await
+            .expect("rollback should compensate the use counter");
+        assert_eq!(click_count(&db).await, 0);
+
+        assert!(
+            !claim_click(&db, "app", TOKEN, "same-discord-interaction", "component")
+                .await
+                .expect("the receipt should continue fencing the same Discord delivery")
+        );
+        assert!(
+            claim_click(&db, "app", TOKEN, "new-discord-interaction", "component")
+                .await
+                .expect("a fresh user action should remain eligible")
+        );
+        assert_eq!(click_count(&db).await, 1);
     }
 
     #[tokio::test]
@@ -1353,6 +1571,33 @@ mod click_claim_database_tests {
         let callback = callback.await.expect("Discord callback should complete");
 
         assert_eq!(callback["type"], 6);
+        assert_eq!(click_count(&db).await, 1);
+        assert_eq!(effect_count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn modal_submission_uses_the_shared_database_claim_lifecycle() {
+        let db = database(1).await;
+        define_click_api(
+            &db,
+            r#"
+            CREATE click_effect:effect SET value = "modal-committed";
+            {
+                status: 200,
+                body: { "$distime": "none", "tx": "commit" }
+            }
+            "#,
+        )
+        .await;
+        let (client, callback) = callback_server(204).await;
+        let system = system(&db, client);
+
+        route_modal(&system)
+            .await
+            .expect("modal submission should commit through the shared lifecycle");
+        let callback = callback.await.expect("modal acknowledgement should complete");
+
+        assert!(callback["type"].as_u64().is_some());
         assert_eq!(click_count(&db).await, 1);
         assert_eq!(effect_count(&db).await, 1);
     }

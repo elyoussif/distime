@@ -12,6 +12,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("effects", include_str!("../std/effects.surql")),
     // Durable inbox and scheduled indexes must follow effects' row migrations.
     ("event_indexes", include_str!("../std/event_indexes.surql")),
+    ("interaction_receipts", include_str!("../std/interaction_receipts.surql")),
     ("middleware", include_str!("../std/middleware.surql")),
     ("audit", include_str!("../std/audit.surql")),
     ("declare", include_str!("../std/declare.surql")),
@@ -22,7 +23,7 @@ pub const MODULES: &[(&str, &str)] = &[
 // Bump this revision whenever the embedded modules change independently of a
 // workspace package-version bump. Existing databases compare this value during
 // release bootstrap, so the new schema is applied even between Distime releases.
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.4");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.5");
 
 /// Reserved namespaces. Lint rejects user definitions in all three.
 pub fn reserved_function(name: &str) -> bool {
@@ -148,7 +149,7 @@ mod bootstrap_tests {
                 .check()
                 .unwrap_or_else(|error| panic!("legacy std::{name} should install: {error}"));
         }
-        let previous_version = format!("{}+std.3", env!("CARGO_PKG_VERSION"));
+        let previous_version = format!("{}+std.4", env!("CARGO_PKG_VERSION"));
         assert_ne!(VERSION, previous_version);
         transaction
             .query("UPSERT distime_meta:std SET version = $version, applied_at = time::now()")
@@ -205,6 +206,16 @@ mod bootstrap_tests {
         .expect("the upgraded state type should accept a running claim")
         .check()
         .expect("the new claim state and lease should persist");
+
+        db.query(
+            "CREATE type::record('distime_interaction_receipts', 'legacy-replay') \
+             SET system = 'test', state_token = 'claim-token', kind = 'modal', \
+                 created_at = time::now(), expires_at = time::now() + 7d",
+        )
+        .await
+        .expect("the upgraded schema should accept durable interaction receipts")
+        .check()
+        .expect("interaction receipt fields and expiry should persist");
     }
 
     #[tokio::test]

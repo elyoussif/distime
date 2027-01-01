@@ -22,6 +22,9 @@ pub enum Error {
     Internal(Box<internal::Error>),
     #[error(transparent)]
     #[diagnostic(transparent)]
+    CommitOutcomeUnknown(Box<internal::Error>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     ApiResolution(Box<api_resolution::Error>),
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -181,6 +184,18 @@ impl Error {
         Self::Internal(Box::new(internal::Error {
             message: message.into(),
         }))
+    }
+
+    /// The database may have committed even though its acknowledgement was lost.
+    /// Callers must fail closed and must not compensate or replay the operation.
+    pub fn commit_outcome_unknown(message: impl Into<String>) -> Self {
+        Self::CommitOutcomeUnknown(Box::new(internal::Error {
+            message: message.into(),
+        }))
+    }
+
+    pub fn is_commit_outcome_unknown(&self) -> bool {
+        matches!(self, Self::CommitOutcomeUnknown(_))
     }
 
     pub fn batch(errors: Vec<Error>) -> Self {
