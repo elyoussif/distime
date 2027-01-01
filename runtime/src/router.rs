@@ -1255,9 +1255,9 @@ mod click_claim_database_tests {
     async fn expired_component_state_cannot_win_a_click_claim() {
         let db = database(1).await;
         db.query(
-            "UPDATE type::record('component_state', $token) SET expires_at = time::now() - 1s",
+            "UPDATE type::record('component_state', $tk) SET expires_at = time::now() - 1s",
         )
-        .bind(("token", TOKEN.to_owned()))
+        .bind(("tk", TOKEN.to_owned()))
         .await
         .expect("component state should be expired")
         .check()
