@@ -659,6 +659,37 @@ mod durable_event_tests {
     }
 
     #[tokio::test]
+    async fn concurrent_reconcilers_cannot_claim_the_same_delivery_generation() {
+        let db = database::connect_memory()
+            .await
+            .expect("memory database should start");
+        database::stdlib::bootstrap(&db)
+            .await
+            .expect("standard schema should install");
+        let id = persist_delivery(
+            &db,
+            "session-race",
+            92,
+            "audit",
+            "message_create",
+            &json!({ "content": "claim race" }),
+        )
+        .await
+        .expect("delivery should persist");
+
+        let (first, second) = tokio::join!(
+            super::claim_delivery(&db, &id),
+            super::claim_delivery(&db, &id),
+        );
+        let first = first.expect("first claim query should succeed");
+        let second = second.expect("second claim query should succeed");
+        assert!(
+            matches!((first, second), (Some(1), None) | (None, Some(1))),
+            "exactly one concurrent claimant should own generation one"
+        );
+    }
+
+    #[tokio::test]
     async fn inbox_status_counts_each_durable_delivery_state() {
         let db = database::connect_memory()
             .await

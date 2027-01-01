@@ -438,12 +438,20 @@ mod tests {
             .expect("newer claim should persist");
         services
             .database
+            .query("DEFINE TABLE IF NOT EXISTS stale_event_fence SCHEMALESS")
+            .await
+            .expect("stale-event side-effect table should be defined")
+            .check()
+            .expect("stale-event side-effect table should exist");
+        services
+            .database
             .query(
                 r#"
                 DEFINE API "/test/event"
                     FOR post
                     PERMISSIONS NONE
                     THEN {
+                        CREATE stale_event_fence SET marker = "handler-ran";
                         {
                             status: 200,
                             body: { "$distime": "none", "tx": "commit" }
@@ -463,6 +471,21 @@ mod tests {
             "the stale owner's completion fence must abort its transaction"
         );
         assert_eq!(event_state(&services, delivery).await, "running");
+
+        let mut response = services
+            .database
+            .query("SELECT * FROM stale_event_fence")
+            .await
+            .expect("stale handler side effects should be queryable")
+            .check()
+            .expect("stale handler side-effect query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("stale handler side-effect rows should decode");
+        assert!(
+            rows.is_empty(),
+            "a stale transaction must not commit handler side effects"
+        );
     }
 
     #[tokio::test]
