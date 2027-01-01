@@ -764,14 +764,14 @@ mod durable_event_tests {
         )
         .await
         .expect("event should persist");
-        db.query("UPDATE type::record('distime_event_deliveries', $id) SET state = 'running'")
+        db.query("UPDATE type::record('distime_event_deliveries', $id) SET state = 'running', claim_generation = 1")
             .bind(("id", id.clone()))
             .await
             .expect("delivery should enter running state")
             .check()
             .expect("running state should persist");
 
-        super::complete_skipped(&db, &id)
+        super::complete_skipped(&db, &id, 1)
             .await
             .expect("skipped event should complete");
 
@@ -806,7 +806,7 @@ mod durable_event_tests {
         .await
         .expect("event should persist");
         db.query(
-            "UPDATE type::record('distime_event_deliveries', $id) SET state = 'running', attempts = 12",
+            "UPDATE type::record('distime_event_deliveries', $id) SET state = 'running', attempts = 12, claim_generation = 1",
         )
         .bind(("id", id.clone()))
         .await
@@ -814,7 +814,7 @@ mod durable_event_tests {
         .check()
         .expect("final-attempt state should persist");
 
-        super::record_event_failure(&db, &id, "terminal failure")
+        super::record_event_failure(&db, &id, 1, "terminal failure")
             .await
             .expect("terminal failure should be recorded");
 
