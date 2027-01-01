@@ -1199,8 +1199,7 @@ mod tests {
             .expect("restored table should be queryable")
             .check()
             .expect("restored table query should succeed");
-        let rows: Vec<serde_json::Value> =
-            response.take(0).expect("restored rows should decode");
+        let rows: Vec<serde_json::Value> = response.take(0).expect("restored rows should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["marker"], "survives");
         restored
