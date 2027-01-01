@@ -120,8 +120,10 @@ pub async fn run() -> diagnostics::Result<()> {
         registry.clone(),
         sink.clone(),
         scheduler_status.clone(),
-        event_inbox_status.clone(),
-        services.database.clone(),
+        components::runtime_status::RuntimeStatusData {
+            database: services.database.clone(),
+            event_inbox: event_inbox_status.clone(),
+        },
         runtime_control.started_at(),
         runtime_control.status_sender(),
         status_stop_rx,
