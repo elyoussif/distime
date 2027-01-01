@@ -55,7 +55,9 @@ async fn route_command(system: &System, core: &Core, payload: &Value, data: &Val
         let key = cooldown_key(&system.name, &path, cooldown.mode, payload)
             .ok_or_else(|| missing_cooldown_identity(system, &path, cooldown.mode))?;
         let remaining = check_cooldown(&system.cooldowns, &key, cooldown.duration()).await;
-        maybe_sweep_expired(system);
+        if deadline.is_none() {
+            maybe_sweep_expired(system);
+        }
         if let Some(remaining) = remaining {
             let seconds = remaining.as_secs();
             core.reply(json!({
@@ -217,7 +219,9 @@ async fn route_stateful_interaction(
         .defer
         .is_none()
         .then(|| interaction_handler_deadline(payload));
-    maybe_sweep_expired(system);
+    if deadline.is_none() {
+        maybe_sweep_expired(system);
+    }
     let state_result = if let Some(deadline) = deadline {
         match tokio::time::timeout_at(
             deadline,
