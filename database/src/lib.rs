@@ -594,9 +594,7 @@ mod migration_recovery_tests {
             .expect("migration effects should be queryable")
             .check()
             .expect("migration effects query should succeed");
-        let rows: Vec<Value> = response
-            .take(0)
-            .expect("migration effects should decode");
+        let rows: Vec<Value> = response.take(0).expect("migration effects should decode");
         assert_eq!(rows.len(), 1, "the versioned migration must not replay");
 
         db.shutdown()
