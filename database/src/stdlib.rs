@@ -1,5 +1,6 @@
 //! The Distime standard library: SurrealQL embedded in the binary.
-//! Its version IS the Distime version — there is no separate std identity.
+//! Its installed version follows Distime's package version and an explicit
+//! embedded-schema revision so additive schema changes are applied on upgrade.
 
 use crate::Connection;
 
@@ -16,7 +17,10 @@ pub const MODULES: &[(&str, &str)] = &[
     ("transform", include_str!("../std/transform.surql")),
 ];
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Bump this revision whenever the embedded modules change independently of a
+// workspace package-version bump. Existing databases compare this value during
+// release bootstrap, so the new schema is applied even between Distime releases.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+std.2");
 
 /// Reserved namespaces. Lint rejects user definitions in all three.
 pub fn reserved_function(name: &str) -> bool {
@@ -46,9 +50,14 @@ async fn installed(db: &Connection) -> String {
 }
 
 /// Idempotent. Release builds skip when the installed version matches the
-/// binary; debug builds always re-apply so std edits take effect immediately.
+/// embedded standard-library revision; debug builds always re-apply so edits
+/// take effect immediately.
 pub async fn bootstrap(db: &Connection) -> Result<(), String> {
-    if !cfg!(debug_assertions) && installed(db).await == VERSION {
+    bootstrap_with_mode(db, cfg!(debug_assertions)).await
+}
+
+async fn bootstrap_with_mode(db: &Connection, debug_build: bool) -> Result<(), String> {
+    if !debug_build && installed(db).await == VERSION {
         return Ok(());
     }
     let tx = db.clone().begin().await.map_err(|e| e.to_string())?;
@@ -685,6 +694,56 @@ mod bootstrap_tests {
         let rows: Vec<Value> = response.take(0).expect("audit records should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["route"], "/test/audit_commit");
+    }
+
+    #[tokio::test]
+    async fn release_bootstrap_reapplies_new_embedded_schema_revision() {
+        use super::{VERSION, bootstrap_with_mode};
+
+        let db = Surreal::new::<Mem>(Config::default())
+            .await
+            .expect("in-memory database should start");
+        db.use_ns("distime")
+            .use_db("distime")
+            .await
+            .expect("test namespace and database should be selected");
+
+        bootstrap_with_mode(&db, true)
+            .await
+            .expect("current standard library should install");
+
+        // Simulate a database created by the previous embedded revision.
+        db.query("REMOVE FIELD claim_generation ON distime_event_deliveries")
+            .await
+            .expect("legacy schema should drop the not-yet-installed field")
+            .check()
+            .expect("legacy schema change should succeed");
+        db.query("UPDATE distime_meta:std SET version = $version")
+            .bind(("version", env!("CARGO_PKG_VERSION")))
+            .await
+            .expect("legacy standard-library version should be restored")
+            .check()
+            .expect("legacy standard-library version should persist");
+
+        assert_ne!(
+            VERSION,
+            env!("CARGO_PKG_VERSION"),
+            "the embedded schema revision must differ from the previous package-only version"
+        );
+        bootstrap_with_mode(&db, false)
+            .await
+            .expect("release bootstrap should apply the newer embedded revision");
+
+        db.query(
+            "CREATE type::record('distime_event_deliveries', 'legacy-upgrade') SET \
+             system = 'audit', event = 'message_create', payload = {}, \
+             session_id = 'legacy-session', sequence = 1, \
+             state = 'pending', attempts = 0, claim_generation = 1",
+        )
+        .await
+        .expect("upgraded schema should accept the new claim-generation field")
+        .check()
+        .expect("upgraded schema should validate the new claim-generation field");
     }
 
     #[tokio::test]
