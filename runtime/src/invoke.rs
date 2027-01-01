@@ -799,7 +799,7 @@ mod tests {
             .check()
             .expect("test API definition should succeed");
 
-        let outcome = run_job(&services, "/test/job", json!({}), json!({}), &id)
+        let outcome = run_job(&services, "/test/job", json!({}), json!({}), &id, 1)
             .await
             .expect("rollback is a completed job outcome");
         assert_eq!(outcome.verdict, kernel::outcome::Verdict::Rollback);

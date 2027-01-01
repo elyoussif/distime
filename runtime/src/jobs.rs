@@ -24,19 +24,19 @@ async fn claim_job_attempt(
     let mut response = system
         .services
         .database
-        .query(
+        .query(&format!(
             "UPDATE type::record('distime_scheduled', $id) \\
              SET state = 'running', \\
                  attempts = (attempts ?? 0) + 1, \\
                  claim_generation = (claim_generation ?? 0) + 1, \\
-                 lease_until = time::now() + 60s \\
+                 lease_until = time::now() + {JOB_CLAIM_LEASE_SECONDS}s \\
              WHERE (state IS NONE OR state = 'pending' OR \\
                     (state = 'running' AND (lease_until IS NONE OR lease_until <= time::now()))) \\
                AND (at IS NONE OR at <= time::now()) \\
                AND (available_at IS NONE OR available_at <= time::now()) \\
                AND (attempts IS NONE OR attempts < $max_attempts) \\
-             RETURN AFTER",
-        )
+             RETURN AFTER"
+        ))
         .bind(("id", id.to_owned()))
         .bind(("max_attempts", MAX_JOB_ATTEMPTS))
         .await
