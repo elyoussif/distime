@@ -667,7 +667,9 @@ mod tests {
     #[tokio::test]
     async fn failed_retry_metadata_recovers_after_lease_expiry_and_never_starts_attempt_thirteen() {
         let (system, mut scheduled) = test_system("/mis").await;
-        create_scheduled(&system, "job-retry-persist-failure", 0).await;
+        // Install the deliberately incompatible field before creating rows.
+        // SurrealDB 4 requires a migration for tightening a SCHEMAFULL field
+        // after records already exist.
         system
             .services
             .database
@@ -676,6 +678,7 @@ mod tests {
             .expect("test schema should reject string retry diagnostics")
             .check()
             .expect("test last_error constraint should be installed");
+        create_scheduled(&system, "job-retry-persist-failure", 0).await;
 
         let result = handle_job(
             &system,
