@@ -792,6 +792,12 @@ mod tests {
         let exhausted = scheduled_row_without_last_error(&system, "job-exhausted").await;
         assert_eq!(exhausted["state"], "running");
         assert_eq!(exhausted["attempts"], MAX_JOB_ATTEMPTS);
+        assert!(matches!(
+            scheduled
+                .try_recv()
+                .expect("the twelfth failed attempt should release its local marker"),
+            ScheduleMsg::CompleteOnce { ref id } if id == "job-exhausted"
+        ));
         expire_claim(&system, "job-exhausted").await;
         crate::register_pending(
             &system.services.database,
