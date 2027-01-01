@@ -596,7 +596,10 @@ mod bootstrap_tests {
         let rows: Vec<Value> = rows.take(0).expect("stable-key rows should decode");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["payload"]["content"], "first");
-        assert_eq!(rows[0]["state"], "done", "replay must not resurrect delivered work");
+        assert_eq!(
+            rows[0]["state"], "done",
+            "replay must not resurrect delivered work"
+        );
 
         assert!(
             db.query(
@@ -615,7 +618,11 @@ mod bootstrap_tests {
             .check()
             .expect("stable-key count query should succeed");
         let ids: Vec<Value> = count.take(0).expect("stable-key ids should decode");
-        assert_eq!(ids.len(), 1, "a failed mismatched replay must not add a row");
+        assert_eq!(
+            ids.len(),
+            1,
+            "a failed mismatched replay must not add a row"
+        );
     }
 
     #[tokio::test]

@@ -479,12 +479,20 @@ mod tests {
                 .await
             }
         );
-        assert!(first.is_ok(), "first concurrent invocation should commit: {first:?}");
-        assert!(second.is_ok(), "second concurrent invocation should resolve idempotently: {second:?}");
+        assert!(
+            first.is_ok(),
+            "first concurrent invocation should commit: {first:?}"
+        );
+        assert!(
+            second.is_ok(),
+            "second concurrent invocation should resolve idempotently: {second:?}"
+        );
 
         let mut response = services
             .database
-            .query("SELECT kind, payload, key FROM distime_outbox WHERE key = 'concurrent-stable-key'")
+            .query(
+                "SELECT kind, payload, key FROM distime_outbox WHERE key = 'concurrent-stable-key'",
+            )
             .await
             .expect("concurrent outbox row should be queryable")
             .check()
@@ -492,7 +500,11 @@ mod tests {
         let rows: Vec<Value> = response
             .take(0)
             .expect("concurrent outbox rows should decode");
-        assert_eq!(rows.len(), 1, "concurrent matching keys must create one effect");
+        assert_eq!(
+            rows.len(),
+            1,
+            "concurrent matching keys must create one effect"
+        );
         assert_eq!(rows[0]["payload"]["content"], "same effect");
     }
 
