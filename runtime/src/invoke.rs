@@ -438,7 +438,9 @@ async fn run_inner_attempt(
                 if database::is_transaction_conflict(&error) {
                     return Err(InvocationAttemptError::RetryableConflict(error.to_string()));
                 }
-                return Err(Error::internal(format!("commit failed: {error}")).into());
+                return Err(
+                    Error::commit_outcome_unknown(format!("commit failed: {error}")).into(),
+                );
             }
         }
         Verdict::Rollback => {
