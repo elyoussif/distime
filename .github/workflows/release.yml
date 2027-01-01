@@ -1,0 +1,161 @@
+name: Cross-platform binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "cli/**"
+      - "README.md"
+      - "LICENSE"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distime-binaries-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            binary_suffix: ""
+            archive: tar.gz
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            binary_suffix: ""
+            archive: tar.gz
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary_suffix: ".exe"
+            archive: zip
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            binary_suffix: ".exe"
+            archive: zip
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            binary_suffix: ""
+            archive: tar.gz
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            binary_suffix: ""
+            archive: tar.gz
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      BINARY_SUFFIX: ${{ matrix.binary_suffix }}
+      ARCHIVE: ${{ matrix.archive }}
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.sha) }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add native compilation target
+        run: rustup target add "${{ matrix.target }}"
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # Resolve the lockfile on each native runner before invoking Cargo with
+      # --locked. Some target-specific dependency edges are added only when
+      # Cargo resolves the workspace for that platform.
+      - name: Resolve Cargo.lock for this platform
+        shell: pwsh
+        run: cargo metadata --format-version 1 | Out-Null
+
+      - name: Compile Distime
+        run: cargo build --locked --release --package cli --bin distime --target "${{ matrix.target }}"
+
+      - name: Package executable and documentation
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          suffix = os.environ["BINARY_SUFFIX"]
+          archive = os.environ["ARCHIVE"]
+          version = os.environ["VERSION"]
+
+          binary = Path("target") / target / "release" / f"distime{suffix}"
+          if not binary.is_file():
+              raise SystemExit(f"Expected compiled executable was not found: {binary}")
+
+          files = [
+              (binary.name, binary),
+              ("README.md", Path("README.md")),
+              ("LICENSE", Path("LICENSE")),
+          ]
+          output_dir = Path("dist")
+          output_dir.mkdir(exist_ok=True)
+          output = output_dir / f"distime-{version}-{target}.{archive}"
+
+          if archive == "zip":
+              with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as package:
+                  for name, path in files:
+                      package.write(path, arcname=name)
+          else:
+              with tarfile.open(output, "w:gz") as package:
+                  for name, path in files:
+                      package.add(path, arcname=name)
+
+          print(f"Created {output}")
+          PY
+
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: distime-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: distime-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: dist
+        run: |
+          sha256sum distime-* > SHA256SUMS
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -14,6 +14,30 @@ cargo install --path cli
 
 This installs the `distime` command in Cargo's binary directory (usually `~/.cargo/bin`). Make sure that directory is on your `PATH`.
 
+## Binary releases
+
+Prebuilt binaries are attached to GitHub Releases for Linux, Windows, and macOS. Each release contains native archives for:
+
+| Platform | Architecture | Target |
+|---|---|---|
+| Linux | x64 | `x86_64-unknown-linux-gnu` |
+| Linux | ARM64 | `aarch64-unknown-linux-gnu` |
+| Windows | x64 | `x86_64-pc-windows-msvc` |
+| Windows | ARM64 | `aarch64-pc-windows-msvc` |
+| macOS | Intel | `x86_64-apple-darwin` |
+| macOS | Apple Silicon | `aarch64-apple-darwin` |
+
+Every archive includes the `distime` executable, this README, and the MPL-2.0 license. Releases also include a `SHA256SUMS` file. The macOS binaries are not code-signed or notarized.
+
+Push a version tag to build and publish a release:
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Pull requests that touch the Rust workspace, CLI, or release workflow compile all six targets and upload temporary workflow artifacts without publishing a release. Manual workflow runs do the same.
+
 ## Get started
 
 Create a project and connect it to the guild the bot will serve:
