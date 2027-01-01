@@ -12,6 +12,15 @@ pub mod surql_scan;
 
 pub type Connection = Surreal<Db>;
 
+/// Whether a transaction commit failed because another transaction wrote the
+/// same key first. Only this typed conflict is safe for the runtime to retry.
+pub fn is_transaction_conflict(error: &surrealdb::Error) -> bool {
+    matches!(
+        error.query_details(),
+        Some(surrealdb::types::QueryError::TransactionConflict)
+    )
+}
+
 /// Every query dies here, no exceptions. The tokio watchdogs in the worker
 /// decide when the USER gets told (15s interactions, 30s jobs); this decides
 /// when a wedged handler actually stops burning CPU -- cancellation in tokio

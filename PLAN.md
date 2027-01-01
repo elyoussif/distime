@@ -676,8 +676,8 @@ Priorities are ordered by dependency and risk. Each item should become a small, 
 
 **Current initiative: Phase E — runtime and operational reliability.** PR #34 is merged. The Lantern Guild is now in a stable maintenance period; story work is limited to genuine defects, fairness issues, or material quality improvements, not feature expansion as a prerequisite to other work.
 
-1. Investigate durable event inbox lease/claim ownership first. Prove or disprove the queue-delay/reconciliation race described in Phase E before choosing a fix.
-2. Harden outbox idempotency and ambiguous Discord delivery behavior without repeating already-committed application transactions.
+1. [x] Investigate and fence durable event inbox lease/claim ownership. PR #35 is merged at 65f15b8c3642dea8e200f1efe3090b8a81f0ab3e; exact-head CI passed the queue/TTY acceptance and Watch checks.
+2. **In progress:** Harden outbox idempotency and ambiguous Discord delivery behavior without repeating already-committed application transactions.
 3. Audit scheduled jobs and scheduler recovery: duplicate dispatch, retry state, overlap, missed runs, and shutdown.
 4. Extend interaction lifecycle tests around click claims, cooldown admission, state expiry, transaction rollback, and failed response delivery while preserving the guarantees already established in PRs #28 and #29.
 5. Correct the hot-reload watcher/source-layout mismatch and verify Gateway reconnect/resume, worker supervision, reload during work, and graceful shutdown.

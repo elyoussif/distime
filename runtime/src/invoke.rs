@@ -73,6 +73,19 @@ pub async fn run_job(
     .await
 }
 
+const MAX_TRANSACTION_RETRIES: usize = 3;
+
+enum InvocationAttemptError {
+    RetryableConflict(String),
+    Failure(Error),
+}
+
+impl From<Error> for InvocationAttemptError {
+    fn from(error: Error) -> Self {
+        Self::Failure(error)
+    }
+}
+
 async fn run_inner(
     services: &Services,
     lane: Lane,
@@ -82,6 +95,61 @@ async fn run_inner(
     job_instance: Option<&str>,
     event_delivery: Option<(&str, u64)>,
 ) -> Result<Outcome> {
+    let deadline = tokio::time::Instant::now() + inner_budget(lane);
+    for attempt in 0..=MAX_TRANSACTION_RETRIES {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::internal(format!(
+                "API invocation exceeded {:?} including transaction retries",
+                inner_budget(lane)
+            )));
+        }
+        match run_inner_attempt(
+            services,
+            lane,
+            path,
+            body.clone(),
+            context.clone(),
+            job_instance,
+            event_delivery,
+            deadline,
+        )
+        .await
+        {
+            Ok(outcome) => return Ok(outcome),
+            Err(InvocationAttemptError::Failure(error)) => return Err(error),
+            Err(InvocationAttemptError::RetryableConflict(error))
+                if attempt < MAX_TRANSACTION_RETRIES =>
+            {
+                let delay = Duration::from_millis(5 * (attempt as u64 + 1));
+                tracing::debug!(
+                    attempt = attempt + 1,
+                    retry_after_ms = delay.as_millis(),
+                    %error,
+                    "retrying API invocation after a SurrealDB transaction conflict"
+                );
+                tokio::time::sleep(delay).await;
+            }
+            Err(InvocationAttemptError::RetryableConflict(error)) => {
+                return Err(Error::internal(format!(
+                    "API transaction still conflicted after {} attempts: {error}",
+                    MAX_TRANSACTION_RETRIES + 1
+                )));
+            }
+        }
+    }
+    unreachable!("the bounded transaction retry loop always returns")
+}
+
+async fn run_inner_attempt(
+    services: &Services,
+    lane: Lane,
+    path: &str,
+    body: Value,
+    context: Value,
+    job_instance: Option<&str>,
+    event_delivery: Option<(&str, u64)>,
+    deadline: tokio::time::Instant,
+) -> std::result::Result<Outcome, InvocationAttemptError> {
     let tx = services
         .database
         .clone()
@@ -89,32 +157,41 @@ async fn run_inner(
         .await
         .map_err(|e| Error::internal(format!("could not begin transaction: {e}")))?;
 
-    let reply = match tokio::time::timeout(
-        inner_budget(lane),
-        database::apis::invoke(&tx, path, body, context),
-    )
-    .await
-    {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(e)) => {
-            // Outer Err ⇒ transaction unusable. Cancel and fail.
-            let _ = tx.cancel().await;
-            return Err(Error::internal(format!("api invocation failed: {e}")));
-        }
-        Err(_) => {
-            let _ = tx.cancel().await;
-            return Err(Error::internal(format!(
-                "api invocation exceeded {:?}",
-                inner_budget(lane)
-            )));
-        }
-    };
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        let _ = tx.cancel().await;
+        return Err(Error::internal(format!(
+            "API invocation exceeded {:?} including transaction retries",
+            inner_budget(lane)
+        ))
+        .into());
+    }
+
+    let reply =
+        match tokio::time::timeout(remaining, database::apis::invoke(&tx, path, body, context))
+            .await
+        {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(e)) => {
+                // Outer Err ⇒ transaction unusable. Cancel and fail.
+                let _ = tx.cancel().await;
+                return Err(Error::internal(format!("api invocation failed: {e}")).into());
+            }
+            Err(_) => {
+                let _ = tx.cancel().await;
+                return Err(Error::internal(format!(
+                    "api invocation exceeded {:?}",
+                    inner_budget(lane)
+                ))
+                .into());
+            }
+        };
 
     let outcome = match decode(reply) {
         Ok(outcome) => outcome,
         Err(error) => {
             let _ = tx.cancel().await;
-            return Err(Error::internal(format!("invalid API response: {error}")));
+            return Err(Error::internal(format!("invalid API response: {error}")).into());
         }
     };
     match outcome.verdict {
@@ -142,7 +219,8 @@ async fn run_inner(
                     let _ = tx.cancel().await;
                     return Err(Error::internal(format!(
                         "could not atomically complete scheduled job '{instance}': {error}"
-                    )));
+                    ))
+                    .into());
                 }
             }
             if let Some((delivery_id, claim_generation)) = event_delivery {
@@ -171,12 +249,16 @@ async fn run_inner(
                     let _ = tx.cancel().await;
                     return Err(Error::internal(format!(
                         "could not atomically complete observer event '{delivery_id}': {error}"
-                    )));
+                    ))
+                    .into());
                 }
             }
-            tx.commit()
-                .await
-                .map_err(|e| Error::internal(format!("commit failed: {e}")))?;
+            if let Err(error) = tx.commit().await {
+                if database::is_transaction_conflict(&error) {
+                    return Err(InvocationAttemptError::RetryableConflict(error.to_string()));
+                }
+                return Err(Error::internal(format!("commit failed: {error}")).into());
+            }
         }
         Verdict::Rollback => {
             tx.cancel()
@@ -359,6 +441,91 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap_or("missing")
             .to_owned()
+    }
+
+    #[tokio::test]
+    async fn concurrent_stable_outbox_emissions_retry_and_resolve_to_one_effect() {
+        use super::run;
+        use kernel::registry::Lane;
+
+        let (services, _job_id) = services().await;
+        services
+            .database
+            .query(
+                r#"
+                DEFINE API "/idd"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        fn::distime::emit(
+                            'discord.message.create',
+                            { channel: '12345678901234567', content: 'same effect' },
+                            'concurrent-stable-key'
+                        );
+                        {
+                            status: 200,
+                            body: { "$distime": "none", "tx": "commit" }
+                        }
+                    };
+                "#,
+            )
+            .await
+            .expect("stable-key test API should be defined")
+            .check()
+            .expect("stable-key test API definition should succeed");
+
+        let services = Arc::new(services);
+        let first_services = services.clone();
+        let second_services = services.clone();
+        let (first, second) = tokio::join!(
+            async move {
+                run(
+                    &first_services,
+                    Lane::Interaction,
+                    "/idd",
+                    json!({}),
+                    json!({}),
+                )
+                .await
+            },
+            async move {
+                run(
+                    &second_services,
+                    Lane::Interaction,
+                    "/idd",
+                    json!({}),
+                    json!({}),
+                )
+                .await
+            }
+        );
+        assert!(
+            first.is_ok(),
+            "first concurrent invocation should commit: {first:?}"
+        );
+        assert!(
+            second.is_ok(),
+            "second concurrent invocation should resolve idempotently: {second:?}"
+        );
+
+        let mut response = services
+            .database
+            .query(
+                "SELECT kind, payload, key FROM distime_outbox WHERE key = 'concurrent-stable-key'",
+            )
+            .await
+            .expect("concurrent outbox row should be queryable")
+            .check()
+            .expect("concurrent outbox query should succeed");
+        let rows: Vec<Value> = response
+            .take(0)
+            .expect("concurrent outbox rows should decode");
+        assert_eq!(
+            rows.len(),
+            1,
+            "concurrent matching keys must create one effect"
+        );
+        assert_eq!(rows[0]["payload"]["content"], "same effect");
     }
 
     #[tokio::test]
