@@ -116,9 +116,8 @@ mod bootstrap_tests {
             .begin()
             .await
             .expect("legacy standard-library transaction should begin");
-        let new_state_type = "DEFINE TYPE OVERWRITE distime_schedule_state AS 'pending' | 'running' | 'done' | 'dead';";
-        let old_state_type =
-            "DEFINE TYPE IF NOT EXISTS distime_schedule_state AS 'pending' | 'done' | 'dead';";
+        let new_running_state =
+            "ALTER TYPE distime_schedule_state ADD VALUE IF NOT EXISTS 'running';\\n";
         let new_claim_generation = "DEFINE FIELD OVERWRITE claim_generation ON distime_scheduled TYPE int DEFAULT 0\n    MIGRATE EXISTING ROWS AS distime_scheduled_claim_generation_v1 USING 0;\n";
         let new_lease =
             "DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;\n";
@@ -126,8 +125,8 @@ mod bootstrap_tests {
         for (name, embedded) in MODULES {
             let legacy = match *name {
                 "types" => {
-                    assert!(embedded.contains(new_state_type));
-                    embedded.replace(new_state_type, old_state_type)
+                    assert!(embedded.contains(new_running_state));
+                    embedded.replace(new_running_state, "")
                 }
                 "effects" => {
                     assert!(embedded.contains(new_claim_generation));
