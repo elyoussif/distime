@@ -279,9 +279,9 @@ async fn run_inner_attempt(
         if let Some((system, token)) = click_claim {
             let mut response = tx
                 .query(
-                    "UPDATE component_state SET clicks += 1 \\
-                     WHERE id = type::record('component_state', $tk) AND system = $system \\
-                       AND expires_at > time::now() AND (limit IS NONE OR clicks < limit) \\
+                    "UPDATE component_state SET clicks += 1
+                     WHERE id = type::record('component_state', $tk) AND system = $system
+                       AND expires_at > time::now() AND (limit IS NONE OR clicks < limit)
                      RETURN AFTER",
                 )
                 .bind(("tk", token.to_owned()))
