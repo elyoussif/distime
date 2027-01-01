@@ -350,8 +350,8 @@ async fn schedule_job(
         .and_then(Value::as_str)
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
         .map(|value| value.to_utc())
-        .unwrap_or_else(|| scheduled_at.clone());
-    let due_at = scheduled_at.clone().max(available_at).max(lease_until);
+        .unwrap_or(scheduled_at);
+    let due_at = scheduled_at.max(available_at).max(lease_until);
     let delay = (due_at - Utc::now()).to_std().unwrap_or(Duration::ZERO);
 
     if existing_rows.is_empty() {
