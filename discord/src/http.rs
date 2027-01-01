@@ -583,6 +583,48 @@ mod bucket_key_tests {
     };
     use tokio::time::{Duration, Instant};
 
+    #[tokio::test]
+    async fn request_timeout_is_reported_as_a_transient_transport_error() {
+        use super::{DiscordClient, DiscordError, RateLimiter, build_client};
+        use tokio::{io::AsyncReadExt, net::TcpListener, time::sleep};
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("timeout test listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("timeout test listener should have an address");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener
+                .accept()
+                .await
+                .expect("timeout test should receive a request");
+            let mut request = [0_u8; 1024];
+            let _ = stream
+                .read(&mut request)
+                .await
+                .expect("timeout test should read request headers");
+            sleep(Duration::from_millis(150)).await;
+        });
+
+        let client = DiscordClient {
+            client: build_client(Duration::from_millis(25))
+                .expect("short-timeout HTTP client should build"),
+            token: "test-token".into(),
+            base: format!("http://{address}"),
+            limiter: RateLimiter::new(),
+        };
+        let error = client
+            .call(Method::Get, "/guilds/12345678901234567", None, true)
+            .await
+            .expect_err("the stalled response should time out");
+        assert!(
+            matches!(error, DiscordError::Transport(_)),
+            "timeouts must remain distinguishable as retryable transport failures: {error}"
+        );
+        server.await.expect("timeout mock server should finish");
+    }
+
     #[test]
     fn expired_bucket_reset_allows_one_probe_then_waits_for_a_fresh_header() {
         let now = Instant::now();

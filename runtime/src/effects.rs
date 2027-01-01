@@ -567,8 +567,159 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_component, message_nonce, retry_delay};
-    use std::time::Duration;
+    use super::{
+        claim_next, dispatch, encode_component, message_nonce, process_one, record_id, retry_delay,
+    };
+    use kernel::registry::SystemsRegistry;
+    use serde_json::Value;
+    use std::{collections::HashMap, sync::Arc, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+        sync::{RwLock, mpsc},
+        task::JoinHandle,
+    };
+
+    enum MockReply {
+        Respond { status: u16, body: &'static str },
+        DropConnection,
+    }
+
+    async fn mock_discord_server(replies: Vec<MockReply>) -> (String, JoinHandle<Vec<Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mock Discord listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("mock Discord listener should have an address");
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener
+                    .accept()
+                    .await
+                    .expect("mock Discord should accept the request");
+                let request = read_http_request(&mut stream).await;
+                requests.push(request_json(&request));
+
+                match reply {
+                    MockReply::DropConnection => {
+                        // The test server treats the request as accepted, then
+                        // drops the response to model an ambiguous acknowledgement.
+                        drop(stream);
+                    }
+                    MockReply::Respond { status, body } => {
+                        let reason = match status {
+                            200 => "OK",
+                            429 => "Too Many Requests",
+                            503 => "Service Unavailable",
+                            _ => "Mock Response",
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        stream
+                            .write_all(response.as_bytes())
+                            .await
+                            .expect("mock Discord response should be written");
+                    }
+                }
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
+
+    async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
+        let mut request = Vec::new();
+        loop {
+            let mut chunk = [0_u8; 1024];
+            let read = stream
+                .read(&mut chunk)
+                .await
+                .expect("mock Discord should read the request");
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+
+            let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
+            else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if request.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+        request
+    }
+
+    fn request_json(request: &[u8]) -> Value {
+        let header_end = request
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("mock Discord request should contain HTTP headers");
+        serde_json::from_slice(&request[header_end + 4..])
+            .expect("mock Discord request body should be JSON")
+    }
+
+    async fn test_services(base: String) -> (Arc<crate::Services>, SystemsRegistry) {
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+        let (scheduler, _receiver) = mpsc::channel(8);
+        let services = Arc::new(crate::Services {
+            database,
+            client: Arc::new(
+                discord::http::DiscordClient::with_base("test-token".into(), base)
+                    .expect("mock Discord client should be constructed"),
+            ),
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        });
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        (services, registry)
+    }
+
+    async fn emit_test_message(services: &crate::Services, key: &str) {
+        services
+            .database
+            .query(
+                "RETURN fn::distime::emit('discord.message.create', { channel: '12345678901234567', content: 'hello from outbox' }, $key)",
+            )
+            .bind(("key", key.to_owned()))
+            .await
+            .expect("outbox message should be emitted")
+            .check()
+            .expect("outbox message should persist");
+    }
+
+    async fn outbox_row(database: &database::Connection) -> Value {
+        let mut response = database
+            .query("SELECT * FROM distime_outbox ORDER BY created_at LIMIT 1")
+            .await
+            .expect("outbox row should be queryable")
+            .check()
+            .expect("outbox row query should succeed");
+        let rows: Vec<Value> = response.take(0).expect("outbox row should decode");
+        rows.into_iter()
+            .next()
+            .expect("test should persist one outbox row")
+    }
 
     #[test]
     fn configured_guild_ids_are_validated_before_url_construction() {
@@ -646,6 +797,187 @@ mod tests {
         assert_eq!(retry_delay(1), Duration::from_secs(5));
         assert_eq!(retry_delay(2), Duration::from_secs(10));
         assert_eq!(retry_delay(12), Duration::from_secs(3600));
+    }
+
+    #[tokio::test]
+    async fn outbox_rate_limit_retry_stays_inside_one_delivery_attempt() {
+        let (base, server) = mock_discord_server(vec![
+            MockReply::Respond {
+                status: 429,
+                body: r#"{"retry_after":0.0,"message":"rate limited"}"#,
+            },
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "rate-limit-retry").await;
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("outbox worker should process the rate-limited effect")
+        );
+        let row = outbox_row(&services.database).await;
+        assert_eq!(row["state"], "done");
+        assert_eq!(
+            row["attempts"], 1,
+            "Discord's 429 retry is one outbox attempt"
+        );
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2, "the HTTP client should retry the 429");
+        assert_eq!(requests[0]["nonce"], requests[1]["nonce"]);
+        assert_eq!(requests[0]["enforce_nonce"], true);
+    }
+
+    #[tokio::test]
+    async fn failed_message_send_returns_to_durable_retry_without_http_replay() {
+        let (base, server) = mock_discord_server(vec![MockReply::Respond {
+            status: 503,
+            body: r#"{"message":"temporary Discord outage"}"#,
+        }])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "temporary-send-failure").await;
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("outbox worker should record a failed send")
+        );
+        let row = outbox_row(&services.database).await;
+        assert_eq!(row["state"], "retry_wait");
+        assert_eq!(row["attempts"], 1);
+        assert!(
+            row["last_error"]
+                .as_str()
+                .is_some_and(|message| message.contains("HTTP 503")),
+            "the retry state should retain a bounded diagnostic"
+        );
+        assert!(
+            row.get("locked_by").and_then(Value::as_str).is_none(),
+            "failed delivery must release its worker lease"
+        );
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(
+            requests.len(),
+            1,
+            "message-create POST must not be blindly retried inside the HTTP client"
+        );
+    }
+
+    #[tokio::test]
+    async fn ambiguous_message_acknowledgement_retries_with_the_same_nonce() {
+        let (base, server) = mock_discord_server(vec![
+            MockReply::DropConnection,
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "ambiguous-message-ack").await;
+
+        assert!(
+            process_one(&services, &registry, "worker-one")
+                .await
+                .expect("first delivery should be recorded as attempted")
+        );
+        let failed = outbox_row(&services.database).await;
+        assert_eq!(failed["state"], "retry_wait");
+        assert_eq!(failed["attempts"], 1);
+
+        services
+            .database
+            .query("UPDATE distime_outbox SET available_at = time::now() - 1s WHERE key = $key")
+            .bind(("key", "ambiguous-message-ack".to_owned()))
+            .await
+            .expect("test retry should be made due")
+            .check()
+            .expect("test retry should update");
+
+        assert!(
+            process_one(&services, &registry, "worker-two")
+                .await
+                .expect("second delivery should recover after the ambiguous acknowledgement")
+        );
+        let delivered = outbox_row(&services.database).await;
+        assert_eq!(delivered["state"], "done");
+        assert_eq!(delivered["attempts"], 2);
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0]["nonce"], requests[1]["nonce"],
+            "a retry must carry the same nonce for Discord's bounded deduplication"
+        );
+        assert_eq!(requests[0]["enforce_nonce"], true);
+        assert_eq!(requests[1]["enforce_nonce"], true);
+    }
+
+    #[tokio::test]
+    async fn crash_after_remote_acceptance_replays_the_same_message_identity() {
+        let (base, server) = mock_discord_server(vec![
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+            MockReply::Respond {
+                status: 200,
+                body: r#"{"id":"12345678901234567"}"#,
+            },
+        ])
+        .await;
+        let (services, registry) = test_services(base).await;
+        emit_test_message(&services, "crash-after-acceptance").await;
+
+        let claimed = claim_next(&services.database, "worker-before-crash")
+            .await
+            .expect("first worker should inspect the outbox")
+            .expect("first worker should claim the message");
+        let id = record_id(&claimed).expect("claimed row should have an ID");
+        let payload = claimed["payload"].clone();
+        dispatch(
+            &services,
+            &registry,
+            &id,
+            "discord.message.create",
+            &payload,
+        )
+        .await
+        .expect("mock Discord should accept the first message");
+
+        // Simulate process death after Discord accepted the request but before
+        // the outbox worker recorded the done state.
+        services
+            .database
+            .query("UPDATE type::record('distime_outbox', $id) SET lease_until = time::now() - 1s")
+            .bind(("id", id))
+            .await
+            .expect("test crash should expire the first worker lease")
+            .check()
+            .expect("test crash lease should be updated");
+
+        assert!(
+            process_one(&services, &registry, "worker-after-restart")
+                .await
+                .expect("restarted worker should recover the leased message")
+        );
+        let row = outbox_row(&services.database).await;
+        assert_eq!(row["state"], "done");
+        assert_eq!(row["attempts"], 2);
+
+        let requests = server.await.expect("mock Discord server should finish");
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["nonce"], requests[1]["nonce"]);
+        assert_eq!(requests[0]["content"], requests[1]["content"]);
+        assert_eq!(requests[0]["enforce_nonce"], true);
+        assert_eq!(requests[1]["enforce_nonce"], true);
     }
 
     #[tokio::test]
