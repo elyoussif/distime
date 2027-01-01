@@ -489,6 +489,241 @@ mod state_tests {
     }
 
     #[tokio::test]
+    async fn invalid_non_resumable_session_clears_resume_metadata() {
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::accept_async;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local gateway listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener
+                .accept()
+                .await
+                .expect("gateway client should connect");
+            let mut socket = accept_async(stream)
+                .await
+                .expect("gateway WebSocket upgrade should succeed");
+            socket
+                .send(Message::Text(
+                    json!({ "op": 10, "d": { "heartbeat_interval": 60_000 } })
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .expect("gateway Hello should be sent");
+
+            let identify = socket
+                .next()
+                .await
+                .expect("client should send Resume")
+                .expect("Resume frame should be valid");
+            let Message::Text(identify) = identify else {
+                panic!("client should send a JSON Resume frame");
+            };
+            let identify: Value =
+                serde_json::from_str(identify.as_str()).expect("Resume payload should be JSON");
+            assert_eq!(identify["op"], 6);
+            assert_eq!(identify["d"]["token"], "test-token");
+            assert_eq!(identify["d"]["session_id"], "session-before-invalid");
+            assert_eq!(identify["d"]["seq"], 41);
+
+            socket
+                .send(Message::Text(
+                    json!({ "op": 9, "d": false }).to_string().into(),
+                ))
+                .await
+                .expect("non-resumable Invalid Session should be sent");
+        });
+
+        let mut session = SessionInfo {
+            session_id: Some("session-before-invalid".into()),
+            resume_gateway_url: Some(format!("ws://{address}")),
+            sequence: Some(41),
+        };
+        let (sink, _receiver) = EventSink::channel(1);
+        let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+        let result = run_session(
+            "test-token",
+            0,
+            None,
+            "online",
+            &mut session,
+            &sink,
+            stop_rx,
+        )
+        .await;
+        server.await.expect("mock gateway should finish");
+
+        assert!(matches!(
+            result,
+            SessionEnd::Reconnect {
+                reached_ready: false
+            }
+        ));
+        assert!(!session.can_resume());
+        assert_eq!(session.session_id, None);
+        assert_eq!(session.resume_gateway_url, None);
+        assert_eq!(session.sequence, None);
+    }
+
+    #[tokio::test]
+    async fn unacknowledged_dispatch_does_not_advance_the_resume_sequence() {
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::accept_async;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local gateway listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
+        let (send_dispatch, receive_dispatch) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener
+                .accept()
+                .await
+                .expect("gateway client should connect");
+            let mut socket = accept_async(stream)
+                .await
+                .expect("gateway WebSocket upgrade should succeed");
+            socket
+                .send(Message::Text(
+                    json!({ "op": 10, "d": { "heartbeat_interval": 2_000 } })
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .expect("gateway Hello should be sent");
+
+            let resume = socket
+                .next()
+                .await
+                .expect("client should send Resume")
+                .expect("Resume frame should be valid");
+            let Message::Text(resume) = resume else {
+                panic!("client should send a JSON Resume frame");
+            };
+            let resume: Value =
+                serde_json::from_str(resume.as_str()).expect("Resume payload should be JSON");
+            assert_eq!(resume["op"], 6);
+            assert_eq!(resume["d"]["session_id"], "replay-session");
+            assert_eq!(resume["d"]["seq"], 0);
+
+            // Reset the heartbeat deadline so the test has a full interval
+            // after the RESUMED event is acknowledged.
+            socket
+                .send(Message::Text(
+                    json!({ "op": 1, "d": null }).to_string().into(),
+                ))
+                .await
+                .expect("server heartbeat request should be sent");
+            let heartbeat = socket
+                .next()
+                .await
+                .expect("client should answer the heartbeat request")
+                .expect("heartbeat frame should be valid");
+            let Message::Text(heartbeat) = heartbeat else {
+                panic!("client heartbeat should be a JSON frame");
+            };
+            let heartbeat: Value =
+                serde_json::from_str(heartbeat.as_str()).expect("heartbeat payload should be JSON");
+            assert_eq!(heartbeat["op"], 1);
+
+            socket
+                .send(Message::Text(
+                    json!({ "op": 0, "s": 1, "t": "RESUMED", "d": {} })
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .expect("RESUMED dispatch should be sent");
+            receive_dispatch
+                .await
+                .expect("test should authorize the unacknowledged dispatch");
+            socket
+                .send(Message::Text(
+                    json!({
+                        "op": 0,
+                        "s": 2,
+                        "t": "MESSAGE_CREATE",
+                        "d": { "id": "message-2" }
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .expect("second dispatch should be sent");
+        });
+
+        let mut session = SessionInfo {
+            session_id: Some("replay-session".into()),
+            resume_gateway_url: Some(format!("ws://{address}")),
+            sequence: Some(0),
+        };
+        let (sink, mut receiver) = EventSink::channel(2);
+        let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+        let gateway = tokio::spawn(async move {
+            let result = run_session(
+                "test-token",
+                0,
+                None,
+                "online",
+                &mut session,
+                &sink,
+                stop_rx,
+            )
+            .await;
+            (result, session)
+        });
+
+        let resumed = receiver
+            .recv()
+            .await
+            .expect("RESUMED should be dispatched to the application");
+        assert_eq!(resumed.name, "resumed");
+        assert_eq!(resumed.seq, Some(1));
+        resumed
+            .ack
+            .expect("RESUMED dispatch should require acknowledgement")
+            .send(true)
+            .expect("RESUMED dispatch should be acknowledged");
+        send_dispatch
+            .send(())
+            .expect("mock gateway should still be waiting for the next dispatch");
+
+        let unacknowledged = receiver
+            .recv()
+            .await
+            .expect("second dispatch should reach the application");
+        assert_eq!(unacknowledged.name, "message_create");
+        assert_eq!(unacknowledged.seq, Some(2));
+        let _hold_ack = unacknowledged
+            .ack
+            .expect("second dispatch should require acknowledgement");
+
+        let (result, session) = tokio::time::timeout(Duration::from_secs(4), gateway)
+            .await
+            .expect("gateway should reconnect when dispatch acknowledgement misses heartbeat")
+            .expect("gateway task should not panic");
+        assert!(matches!(
+            result,
+            SessionEnd::Reconnect {
+                reached_ready: true
+            }
+        ));
+        assert_eq!(
+            session.sequence,
+            Some(1),
+            "an unacknowledged dispatch must not be checkpointed for Resume"
+        );
+        server.await.expect("mock gateway should finish");
+    }
+
+    #[tokio::test]
     async fn websocket_upgrade_timeout_releases_a_stalled_connection() {
         use tokio::net::TcpListener;
 
