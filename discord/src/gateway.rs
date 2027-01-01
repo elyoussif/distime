@@ -496,9 +496,14 @@ mod state_tests {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("local gateway listener should bind");
-        let address = listener.local_addr().expect("listener should have an address");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.expect("gateway client should connect");
+            let (stream, _) = listener
+                .accept()
+                .await
+                .expect("gateway client should connect");
             let mut socket = accept_async(stream)
                 .await
                 .expect("gateway WebSocket upgrade should succeed");
@@ -573,10 +578,15 @@ mod state_tests {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("local gateway listener should bind");
-        let address = listener.local_addr().expect("listener should have an address");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
         let (send_dispatch, receive_dispatch) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.expect("gateway client should connect");
+            let (stream, _) = listener
+                .accept()
+                .await
+                .expect("gateway client should connect");
             let mut socket = accept_async(stream)
                 .await
                 .expect("gateway WebSocket upgrade should succeed");
@@ -606,7 +616,9 @@ mod state_tests {
             // Reset the heartbeat deadline so the test has a full interval
             // after the RESUMED event is acknowledged.
             socket
-                .send(Message::Text(json!({ "op": 1, "d": null }).to_string().into()))
+                .send(Message::Text(
+                    json!({ "op": 1, "d": null }).to_string().into(),
+                ))
                 .await
                 .expect("server heartbeat request should be sent");
             let heartbeat = socket
