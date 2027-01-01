@@ -625,6 +625,183 @@ mod outbound_tests {
         assert!(!is_discord_snowflake("1234567890123456x"));
     }
 
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
+        use tokio::io::AsyncReadExt;
+
+        let mut request = Vec::new();
+        loop {
+            let mut chunk = [0_u8; 1024];
+            let read = stream
+                .read(&mut chunk)
+                .await
+                .expect("mock Discord should read the request");
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+
+            let Some(header_end) = request
+                .windows(4)
+                .position(|window| window == b"\\r\\n\\r\\n")
+            else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if request.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+        request
+    }
+
+    #[tokio::test]
+    async fn outbound_receipt_message_can_be_updated_in_place() {
+        use crate::{
+            Services,
+            system::System,
+        };
+        use kernel::registry::{SystemHandle, SystemState, SystemsRegistry};
+        use std::{collections::HashMap, sync::Arc, time::Duration};
+        use tokio::{
+            io::AsyncWriteExt,
+            net::TcpListener,
+            sync::{Mutex, RwLock, mpsc},
+            time::Instant,
+        };
+
+        let database = database::connect_memory()
+            .await
+            .expect("in-memory database should start");
+        database::stdlib::bootstrap(&database)
+            .await
+            .expect("Distime standard library should install");
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mock Discord listener should bind");
+        let address = listener.local_addr().expect("listener should have an address");
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for body in [
+                r#"{"id":"98765432109876543"}"#,
+                r#"{"id":"98765432109876543"}"#,
+            ] {
+                let (mut stream, _) = listener
+                    .accept()
+                    .await
+                    .expect("mock Discord should accept a request");
+                let request = read_http_request(&mut stream).await;
+                let header_end = request
+                    .windows(4)
+                    .position(|window| window == b"\\r\\n\\r\\n")
+                    .expect("HTTP request should contain headers");
+                let headers = String::from_utf8_lossy(&request[..header_end]);
+                let body_start = header_end + 4;
+                let payload: Value = serde_json::from_slice(&request[body_start..])
+                    .expect("Discord payload should be JSON");
+                let request_line = headers.lines().next().unwrap_or_default().to_owned();
+                requests.push((request_line, payload));
+
+                let response = format!(
+                    "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("mock Discord response should be written");
+            }
+            requests
+        });
+
+        let (scheduler, _scheduled) = mpsc::channel(8);
+        let services = Arc::new(Services {
+            database: database.clone(),
+            client: Arc::new(
+                discord::http::DiscordClient::with_base(
+                    "test-token".into(),
+                    format!("http://{address}"),
+                )
+                .expect("mock Discord client should be constructed"),
+            ),
+            scheduler,
+            guild_id: "12345678901234567".into(),
+        });
+        let state = Arc::new(SystemState::default());
+        let (handle, _receivers) = SystemHandle::channel(state.clone());
+        let registry: SystemsRegistry = Arc::new(RwLock::new(HashMap::new()));
+        let system = System {
+            name: "test".into(),
+            services,
+            db: database.clone(),
+            handle,
+            state,
+            cooldowns: Arc::new(Mutex::new(HashMap::new())),
+            registry,
+            last_component_cleanup: Arc::new(Mutex::new(Instant::now())),
+        };
+
+        super::send_outbound(
+            &system,
+            json!({
+                "channel": "12345678901234567",
+                "receipt_key": "spawn-session-01",
+                "content": "Round 1"
+            }),
+            &Value::Null,
+        )
+        .await
+        .expect("first round should be sent and its receipt stored");
+
+        let mut receipt = database
+            .query("RETURN fn::distime::discord::receipt('spawn-session-01')")
+            .await
+            .expect("receipt helper should be callable")
+            .check()
+            .expect("receipt helper query should succeed");
+        let values: Vec<Value> = receipt
+            .take(0)
+            .expect("receipt helper result should decode");
+        let message_id = values
+            .first()
+            .and_then(Value::as_str)
+            .expect("receipt should contain the message id")
+            .to_owned();
+
+        super::send_outbound(
+            &system,
+            json!({
+                "channel": "12345678901234567",
+                "message": message_id,
+                "content": "Round 2"
+            }),
+            &Value::Null,
+        )
+        .await
+        .expect("second round should edit the existing message");
+
+        let requests = server
+            .await
+            .expect("mock Discord server should finish");
+        assert!(requests[0].0.starts_with("POST /channels/12345678901234567/messages "));
+        assert_eq!(requests[0].1["nonce"], "spawnsession01");
+        assert_eq!(requests[0].1["enforce_nonce"], true);
+        assert!(requests[1]
+            .0
+            .starts_with("PATCH /channels/12345678901234567/messages/98765432109876543 "));
+        assert_eq!(requests[1].1["content"], "Round 2");
+    }
+
     #[tokio::test]
     async fn persisted_message_receipts_can_be_read_from_surql() {
         let database = database::connect_memory()
