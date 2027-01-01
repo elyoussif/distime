@@ -95,7 +95,14 @@ async fn run_inner(
     job_instance: Option<&str>,
     event_delivery: Option<(&str, u64)>,
 ) -> Result<Outcome> {
+    let deadline = tokio::time::Instant::now() + inner_budget(lane);
     for attempt in 0..=MAX_TRANSACTION_RETRIES {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::internal(format!(
+                "API invocation exceeded {:?} including transaction retries",
+                inner_budget(lane)
+            )));
+        }
         match run_inner_attempt(
             services,
             lane,
@@ -104,6 +111,7 @@ async fn run_inner(
             context.clone(),
             job_instance,
             event_delivery,
+            deadline,
         )
         .await
         {
@@ -140,6 +148,7 @@ async fn run_inner_attempt(
     context: Value,
     job_instance: Option<&str>,
     event_delivery: Option<(&str, u64)>,
+    deadline: tokio::time::Instant,
 ) -> std::result::Result<Outcome, InvocationAttemptError> {
     let tx = services
         .database
@@ -148,8 +157,17 @@ async fn run_inner_attempt(
         .await
         .map_err(|e| Error::internal(format!("could not begin transaction: {e}")))?;
 
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        let _ = tx.cancel().await;
+        return Err(Error::internal(format!(
+            "API invocation exceeded {:?} including transaction retries",
+            inner_budget(lane)
+        )).into());
+    }
+
     let reply = match tokio::time::timeout(
-        inner_budget(lane),
+        remaining,
         database::apis::invoke(&tx, path, body, context),
     )
     .await
@@ -165,7 +183,7 @@ async fn run_inner_attempt(
             return Err(Error::internal(format!(
                 "api invocation exceeded {:?}",
                 inner_budget(lane)
-            )));
+            )).into());
         }
     };
 
@@ -173,7 +191,7 @@ async fn run_inner_attempt(
         Ok(outcome) => outcome,
         Err(error) => {
             let _ = tx.cancel().await;
-            return Err(Error::internal(format!("invalid API response: {error}")));
+            return Err(Error::internal(format!("invalid API response: {error}")).into());
         }
     };
     match outcome.verdict {
@@ -201,7 +219,7 @@ async fn run_inner_attempt(
                     let _ = tx.cancel().await;
                     return Err(Error::internal(format!(
                         "could not atomically complete scheduled job '{instance}': {error}"
-                    )));
+                    )).into());
                 }
             }
             if let Some((delivery_id, claim_generation)) = event_delivery {
@@ -230,7 +248,7 @@ async fn run_inner_attempt(
                     let _ = tx.cancel().await;
                     return Err(Error::internal(format!(
                         "could not atomically complete observer event '{delivery_id}': {error}"
-                    )));
+                    )).into());
                 }
             }
             if let Err(error) = tx.commit().await {
