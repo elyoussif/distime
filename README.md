@@ -29,14 +29,16 @@ Prebuilt binaries are attached to GitHub Releases for Linux, Windows, and macOS.
 
 Every archive includes the `distime` executable, this README, and the MPL-2.0 license. Releases also include a `SHA256SUMS` file. The macOS binaries are not code-signed or notarized.
 
-Push a version tag to build and publish a release:
+After a successful Rust CI run for a push to `main`, the cross-platform workflow builds all six targets and publishes a development pre-release for that exact commit. These releases use a `nightly-<commit-sha>` tag and do not replace the latest stable release.
+
+Push a version tag to build and publish a stable or versioned pre-release:
 
 ```sh
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-Pull requests that touch the Rust workspace, CLI, or release workflow compile all six targets and upload temporary workflow artifacts without publishing a release. Manual workflow runs do the same.
+Pull requests that touch the Rust workspace, CLI, or release workflow compile all six targets and upload temporary workflow artifacts without publishing a release. Manual workflow runs do the same. A main-branch development release is published only after the separate `Rust CI` workflow succeeds.
 
 ## Get started
 
