@@ -237,7 +237,8 @@ mod tests {
         database
             .query(
                 r#"
-                DEFINE API "/job-run"
+                DEFINE TABLE job_handler_runs SCHEMALESS;
+                DEFINE API "/run"
                     FOR post
                     PERMISSIONS NONE
                     THEN {
@@ -274,7 +275,7 @@ mod tests {
                     JobRoute {
                         system: "test".to_owned(),
                         name: "run".to_owned(),
-                        api: "/job-run".to_owned(),
+                        api: "/run".to_owned(),
                         cron: None,
                         capabilities: Vec::new(),
                     },
