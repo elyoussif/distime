@@ -12,7 +12,6 @@ DEFINE FIELD OVERWRITE lease_until  ON distime_scheduled TYPE option<datetime>;
 DEFINE FIELD OVERWRITE created_at   ON distime_scheduled TYPE datetime DEFAULT time::now();
 DEFINE FIELD OVERWRITE completed_at ON distime_scheduled TYPE option<datetime>;
 DEFINE FIELD OVERWRITE last_error   ON distime_scheduled TYPE option<string>;
-DEFINE INDEX OVERWRITE distime_scheduled_owner ON distime_scheduled FIELDS system, job;
 
 DEFINE TYPE OVERWRITE distime_event_state AS string
     ASSERT $value IN ['pending', 'running', 'retry_wait', 'done', 'dead'];
