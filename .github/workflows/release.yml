@@ -15,7 +15,9 @@ on:
     branches:
       - main
     paths:
-      - "Cargo.toml"
+      - "**/*.rs"
+      - "**/*.surql"
+      - "**/Cargo.toml"
       - "Cargo.lock"
       - "cli/**"
       - "README.md"
