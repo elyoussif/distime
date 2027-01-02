@@ -1715,7 +1715,9 @@ mod tests {
             "views/test.surql",
             r#"
                 DEFINE API OVERWRITE "/btn" FOR post PERMISSIONS NONE THEN {
-                    CREATE click_log SET user_id = $request.context.user_id;
+                    CREATE click_log SET
+                        user_id = $request.context.user_id,
+                        selected = $request.context.values[0];
                     RETURN fn::distime::reply({
                         content: "Button invoked.",
                         ephemeral: true
@@ -1727,7 +1729,14 @@ mod tests {
                     type: "container",
                     components: [
                         { type: "row", components: [
-                            { type: "button", id: "btn", label: "Click", style: "primary" }
+                            {
+                                type: "string_select",
+                                id: "btn",
+                                placeholder: "Choose a vehicle",
+                                min_values: 1,
+                                max_values: 1,
+                                options: [{ label: "Vehicle", value: "vehicle-1" }]
+                            }
                         ]}
                     ]
                 });
@@ -1757,7 +1766,8 @@ mod tests {
                             channel_id: "C1",
                             member: { user: { id: "U1" } },
                             data: {
-                                component_type: 2,
+                                component_type: 3,
+                                values: ["vehicle-1"],
                                 custom_id: $ctx.previous.result.render.components[0]
                                     .components[0].components[0].custom_id
                             }
@@ -1775,9 +1785,14 @@ mod tests {
                     "the component route should execute exactly once"
                 );
                 fn::distime::assert::equal(
-                    $clicks[0],
+                    $clicks[0].user_id,
                     "U1",
                     "the real interaction user should reach the API context"
+                );
+                fn::distime::assert::equal(
+                    $clicks[0].selected,
+                    "vehicle-1",
+                    "the selected value should reach request.context.values"
                 );
                 RETURN true;
             };
