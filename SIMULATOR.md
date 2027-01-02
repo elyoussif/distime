@@ -6,12 +6,12 @@
 
 New tests belong directly inside `tests/`, in lexical file-name order:
 
-§§§text
+```text
 tests/
   010_challenges.create.surql
   020_challenges.catch.surql
   030_challenges.complete.surql
-§§§
+```
 
 Each script runs against a fresh application database. Its top-level SurrealQL statements run first, so use ordinary `CREATE`, `LET`, `UPDATE`, helper functions, and other SurrealQL to arrange state. The script then defines two hooks:
 
@@ -22,7 +22,7 @@ The `next` context contains `name`, zero-based `index`, `previous` (the precedin
 
 Supported invocation descriptors:
 
-§§§surql
+```surql
 -- Route an actual Discord interaction through the runtime.
 RETURN {
     kind: "interaction",
@@ -40,13 +40,13 @@ RETURN { kind: "function", name: "vrsd::challenges::definition", ctx: { key: "su
 
 -- Render a view and persist its interactive component state.
 RETURN { kind: "view", name: "challenges", rows: [] };
-§§§
+```
 
 An invocation descriptor may include `http_responses`, an ordered array of mock Discord responses. Each step result contains `result` or `error`, plus `reply`, `outbound`, `http_requests`, `requests`, and `schedules`. The assertion hook receives `{ name, steps }` and can query the application database directly.
 
 The simulator installs a test-only assertion library:
 
-§§§surql
+```surql
 fn::distime::assert::that($condition, "message");
 fn::distime::assert::equal($actual, $expected, "message");
 fn::distime::assert::not_equal($actual, $expected, "message");
@@ -58,11 +58,11 @@ fn::distime::assert::count($array, $expected_count, "message");
 fn::distime::assert::contains($array, $expected_value, "message");
 fn::distime::expect::error($error, "expected fragment", "message");
 fn::distime::expect::no_error($error, "message");
-§§§
+```
 
 Example:
 
-§§§surql
+```surql
 CREATE player:alice SET goals_quota = 0;
 
 DEFINE FUNCTION OVERWRITE fn::distime::test::next($ctx: object) {
@@ -83,7 +83,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::test::assert($ctx: object) {
         "the challenge objective should have a human-readable name"
     );
 };
-§§§
+```
 
 The test hooks are reserved for simulator scripts and are not part of an application's production API. Every script gets its own fresh database, so files cannot depend on one another. Top-level `.surql` scripts are sorted by file name.
 
