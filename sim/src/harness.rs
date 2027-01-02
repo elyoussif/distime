@@ -1202,11 +1202,13 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
     )
     .await
     {
-        Ok(Value::Bool(false)) => script_bad(
+        Ok(Value::Bool(true)) => script_ok(script),
+        Ok(value) => script_bad(
             script,
-            "fn::distime::test::assert returned false without throwing an assertion error",
+            format!(
+                "fn::distime::test::assert must return true after all assertions; returned {value}"
+            ),
         ),
-        Ok(_) => script_ok(script),
         Err(error) => script_bad(script, format!("assertion failed: {error}")),
     }
 }

@@ -16,7 +16,7 @@ tests/
 Each script runs against a fresh application database. Its top-level SurrealQL statements run first, so use ordinary `CREATE`, `LET`, `UPDATE`, helper functions, and other SurrealQL to arrange state. The script then defines two hooks:
 
 - `fn::distime::test::next($ctx)` returns the next runtime invocation descriptor, or `NONE` when the test is ready to assert.
-- `fn::distime::test::assert($ctx)` inspects the completed steps and performs assertions. Throwing an error fails the test.
+- `fn::distime::test::assert($ctx)` inspects the completed steps and performs assertions. It must explicitly `RETURN true` to pass; throwing an error or returning any other value fails the test.
 
 The `next` context contains `name`, zero-based `index`, `previous` (the preceding step result or `NONE`), and `steps` (all completed steps). This makes multi-step flows possible: render a message, read the generated component custom ID from the previous step, then submit a component interaction. A script may perform up to 32 runtime steps.
 
