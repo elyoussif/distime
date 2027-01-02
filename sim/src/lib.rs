@@ -32,12 +32,18 @@ pub struct Recorded {
 pub struct Mock {
     pub base: String,
     pub requests: Arc<Mutex<Vec<Recorded>>>,
+    responses: Arc<Mutex<VecDeque<(u16, Value)>>>,
     pub task: tokio::task::JoinHandle<()>,
 }
 
 impl Mock {
     pub async fn requests(&self) -> Vec<Recorded> {
         self.requests.lock().await.clone()
+    }
+
+    /// Append ordered Discord responses for the next requests made by a test step.
+    pub async fn enqueue_responses(&self, responses: Vec<(u16, Value)>) {
+        self.responses.lock().await.extend(responses);
     }
 }
 
@@ -58,6 +64,7 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> std::io::Result<Mock> {
     let base = format!("http://{}", listener.local_addr()?);
     let requests = Arc::new(Mutex::new(Vec::new()));
     let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
+    let response_queue = queue.clone();
     let recorded = requests.clone();
 
     let task = tokio::spawn(async move {
@@ -159,6 +166,7 @@ pub async fn mock(responses: Vec<(u16, Value)>) -> std::io::Result<Mock> {
     Ok(Mock {
         base,
         requests,
+        responses: response_queue,
         task,
     })
 }

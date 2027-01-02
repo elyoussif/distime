@@ -19,7 +19,7 @@ pub fn run(root: &Path, name: &str) -> Result<()> {
         "events",
         "jobs",
         "assets",
-        "tests/commands",
+        "tests",
     ] {
         io(
             fs::create_dir_all(dir.join(directory)),
@@ -121,6 +121,8 @@ mod tests {
         assert!(command.contains("fn::distime::declare::command"));
         assert!(!project.join("api").exists());
         assert!(!project.join("commands/hello.json").exists());
+        assert!(project.join("tests").is_dir());
+        assert!(!project.join("tests/commands").exists());
 
         let (mut units, errors) = manifest::project::inspect(&project);
         assert!(errors.is_empty(), "scaffold manifest errors: {errors:#?}");

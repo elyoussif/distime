@@ -27,12 +27,27 @@ fn selected(case: &Case, target: Option<&str>, filter: Option<&str>) -> bool {
 
 pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Result<()> {
     let root = Path::new(".");
+    let scripts = harness::discover_scripts(root)?
+        .into_iter()
+        .filter(|script| {
+            target.is_none_or(|target| {
+                script.name == target
+                    || script.path.file_name().and_then(|name| name.to_str()) == Some(target)
+                    || script
+                        .path
+                        .strip_prefix(root.join("tests"))
+                        .ok()
+                        .and_then(|path| path.to_str())
+                        == Some(target)
+            }) && filter.is_none_or(|needle| script.label().contains(needle))
+        })
+        .collect::<Vec<_>>();
     let cases: Vec<Case> = harness::discover(root)?
         .into_iter()
         .filter(|case| selected(case, target, filter))
         .collect();
 
-    if cases.is_empty() {
+    if cases.is_empty() && scripts.is_empty() {
         if target.is_some() || filter.is_some() {
             return Err(Error::project(
                 "no test cases matched the requested selection",
@@ -47,11 +62,14 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
             return Ok(());
         }
         ui::rule("test");
-        ui::note("no test cases found — add tests/commands/<name>.json at the project root");
+        ui::note("no tests found — add a top-level tests/<name>.surql script");
         return Ok(());
     }
 
     let mut outcomes = Vec::new();
+    for script in &scripts {
+        outcomes.push(harness::run_script(root, script).await);
+    }
     for case in &cases {
         outcomes.push(harness::run_case(root, case).await);
     }

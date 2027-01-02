@@ -24,6 +24,8 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use crate::{Mock, Recorded, client, mock, table_rows};
 
 const SCHEDULER_BARRIER_PREFIX: &str = "__distime_simulator_barrier__";
+const MAX_SCRIPT_STEPS: usize = 32;
+const TEST_LIBRARY: &str = include_str!("test_library.surql");
 static SCHEDULER_BARRIER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 type SchedulerBarriers = Arc<Mutex<BTreeMap<String, oneshot::Sender<()>>>>;
@@ -104,6 +106,14 @@ impl Harness {
                     format!("project feature sources failed: {error}"),
                     "fix the owning .surql feature source and rerun distime test",
                 )
+            })?;
+        database
+            .query(TEST_LIBRARY)
+            .await
+            .map_err(|error| Error::internal(format!("test library transport failed: {error}")))?
+            .check()
+            .map_err(|error| {
+                Error::internal(format!("test library installation failed: {error}"))
             })?;
         let mock = mock(responses).await.map_err(|error| {
             Error::internal(format!("could not start mock Discord HTTP server: {error}"))
@@ -460,6 +470,113 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
     }
     cases.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(cases)
+}
+
+#[derive(Clone, Debug)]
+pub struct ScriptCase {
+    pub name: String,
+    pub path: PathBuf,
+    pub source: String,
+}
+
+impl ScriptCase {
+    pub fn label(&self) -> String {
+        format!("test {}", self.name)
+    }
+}
+
+/// Discover preferred top-level tests/*.surql scripts. Existing JSON fixture
+/// directories are discovered separately during the migration period.
+pub fn discover_scripts(root: &Path) -> Result<Vec<ScriptCase>> {
+    let tests = root.join("tests");
+    let metadata = match fs::symlink_metadata(&tests) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(Error::internal(format!(
+                "could not inspect tests/: {error}"
+            )));
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(Error::project(
+            "'tests/' must be a regular directory",
+            "create tests/ and place SurrealQL tests directly inside it",
+        ));
+    }
+
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(&tests)
+        .map_err(|error| Error::internal(format!("could not read tests/: {error}")))?
+    {
+        let entry = entry.map_err(|error| {
+            Error::internal(format!("could not read an entry in tests/: {error}"))
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            Error::internal(format!(
+                "could not inspect '{}': {error}",
+                entry.path().display()
+            ))
+        })?;
+        if file_type.is_symlink() {
+            return Err(Error::project(
+                format!("test input '{}' is a symbolic link", entry.path().display()),
+                "keep test scripts as regular files inside tests/",
+            ));
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+
+    let mut scripts = Vec::with_capacity(paths.len());
+    for path in paths {
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| {
+                Error::project(
+                    format!(
+                        "test script '{}' has no valid UTF-8 file name",
+                        path.display()
+                    ),
+                    "use a simple name such as challenges.create.surql",
+                )
+            })?;
+        if name.is_empty()
+            || !name.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'.'
+            })
+        {
+            return Err(Error::project(
+                format!("test script '{}' has an invalid file name", path.display()),
+                "use letters, numbers, dots, underscores, or hyphens",
+            ));
+        }
+        let source = fs::read_to_string(&path).map_err(|error| {
+            Error::internal(format!(
+                "could not read test script '{}': {error}",
+                path.display()
+            ))
+        })?;
+        if source.trim().is_empty() {
+            return Err(Error::project(
+                format!("test script '{}' is empty", path.display()),
+                "write setup statements and the Distime test hooks in the file",
+            ));
+        }
+        scripts.push(ScriptCase {
+            name: name.to_owned(),
+            path,
+            source,
+        });
+    }
+    Ok(scripts)
 }
 
 // ── Invocation synthesis ────────────────────────────────────────────
@@ -1014,6 +1131,241 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     }
 }
 
+pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
+    let harness = match Harness::new(root).await {
+        Ok(harness) => harness,
+        Err(error) => {
+            return script_bad(
+                script,
+                format!("project did not load: {}", error_chain(&error)),
+            );
+        }
+    };
+
+    if let Err(error) = harness
+        .services
+        .database
+        .query(&script.source)
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|response| response.check().map_err(|error| error.to_string()))
+    {
+        return script_bad(script, format!("test script failed to load: {error}"));
+    }
+
+    let mut steps = Vec::<Value>::new();
+    let mut next_context = json!({
+        "name": script.name, "index": 0, "previous": Value::Null, "steps": steps,
+    });
+    let mut finished = false;
+
+    // Reserve one final hook call for the NONE sentinel, so exactly the
+    // configured number of runtime actions is allowed.
+    for index in 0..=MAX_SCRIPT_STEPS {
+        next_context["index"] = json!(index);
+        next_context["steps"] = json!(steps);
+        let action = match database::call_function(
+            &harness.application.db,
+            &harness.application.name,
+            "distime::test::next",
+            next_context.clone(),
+        )
+        .await
+        {
+            Ok(action) => action,
+            Err(error) => {
+                return script_bad(
+                    script,
+                    format!(
+                        "test hook fn::distime::test::next failed (define it in the script): {}",
+                        error_chain(&error)
+                    ),
+                );
+            }
+        };
+        if action.is_null() {
+            finished = true;
+            break;
+        }
+        if index == MAX_SCRIPT_STEPS {
+            return script_bad(
+                script,
+                format!("test exceeded the {MAX_SCRIPT_STEPS}-step limit"),
+            );
+        }
+        let result = execute_script_invocation(&harness, &action).await;
+        steps.push(result.clone());
+        next_context["previous"] = result;
+    }
+
+    if !finished {
+        return script_bad(
+            script,
+            format!(
+                "test exceeded the {MAX_SCRIPT_STEPS}-step limit; make fn::distime::test::next return NONE"
+            ),
+        );
+    }
+
+    let context = json!({ "name": script.name, "steps": steps });
+    match database::call_function(
+        &harness.application.db,
+        &harness.application.name,
+        "distime::test::assert",
+        context,
+    )
+    .await
+    {
+        Ok(Value::Bool(true)) => script_ok(script),
+        Ok(value) => script_bad(
+            script,
+            format!(
+                "fn::distime::test::assert must return true after all assertions; returned {value}"
+            ),
+        ),
+        Err(error) => script_bad(script, format!("assertion failed: {}", error_chain(&error))),
+    }
+}
+
+fn script_ok(script: &ScriptCase) -> Outcome {
+    Outcome {
+        label: script.label(),
+        path: script.path.clone(),
+        passed: true,
+        detail: None,
+    }
+}
+
+fn script_bad(script: &ScriptCase, detail: impl Into<String>) -> Outcome {
+    Outcome {
+        label: script.label(),
+        path: script.path.clone(),
+        passed: false,
+        detail: Some(detail.into()),
+    }
+}
+
+/// Render the full error source chain so a failed assertion keeps the
+/// original SurrealDB error instead of only reporting its wrapper handler.
+fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = Vec::new();
+    let mut current = Some(error);
+    while let Some(error) = current {
+        parts.push(error.to_string());
+        current = error.source();
+    }
+    parts.join(": ")
+}
+
+async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
+    let requests_before = harness.requests().await.len();
+    let kind = action
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let outcome: std::result::Result<Value, String> = async {
+        let responses = http_responses(action)?;
+        harness.mock.enqueue_responses(responses).await;
+        match kind {
+            "interaction" => {
+                let payload = action.get("payload").cloned()
+                    .ok_or_else(|| "interaction invocation requires a complete Discord payload".to_owned())?;
+                if !payload.is_object() { return Err("interaction payload must be an object".to_owned()); }
+                runtime::router::route(&harness.application, &payload)
+                    .await.map_err(|error| error_chain(&error))?;
+                Ok(Value::Null)
+            }
+            "event" => {
+                let name = action.get("name").and_then(Value::as_str)
+                    .ok_or_else(|| "event invocation requires a route name".to_owned())?;
+                let payload = action.get("payload").cloned().unwrap_or_else(|| json!({}));
+                runtime::events::handle_event(&harness.application, name, &payload, None, None)
+                    .await.map_err(|error| error_chain(&error))?;
+                Ok(Value::Null)
+            }
+            "job" => {
+                let name = action.get("name").and_then(Value::as_str)
+                    .ok_or_else(|| "job invocation requires a route name".to_owned())?;
+                let params = Value::Object(object_field(action, "params")?);
+                runtime::jobs::handle_job(&harness.application, name, params, None)
+                    .await.map_err(|error| error_chain(&error))?;
+                Ok(Value::Null)
+            }
+            "function" => {
+                let name = action.get("name").and_then(Value::as_str)
+                    .ok_or_else(|| "function invocation requires a function name".to_owned())?;
+                let ctx = Value::Object(object_field(action, "ctx")?);
+                database::call_function(&harness.application.db, &harness.application.name, name, ctx)
+                    .await.map_err(|error| error_chain(&error))
+            }
+            "view" => {
+                let name = action.get("name").and_then(Value::as_str)
+                    .ok_or_else(|| "view invocation requires a view name".to_owned())?;
+                let view = harness.application.state.routes.views.get(name)
+                    .ok_or_else(|| format!("no view named '{name}'"))?;
+                let rows = array_field(action, "rows")?;
+                let (rendered, pending) = runtime::render::render_message(
+                    &harness.application.name, view, &rows, &harness.application.state.api_routes
+                ).await.map_err(|error| error_chain(&error))?;
+                runtime::render::commit_states(&harness.application.db, &pending, None)
+                    .await.map_err(|error| error_chain(&error))?;
+                Ok(json!({ "render": rendered }))
+            }
+            other => Err(format!(
+                "unknown test invocation kind '{other}'; expected interaction, event, job, function, or view"
+            )),
+        }
+    }.await;
+
+    let all_requests = harness.requests().await;
+    let requests: Vec<Recorded> = all_requests.into_iter().skip(requests_before).collect();
+    let schedules = harness.schedules().await;
+    let mut result = Map::new();
+    result.insert("kind".into(), Value::String(kind.to_owned()));
+    match outcome {
+        Ok(value) => {
+            result.insert("result".into(), value);
+        }
+        Err(error) => {
+            result.insert("error".into(), Value::String(error));
+        }
+    }
+    result.insert("reply".into(), reply_of(&requests));
+    result.insert("outbound".into(), outbound_of(&requests));
+    result.insert(
+        "http_requests".into(),
+        Value::Array(
+            requests
+                .iter()
+                .map(|request| {
+                    json!({
+                        "method": request.method, "path": request.path,
+                        "headers": request.headers, "body": request.body,
+                    })
+                })
+                .collect(),
+        ),
+    );
+    result.insert(
+        "requests".into(),
+        json!(
+            requests
+                .iter()
+                .map(|request| &request.path)
+                .collect::<Vec<_>>()
+        ),
+    );
+    match schedules {
+        Ok(schedules) => {
+            result.insert("schedules".into(), Value::Array(schedules));
+        }
+        Err(error) => {
+            result.insert("schedule_error".into(), Value::String(error));
+        }
+    }
+    Value::Object(result)
+}
+
 fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
     for byte in bytes {
         *hash ^= u64::from(*byte);
@@ -1275,8 +1627,8 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Case, Kind, SCHEDULER_BARRIER_PREFIX, command_payload, discover, event_payload,
-        fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
+        Case, Kind, SCHEDULER_BARRIER_PREFIX, command_payload, discover, error_chain,
+        event_payload, fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
         spawn_scheduler_collector, validate_case, write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
@@ -1311,6 +1663,20 @@ mod tests {
     }
 
     #[test]
+    fn script_error_details_include_the_underlying_handler_cause() {
+        let error = diagnostics::Error::handler(
+            "app",
+            "distime::test::assert",
+            Box::new(std::io::Error::other("selected value did not match")),
+            "inspect the test assertion",
+        );
+
+        let detail = error_chain(&error);
+        assert!(detail.contains("handler 'distime::test::assert' failed"));
+        assert!(detail.contains("selected value did not match"));
+    }
+
+    #[test]
     fn discovery_is_sorted_and_maps_dot_separated_routes() {
         let root = temporary_root("discovery-order");
         write(
@@ -1340,6 +1706,160 @@ mod tests {
             ]
         );
         fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[test]
+    fn top_level_surql_scripts_are_discovered_in_lexical_order() {
+        let root = temporary_root("script-order");
+        write(&root, "tests/020_second.surql", "RETURN NONE;");
+        write(&root, "tests/010_first.surql", "RETURN NONE;");
+        write(&root, "tests/README.md", "Test notes.");
+
+        let scripts = super::discover_scripts(&root)
+            .expect("top-level SurrealQL scripts should be discovered");
+        let names: Vec<_> = scripts.iter().map(|script| script.name.as_str()).collect();
+        assert_eq!(names, vec!["010_first", "020_second"]);
+        fs::remove_dir_all(root).expect("temporary project should be removed");
+    }
+
+    #[tokio::test]
+    async fn surrealql_script_runs_a_real_component_interaction() {
+        let root = temporary_root("surql-component-interaction");
+        write(
+            &root,
+            "commands/hello.surql",
+            r#"
+                DEFINE FUNCTION OVERWRITE fn::app::greet($name: string) -> string {
+                    RETURN "Hello, " + $name + "!";
+                };
+
+                DEFINE API OVERWRITE "/h3y"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        fn::distime::reply({
+                            content: fn::app::greet("tester"),
+                            ephemeral: true
+                        });
+                    };
+
+                RETURN fn::distime::declare::command({
+                    id: "h3y",
+                    description: "Say hello",
+                    options: []
+                });
+            "#,
+        );
+        write(
+            &root,
+            "views/test.surql",
+            r#"
+                DEFINE API OVERWRITE "/btn" FOR post PERMISSIONS NONE THEN {
+                    CREATE click_log SET
+                        user_id = $request.context.user_id,
+                        selected = $request.context.values[0];
+                    RETURN fn::distime::reply({
+                        content: "Button invoked.",
+                        ephemeral: true
+                    });
+                };
+
+                RETURN fn::distime::build::view({
+                    id: "v01",
+                    type: "container",
+                    components: [
+                        { type: "row", components: [
+                            {
+                                type: "string_select",
+                                id: "btn",
+                                placeholder: "Choose a vehicle",
+                                min_values: 1,
+                                max_values: 1,
+                                options: [{ label: "Vehicle", value: "vehicle-1" }]
+                            }
+                        ]}
+                    ]
+                });
+            "#,
+        );
+
+        let script_source = r#"
+            DEFINE TABLE click_log SCHEMALESS;
+
+            DEFINE FUNCTION OVERWRITE fn::distime::test::next($ctx: object) {
+                IF $ctx.index = 0 {
+                    RETURN {
+                        kind: "view",
+                        name: "test",
+                        rows: [{}]
+                    };
+                };
+                IF $ctx.index = 1 {
+                    RETURN {
+                        kind: "interaction",
+                        payload: {
+                            id: "component-interaction-1",
+                            application_id: "test-app",
+                            token: "test-token",
+                            type: 3,
+                            guild_id: "G1",
+                            channel_id: "C1",
+                            member: { user: { id: "U1" } },
+                            data: {
+                                component_type: 3,
+                                values: ["vehicle-1"],
+                                custom_id: $ctx.previous.result.render.components[0]
+                                    .components[0].components[0].custom_id
+                            }
+                        }
+                    };
+                };
+                RETURN NONE;
+            };
+
+            DEFINE FUNCTION OVERWRITE fn::distime::test::assert($ctx: object) {
+                LET $clicks = SELECT * FROM click_log;
+                fn::distime::assert::count(
+                    $clicks,
+                    1,
+                    "the component route should execute exactly once"
+                );
+                fn::distime::assert::equal(
+                    $clicks[0].user_id,
+                    "U1",
+                    "the real interaction user should reach the API context"
+                );
+                fn::distime::assert::equal(
+                    $clicks[0].selected,
+                    "vehicle-1",
+                    "the selected value should reach request.context.values"
+                );
+                fn::distime::assert::contains(
+                    ["vehicle-1", "vehicle-2"],
+                    $clicks[0].selected,
+                    "the contains helper should recognize a selected value"
+                );
+                RETURN true;
+            };
+        "#;
+        write(
+            &root,
+            "tests/010_component.interaction.surql",
+            script_source,
+        );
+
+        let scripts =
+            super::discover_scripts(&root).expect("the SurrealQL test script should be discovered");
+        assert_eq!(scripts.len(), 1);
+
+        let outcome = super::run_script(&root, &scripts[0]).await;
+        assert!(
+            outcome.passed,
+            "component interaction script should pass: {:?}",
+            outcome.detail
+        );
+
+        fs::remove_dir_all(&root).expect("temporary project should be removed");
     }
 
     #[test]
