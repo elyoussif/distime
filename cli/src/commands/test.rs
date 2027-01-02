@@ -33,8 +33,12 @@ pub async fn run(target: Option<&str>, filter: Option<&str>, json: bool) -> Resu
             target.is_none_or(|target| {
                 script.name == target
                     || script.path.file_name().and_then(|name| name.to_str()) == Some(target)
-                    || script.path.strip_prefix(root.join("tests")).ok()
-                        .and_then(|path| path.to_str()) == Some(target)
+                    || script
+                        .path
+                        .strip_prefix(root.join("tests"))
+                        .ok()
+                        .and_then(|path| path.to_str())
+                        == Some(target)
             }) && filter.is_none_or(|needle| script.label().contains(needle))
         })
         .collect::<Vec<_>>();

@@ -112,7 +112,9 @@ impl Harness {
             .await
             .map_err(|error| Error::internal(format!("test library transport failed: {error}")))?
             .check()
-            .map_err(|error| Error::internal(format!("test library installation failed: {error}")))?;
+            .map_err(|error| {
+                Error::internal(format!("test library installation failed: {error}"))
+            })?;
         let mock = mock(responses).await.map_err(|error| {
             Error::internal(format!("could not start mock Discord HTTP server: {error}"))
         })?;
@@ -470,7 +472,6 @@ pub fn discover(root: &Path) -> Result<Vec<Case>> {
     Ok(cases)
 }
 
-
 #[derive(Clone, Debug)]
 pub struct ScriptCase {
     pub name: String,
@@ -491,28 +492,41 @@ pub fn discover_scripts(root: &Path) -> Result<Vec<ScriptCase>> {
     let metadata = match fs::symlink_metadata(&tests) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(Error::internal(format!("could not inspect tests/: {error}"))),
+        Err(error) => {
+            return Err(Error::internal(format!(
+                "could not inspect tests/: {error}"
+            )));
+        }
     };
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(Error::project("'tests/' must be a regular directory",
-            "create tests/ and place SurrealQL tests directly inside it"));
+        return Err(Error::project(
+            "'tests/' must be a regular directory",
+            "create tests/ and place SurrealQL tests directly inside it",
+        ));
     }
 
     let mut paths = Vec::new();
     for entry in fs::read_dir(&tests)
         .map_err(|error| Error::internal(format!("could not read tests/: {error}")))?
     {
-        let entry = entry.map_err(|error| Error::internal(format!("could not read an entry in tests/: {error}")))?;
-        let file_type = entry.file_type().map_err(|error| Error::internal(format!(
-            "could not inspect '{}': {error}", entry.path().display()
-        )))?;
+        let entry = entry.map_err(|error| {
+            Error::internal(format!("could not read an entry in tests/: {error}"))
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            Error::internal(format!(
+                "could not inspect '{}': {error}",
+                entry.path().display()
+            ))
+        })?;
         if file_type.is_symlink() {
             return Err(Error::project(
                 format!("test input '{}' is a symbolic link", entry.path().display()),
                 "keep test scripts as regular files inside tests/",
             ));
         }
-        if !file_type.is_file() { continue; }
+        if !file_type.is_file() {
+            continue;
+        }
         let path = entry.path();
         if path.extension().and_then(|extension| extension.to_str()) == Some("surql") {
             paths.push(path);
@@ -522,30 +536,45 @@ pub fn discover_scripts(root: &Path) -> Result<Vec<ScriptCase>> {
 
     let mut scripts = Vec::with_capacity(paths.len());
     for path in paths {
-        let name = path.file_stem().and_then(|stem| stem.to_str()).ok_or_else(|| {
-            Error::project(
-                format!("test script '{}' has no valid UTF-8 file name", path.display()),
-                "use a simple name such as challenges.create.surql",
-            )
-        })?;
-        if name.is_empty() || !name.bytes().all(|byte|
-            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'.'
-        ) {
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| {
+                Error::project(
+                    format!(
+                        "test script '{}' has no valid UTF-8 file name",
+                        path.display()
+                    ),
+                    "use a simple name such as challenges.create.surql",
+                )
+            })?;
+        if name.is_empty()
+            || !name.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'.'
+            })
+        {
             return Err(Error::project(
                 format!("test script '{}' has an invalid file name", path.display()),
                 "use letters, numbers, dots, underscores, or hyphens",
             ));
         }
-        let source = fs::read_to_string(&path).map_err(|error| Error::internal(format!(
-            "could not read test script '{}': {error}", path.display()
-        )))?;
+        let source = fs::read_to_string(&path).map_err(|error| {
+            Error::internal(format!(
+                "could not read test script '{}': {error}",
+                path.display()
+            ))
+        })?;
         if source.trim().is_empty() {
             return Err(Error::project(
                 format!("test script '{}' is empty", path.display()),
                 "write setup statements and the Distime test hooks in the file",
             ));
         }
-        scripts.push(ScriptCase { name: name.to_owned(), path, source });
+        scripts.push(ScriptCase {
+            name: name.to_owned(),
+            path,
+            source,
+        });
     }
     Ok(scripts)
 }
@@ -1102,14 +1131,17 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
     }
 }
 
-
 pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
     let harness = match Harness::new(root).await {
         Ok(harness) => harness,
         Err(error) => return script_bad(script, format!("project did not load: {error}")),
     };
 
-    if let Err(error) = harness.services.database.query(&script.source).await
+    if let Err(error) = harness
+        .services
+        .database
+        .query(&script.source)
+        .await
         .map_err(|error| error.to_string())
         .and_then(|response| response.check().map_err(|error| error.to_string()))
     {
@@ -1126,13 +1158,22 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
         next_context["index"] = json!(index);
         next_context["steps"] = json!(steps);
         let action = match database::call_function(
-            &harness.application.db, &harness.application.name,
-            "distime::test::next", next_context.clone()
-        ).await {
+            &harness.application.db,
+            &harness.application.name,
+            "distime::test::next",
+            next_context.clone(),
+        )
+        .await
+        {
             Ok(action) => action,
-            Err(error) => return script_bad(script, format!(
-                "test hook fn::distime::test::next failed (define it in the script): {error}"
-            )),
+            Err(error) => {
+                return script_bad(
+                    script,
+                    format!(
+                        "test hook fn::distime::test::next failed (define it in the script): {error}"
+                    ),
+                );
+            }
         };
         if action.is_null() {
             finished = true;
@@ -1144,34 +1185,56 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
     }
 
     if !finished {
-        return script_bad(script, format!(
-            "test exceeded the {MAX_SCRIPT_STEPS}-step limit; make fn::distime::test::next return NONE"
-        ));
+        return script_bad(
+            script,
+            format!(
+                "test exceeded the {MAX_SCRIPT_STEPS}-step limit; make fn::distime::test::next return NONE"
+            ),
+        );
     }
 
     let context = json!({ "name": script.name, "steps": steps });
     match database::call_function(
-        &harness.application.db, &harness.application.name,
-        "distime::test::assert", context
-    ).await {
-        Ok(Value::Bool(false)) => script_bad(script,
-            "fn::distime::test::assert returned false without throwing an assertion error"),
+        &harness.application.db,
+        &harness.application.name,
+        "distime::test::assert",
+        context,
+    )
+    .await
+    {
+        Ok(Value::Bool(false)) => script_bad(
+            script,
+            "fn::distime::test::assert returned false without throwing an assertion error",
+        ),
         Ok(_) => script_ok(script),
         Err(error) => script_bad(script, format!("assertion failed: {error}")),
     }
 }
 
 fn script_ok(script: &ScriptCase) -> Outcome {
-    Outcome { label: script.label(), path: script.path.clone(), passed: true, detail: None }
+    Outcome {
+        label: script.label(),
+        path: script.path.clone(),
+        passed: true,
+        detail: None,
+    }
 }
 
 fn script_bad(script: &ScriptCase, detail: impl Into<String>) -> Outcome {
-    Outcome { label: script.label(), path: script.path.clone(), passed: false, detail: Some(detail.into()) }
+    Outcome {
+        label: script.label(),
+        path: script.path.clone(),
+        passed: false,
+        detail: Some(detail.into()),
+    }
 }
 
 async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
     let requests_before = harness.requests().await.len();
-    let kind = action.get("kind").and_then(Value::as_str).unwrap_or_default();
+    let kind = action
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let outcome: std::result::Result<Value, String> = async {
         let responses = http_responses(action)?;
         harness.mock.enqueue_responses(responses).await;
@@ -1232,19 +1295,45 @@ async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
     let mut result = Map::new();
     result.insert("kind".into(), Value::String(kind.to_owned()));
     match outcome {
-        Ok(value) => { result.insert("result".into(), value); }
-        Err(error) => { result.insert("error".into(), Value::String(error)); }
+        Ok(value) => {
+            result.insert("result".into(), value);
+        }
+        Err(error) => {
+            result.insert("error".into(), Value::String(error));
+        }
     }
     result.insert("reply".into(), reply_of(&requests));
     result.insert("outbound".into(), outbound_of(&requests));
-    result.insert("http_requests".into(), Value::Array(requests.iter().map(|request| json!({
-        "method": request.method, "path": request.path,
-        "headers": request.headers, "body": request.body,
-    })).collect()));
-    result.insert("requests".into(), json!(requests.iter().map(|request| &request.path).collect::<Vec<_>>()));
+    result.insert(
+        "http_requests".into(),
+        Value::Array(
+            requests
+                .iter()
+                .map(|request| {
+                    json!({
+                        "method": request.method, "path": request.path,
+                        "headers": request.headers, "body": request.body,
+                    })
+                })
+                .collect(),
+        ),
+    );
+    result.insert(
+        "requests".into(),
+        json!(
+            requests
+                .iter()
+                .map(|request| &request.path)
+                .collect::<Vec<_>>()
+        ),
+    );
     match schedules {
-        Ok(schedules) => { result.insert("schedules".into(), Value::Array(schedules)); }
-        Err(error) => { result.insert("schedule_error".into(), Value::String(error)); }
+        Ok(schedules) => {
+            result.insert("schedules".into(), Value::Array(schedules));
+        }
+        Err(error) => {
+            result.insert("schedule_error".into(), Value::String(error));
+        }
     }
     Value::Object(result)
 }
