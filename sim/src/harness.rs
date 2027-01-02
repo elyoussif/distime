@@ -1154,7 +1154,9 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
     });
     let mut finished = false;
 
-    for index in 0..MAX_SCRIPT_STEPS {
+    // Reserve one final hook call for the NONE sentinel, so exactly the
+    // configured number of runtime actions is allowed.
+    for index in 0..=MAX_SCRIPT_STEPS {
         next_context["index"] = json!(index);
         next_context["steps"] = json!(steps);
         let action = match database::call_function(
@@ -1178,6 +1180,12 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
         if action.is_null() {
             finished = true;
             break;
+        }
+        if index == MAX_SCRIPT_STEPS {
+            return script_bad(
+                script,
+                format!("test exceeded the {MAX_SCRIPT_STEPS}-step limit"),
+            );
         }
         let result = execute_script_invocation(&harness, &action).await;
         steps.push(result.clone());

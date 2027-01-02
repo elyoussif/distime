@@ -61,7 +61,7 @@ distime test
 distime run
 ```
 
-Simulator fixtures live under `tests/commands/`, `tests/events/`, `tests/jobs/`, `tests/views/`, and `tests/functions/`. Each case runs against a fresh in-memory application and a mock Discord HTTP client; see the [simulator guide](SIMULATOR.md) for fixture inputs, expected outputs, mock responses, and test receipts.
+The preferred test format is a set of top-level SurrealQL scripts under `tests/*.surql`, executed in lexical filename order. Each script gets a fresh in-memory application, can seed its own database state, and can drive real command, component, modal, event, job, function, and view execution through Distime's simulator hooks and test assertion library. The older JSON fixtures under `tests/commands/`, `tests/events/`, `tests/jobs/`, `tests/views/`, and `tests/functions/` remain supported during migration. See the [simulator guide](SIMULATOR.md) for script structure, assertions, invocation steps, mock HTTP, legacy fixture details, and test receipts.
 
 ## Learn and inspect
 
