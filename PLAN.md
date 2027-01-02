@@ -298,6 +298,37 @@ The integration spike should:
 
 This is a compatibility and integration investigation, not permission to delete the current LSP implementation immediately. The upstream project pins a separate grammar checkout and has its own dependency/runtime surface; pinning, SurrealDB-version compatibility, editor launch behavior, startup cost, and build reproducibility are all part of the evaluation.
 
+### Application testing contract
+
+SurrealQL is the first-party language for application tests as well as application source. New projects use top-level `tests/*.surql` scripts; tests are not executable features and are never installed as production APIs.
+
+The simulator owns execution and isolation, while each script owns its scenario:
+
+- Discover top-level scripts in lexical filename order. Ordering makes output deterministic; it does not create shared state or dependencies between files.
+- Run each script against a fresh in-memory application database, using the same project inspection, migration, feature-source installation, and runtime path as an application.
+- Execute the script's top-level SurrealQL first for scenario setup, then ask `fn::distime::test::next($ctx)` for each runtime action. Returning `NONE` ends the action sequence; a script may perform at most 32 actions.
+- Finish with `fn::distime::test::assert($ctx)`. The hook must explicitly return `true`; an error or any other value fails the script.
+- Support real Discord interaction routing (including component and modal custom-ID round trips), event handlers, jobs, database functions, and view rendering. Capture runtime results/errors, replies, outbound messages, Discord HTTP requests, and scheduled work.
+- Intercept Discord HTTP by default. Scripts can queue ordered mock responses between steps; tests never contact Discord unless a separately designed integration target explicitly opts in.
+- Install `fn::distime::assert::*` and `fn::distime::expect::*` only in the simulator database. These helpers are test infrastructure, not production standard-library functions.
+
+Keep the simulator as an execution engine, not a second implementation of the application. It must exercise the real resolver, database engine, route handlers, component state, and runtime. Multi-step behavior belongs in one script; tests do not share a mutable database by default.
+
+Legacy JSON fixture directories remain readable during migration, but new tests and scaffolds use SurrealQL scripts. Retire legacy fixture support only after real projects have had a clear migration path. The script contract and examples live in [SIMULATOR.md](SIMULATOR.md).
+
+### Execution surfaces and deployment model
+
+Distime has one application/compiler/runtime core and multiple possible ways to interact with it. Terminal, desktop, MCP, and headless operation are frontends or operating modes over the same underlying project model—not separate implementations.
+
+- The terminal remains the primary development experience. Running `distime` without a subcommand opens the interactive home/TUI; named commands such as `distime test`, `distime database`, `distime explain`, and `distime run` remain discoverable, human-oriented operations.
+- `distime mcp` is a legitimate first-class command for starting the MCP interface. It should expose the same supported Distime capabilities through a tool protocol, not reimplement project loading, tests, database access, or runtime behavior.
+- A future desktop GUI is an optional frontend for project inspection and operation. It must reuse the existing core APIs and presentation-independent application services; it must not fork the compiler, test runner, migration engine, runtime, or project format.
+- A Linux server/VPS runs Distime headlessly as a normal process or service (for example under systemd or a container). It does not need a desktop session, X11, Wayland, or a GUI installed.
+- A desktop client may work locally or connect to a remote Distime host through a deliberately secured management channel. An SSH tunnel is a reasonable initial remote-access boundary; any later management API must provide authentication and authorization rather than exposing an unauthenticated control port.
+- Do not build a remote-control server or desktop application before a concrete workflow needs it. Keep the core boundaries ready for frontends without creating infrastructure speculatively.
+
+The product is human-first, not flag-first. Good defaults and interactive guidance should make ordinary work possible without memorizing switches. Flags remain useful for explicit automation and advanced operation, and structured output such as `--json` may remain available for editors, scripts, and integrations; it is an optional interface, not the normal human workflow or a prerequisite for CI. Prefer clear commands, useful output, stable exit codes, and composable subcommands over adding flags to every operation.
+
 ### The Lantern Guild story and the Lantern Watch
 
 `distime story` is a first-party product experience, not merely a tutorial command. It should welcome people who are drawn to games, series, manga, comics, and branching fiction, while making Distime understandable through the needs of a community. The story must work as an actual adventure: characters, discoveries, choices with consequences, optional paths, and endings that remember what the player did. Technical learning belongs inside the narrative rather than being presented as a checklist wearing fantasy names.
@@ -819,24 +850,27 @@ Define the desired contract explicitly: one current owner per lease generation; 
 - Preserve source provenance and distinguish source timestamps, receive times, processing times, correlations, and hypotheses.
 - Document which guarantees are process-local, database-backed, Discord-dependent, or impossible to promise when the external platform does not deliver data.
 
-#### Exploratory proposal — SurQL-native application tests
+#### Accepted direction — SurrealQL-native simulator test scripts
 
-Explore making top-level `tests/*.surql` files first-class test suites, using the same language, SurrealDB engine family, project types, functions, and feature contracts as application code.
+The proposal is now the accepted test format and is being implemented in the simulator.
 
-- Keep test discovery separate from executable feature discovery: tests are not commands, events, jobs, or views and must never be installed as production APIs.
-- Run files in deterministic lexicographic filename order (prefixes such as `001_` are encouraged), but isolate each file by default so ordering never creates an implicit data dependency. Multi-step scenarios belong within one file; any shared fixture mechanism must be explicit.
-- Provide a first-party testing library for assertions, equality, containment, expected failures, snapshots, and readable diagnostics (candidate surface: `fn::distime::assert`, `fn::distime::expect`).
-- Execute against the real SurrealDB engine and the same project migration/feature installation path used at runtime. Keep parser and manifest behavior shared rather than recreating them in a test-only interpreter.
-- Intercept Discord and other external effects by default with deterministic mocks. Real integration effects must require explicit opt-in and a separate test target.
-- Decide how a test invokes a command/API route, supplies interaction context, inspects effects/outbox rows, reports source locations, and isolates state before committing to the syntax or runner architecture.
+- [x] Use top-level `tests/*.surql` scripts as the preferred format, discovered in lexical file-name order.
+- [x] Isolate each script in a fresh in-memory application database while keeping multi-step interactions together inside one script.
+- [x] Reuse the production project loader, migrations, feature sources, SurrealDB engine, and runtime invocation paths.
+- [x] Provide simulator-only `fn::distime::test::next` and `fn::distime::test::assert` hooks plus `fn::distime::assert::*` / `fn::distime::expect::*` helpers.
+- [x] Support interaction, event, job, function, and view steps, with ordered mock Discord responses and observable effect capture.
+- [x] Prove a real select-menu round trip: render a view, use its generated custom ID in a Discord component interaction, and verify user and selected-value context in the handler.
+- [ ] Add representative real-runtime regression coverage for modal submissions, error expectations, external-effect failures, and longer multi-step scenarios.
+- [ ] Remove legacy JSON fixtures only after the migration path and real project usage justify doing so.
 
-This is an exploratory design, not yet a settled language or standard-library contract.
+The first implementation is tracked in PR #60. Keep it a draft until formatting, Clippy, workspace tests, CLI acceptance, and cross-platform builds all pass on the exact latest head. The detailed script contract is in [SIMULATOR.md](SIMULATOR.md).
 
 ### Phase F — Simulation, fault injection, and testing quality
 
 **Goal:** Make application behavior reproducible without requiring a live Discord bot for every test.
 
 - [ ] Keep simulator fixtures aligned with the real feature-source parser, manifest resolver, and runtime execution path.
+- [x] Make `distime new` create the top-level `tests/` directory used by SurrealQL scripts, not the legacy `tests/commands/` fixture layout.
 - [ ] Ensure each test uses isolated application/database state and deterministic mock Discord responses.
 - [ ] Cover commands, events, jobs, views, components, modals, and shared functions with representative fixtures.
 - [ ] Test failure paths as carefully as success paths: invalid payloads, handler errors, transaction rollback, expired state, cooldown rejection, and Discord response errors.
@@ -976,6 +1010,10 @@ For each development milestone:
 | Official SurrealQL language core with only a narrow Distime project adapter | SurrealDB owns DEFINE API, typed route segments, $request.params/body/context, SurrealQL declarations, functions, and ordinary language semantics; Distime owns its feature-ID convention, Discord-to-route cross-checks, tagged application ABI, and project-level contracts | A pinned upstream integration spike proves a genuinely unsupported contract needs a narrow extension |
 | Objective verification has NeedsWork, Blocked, and Verified outcomes | Do not punish players for Distime defects, external dependencies, or infrastructure failures; only a verified acceptance check advances the story | Verification semantics or objective contracts change |
 | Invitation Watch treats lifecycle events, REST snapshots, and joins as separate evidence | Do not invent an invite-used Gateway event or attribute a join to a specific invite without evidence; snapshot access needs narrow first-party REST support | Discord adds a documented invite attribution signal or Distime gains a permission-aware snapshot capability |
+| Top-level `tests/*.surql` scripts are the preferred test format | Keep tests in the same language and real execution path as the application while isolating every file and intercepting external effects by default | A demonstrated test-authoring or execution limitation justifies a narrowly scoped alternative |
+| One Distime core, multiple frontends | Terminal/TUI, MCP, a future desktop GUI, and headless service operation should share project loading, compilation, database, and runtime behavior | A concrete frontend requirement proves a small adapter or host service is necessary |
+| Human-first command surface; flags are secondary | Server owners should discover and complete ordinary work through clear commands and interactive defaults; flags and structured output support automation | A concrete automation or integration use case requires an additional stable interface |
+| Headless deployment is a first-class operating mode | Linux servers must run the runtime without a graphical session; desktop interfaces are optional clients, not server dependencies | A real deployment constraint requires another service boundary |
 | Invitation Watch operator output is behaviourally verified | Do not award the operator objectives for declarations alone; execute the command and real renderer against private sentinel data | The command is proven private, bounded, correctly aggregated, and ephemerally deferred |
 
 ## 10. How to maintain this file

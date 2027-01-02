@@ -33,7 +33,7 @@ DEFINE FUNCTION OVERWRITE fn::distime::assert::count($actual: array<any>, $expec
     RETURN true;
 };
 DEFINE FUNCTION OVERWRITE fn::distime::assert::contains($actual: array<any>, $expected: any, $message: string) -> bool {
-    IF array::contains($actual, $expected) = false { THROW $message; };
+    IF array::any($actual, $expected) != true { THROW $message; };
     RETURN true;
 };
 DEFINE FUNCTION OVERWRITE fn::distime::expect::error($actual: any, $fragment: string, $message: string) -> bool {

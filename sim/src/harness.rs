@@ -1802,6 +1802,11 @@ mod tests {
                     "vehicle-1",
                     "the selected value should reach request.context.values"
                 );
+                fn::distime::assert::contains(
+                    ["vehicle-1", "vehicle-2"],
+                    $clicks[0].selected,
+                    "the contains helper should recognize a selected value"
+                );
                 RETURN true;
             };
         "#;
