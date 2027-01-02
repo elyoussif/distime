@@ -111,7 +111,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Run simulator cases
+    /// Run SurrealQL test scripts and legacy simulator fixtures
     Test {
         target: Option<String>,
         #[arg(long)]

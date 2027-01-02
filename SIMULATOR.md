@@ -1,8 +1,95 @@
 # Project simulator
 
-`distime test` runs project fixtures through the application's runtime without contacting Discord. It is intended to catch route wiring, API transaction behavior, view rendering, database changes, scheduled work, and integration mistakes before the bot is started.
+`distime test` executes top-level SurrealQL test scripts and, during migration, continues to support the older JSON fixture directories. Tests run through an isolated application runtime with a mocked Discord HTTP client. No test sends requests to Discord or opens the production database.
 
-Every fixture gets a fresh application database and a fresh mock Discord HTTP client. State written by one fixture cannot leak into another.
+## Preferred format: top-level SurrealQL scripts
+
+New tests belong directly inside `tests/`, in lexical file-name order:
+
+§§§text
+tests/
+  010_challenges.create.surql
+  020_challenges.catch.surql
+  030_challenges.complete.surql
+§§§
+
+Each script runs against a fresh application database. Its top-level SurrealQL statements run first, so use ordinary `CREATE`, `LET`, `UPDATE`, helper functions, and other SurrealQL to arrange state. The script then defines two hooks:
+
+- `fn::distime::test::next($ctx)` returns the next runtime invocation descriptor, or `NONE` when the test is ready to assert.
+- `fn::distime::test::assert($ctx)` inspects the completed steps and performs assertions. Throwing an error fails the test.
+
+The `next` context contains `name`, zero-based `index`, `previous` (the preceding step result or `NONE`), and `steps` (all completed steps). This makes multi-step flows possible: render a message, read the generated component custom ID from the previous step, then submit a component interaction. A script may perform up to 32 runtime steps.
+
+Supported invocation descriptors:
+
+§§§surql
+-- Route an actual Discord interaction through the runtime.
+RETURN {
+    kind: "interaction",
+    payload: { /* complete Discord interaction payload */ }
+};
+
+-- Dispatch a Gateway event handler.
+RETURN { kind: "event", name: "message_create", payload: { /* event */ } };
+
+-- Run a scheduled job handler.
+RETURN { kind: "job", name: "finish_drop", params: { session_id: "..." } };
+
+-- Call a database function.
+RETURN { kind: "function", name: "vrsd::challenges::definition", ctx: { key: "successful_catches" } };
+
+-- Render a view and persist its interactive component state.
+RETURN { kind: "view", name: "challenges", rows: [] };
+§§§
+
+An invocation descriptor may include `http_responses`, an ordered array of mock Discord responses. Each step result contains `result` or `error`, plus `reply`, `outbound`, `http_requests`, `requests`, and `schedules`. The assertion hook receives `{ name, steps }` and can query the application database directly.
+
+The simulator installs a test-only assertion library:
+
+§§§surql
+fn::distime::assert::that($condition, "message");
+fn::distime::assert::equal($actual, $expected, "message");
+fn::distime::assert::not_equal($actual, $expected, "message");
+fn::distime::assert::is_true($actual, "message");
+fn::distime::assert::is_false($actual, "message");
+fn::distime::assert::is_none($actual, "message");
+fn::distime::assert::not_none($actual, "message");
+fn::distime::assert::count($array, $expected_count, "message");
+fn::distime::assert::contains($array, $expected_value, "message");
+fn::distime::expect::error($error, "expected fragment", "message");
+fn::distime::expect::no_error($error, "message");
+§§§
+
+Example:
+
+§§§surql
+CREATE player:alice SET goals_quota = 0;
+
+DEFINE FUNCTION OVERWRITE fn::distime::test::next($ctx: object) {
+    IF $ctx.index = 0 {
+        RETURN {
+            kind: "function",
+            name: "vrsd::challenges::definition",
+            ctx: { key: "successful_catches" }
+        };
+    };
+    RETURN NONE;
+};
+
+DEFINE FUNCTION OVERWRITE fn::distime::test::assert($ctx: object) {
+    fn::distime::assert::equal(
+        $ctx.steps[0].result.name,
+        "Successful catches",
+        "the challenge objective should have a human-readable name"
+    );
+};
+§§§
+
+The test hooks are reserved for simulator scripts and are not part of an application's production API. Every script gets its own fresh database, so files cannot depend on one another. Top-level `.surql` scripts are sorted by file name.
+
+## Legacy JSON fixtures
+
+Existing tests under `tests/commands/`, `tests/events/`, `tests/jobs/`, `tests/views/`, and `tests/functions/` remain supported while projects migrate. New coverage should use top-level `.surql` scripts; the JSON fixture format is retained for compatibility, not as the preferred format.
 
 ## Fixture layout
 
