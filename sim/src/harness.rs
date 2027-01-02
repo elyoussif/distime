@@ -1134,10 +1134,12 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
 pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
     let harness = match Harness::new(root).await {
         Ok(harness) => harness,
-        Err(error) => return script_bad(
-            script,
-            format!("project did not load: {}", error_chain(&error)),
-        ),
+        Err(error) => {
+            return script_bad(
+                script,
+                format!("project did not load: {}", error_chain(&error)),
+            );
+        }
     };
 
     if let Err(error) = harness
@@ -1221,10 +1223,7 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
                 "fn::distime::test::assert must return true after all assertions; returned {value}"
             ),
         ),
-        Err(error) => script_bad(
-            script,
-            format!("assertion failed: {}", error_chain(&error)),
-        ),
+        Err(error) => script_bad(script, format!("assertion failed: {}", error_chain(&error))),
     }
 }
 
@@ -1628,8 +1627,8 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Case, Kind, SCHEDULER_BARRIER_PREFIX, command_payload, discover, event_payload,
-        error_chain, fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
+        Case, Kind, SCHEDULER_BARRIER_PREFIX, command_payload, discover, error_chain,
+        event_payload, fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
         spawn_scheduler_collector, validate_case, write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
