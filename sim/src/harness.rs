@@ -1786,7 +1786,7 @@ mod tests {
             };
 
             DEFINE FUNCTION OVERWRITE fn::distime::test::assert($ctx: object) {
-                LET $clicks = SELECT VALUE user_id FROM click_log;
+                LET $clicks = SELECT * FROM click_log;
                 fn::distime::assert::count(
                     $clicks,
                     1,
