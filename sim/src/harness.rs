@@ -1680,6 +1680,122 @@ mod tests {
         fs::remove_dir_all(root).expect("temporary project should be removed");
     }
 
+    #[tokio::test]
+    async fn surrealql_script_runs_a_real_component_interaction() {
+        let root = temporary_root("surql-component-interaction");
+        write(
+            &root,
+            "commands/hello.surql",
+            r#"
+                DEFINE FUNCTION OVERWRITE fn::app::greet($name: string) -> string {
+                    RETURN "Hello, " + $name + "!";
+                };
+
+                DEFINE API OVERWRITE "/h3y"
+                    FOR post
+                    PERMISSIONS NONE
+                    THEN {
+                        fn::distime::reply({
+                            content: fn::app::greet("tester"),
+                            ephemeral: true
+                        });
+                    };
+
+                RETURN fn::distime::declare::command({
+                    id: "h3y",
+                    description: "Say hello",
+                    options: []
+                });
+            "#,
+        );
+        write(
+            &root,
+            "views/test.surql",
+            r#"
+                DEFINE API OVERWRITE "/btn" FOR post PERMISSIONS NONE THEN {
+                    CREATE click_log SET user_id = $request.context.user_id;
+                    RETURN fn::distime::reply({
+                        content: "Button invoked.",
+                        ephemeral: true
+                    });
+                };
+
+                RETURN fn::distime::build::view({
+                    id: "v01",
+                    type: "container",
+                    components: [
+                        { type: "row", components: [
+                            { type: "button", id: "btn", label: "Click" }
+                        ]}
+                    ]
+                });
+            "#,
+        );
+
+        let script_source = r#"
+            DEFINE TABLE click_log SCHEMALESS;
+
+            DEFINE FUNCTION OVERWRITE fn::distime::test::next($ctx: object) {
+                IF $ctx.index = 0 {
+                    RETURN {
+                        kind: "view",
+                        name: "test",
+                        rows: [{}]
+                    };
+                };
+                IF $ctx.index = 1 {
+                    RETURN {
+                        kind: "interaction",
+                        payload: {
+                            id: "component-interaction-1",
+                            application_id: "test-app",
+                            token: "test-token",
+                            type: 3,
+                            guild_id: "G1",
+                            channel_id: "C1",
+                            member: { user: { id: "U1" } },
+                            data: {
+                                component_type: 2,
+                                custom_id: $ctx.previous.result.render.components[0]
+                                    .components[0].components[0].custom_id
+                            }
+                        }
+                    };
+                };
+                RETURN NONE;
+            };
+
+            DEFINE FUNCTION OVERWRITE fn::distime::test::assert($ctx: object) {
+                LET $clicks = SELECT VALUE user_id FROM click_log;
+                fn::distime::assert::count(
+                    $clicks,
+                    1,
+                    "the component route should execute exactly once"
+                );
+                fn::distime::assert::equal(
+                    $clicks[0],
+                    "U1",
+                    "the real interaction user should reach the API context"
+                );
+                RETURN true;
+            };
+        "#;
+        write(&root, "tests/010_component.interaction.surql", script_source);
+
+        let scripts = super::discover_scripts(&root)
+            .expect("the SurrealQL test script should be discovered");
+        assert_eq!(scripts.len(), 1);
+
+        let outcome = super::run_script(&root, &scripts[0]).await;
+        assert!(
+            outcome.passed,
+            "component interaction script should pass: {:?}",
+            outcome.detail
+        );
+
+        fs::remove_dir_all(&root).expect("temporary project should be removed");
+    }
+
     #[test]
     fn malformed_fixture_json_is_not_silently_skipped() {
         let root = temporary_root("bad-json");
