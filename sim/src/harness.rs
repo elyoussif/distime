@@ -1134,7 +1134,10 @@ pub async fn run_case(root: &Path, case: &Case) -> Outcome {
 pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
     let harness = match Harness::new(root).await {
         Ok(harness) => harness,
-        Err(error) => return script_bad(script, format!("project did not load: {error}")),
+        Err(error) => return script_bad(
+            script,
+            format!("project did not load: {}", error_chain(&error)),
+        ),
     };
 
     if let Err(error) = harness
@@ -1172,7 +1175,8 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
                 return script_bad(
                     script,
                     format!(
-                        "test hook fn::distime::test::next failed (define it in the script): {error}"
+                        "test hook fn::distime::test::next failed (define it in the script): {}",
+                        error_chain(&error)
                     ),
                 );
             }
@@ -1217,7 +1221,10 @@ pub async fn run_script(root: &Path, script: &ScriptCase) -> Outcome {
                 "fn::distime::test::assert must return true after all assertions; returned {value}"
             ),
         ),
-        Err(error) => script_bad(script, format!("assertion failed: {error}")),
+        Err(error) => script_bad(
+            script,
+            format!("assertion failed: {}", error_chain(&error)),
+        ),
     }
 }
 
@@ -1239,6 +1246,18 @@ fn script_bad(script: &ScriptCase, detail: impl Into<String>) -> Outcome {
     }
 }
 
+/// Render the full error source chain so a failed assertion keeps the
+/// original SurrealDB error instead of only reporting its wrapper handler.
+fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = Vec::new();
+    let mut current = Some(error);
+    while let Some(error) = current {
+        parts.push(error.to_string());
+        current = error.source();
+    }
+    parts.join(": ")
+}
+
 async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
     let requests_before = harness.requests().await.len();
     let kind = action
@@ -1254,7 +1273,7 @@ async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
                     .ok_or_else(|| "interaction invocation requires a complete Discord payload".to_owned())?;
                 if !payload.is_object() { return Err("interaction payload must be an object".to_owned()); }
                 runtime::router::route(&harness.application, &payload)
-                    .await.map_err(|error| error.to_string())?;
+                    .await.map_err(|error| error_chain(&error))?;
                 Ok(Value::Null)
             }
             "event" => {
@@ -1262,7 +1281,7 @@ async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
                     .ok_or_else(|| "event invocation requires a route name".to_owned())?;
                 let payload = action.get("payload").cloned().unwrap_or_else(|| json!({}));
                 runtime::events::handle_event(&harness.application, name, &payload, None, None)
-                    .await.map_err(|error| error.to_string())?;
+                    .await.map_err(|error| error_chain(&error))?;
                 Ok(Value::Null)
             }
             "job" => {
@@ -1270,7 +1289,7 @@ async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
                     .ok_or_else(|| "job invocation requires a route name".to_owned())?;
                 let params = Value::Object(object_field(action, "params")?);
                 runtime::jobs::handle_job(&harness.application, name, params, None)
-                    .await.map_err(|error| error.to_string())?;
+                    .await.map_err(|error| error_chain(&error))?;
                 Ok(Value::Null)
             }
             "function" => {
@@ -1278,7 +1297,7 @@ async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
                     .ok_or_else(|| "function invocation requires a function name".to_owned())?;
                 let ctx = Value::Object(object_field(action, "ctx")?);
                 database::call_function(&harness.application.db, &harness.application.name, name, ctx)
-                    .await.map_err(|error| error.to_string())
+                    .await.map_err(|error| error_chain(&error))
             }
             "view" => {
                 let name = action.get("name").and_then(Value::as_str)
@@ -1288,9 +1307,9 @@ async fn execute_script_invocation(harness: &Harness, action: &Value) -> Value {
                 let rows = array_field(action, "rows")?;
                 let (rendered, pending) = runtime::render::render_message(
                     &harness.application.name, view, &rows, &harness.application.state.api_routes
-                ).await.map_err(|error| error.to_string())?;
+                ).await.map_err(|error| error_chain(&error))?;
                 runtime::render::commit_states(&harness.application.db, &pending, None)
-                    .await.map_err(|error| error.to_string())?;
+                    .await.map_err(|error| error_chain(&error))?;
                 Ok(json!({ "render": rendered }))
             }
             other => Err(format!(
@@ -1610,7 +1629,7 @@ pub fn receipt_is_fresh(root: &Path) -> bool {
 mod tests {
     use super::{
         Case, Kind, SCHEDULER_BARRIER_PREFIX, command_payload, discover, event_payload,
-        fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
+        error_chain, fingerprint, http_responses, receipt_is_fresh, schedule_message_value,
         spawn_scheduler_collector, validate_case, write_receipt,
     };
     use kernel::scheduler::{ScheduleMsg, Spec};
@@ -1642,6 +1661,20 @@ mod tests {
         fs::create_dir_all(path.parent().expect("test fixture should have a parent"))
             .expect("fixture directory should be created");
         fs::write(path, source).expect("fixture file should be written");
+    }
+
+    #[test]
+    fn script_error_details_include_the_underlying_handler_cause() {
+        let error = diagnostics::Error::handler(
+            "app",
+            "distime::test::assert",
+            Box::new(std::io::Error::other("selected value did not match")),
+            "inspect the test assertion",
+        );
+
+        let detail = error_chain(&error);
+        assert!(detail.contains("handler 'distime::test::assert' failed"));
+        assert!(detail.contains("selected value did not match"));
     }
 
     #[test]
