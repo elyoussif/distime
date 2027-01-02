@@ -1725,7 +1725,7 @@ mod tests {
                     type: "container",
                     components: [
                         { type: "row", components: [
-                            { type: "button", id: "btn", label: "Click" }
+                            { type: "button", id: "btn", label: "Click", style: "primary" }
                         ]}
                     ]
                 });
@@ -1780,10 +1780,14 @@ mod tests {
                 RETURN true;
             };
         "#;
-        write(&root, "tests/010_component.interaction.surql", script_source);
+        write(
+            &root,
+            "tests/010_component.interaction.surql",
+            script_source,
+        );
 
-        let scripts = super::discover_scripts(&root)
-            .expect("the SurrealQL test script should be discovered");
+        let scripts =
+            super::discover_scripts(&root).expect("the SurrealQL test script should be discovered");
         assert_eq!(scripts.len(), 1);
 
         let outcome = super::run_script(&root, &scripts[0]).await;
